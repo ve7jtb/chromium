@@ -13,14 +13,17 @@
 #include "base/apple/osstatus_logging.h"
 #include "base/apple/scoped_cftyperef.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/thread_pool.h"
 #include "components/device_event_log/device_event_log.h"
 #include "device/fido/attestation_statement_formats.h"
 #include "device/fido/attested_credential_data.h"
 #include "device/fido/authenticator_data.h"
 #include "device/fido/mac/credential_metadata.h"
 #include "device/fido/mac/credential_store.h"
+#include "device/fido/mac/fidont_test_attestation.h"
 #include "device/fido/mac/util.h"
 #include "device/fido/public/features.h"
 #include "device/fido/public/fido_constants.h"
@@ -42,19 +45,48 @@ MakeCredentialOperation::MakeCredentialOperation(
 MakeCredentialOperation::~MakeCredentialOperation() = default;
 
 void MakeCredentialOperation::Run() {
-  if (!std::ranges::contains(
-          request_.public_key_credential_params.public_key_credential_params(),
-          static_cast<int>(CoseAlgorithmIdentifier::kEs256),
-          &PublicKeyCredentialParams::CredentialInfo::algorithm)) {
-    FIDO_LOG(ERROR) << "No supported algorithm found";
+  const auto& algorithms =
+      request_.public_key_credential_params.public_key_credential_params();
+  auto selected = std::ranges::find_if(algorithms, [](const auto& param) {
+    return param.type == CredentialType::kPublicKey &&
+           TouchIdCredentialStore::SupportsAlgorithm(param.algorithm);
+  });
+  if (selected == algorithms.end()) {
     std::move(callback_).Run(MakeCredentialStatus::kNoCommonAlgorithms,
                              std::nullopt);
     return;
   }
+  algorithm_ = selected->algorithm;
 
-  const bool require_uv = ProfileAuthenticatorWillDoUserVerification(
-      request_.user_verification,
-      device::fido::mac::DeviceHasBiometricsAvailable());
+  if (FidontTestAttestation::IsEnabled()) {
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock()},
+        base::BindOnce(&FidontTestAttestation::LoadFromCommandLine),
+        base::BindOnce(&MakeCredentialOperation::OnTestAttestationLoaded,
+                       weak_factory_.GetWeakPtr()));
+    return;
+  }
+  StartUserVerification();
+}
+
+void MakeCredentialOperation::OnTestAttestationLoaded(
+    std::unique_ptr<FidontTestAttestation> attestation) {
+  if (!attestation) {
+    std::move(callback_).Run(
+        MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
+    return;
+  }
+  test_attestation_ = std::move(attestation);
+  StartUserVerification();
+}
+
+void MakeCredentialOperation::StartUserVerification() {
+  const bool require_uv =
+      request_.prf ||
+      algorithm_ != static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256) ||
+      ProfileAuthenticatorWillDoUserVerification(
+          request_.user_verification,
+          device::fido::mac::DeviceHasBiometricsAvailable());
   if (require_uv) {
     touch_id_context_->PromptTouchId(
         l10n_util::GetStringFUTF16(IDS_WEBAUTHN_TOUCH_ID_PROMPT_REASON,
@@ -115,24 +147,46 @@ void MakeCredentialOperation::CreateCredential(bool has_uv) {
   //
   // New credentials are always discoverable. But older non-discoverable
   // credentials may exist.
-  std::optional<std::pair<Credential, base::apple::ScopedCFTypeRef<SecKeyRef>>>
-      credential_result = credential_store_->CreateCredential(
-          request_.rp.id, request_.user, TouchIdCredentialStore::kDiscoverable);
+  std::optional<std::pair<Credential, std::unique_ptr<PublicKey>>>
+      credential_result = credential_store_->CreateCredentialForAlgorithm(
+          request_.rp.id, request_.user, TouchIdCredentialStore::kDiscoverable,
+          algorithm_, request_.prf);
   if (!credential_result) {
     FIDO_LOG(ERROR) << "CreateCredential() failed";
     std::move(callback_).Run(
         MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
     return;
   }
-  auto [credential, sec_key_ref] = std::move(*credential_result);
+  auto [credential, public_key] = std::move(*credential_result);
 
-  // Create attestation object. There is no separate attestation key pair, so
-  // we perform self-attestation.
+  base::ScopedClosureRunner cleanup(base::BindOnce(
+      [](TouchIdCredentialStore* store, std::vector<uint8_t> id) {
+        store->DeleteCredentialById(id);
+      },
+      base::Unretained(credential_store_), credential.credential_id));
+  std::optional<std::vector<uint8_t>> prf_results;
+  if (request_.prf && request_.prf_input) {
+    CHECK(has_uv);
+    prf_results =
+        credential_store_->EvaluatePrf(credential, *request_.prf_input);
+    if (!prf_results) {
+      cleanup.RunAndReset();
+      std::move(callback_).Run(
+          MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
+      return;
+    }
+  }
+
+  // Normally self-attest. An explicit lab flag selects the externally
+  // provisioned FIDOnt test identity instead.
   std::optional<AttestedCredentialData> attested_credential_data =
-      MakeAttestedCredentialData(credential.credential_id,
-                                 SecKeyRefToECPublicKey(sec_key_ref.get()));
+      MakeAttestedCredentialData(
+          credential.credential_id, std::move(public_key),
+          test_attestation_ ? std::make_optional(kFidontTestAaguid)
+                            : std::nullopt);
   if (!attested_credential_data) {
     FIDO_LOG(ERROR) << "MakeAttestedCredentialData failed";
+    cleanup.RunAndReset();
     std::move(callback_).Run(
         MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
     return;
@@ -141,23 +195,38 @@ void MakeCredentialOperation::CreateCredential(bool has_uv) {
       credential.metadata.sign_counter_type, request_.rp.id,
       std::move(*attested_credential_data), has_uv);
   std::optional<std::vector<uint8_t>> signature =
-      GenerateSignature(authenticator_data, request_.client_data_hash,
-                        credential.private_key.get());
+      credential_store_->SignCredential(credential, authenticator_data,
+                                        request_.client_data_hash);
   if (!signature) {
     FIDO_LOG(ERROR) << "MakeSignature failed";
+    cleanup.RunAndReset();
+    std::move(callback_).Run(
+        MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
+    return;
+  }
+  std::unique_ptr<AttestationStatement> statement;
+  if (test_attestation_) {
+    statement = test_attestation_->MakeStatement(request_, authenticator_data,
+                                                 algorithm_);
+  } else {
+    statement = std::make_unique<PackedAttestationStatement>(
+        static_cast<CoseAlgorithmIdentifier>(algorithm_), std::move(*signature),
+        /*x509_certificates=*/std::vector<std::vector<uint8_t>>());
+  }
+  if (!statement) {
+    cleanup.RunAndReset();
     std::move(callback_).Run(
         MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
     return;
   }
   AuthenticatorMakeCredentialResponse response(
       FidoTransportProtocol::kInternal,
-      AttestationObject(
-          std::move(authenticator_data),
-          std::make_unique<PackedAttestationStatement>(
-              CoseAlgorithmIdentifier::kEs256, std::move(*signature),
-              /*x509_certificates=*/std::vector<std::vector<uint8_t>>())));
+      AttestationObject(std::move(authenticator_data), std::move(statement)));
   // New credentials are always discoverable.
   response.is_resident_key = true;
+  response.prf_enabled = request_.prf;
+  response.prf_results = std::move(prf_results);
+  (void)cleanup.Release();
   response.transports = {FidoTransportProtocol::kInternal};
   std::move(callback_).Run(MakeCredentialStatus::kSuccess, std::move(response));
 }

@@ -7,6 +7,7 @@
 
 #import <Security/Security.h>
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -28,7 +29,8 @@ namespace device::fido::mac {
 COMPONENT_EXPORT(DEVICE_FIDO)
 std::optional<AttestedCredentialData> MakeAttestedCredentialData(
     std::vector<uint8_t> credential_id,
-    std::unique_ptr<PublicKey> public_key);
+    std::unique_ptr<PublicKey> public_key,
+    std::optional<std::array<uint8_t, 16>> aaguid_override = std::nullopt);
 
 // MakeAuthenticatorData returns an AuthenticatorData instance for the Touch ID
 // authenticator with the given Relying Party ID and AttestedCredentialData,

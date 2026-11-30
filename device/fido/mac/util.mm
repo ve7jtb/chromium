@@ -73,7 +73,8 @@ std::array<uint8_t, 4> MakeSignatureCounter(
 COMPONENT_EXPORT(DEVICE_FIDO)
 std::optional<AttestedCredentialData> MakeAttestedCredentialData(
     std::vector<uint8_t> credential_id,
-    std::unique_ptr<PublicKey> public_key) {
+    std::unique_ptr<PublicKey> public_key,
+    std::optional<std::array<uint8_t, 16>> aaguid_override) {
   if (credential_id.empty() || credential_id.size() > 255) {
     LOG(ERROR) << "invalid credential id: " << base::HexEncode(credential_id);
     return std::nullopt;
@@ -84,9 +85,9 @@ std::optional<AttestedCredentialData> MakeAttestedCredentialData(
   }
   std::array<uint8_t, 2> encoded_credential_id_length = {
       0, static_cast<uint8_t>(credential_id.size())};
-  return AttestedCredentialData(kAaguid, encoded_credential_id_length,
-                                std::move(credential_id),
-                                std::move(public_key));
+  return AttestedCredentialData(
+      aaguid_override.value_or(kAaguid), encoded_credential_id_length,
+      std::move(credential_id), std::move(public_key));
 }
 
 AuthenticatorData MakeAuthenticatorData(

@@ -22,6 +22,7 @@
 #include "device/fido/discoverable_credential_metadata.h"
 #include "device/fido/fido_request_handler_base.h"
 #include "device/fido/mac/authenticator_config.h"
+#include "device/fido/mac/fidont_test_attestation.h"
 #include "device/fido/mac/get_assertion_operation.h"
 #include "device/fido/mac/make_credential_operation.h"
 #include "device/fido/mac/util.h"
@@ -129,11 +130,14 @@ TouchIdAuthenticator::AuthenticatorTransport() const {
 
 namespace {
 
-AuthenticatorSupportedOptions TouchIdAuthenticatorOptions() {
+AuthenticatorSupportedOptions TouchIdAuthenticatorOptions(
+    bool test_attestation = false) {
   AuthenticatorSupportedOptions options;
   options.is_platform_device =
       AuthenticatorSupportedOptions::PlatformDevice::kYes;
   options.supports_resident_key = true;
+  options.supports_prf = true;
+  options.supports_attestation_formats = test_attestation;
   options.user_verification_availability = AuthenticatorSupportedOptions::
       UserVerificationAvailability::kSupportedAndConfigured;
   options.supports_user_presence = true;
@@ -145,7 +149,19 @@ AuthenticatorSupportedOptions TouchIdAuthenticatorOptions() {
 const AuthenticatorSupportedOptions& TouchIdAuthenticator::Options() const {
   static const base::NoDestructor<AuthenticatorSupportedOptions> options(
       TouchIdAuthenticatorOptions());
-  return *options;
+  static const base::NoDestructor<AuthenticatorSupportedOptions> test_options(
+      TouchIdAuthenticatorOptions(true));
+  return FidontTestAttestation::IsEnabled() ? *test_options : *options;
+}
+
+std::optional<base::span<const int32_t>> TouchIdAuthenticator::GetAlgorithms() {
+  algorithms_.clear();
+  for (int32_t algorithm : {-7, -49, -50}) {
+    if (TouchIdCredentialStore::SupportsAlgorithm(algorithm)) {
+      algorithms_.push_back(algorithm);
+    }
+  }
+  return base::span<const int32_t>(algorithms_);
 }
 
 void TouchIdAuthenticator::GetTouch(base::OnceClosure callback) {

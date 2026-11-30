@@ -63,11 +63,13 @@ class COMPONENT_EXPORT(DEVICE_FIDO) TouchIdAuthenticator
   AuthenticatorType GetType() const override;
   std::string GetId() const override;
   const AuthenticatorSupportedOptions& Options() const override;
+  std::optional<base::span<const int32_t>> GetAlgorithms() override;
   std::optional<FidoTransportProtocol> AuthenticatorTransport() const override;
   void GetTouch(base::OnceClosure callback) override;
   base::WeakPtr<FidoAuthenticator> GetWeakPtr() override;
 
  private:
+  std::vector<int32_t> algorithms_;
   TouchIdAuthenticator(std::string keychain_access_group,
                        std::string metadata_secret);
 

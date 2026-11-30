@@ -14,12 +14,20 @@
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/rand_util.h"
+#include "base/strings/strcat.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/web_applications/model/isolation_data.h"
+#include "chrome/browser/web_applications/test/fake_web_app_provider.h"
+#include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
+#include "chrome/browser/web_applications/test/web_app_test_utils.h"
+#include "chrome/browser/web_applications/web_app.h"
+#include "chrome/browser/web_applications/web_app_registry_update.h"
+#include "chrome/browser/web_applications/web_app_sync_bridge.h"
 #include "chrome/browser/webauthn/chrome_authenticator_request_delegate.h"
 #include "chrome/browser/webauthn/passkey_model_factory.h"
 #include "chrome/browser/webauthn/webauthn_pref_names.h"
@@ -34,6 +42,7 @@
 #include "components/webauthn/core/browser/passkey_model.h"
 #include "components/webauthn/core/browser/signal_api_utils.h"
 #include "components/webauthn/core/browser/test_passkey_model.h"
+#include "components/webauthn/core/browser/webauthn_security_utils.h"
 #include "content/public/browser/authenticator_request_client_delegate.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/test/web_contents_tester.h"
@@ -383,6 +392,148 @@ TEST_F(ChromeWebAuthenticationDelegateTest,
   EXPECT_FALSE(delegate.OverrideCallerOriginAndRelyingPartyIdValidation(
       GetBrowserContext(), url::Origin::Create(GURL("https://google.com")),
       kExtensionId));
+}
+
+constexpr char kSignedIwaId[] =
+    "aerugqztij5biqquuk3mfwpsaibuegaqcitgfchwuosuofdjabzqaaic";
+constexpr char kOtherSignedIwaId[] =
+    "berugqztij5biqquuk3mfwpsaibuegaqcitgfchwuosuofdjabzqaaic";
+constexpr char kProxyIwaId[] =
+    "airugqztij5biqquuk3mfwpsaibuegaqcitgfchwuosuofdjabzqaaac";
+
+url::Origin IwaTestOrigin(std::string_view id) {
+  return url::Origin::Create(GURL(base::StrCat({"isolated-app://", id})));
+}
+
+class ChromeWebAuthenticationIwaDelegateTest
+    : public ChromeWebAuthenticationDelegateTest {
+ public:
+  void SetUp() override {
+    ChromeWebAuthenticationDelegateTest::SetUp();
+    web_app::test::AwaitStartWebAppProviderAndSubsystems(profile());
+  }
+
+ protected:
+  void AddApp(std::string_view id,
+              bool isolated = true,
+              bool proxy = false,
+              bool uninstalling = false,
+              web_app::proto::InstallState state =
+                  web_app::proto::INSTALLED_WITHOUT_OS_INTEGRATION) {
+    auto app = web_app::test::CreateWebApp(IwaTestOrigin(id).GetURL());
+    app->SetInstallState(state);
+    app->SetIsUninstalling(uninstalling);
+    if (isolated) {
+      const web_app::IsolatedWebAppStorageLocation location =
+          proxy
+              ? web_app::IsolatedWebAppStorageLocation(web_app::IwaStorageProxy(
+                    url::Origin::Create(GURL("http://localhost:8000"))))
+              : web_app::IsolatedWebAppStorageLocation(
+                    web_app::IwaStorageOwnedBundle("test-bundle", true));
+      app->SetIsolationData(web_app::IsolationData::Builder(
+                                location, *web_app::IwaVersion::Create("1.0.0"))
+                                .Build());
+    }
+    // Deliberately populate the fake registry to test the authorization gate
+    // independently of the bundle installation pipeline.
+    auto update = web_app::FakeWebAppProvider::Get(profile())
+                      ->sync_bridge_unsafe()
+                      .BeginUpdate();
+    update->CreateApp(std::move(app));
+  }
+
+  bool CanClaim(std::string_view caller_id, const std::string& rp_id) {
+    return delegate_.OverrideCallerOriginAndRelyingPartyIdValidation(
+        GetBrowserContext(), IwaTestOrigin(caller_id), rp_id);
+  }
+
+  ChromeWebAuthenticationDelegate delegate_;
+};
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest, InstalledSignedAppClaimsOwnId) {
+  AddApp(kSignedIwaId);
+  EXPECT_TRUE(CanClaim(kSignedIwaId, kSignedIwaId));
+  EXPECT_EQ(delegate_.MaybeGetRelyingPartyIdOverride(
+                kSignedIwaId, IwaTestOrigin(kSignedIwaId)),
+            IwaTestOrigin(kSignedIwaId).Serialize());
+}
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest, RejectsOtherRpIds) {
+  AddApp(kSignedIwaId);
+  AddApp(kOtherSignedIwaId);
+  for (const std::string& rp :
+       {std::string(kOtherSignedIwaId), std::string("example.com"),
+        std::string("localhost"), std::string(""),
+        std::string(kSignedIwaId).substr(1),
+        IwaTestOrigin(kSignedIwaId).Serialize(),
+        base::StrCat({"sub.", kSignedIwaId}),
+        base::StrCat({kSignedIwaId, ".example.com"})}) {
+    SCOPED_TRACE(rp);
+    EXPECT_FALSE(CanClaim(kSignedIwaId, rp));
+    EXPECT_FALSE(delegate_.MaybeGetRelyingPartyIdOverride(
+        rp, IwaTestOrigin(kSignedIwaId)));
+  }
+}
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest, RejectsInvalidPackageIdentity) {
+  const auto origin = IwaTestOrigin("not-a-signed-package-id");
+  EXPECT_FALSE(delegate_.OverrideCallerOriginAndRelyingPartyIdValidation(
+      GetBrowserContext(), origin, origin.host()));
+  EXPECT_FALSE(delegate_.MaybeGetRelyingPartyIdOverride(origin.host(), origin));
+}
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest, RejectsUnregisteredApp) {
+  EXPECT_FALSE(CanClaim(kSignedIwaId, kSignedIwaId));
+}
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest,
+       RejectsNonIsolatedRegistryEntry) {
+  AddApp(kSignedIwaId, /*isolated=*/false);
+  EXPECT_FALSE(CanClaim(kSignedIwaId, kSignedIwaId));
+}
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest, RejectsDevProxyIdentity) {
+  AddApp(kProxyIwaId, /*isolated=*/true, /*proxy=*/true);
+  EXPECT_FALSE(CanClaim(kProxyIwaId, kProxyIwaId));
+  EXPECT_FALSE(delegate_.MaybeGetRelyingPartyIdOverride(
+      kProxyIwaId, IwaTestOrigin(kProxyIwaId)));
+}
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest, RejectsProxyStorageForSignedId) {
+  AddApp(kSignedIwaId, /*isolated=*/true, /*proxy=*/true);
+  EXPECT_FALSE(CanClaim(kSignedIwaId, kSignedIwaId));
+}
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest, RejectsAppBeingUninstalled) {
+  AddApp(kSignedIwaId, /*isolated=*/true, /*proxy=*/false,
+         /*uninstalling=*/true);
+  EXPECT_FALSE(CanClaim(kSignedIwaId, kSignedIwaId));
+}
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest, RejectsSuggestedApp) {
+  AddApp(kSignedIwaId, /*isolated=*/true, /*proxy=*/false,
+         /*uninstalling=*/false, web_app::proto::SUGGESTED_FROM_ANOTHER_DEVICE);
+  EXPECT_FALSE(CanClaim(kSignedIwaId, kSignedIwaId));
+}
+
+TEST_F(ChromeWebAuthenticationIwaDelegateTest, DoesNotMapWebsitesOrExtensions) {
+  AddApp(kSignedIwaId);
+  for (const char* scheme : {"https://", "http://"}) {
+    const auto origin =
+        url::Origin::Create(GURL(base::StrCat({scheme, kSignedIwaId})));
+    EXPECT_FALSE(delegate_.OverrideCallerOriginAndRelyingPartyIdValidation(
+        GetBrowserContext(), origin, kSignedIwaId));
+    EXPECT_FALSE(
+        delegate_.MaybeGetRelyingPartyIdOverride(kSignedIwaId, origin));
+    EXPECT_FALSE(webauthn::OriginIsAllowedToClaimRelyingPartyId(
+        IwaTestOrigin(kSignedIwaId).Serialize(), origin));
+  }
+  EXPECT_FALSE(delegate_.MaybeGetRelyingPartyIdOverride(
+      kSignedIwaId, url::Origin::Create(GURL(kExtensionOrigin))));
+  EXPECT_FALSE(delegate_.OverrideCallerOriginAndRelyingPartyIdValidation(
+      GetBrowserContext(), url::Origin(), kSignedIwaId));
+  EXPECT_FALSE(
+      delegate_.MaybeGetRelyingPartyIdOverride(kSignedIwaId, url::Origin()));
 }
 
 TEST_F(ChromeWebAuthenticationDelegateTest, MaybeGetRelyingPartyIdOverride) {

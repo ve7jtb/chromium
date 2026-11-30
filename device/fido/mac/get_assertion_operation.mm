@@ -145,8 +145,8 @@ GetAssertionOperation::ResponseForCredential(const Credential& credential,
       credential.metadata.sign_counter_type, request_.rp_id,
       /*attested_credential_data=*/std::nullopt, has_uv);
   std::optional<std::vector<uint8_t>> signature =
-      GenerateSignature(authenticator_data, request_.client_data_hash,
-                        credential.private_key.get());
+      credential_store_->SignCredential(credential, authenticator_data,
+                                        request_.client_data_hash);
   if (!signature) {
     FIDO_LOG(ERROR) << "GenerateSignature failed";
     return std::nullopt;
@@ -157,6 +157,27 @@ GetAssertionOperation::ResponseForCredential(const Credential& credential,
   response.credential = PublicKeyCredentialDescriptor(
       CredentialType::kPublicKey, credential.credential_id);
   response.user_entity = credential.metadata.ToPublicKeyCredentialUserEntity();
+  if (!request_.prf_inputs.empty() &&
+      !credential.metadata.wrapped_prf_seed.empty()) {
+    CHECK(has_uv);
+    const PRFInput* selected = nullptr;
+    for (const auto& input : request_.prf_inputs) {
+      if (input.credential_id == credential.credential_id) {
+        selected = &input;
+        break;
+      }
+      if (!input.credential_id) {
+        selected = &input;
+      }
+    }
+    if (selected) {
+      response.hmac_secret =
+          credential_store_->EvaluatePrf(credential, *selected);
+      if (!response.hmac_secret) {
+        return std::nullopt;
+      }
+    }
+  }
   return response;
 }
 

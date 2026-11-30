@@ -17,6 +17,7 @@
 #include "base/containers/span.h"
 #include "crypto/aead.h"
 #include "device/fido/public/features.h"
+#include "device/fido/public/fido_constants.h"
 
 namespace device {
 
@@ -55,8 +56,14 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
     // `kSecAccessControlUserPresence` and require the user to pass a device
     // password or Touch ID challenge whenever a signature is produced.
     kV4 = 4,
-    // Also update CurrentVersion() when adding values here.
-    MAX_VERSION = kV4,
+    // PRF credentials have a UV-protected private key and a seed encrypted
+    // under that key. Non-PRF credentials continue to use V4.
+    kV5 = 5,
+    // ML-DSA signing key and optional ML-KEM PRF key are in a separate
+    // UV-protected Keychain secret. Metadata stores algorithm/public key only,
+    // plus the ML-KEM envelope when PRF is enabled.
+    kV6 = 6,
+    MAX_VERSION = kV6,
   };
 
   // Whether the signature counter for the credential is a timestamp or fixed at
@@ -66,7 +73,7 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
     kZero = 1,
   };
 
-  // Returns the Version to use for newly created credentials.
+  // Returns the Version for new credentials without PRF.
   static Version CurrentVersion();
 
   static CredentialMetadata FromPublicKeyCredentialUserEntity(
@@ -114,6 +121,13 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
   //    credentials (with `SignCounter::kTimestamp`) to be reencoded as V3 on
   //    update.)
   SignCounter sign_counter_type = SignCounter::kZero;
+
+  // Encrypted seed only: ECIES for V5 ES256 credentials, an ML-KEM-1024 /
+  // HKDF / AES-GCM envelope for V6 ML-DSA credentials. Empty if PRF is
+  // disabled. The profile metadata secret alone cannot recover the PRF seed.
+  std::vector<uint8_t> wrapped_prf_seed;
+  int32_t algorithm = static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256);
+  std::vector<uint8_t> mldsa_public_key;
 };
 
 // Generates a random secret for encrypting and authenticating credential

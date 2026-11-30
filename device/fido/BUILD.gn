@@ -3,6 +3,10 @@
 # found in the LICENSE file.
 
 import("//build/config/features.gni")
+if (is_mac) {
+  import("//build/config/apple/swift_source_set.gni")
+  import("//build/config/mac/mac_sdk.gni")
+}
 import("//testing/libfuzzer/fuzzer_test.gni")
 
 component("fido") {
@@ -234,12 +238,16 @@ component("fido") {
         "mac/credential_store.mm",
         "mac/discovery.cc",
         "mac/discovery.h",
+        "mac/fidont_test_attestation.cc",
+        "mac/fidont_test_attestation.h",
         "mac/get_assertion_operation.h",
         "mac/get_assertion_operation.mm",
         "mac/icloud_keychain.mm",
         "mac/icloud_keychain_sys.mm",
         "mac/make_credential_operation.h",
         "mac/make_credential_operation.mm",
+        "mac/mldsa.h",
+        "mac/mldsa.mm",
         "mac/operation.h",
         "mac/touch_id_context.h",
         "mac/touch_id_context.mm",
@@ -254,7 +262,10 @@ component("fido") {
         "AuthenticationServices.framework",
       ]
 
-      deps += [ "//build:branding_buildflags" ]
+      deps += [
+        ":mac_mldsa_swift",
+        "//build:branding_buildflags",
+      ]
     }
 
     if (is_win) {
@@ -492,5 +503,40 @@ if (!is_android && !is_ios) {
       ":fido",
       "//base",
     ]
+  }
+}
+
+if (is_mac) {
+  # Swift runtime libraries are system libraries on supported macOS versions.
+  # Also provide Xcode's static compatibility libraries for older deployments.
+  config("mac_mldsa_swift_runtime") {
+    _swift_dir = rebase_path("$mac_bin_path/../lib/swift", ".", root_build_dir)
+    lib_dirs = [
+      "$mac_sdk_path/usr/lib/swift",
+      "$_swift_dir/macosx",
+    ]
+    ldflags = [ "-Wl,-rpath,/usr/lib/swift" ]
+  }
+
+  swift_source_set("mac_mldsa_swift") {
+    sources = [ "mac/mldsa.swift" ]
+    frameworks = [
+      "CryptoKit.framework",
+      "Foundation.framework",
+      "LocalAuthentication.framework",
+      "Security.framework",
+    ]
+    _arch = current_cpu
+    if (current_cpu == "x64") {
+      _arch = "x86_64"
+    }
+    swiftflags = [
+      "-target",
+      "$_arch-apple-macos$mac_deployment_target",
+      "-sdk",
+      rebase_path(mac_sdk_path, root_build_dir),
+      "-swift-version=6",
+    ]
+    all_dependent_configs = [ ":mac_mldsa_swift_runtime" ]
   }
 }

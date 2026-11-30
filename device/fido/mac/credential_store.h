@@ -5,6 +5,7 @@
 #ifndef DEVICE_FIDO_MAC_CREDENTIAL_STORE_H_
 #define DEVICE_FIDO_MAC_CREDENTIAL_STORE_H_
 
+#include <array>
 #include <list>
 #include <memory>
 #include <optional>
@@ -17,11 +18,14 @@
 #include "base/component_export.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "device/fido/authenticator_data.h"
 #include "device/fido/mac/authenticator_config.h"
 #include "device/fido/mac/credential_metadata.h"
 #include "device/fido/platform_credential_store.h"
+#include "device/fido/prf_input.h"
 #include "device/fido/public/public_key_credential_descriptor.h"
 #include "device/fido/public/public_key_credential_user_entity.h"
+#include "device/fido/public_key.h"
 
 #if defined(__OBJC__)
 @class LAContext;
@@ -47,7 +51,8 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) Credential {
   // in order to sign with the secure enclave key pair for this credential.
   bool RequiresUvForSignature() const;
 
-  // An opaque reference to the private key that can be used for signing.
+  // An opaque reference to the ES256 private key. For V6 this is only a
+  // Keychain enumeration/metadata index; signing uses the separate ML-DSA key.
   base::apple::ScopedCFTypeRef<SecKeyRef> private_key;
 
   // The credential ID is a handle to the key that gets passed to the RP. This
@@ -94,7 +99,31 @@ class COMPONENT_EXPORT(DEVICE_FIDO) TouchIdCredentialStore
   std::optional<std::pair<Credential, base::apple::ScopedCFTypeRef<SecKeyRef>>>
   CreateCredential(const std::string& rp_id,
                    const PublicKeyCredentialUserEntity& user,
-                   Discoverable discoverable) const;
+                   Discoverable discoverable,
+                   bool enable_prf = false) const;
+
+  // Select only native hardware algorithms. ES256 remains available on older
+  // systems; ML-DSA requires the macOS 26 Secure Enclave APIs.
+  static bool SupportsAlgorithm(int32_t algorithm);
+
+  std::optional<std::pair<Credential, std::unique_ptr<PublicKey>>>
+  CreateCredentialForAlgorithm(const std::string& rp_id,
+                               const PublicKeyCredentialUserEntity& user,
+                               Discoverable discoverable,
+                               int32_t algorithm,
+                               bool enable_prf) const;
+
+  std::optional<std::vector<uint8_t>> SignCredential(
+      const Credential& credential,
+      const AuthenticatorData& authenticator_data,
+      base::span<const uint8_t, kClientDataHashLength> client_data_hash) const;
+
+  // Evaluates PRF with the credential's UV-protected Secure Enclave key
+  // (P-256 for ES256 credentials, ML-KEM-1024 for ML-DSA credentials).
+  // Call only after successful user verification. Legacy credentials have no
+  // seed and cannot be upgraded implicitly.
+  std::optional<std::vector<uint8_t>> EvaluatePrf(const Credential& credential,
+                                                  const PRFInput& input) const;
 
   // CreateCredentialLegacyCredentialForTesting inserts a credential for an old
   // `CredentialMetadata::Version`. Such credentials can't be created anymore,
@@ -158,6 +187,10 @@ class COMPONENT_EXPORT(DEVICE_FIDO) TouchIdCredentialStore
   std::optional<std::list<Credential>> FindCredentialsImpl(
       const std::optional<std::string>& rp_id,
       const std::set<std::vector<uint8_t>>& credential_ids) const;
+
+  std::array<uint8_t, 32> MldsaBinding(const Credential& credential) const;
+  std::optional<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>>
+  ReadMldsaKeyMaterial(const Credential& credential) const;
 
   AuthenticatorConfig config_;
 

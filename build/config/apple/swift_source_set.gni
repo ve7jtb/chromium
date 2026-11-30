@@ -274,7 +274,9 @@ template("swift_source_set") {
     if (!defined(public_configs)) {
       public_configs = []
     }
-    public_configs += [ "//build/config/ios:swift_cxx_interop_includes" ]
+    if (is_ios) {
+      public_configs += [ "//build/config/ios:swift_cxx_interop_includes" ]
+    }
   }
 }
 
