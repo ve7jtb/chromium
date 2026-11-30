@@ -8,6 +8,7 @@
 #include "base/component_export.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "device/fido/authenticator_make_credential_response.h"
 #include "device/fido/ctap_make_credential_request.h"
 #include "device/fido/fido_authenticator.h"
@@ -16,6 +17,8 @@
 #include "device/fido/mac/touch_id_context.h"
 
 namespace device::fido::mac {
+
+class FidontTestAttestation;
 
 // MakeCredentialOperation implements the authenticatorMakeCredential operation.
 // The operation can be invoked via its |Run| method, which must only be called
@@ -41,6 +44,9 @@ class COMPONENT_EXPORT(DEVICE_FIDO) MakeCredentialOperation : public Operation {
   void Run() override;
 
  private:
+  void StartUserVerification();
+  void OnTestAttestationLoaded(
+      std::unique_ptr<FidontTestAttestation> attestation);
   void PromptTouchIdDone(bool success);
   void CreateCredential(bool has_uv);
 
@@ -50,7 +56,9 @@ class COMPONENT_EXPORT(DEVICE_FIDO) MakeCredentialOperation : public Operation {
   const CtapMakeCredentialRequest request_;
   const raw_ptr<TouchIdCredentialStore> credential_store_;
   Callback callback_;
+  std::unique_ptr<FidontTestAttestation> test_attestation_;
   int32_t algorithm_ = static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256);
+  base::WeakPtrFactory<MakeCredentialOperation> weak_factory_{this};
 };
 
 }  // namespace device::fido::mac

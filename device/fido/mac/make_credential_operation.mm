@@ -16,12 +16,14 @@
 #include "base/functional/callback_helpers.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/thread_pool.h"
 #include "components/device_event_log/device_event_log.h"
 #include "device/fido/attestation_statement_formats.h"
 #include "device/fido/attested_credential_data.h"
 #include "device/fido/authenticator_data.h"
 #include "device/fido/mac/credential_metadata.h"
 #include "device/fido/mac/credential_store.h"
+#include "device/fido/mac/fidont_test_attestation.h"
 #include "device/fido/mac/util.h"
 #include "device/fido/public/features.h"
 #include "device/fido/public/fido_constants.h"
@@ -56,6 +58,29 @@ void MakeCredentialOperation::Run() {
   }
   algorithm_ = selected->algorithm;
 
+  if (FidontTestAttestation::IsEnabled()) {
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock()},
+        base::BindOnce(&FidontTestAttestation::LoadFromCommandLine),
+        base::BindOnce(&MakeCredentialOperation::OnTestAttestationLoaded,
+                       weak_factory_.GetWeakPtr()));
+    return;
+  }
+  StartUserVerification();
+}
+
+void MakeCredentialOperation::OnTestAttestationLoaded(
+    std::unique_ptr<FidontTestAttestation> attestation) {
+  if (!attestation) {
+    std::move(callback_).Run(
+        MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
+    return;
+  }
+  test_attestation_ = std::move(attestation);
+  StartUserVerification();
+}
+
+void MakeCredentialOperation::StartUserVerification() {
   const bool require_uv =
       request_.prf ||
       algorithm_ != static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256) ||
@@ -152,11 +177,13 @@ void MakeCredentialOperation::CreateCredential(bool has_uv) {
     }
   }
 
-  // Create attestation object. There is no separate attestation key pair, so
-  // we perform self-attestation.
+  // Normally self-attest. An explicit lab flag selects the externally
+  // provisioned FIDOnt test identity instead.
   std::optional<AttestedCredentialData> attested_credential_data =
-      MakeAttestedCredentialData(credential.credential_id,
-                                 std::move(public_key));
+      MakeAttestedCredentialData(
+          credential.credential_id, std::move(public_key),
+          test_attestation_ ? std::make_optional(kFidontTestAaguid)
+                            : std::nullopt);
   if (!attested_credential_data) {
     FIDO_LOG(ERROR) << "MakeAttestedCredentialData failed";
     cleanup.RunAndReset();
@@ -177,14 +204,24 @@ void MakeCredentialOperation::CreateCredential(bool has_uv) {
         MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
     return;
   }
+  std::unique_ptr<AttestationStatement> statement;
+  if (test_attestation_) {
+    statement = test_attestation_->MakeStatement(request_, authenticator_data,
+                                                 algorithm_);
+  } else {
+    statement = std::make_unique<PackedAttestationStatement>(
+        static_cast<CoseAlgorithmIdentifier>(algorithm_), std::move(*signature),
+        /*x509_certificates=*/std::vector<std::vector<uint8_t>>());
+  }
+  if (!statement) {
+    cleanup.RunAndReset();
+    std::move(callback_).Run(
+        MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
+    return;
+  }
   AuthenticatorMakeCredentialResponse response(
       FidoTransportProtocol::kInternal,
-      AttestationObject(
-          std::move(authenticator_data),
-          std::make_unique<PackedAttestationStatement>(
-              static_cast<CoseAlgorithmIdentifier>(algorithm_),
-              std::move(*signature),
-              /*x509_certificates=*/std::vector<std::vector<uint8_t>>())));
+      AttestationObject(std::move(authenticator_data), std::move(statement)));
   // New credentials are always discoverable.
   response.is_resident_key = true;
   response.prf_enabled = request_.prf;

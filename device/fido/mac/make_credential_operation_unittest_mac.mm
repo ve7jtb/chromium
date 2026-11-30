@@ -12,11 +12,17 @@
 
 #include "base/apple/foundation_util.h"
 #include "base/base_paths.h"
+#include "base/command_line.h"
 #include "base/containers/to_vector.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/path_service.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/test/scoped_command_line.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
+#include "components/cbor/reader.h"
+#include "components/cbor/writer.h"
 #include "crypto/aead.h"
 #include "crypto/apple/fake_keychain_v2.h"
 #include "crypto/apple/scoped_fake_keychain_v2.h"
@@ -29,6 +35,7 @@
 #include "device/fido/fido_test_data.h"
 #include "device/fido/mac/authenticator.h"
 #include "device/fido/mac/credential_store.h"
+#include "device/fido/mac/fidont_test_attestation.h"
 #include "device/fido/mac/get_assertion_operation.h"
 #include "device/fido/mac/make_credential_operation.h"
 #include "device/fido/mac/mldsa.h"
@@ -39,6 +46,7 @@
 #include "device/fido/public/public_key_credential_rp_entity.h"
 #include "device/fido/public/public_key_credential_user_entity.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/boringssl/src/include/openssl/x509.h"
 #include "ui/base/resource/resource_bundle.h"
 
 namespace device::fido::mac {
@@ -83,6 +91,8 @@ class TouchIdPrfTest : public testing::Test {
     }
     auto request = MakeTestRequest();
     request.prf = enable_prf;
+    request.attestation_preference = attestation_preference_;
+    request.attestation_formats = attestation_formats_;
     std::vector<PublicKeyCredentialParams::CredentialInfo> params;
     for (auto algorithm : algorithms) {
       params.push_back({.algorithm = algorithm});
@@ -138,7 +148,10 @@ class TouchIdPrfTest : public testing::Test {
     return std::move(responses);
   }
 
-  base::test::SingleThreadTaskEnvironment task_environment_;
+  AttestationConveyancePreference attestation_preference_ =
+      AttestationConveyancePreference::kNone;
+  std::vector<std::string> attestation_formats_;
+  base::test::TaskEnvironment task_environment_;
   AuthenticatorConfig config_{.keychain_access_group = "test-keychain-group",
                               .metadata_secret = "test-profile"};
   ScopedTouchIdTestEnvironment environment_{config_};
@@ -471,6 +484,265 @@ TEST_F(TouchIdMldsaTest, PersistenceRenameIsolationAndDeletion) {
   ASSERT_TRUE(
       store_.DeleteCredentialsSync(base::Time::Min(), base::Time::Max()));
   EXPECT_TRUE(environment_.keychain()->keychain()->items().empty());
+}
+
+std::vector<uint8_t> TestCertificate(crypto::keypair::PrivateKey& key) {
+  bssl::UniquePtr<X509> certificate(X509_new());
+  CHECK(certificate);
+  CHECK(X509_set_version(certificate.get(), 2));
+  CHECK(ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), 1));
+  CHECK(X509_gmtime_adj(X509_getm_notBefore(certificate.get()), -60));
+  CHECK(X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 86400));
+  CHECK(X509_set_pubkey(certificate.get(), key.key()));
+  auto* name = X509_get_subject_name(certificate.get());
+  CHECK(X509_NAME_add_entry_by_txt(
+      name, "CN", MBSTRING_ASC,
+      reinterpret_cast<const uint8_t*>("FIDOnt lab unit test"), -1, -1, 0));
+  CHECK(X509_set_issuer_name(certificate.get(), name));
+  CHECK(X509_sign(certificate.get(), key.key(), EVP_sha256()));
+  const int size = i2d_X509(certificate.get(), nullptr);
+  CHECK_GT(size, 0);
+  std::vector<uint8_t> bytes(size);
+  uint8_t* cursor = bytes.data();
+  CHECK_EQ(i2d_X509(certificate.get(), &cursor), size);
+  return bytes;
+}
+
+class TouchIdFidontAttestationTest : public TouchIdMldsaTest {
+ protected:
+  void SetUp() override {
+    command_line_.GetProcessCommandLine()->RemoveSwitch(
+        kFidontTestAttestationSwitch);
+    ASSERT_TRUE(directory_.CreateUniqueTempDir());
+    Write("aaguid.bin", kFidontTestAaguid);
+    certificate_ = TestCertificate(batch_key_);
+    Write("batch-key.bin", batch_key_.ToPrivateKeyInfo());
+    Write("batch-cert.bin", certificate_);
+  }
+  void Write(const char* name, base::span<const uint8_t> bytes) {
+    ASSERT_TRUE(base::WriteFile(directory_.GetPath().AppendASCII(name), bytes));
+  }
+  void Enable() {
+    command_line_.GetProcessCommandLine()->AppendSwitchPath(
+        kFidontTestAttestationSwitch, directory_.GetPath());
+  }
+  void Mtc(bool with_classical = false) {
+    batch_key_ = crypto::keypair::PrivateKey::GenerateMldsa65();
+    cbor::Value::ArrayValue private_key;
+    private_key.emplace_back(-49);
+    private_key.emplace_back(base::ToVector(batch_key_.ToMldsa65PrivateKey()));
+    Write("batch-key.bin",
+          *cbor::Writer::Write(cbor::Value(std::move(private_key))));
+    cbor::Value::MapValue descriptor;
+    descriptor.emplace("caId", std::vector<uint8_t>{0x30, 0x01, 0x07});
+    descriptor.emplace("serial", int64_t{1970324836974593});
+    descriptor.emplace("notAfter", int64_t{253402300799});
+    descriptor.emplace("mtcProof", std::vector<uint8_t>{1, 2, 3});
+    cbor::Value::MapValue envelope;
+    envelope.emplace("fmt", "mtc");
+    envelope.emplace("mtcCert", std::move(descriptor));
+    if (with_classical) {
+      envelope.emplace("cKey", classical_key_.ToPrivateKeyInfo());
+      envelope.emplace("cX5c", TestCertificate(classical_key_));
+    }
+    Write("batch-cert.bin",
+          *cbor::Writer::Write(cbor::Value(std::move(envelope))));
+  }
+  void VerifyBatch(const AuthenticatorMakeCredentialResponse& response,
+                   crypto::keypair::PrivateKey& key,
+                   crypto::sign::SignatureKind kind) {
+    const auto statement =
+        response.attestation_object.attestation_statement().AsCBOR();
+    auto message =
+        response.attestation_object.authenticator_data().SerializeToByteArray();
+    const auto hash = MakeTestRequest().client_data_hash;
+    message.insert(message.end(), hash.begin(), hash.end());
+    const auto public_key =
+        crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(
+            key.ToSubjectPublicKeyInfo());
+    ASSERT_TRUE(public_key);
+    EXPECT_TRUE(crypto::sign::Verify(
+        kind, *public_key, message,
+        statement.GetMap().at(cbor::Value("sig")).GetBytestring()));
+  }
+  base::test::ScopedCommandLine command_line_;
+  base::ScopedTempDir directory_;
+  crypto::keypair::PrivateKey batch_key_ =
+      crypto::keypair::PrivateKey::GenerateEcP256();
+  crypto::keypair::PrivateKey classical_key_ =
+      crypto::keypair::PrivateKey::GenerateEcP256();
+  std::vector<uint8_t> certificate_;
+};
+
+TEST_F(TouchIdFidontAttestationTest, FlagOffPreservesSelfAttestation) {
+  EXPECT_FALSE(FidontTestAttestation::IsEnabled());
+  EXPECT_FALSE(FidontTestAttestation::LoadFromCommandLine());
+  auto authenticator = TouchIdAuthenticator::Create(config_);
+  EXPECT_FALSE(authenticator->Options().supports_attestation_formats);
+  auto response = Create(false, true, false);
+  ASSERT_TRUE(response);
+  EXPECT_TRUE(
+      response->attestation_object.attestation_statement().IsSelfAttestation());
+  EXPECT_NE(response->attestation_object.authenticator_data()
+                .attested_data()
+                ->aaguid(),
+            kFidontTestAaguid);
+}
+
+TEST_F(TouchIdFidontAttestationTest, PackedBatchIdentityAndConsent) {
+  auto authenticator = TouchIdAuthenticator::Create(config_);
+  EXPECT_FALSE(authenticator->Options().supports_attestation_formats);
+  Enable();
+  EXPECT_TRUE(authenticator->Options().supports_attestation_formats);
+  attestation_preference_ = AttestationConveyancePreference::kDirect;
+  attestation_formats_ = {"packed"};
+  auto response = Create(false, true, false);
+  ASSERT_TRUE(response);
+  const auto& attestation = response->attestation_object;
+  EXPECT_EQ(attestation.authenticator_data().attested_data()->aaguid(),
+            kFidontTestAaguid);
+  EXPECT_FALSE(attestation.attestation_statement().IsSelfAttestation());
+  const auto statement = attestation.attestation_statement().AsCBOR();
+  EXPECT_EQ(
+      statement.GetMap().at(cbor::Value("x5c")).GetArray()[0].GetBytestring(),
+      certificate_);
+  VerifyBatch(*response, batch_key_, crypto::sign::ECDSA_SHA256);
+  attestation_preference_ = AttestationConveyancePreference::kNone;
+  response = Create(false, true, false);
+  ASSERT_TRUE(response);
+  EXPECT_TRUE(
+      response->attestation_object.attestation_statement().IsNoneAttestation());
+}
+
+TEST_F(TouchIdFidontAttestationTest, MtcAliasesAndPrfRemainIndependent) {
+  Mtc();
+  Enable();
+  attestation_preference_ = AttestationConveyancePreference::kDirect;
+  for (const auto* format : {"mtc", "mtc-keyref", "mtc-mds"}) {
+    attestation_formats_ = {format};
+    auto response = Create(true, true, true, {-50});
+    ASSERT_TRUE(response);
+    EXPECT_EQ(
+        response->attestation_object.attestation_statement().format_name(),
+        "mtc");
+    const auto statement =
+        response->attestation_object.attestation_statement().AsCBOR();
+    const auto& fields = statement.GetMap();
+    EXPECT_EQ(fields.size(), 3u);
+    EXPECT_EQ(fields.at(cbor::Value("alg")).GetInteger(), -49);
+    EXPECT_EQ(fields.at(cbor::Value("mtcCert")).GetMap().size(), 2u);
+    EXPECT_FALSE(fields.contains(cbor::Value("pubKey")));
+    EXPECT_FALSE(fields.contains(cbor::Value("x5c")));
+    VerifyBatch(*response, batch_key_, crypto::sign::MLDSA_65);
+    auto assertions = Assert({input_});
+    ASSERT_EQ(assertions.size(), 1u);
+    EXPECT_EQ(assertions[0].hmac_secret, response->prf_results);
+  }
+}
+
+TEST_F(TouchIdFidontAttestationTest,
+       ClassicalFallbackExplicitMtcAndFormatOrder) {
+  Mtc(true);
+  Enable();
+  attestation_preference_ = AttestationConveyancePreference::kDirect;
+  auto response = Create(false, true, false);
+  ASSERT_TRUE(response);
+  EXPECT_EQ(response->attestation_object.attestation_statement().format_name(),
+            "packed");
+  VerifyBatch(*response, classical_key_, crypto::sign::ECDSA_SHA256);
+  attestation_formats_ = {"mtc", "packed"};
+  response = Create(false, true, false);
+  ASSERT_TRUE(response);
+  EXPECT_EQ(response->attestation_object.attestation_statement().format_name(),
+            "mtc");
+  VerifyBatch(*response, batch_key_, crypto::sign::MLDSA_65);
+  attestation_formats_ = {"none", "mtc"};
+  response = Create(false, true, false);
+  ASSERT_TRUE(response);
+  EXPECT_TRUE(
+      response->attestation_object.attestation_statement().IsNoneAttestation());
+}
+
+TEST_F(TouchIdFidontAttestationTest, CancelledProvisioningCreatesNoCredential) {
+  Enable();
+  environment_.SimulateTouchIdPromptSuccess();
+  TestFuture<MakeCredentialStatus,
+             std::optional<AuthenticatorMakeCredentialResponse>>
+      future;
+  auto operation = std::make_unique<MakeCredentialOperation>(
+      MakeTestRequest(), &store_, future.GetCallback());
+  operation->Run();
+  operation.reset();
+  task_environment_.RunUntilIdle();
+  EXPECT_FALSE(future.IsReady());
+  EXPECT_TRUE(environment_.keychain()->keychain()->items().empty());
+}
+
+TEST_F(TouchIdFidontAttestationTest,
+       InvalidProvisioningFailsBeforeCredentialCreation) {
+  Enable();
+  auto wrong_key = crypto::keypair::PrivateKey::GenerateEcP256();
+  Write("batch-key.bin", wrong_key.ToPrivateKeyInfo());
+  EXPECT_FALSE(Create(false, true, false, {-7},
+                      MakeCredentialStatus::kAuthenticatorResponseInvalid));
+  EXPECT_TRUE(environment_.keychain()->keychain()->items().empty());
+  Write("batch-key.bin", batch_key_.ToPrivateKeyInfo());
+  std::array<uint8_t, 16> invalid_aaguid = {};
+  Write("aaguid.bin", invalid_aaguid);
+  EXPECT_FALSE(FidontTestAttestation::LoadFromCommandLine());
+  Write("aaguid.bin", kFidontTestAaguid);
+  Write("batch-cert.bin", std::vector<uint8_t>{0xff});
+  EXPECT_FALSE(FidontTestAttestation::LoadFromCommandLine());
+  command_line_.GetProcessCommandLine()->RemoveSwitch(
+      kFidontTestAttestationSwitch);
+  EXPECT_FALSE(FidontTestAttestation::IsEnabled());
+}
+
+// Explicit integration run with an exported private lab directory. This test
+// verifies real FIDOnt signatures against the exported published public key.
+TEST(FidontProvisioningTest, ExportedMaterial) {
+  if (!FidontTestAttestation::IsEnabled()) {
+    GTEST_SKIP() << "Requires an explicit FIDOnt test provisioning directory";
+  }
+  auto material = FidontTestAttestation::LoadFromCommandLine();
+  ASSERT_TRUE(material);
+  const auto directory =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(
+          kFidontTestAttestationSwitch);
+  auto public_bytes =
+      base::ReadFileToBytes(directory.AppendASCII("batch-public-key.cbor"));
+  ASSERT_TRUE(public_bytes);
+  auto public_cbor = cbor::Reader::Read(*public_bytes);
+  ASSERT_TRUE(public_cbor && public_cbor->is_map());
+  const auto algorithm = public_cbor->GetMap().at(cbor::Value(3)).GetInteger();
+  auto public_key =
+      PublicKey::FromCOSEKey(algorithm, *public_bytes, public_cbor->GetMap());
+  ASSERT_TRUE(public_key && public_key->der_bytes);
+  auto verifier_key = crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(
+      *public_key->der_bytes);
+  ASSERT_TRUE(verifier_key);
+  auto request = MakeTestRequest();
+  request.attestation_preference = AttestationConveyancePreference::kDirect;
+  request.attestation_formats = {"mtc"};
+  auto auth_data = MakeAuthenticatorData(CredentialMetadata::SignCounter::kZero,
+                                         kRpId, std::nullopt, true);
+  auto statement = material->MakeStatement(request, auth_data, -50);
+  ASSERT_TRUE(statement);
+  EXPECT_EQ(statement->format_name(), "mtc");
+  auto encoded = statement->AsCBOR();
+  auto message = auth_data.SerializeToByteArray();
+  message.insert(message.end(), request.client_data_hash.begin(),
+                 request.client_data_hash.end());
+  auto kind = algorithm == -48   ? crypto::sign::MLDSA_44
+              : algorithm == -49 ? crypto::sign::MLDSA_65
+                                 : crypto::sign::MLDSA_87;
+  EXPECT_TRUE(crypto::sign::Verify(
+      kind, *verifier_key, message,
+      encoded.GetMap().at(cbor::Value("sig")).GetBytestring()));
+  request.attestation_formats = {"packed"};
+  statement = material->MakeStatement(request, auth_data, -50);
+  ASSERT_TRUE(statement);
+  EXPECT_EQ(statement->format_name(), "packed");
 }
 
 // For demo purposes only. This test does a Touch ID user prompt. It will fail
