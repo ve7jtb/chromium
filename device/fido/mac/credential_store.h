@@ -20,6 +20,7 @@
 #include "device/fido/mac/authenticator_config.h"
 #include "device/fido/mac/credential_metadata.h"
 #include "device/fido/platform_credential_store.h"
+#include "device/fido/prf_input.h"
 #include "device/fido/public/public_key_credential_descriptor.h"
 #include "device/fido/public/public_key_credential_user_entity.h"
 
@@ -94,7 +95,14 @@ class COMPONENT_EXPORT(DEVICE_FIDO) TouchIdCredentialStore
   std::optional<std::pair<Credential, base::apple::ScopedCFTypeRef<SecKeyRef>>>
   CreateCredential(const std::string& rp_id,
                    const PublicKeyCredentialUserEntity& user,
-                   Discoverable discoverable) const;
+                   Discoverable discoverable,
+                   bool enable_prf = false) const;
+
+  // Evaluates PRF with the credential's UV-protected Secure Enclave key.
+  // Call only after successful user verification. Legacy credentials have no
+  // seed and cannot be upgraded implicitly.
+  std::optional<std::vector<uint8_t>> EvaluatePrf(const Credential& credential,
+                                                  const PRFInput& input) const;
 
   // CreateCredentialLegacyCredentialForTesting inserts a credential for an old
   // `CredentialMetadata::Version`. Such credentials can't be created anymore,

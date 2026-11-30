@@ -55,8 +55,10 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
     // `kSecAccessControlUserPresence` and require the user to pass a device
     // password or Touch ID challenge whenever a signature is produced.
     kV4 = 4,
-    // Also update CurrentVersion() when adding values here.
-    MAX_VERSION = kV4,
+    // PRF credentials have a UV-protected private key and a seed encrypted
+    // under that key. Non-PRF credentials continue to use V4.
+    kV5 = 5,
+    MAX_VERSION = kV5,
   };
 
   // Whether the signature counter for the credential is a timestamp or fixed at
@@ -66,7 +68,7 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
     kZero = 1,
   };
 
-  // Returns the Version to use for newly created credentials.
+  // Returns the Version for new credentials without PRF.
   static Version CurrentVersion();
 
   static CredentialMetadata FromPublicKeyCredentialUserEntity(
@@ -114,6 +116,10 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
   //    credentials (with `SignCounter::kTimestamp`) to be reencoded as V3 on
   //    update.)
   SignCounter sign_counter_type = SignCounter::kZero;
+
+  // ECIES ciphertext only. The profile metadata secret alone cannot recover
+  // the PRF seed. Present only for V5 credentials.
+  std::vector<uint8_t> wrapped_prf_seed;
 };
 
 // Generates a random secret for encrypting and authenticating credential

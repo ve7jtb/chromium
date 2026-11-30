@@ -157,6 +157,27 @@ GetAssertionOperation::ResponseForCredential(const Credential& credential,
   response.credential = PublicKeyCredentialDescriptor(
       CredentialType::kPublicKey, credential.credential_id);
   response.user_entity = credential.metadata.ToPublicKeyCredentialUserEntity();
+  if (!request_.prf_inputs.empty() &&
+      credential.metadata.version == CredentialMetadata::Version::kV5) {
+    CHECK(has_uv);
+    const PRFInput* selected = nullptr;
+    for (const auto& input : request_.prf_inputs) {
+      if (input.credential_id == credential.credential_id) {
+        selected = &input;
+        break;
+      }
+      if (!input.credential_id) {
+        selected = &input;
+      }
+    }
+    if (selected) {
+      response.hmac_secret =
+          credential_store_->EvaluatePrf(credential, *selected);
+      if (!response.hmac_secret) {
+        return std::nullopt;
+      }
+    }
+  }
   return response;
 }
 

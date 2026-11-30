@@ -13,6 +13,7 @@
 #include "base/apple/osstatus_logging.h"
 #include "base/apple/scoped_cftyperef.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "components/device_event_log/device_event_log.h"
@@ -52,9 +53,10 @@ void MakeCredentialOperation::Run() {
     return;
   }
 
-  const bool require_uv = ProfileAuthenticatorWillDoUserVerification(
-      request_.user_verification,
-      device::fido::mac::DeviceHasBiometricsAvailable());
+  const bool require_uv =
+      request_.prf || ProfileAuthenticatorWillDoUserVerification(
+                          request_.user_verification,
+                          device::fido::mac::DeviceHasBiometricsAvailable());
   if (require_uv) {
     touch_id_context_->PromptTouchId(
         l10n_util::GetStringFUTF16(IDS_WEBAUTHN_TOUCH_ID_PROMPT_REASON,
@@ -117,7 +119,8 @@ void MakeCredentialOperation::CreateCredential(bool has_uv) {
   // credentials may exist.
   std::optional<std::pair<Credential, base::apple::ScopedCFTypeRef<SecKeyRef>>>
       credential_result = credential_store_->CreateCredential(
-          request_.rp.id, request_.user, TouchIdCredentialStore::kDiscoverable);
+          request_.rp.id, request_.user, TouchIdCredentialStore::kDiscoverable,
+          request_.prf);
   if (!credential_result) {
     FIDO_LOG(ERROR) << "CreateCredential() failed";
     std::move(callback_).Run(
@@ -126,6 +129,24 @@ void MakeCredentialOperation::CreateCredential(bool has_uv) {
   }
   auto [credential, sec_key_ref] = std::move(*credential_result);
 
+  base::ScopedClosureRunner cleanup(base::BindOnce(
+      [](TouchIdCredentialStore* store, std::vector<uint8_t> id) {
+        store->DeleteCredentialById(id);
+      },
+      base::Unretained(credential_store_), credential.credential_id));
+  std::optional<std::vector<uint8_t>> prf_results;
+  if (request_.prf && request_.prf_input) {
+    CHECK(has_uv);
+    prf_results =
+        credential_store_->EvaluatePrf(credential, *request_.prf_input);
+    if (!prf_results) {
+      cleanup.RunAndReset();
+      std::move(callback_).Run(
+          MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
+      return;
+    }
+  }
+
   // Create attestation object. There is no separate attestation key pair, so
   // we perform self-attestation.
   std::optional<AttestedCredentialData> attested_credential_data =
@@ -133,6 +154,7 @@ void MakeCredentialOperation::CreateCredential(bool has_uv) {
                                  SecKeyRefToECPublicKey(sec_key_ref.get()));
   if (!attested_credential_data) {
     FIDO_LOG(ERROR) << "MakeAttestedCredentialData failed";
+    cleanup.RunAndReset();
     std::move(callback_).Run(
         MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
     return;
@@ -145,6 +167,7 @@ void MakeCredentialOperation::CreateCredential(bool has_uv) {
                         credential.private_key.get());
   if (!signature) {
     FIDO_LOG(ERROR) << "MakeSignature failed";
+    cleanup.RunAndReset();
     std::move(callback_).Run(
         MakeCredentialStatus::kAuthenticatorResponseInvalid, std::nullopt);
     return;
@@ -158,6 +181,9 @@ void MakeCredentialOperation::CreateCredential(bool has_uv) {
               /*x509_certificates=*/std::vector<std::vector<uint8_t>>())));
   // New credentials are always discoverable.
   response.is_resident_key = true;
+  response.prf_enabled = request_.prf;
+  response.prf_results = std::move(prf_results);
+  (void)cleanup.Release();
   response.transports = {FidoTransportProtocol::kInternal};
   std::move(callback_).Run(MakeCredentialStatus::kSuccess, std::move(response));
 }

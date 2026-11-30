@@ -2,7 +2,6 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-
 #include "device/fido/mac/credential_store.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -10,6 +9,7 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
 
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -28,6 +28,7 @@
 #include "device/fido/authenticator_data.h"
 #include "device/fido/mac/credential_metadata.h"
 #include "device/fido/mac/touch_id_context.h"
+#include "third_party/boringssl/src/include/openssl/mem.h"
 
 using base::apple::CFToNSPtrCast;
 using base::apple::NSToCFPtrCast;
@@ -193,7 +194,8 @@ bool Credential::operator==(const Credential& other) const {
 }
 
 bool Credential::RequiresUvForSignature() const {
-  return metadata.version < CredentialMetadata::Version::kV4;
+  return metadata.version < CredentialMetadata::Version::kV4 ||
+         metadata.version == CredentialMetadata::Version::kV5;
 }
 
 struct TouchIdCredentialStore::ObjCStorage {
@@ -214,13 +216,17 @@ std::optional<std::pair<Credential, base::apple::ScopedCFTypeRef<SecKeyRef>>>
 TouchIdCredentialStore::CreateCredential(
     const std::string& rp_id,
     const PublicKeyCredentialUserEntity& user,
-    Discoverable discoverable) const {
+    Discoverable discoverable,
+    bool enable_prf) const {
   NSMutableDictionary* private_key_params = [NSMutableDictionary dictionary];
   private_key_params[CFToNSPtrCast(kSecAttrIsPermanent)] = @YES;
 
   // The credential can only be used for signing, and the device needs to be in
   // an unlocked state.
-  auto flags = kSecAccessControlPrivateKeyUsage;
+  SecAccessControlCreateFlags flags = kSecAccessControlPrivateKeyUsage;
+  if (enable_prf) {
+    flags |= kSecAccessControlUserPresence;
+  }
   base::apple::ScopedCFTypeRef<SecAccessControlRef> access_control(
       SecAccessControlCreateWithFlags(
           kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
@@ -272,13 +278,75 @@ TouchIdCredentialStore::CreateCredential(
           private_key.get()));
   if (!public_key) {
     FIDO_LOG(ERROR) << "SecKeyCopyPublicKey failed";
+    DeleteCredentialById(credential_id);
     return std::nullopt;
+  }
+
+  if (enable_prf) {
+    // Keep only an ECIES envelope in profile-encrypted metadata. Unwrapping
+    // requires the non-exportable credential private key, whose OS ACL above
+    // requires user verification. No seed is stored in profile preferences.
+    std::array<uint8_t, 32> seed;
+    crypto::RandBytes(seed);
+    base::apple::ScopedCFTypeRef<CFDataRef> plaintext(
+        CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, seed.data(),
+                                    seed.size(), kCFAllocatorNull));
+    base::apple::ScopedCFTypeRef<CFDataRef> wrapped(SecKeyCreateEncryptedData(
+        public_key.get(),
+        kSecKeyAlgorithmECIESEncryptionCofactorX963SHA256AESGCM,
+        plaintext.get(), cferr.InitializeInto()));
+    plaintext.reset();
+    OPENSSL_cleanse(seed.data(), seed.size());
+    if (!wrapped) {
+      DeleteCredentialById(credential_id);
+      return std::nullopt;
+    }
+    credential_metadata.version = CredentialMetadata::Version::kV5;
+    credential_metadata.wrapped_prf_seed =
+        base::ToVector(base::apple::CFDataToSpan(wrapped.get()));
+    const auto sealed_prf_metadata = SealCredentialMetadata(
+        config_.metadata_secret, rp_id, credential_metadata);
+    NSMutableDictionary* query = DefaultKeychainQuery(config_, rp_id);
+    query[CFToNSPtrCast(kSecAttrApplicationLabel)] =
+        [NSData dataWithBytes:credential_id.data() length:credential_id.size()];
+    NSDictionary* update = @{
+      CFToNSPtrCast(kSecAttrApplicationTag) :
+          [NSData dataWithBytes:sealed_prf_metadata.data()
+                         length:sealed_prf_metadata.size()],
+    };
+    if (crypto::apple::KeychainV2::GetInstance().ItemUpdate(
+            NSToCFPtrCast(query), NSToCFPtrCast(update)) != errSecSuccess) {
+      DeleteCredentialById(credential_id);
+      return std::nullopt;
+    }
   }
 
   return std::make_pair(
       Credential(std::move(private_key), std::move(credential_id),
                  std::move(credential_metadata), std::move(rp_id)),
       std::move(public_key));
+}
+
+std::optional<std::vector<uint8_t>> TouchIdCredentialStore::EvaluatePrf(
+    const Credential& credential,
+    const PRFInput& input) const {
+  if (credential.metadata.version != CredentialMetadata::Version::kV5 ||
+      credential.metadata.wrapped_prf_seed.empty()) {
+    return std::nullopt;
+  }
+  const auto& envelope = credential.metadata.wrapped_prf_seed;
+  base::apple::ScopedCFTypeRef<CFDataRef> ciphertext(
+      CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, envelope.data(),
+                                  envelope.size(), kCFAllocatorNull));
+  base::apple::ScopedCFTypeRef<CFErrorRef> error;
+  base::apple::ScopedCFTypeRef<CFDataRef> seed(SecKeyCreateDecryptedData(
+      credential.private_key.get(),
+      kSecKeyAlgorithmECIESEncryptionCofactorX963SHA256AESGCM, ciphertext.get(),
+      error.InitializeInto()));
+  if (!seed || CFDataGetLength(seed.get()) != 32) {
+    return std::nullopt;
+  }
+  return input.EvaluateHMAC(base::apple::CFDataToSpan(seed.get()));
 }
 
 std::optional<std::pair<Credential, base::apple::ScopedCFTypeRef<SecKeyRef>>>

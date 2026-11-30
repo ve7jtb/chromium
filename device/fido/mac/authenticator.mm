@@ -134,6 +134,7 @@ AuthenticatorSupportedOptions TouchIdAuthenticatorOptions() {
   options.is_platform_device =
       AuthenticatorSupportedOptions::PlatformDevice::kYes;
   options.supports_resident_key = true;
+  options.supports_prf = true;
   options.user_verification_availability = AuthenticatorSupportedOptions::
       UserVerificationAvailability::kSupportedAndConfigured;
   options.supports_user_presence = true;
