@@ -14,6 +14,7 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
+#include "components/webapps/isolated_web_apps/scheme.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/base/url_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -152,28 +153,39 @@ ValidationStatus RemoteValidation::ValidateWellKnownJSON(
       continue;
     }
 
-    const std::string domain =
-        net::registry_controlled_domains::GetDomainAndRegistry(
-            url, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
-    if (domain.empty()) {
-      continue;
-    }
+    const auto origin = url::Origin::Create(url);
+    std::string label;
+    if (url.SchemeIs(webapps::kIsolatedAppScheme)) {
+      if (origin.opaque()) {
+        continue;
+      }
+      // IWA hosts identify apps rather than DNS domains. Count each app as a
+      // distinct label, namespaced by scheme to avoid collisions with DNS
+      // labels. Authorization still requires an exact origin match below.
+      label = origin.Serialize();
+    } else {
+      const std::string domain =
+          net::registry_controlled_domains::GetDomainAndRegistry(
+              url,
+              net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+      if (domain.empty()) {
+        continue;
+      }
 
-    const std::string::size_type dot_index = domain.find('.');
-    if (dot_index == std::string::npos) {
-      continue;
+      const std::string::size_type dot_index = domain.find('.');
+      if (dot_index == std::string::npos) {
+        continue;
+      }
+      label = domain.substr(0, dot_index);
     }
-
-    const std::string etld_plus_1_label = domain.substr(0, dot_index);
-    if (!labels_seen.contains(etld_plus_1_label)) {
+    if (!labels_seen.contains(label)) {
       if (labels_seen.size() >= kMaxLabels) {
         hit_limits = true;
         continue;
       }
-      labels_seen.insert(etld_plus_1_label);
+      labels_seen.insert(label);
     }
 
-    const auto origin = url::Origin::Create(url);
     if (origin.IsSameOriginWith(caller_origin)) {
       return ValidationStatus::kSuccess;
     }

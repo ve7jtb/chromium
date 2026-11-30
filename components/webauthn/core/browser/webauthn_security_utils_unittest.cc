@@ -96,7 +96,7 @@ TEST(WebAuthnSecurityUtilsTest, OriginIsAllowedToClaimRelyingPartyId) {
       {"http://example.com", "example.com", false},
       // Internal labels (disallowed by Chromium)
       {"https://login.awesomecompany", "awesomecompany", false},
-      // IWAs can not claim any RP ID except via remoteDesktopClientOverride.
+      // IWAs cannot claim RP IDs through local domain matching.
       {"isolated-app://"
        "aerugqztij5biqquuk3mfwpsaibuegaqcitgfchwuosuofdjabzqaaic",
        "awesomecompany", false},

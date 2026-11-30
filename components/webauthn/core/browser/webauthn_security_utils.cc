@@ -27,8 +27,8 @@ ValidationStatus OriginAllowedToMakeWebAuthnRequests(
     return ValidationStatus::kOpaqueDomain;
   }
 
-  // IWAs can make WebAuthn requests but generally aren't allowed to claim
-  // any RP IDs, except via the remoteDesktopClientOverride extension.
+  // IWAs can make WebAuthn requests. RP IDs require authorization via related
+  // origin validation or the remoteDesktopClientOverride extension.
   if (caller_origin.scheme() == webapps::kIsolatedAppScheme) {
     return ValidationStatus::kSuccess;
   }
@@ -60,7 +60,8 @@ bool OriginIsAllowedToClaimRelyingPartyId(
       ValidationStatus::kSuccess) {
     return false;
   }
-  // IWAs can only claim RP IDs via the remoteDesktopClientOverride extension
+  // IWAs require remote validation or the remoteDesktopClientOverride
+  // extension to claim an RP ID; their hosts are not DNS domains.
   if (caller_origin.scheme() == webapps::kIsolatedAppScheme) {
     return false;
   }

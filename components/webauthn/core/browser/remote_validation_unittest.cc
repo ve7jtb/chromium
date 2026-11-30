@@ -6,6 +6,7 @@
 
 #include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
+#include "base/strings/strcat.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
@@ -19,6 +20,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "url/url_util.h"
 
 namespace webauthn {
 namespace {
@@ -31,6 +33,185 @@ class RemoteValidationTest : public testing::Test {
       base::MakeRefCounted<network::WeakWrapperSharedURLLoaderFactory>(
           &test_url_loader_factory_);
 };
+
+constexpr char kIwaOrigin[] =
+    "isolated-app://"
+    "aj2ncwirtvyf4zn2hxc2c2gqps6cmcap77dpanzkgh2tlfj7inkqaaic";
+constexpr char kOtherIwaOrigin[] =
+    "isolated-app://"
+    "aerugqztij5biqquuk3mfwpsaibuegaqcitgfchwuosuofdjabzqaaic";
+
+class RemoteValidationIsolatedAppTest : public RemoteValidationTest {
+ protected:
+  RemoteValidationIsolatedAppTest() {
+    url::AddStandardScheme("isolated-app", url::SCHEME_WITH_HOST);
+  }
+
+  url::ScopedSchemeRegistryForTests scheme_registry_;
+};
+
+TEST_F(RemoteValidationIsolatedAppTest, ExactOriginMatch) {
+  const std::string json =
+      base::StrCat({R"({"origins": [")", kIwaOrigin, R"("]})"});
+  const auto caller = url::Origin::Create(GURL(kIwaOrigin));
+  ASSERT_FALSE(caller.opaque());
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(caller, json),
+            ValidationStatus::kSuccess);
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(
+                url::Origin::Create(GURL(kOtherIwaOrigin)), json),
+            ValidationStatus::kNoJsonMatch);
+  // Listing an app must not authorize an HTTPS origin with the same host.
+  EXPECT_EQ(
+      RemoteValidation::ValidateWellKnownJSON(
+          url::Origin::Create(GURL(base::StrCat({"https://", caller.host()}))),
+          json),
+      ValidationStatus::kNoJsonMatch);
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(url::Origin(), json),
+            ValidationStatus::kNoJsonMatch);
+}
+
+TEST_F(RemoteValidationIsolatedAppTest, RequiresExplicitAppAuthorization) {
+  const auto caller = url::Origin::Create(GURL(kIwaOrigin));
+  for (const char* json : {
+           R"({"origins": []})",
+           R"({"origins": ["https://sbdservices.org"]})",
+           R"({"origins": ["isolated-app://*"]})",
+           R"({"origins": ["isolated-app:"]})",
+           R"({"origins": ["not a URL"]})",
+       }) {
+    SCOPED_TRACE(json);
+    EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(caller, json),
+              ValidationStatus::kNoJsonMatch);
+  }
+  EXPECT_EQ(
+      RemoteValidation::ValidateWellKnownJSON(caller, R"({"origins": [42]})"),
+      ValidationStatus::kJsonParseError);
+}
+
+TEST_F(RemoteValidationIsolatedAppTest, SharesLabelLimitWithWebOrigins) {
+  const auto caller = url::Origin::Create(GURL(kIwaOrigin));
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(
+                caller, base::StrCat({R"({"origins": ["https://a.com",
+                  "https://b.com", "https://c.com", "https://d.com", ")",
+                                      kIwaOrigin, R"("]})"})),
+            ValidationStatus::kSuccess);
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(
+                caller, base::StrCat({R"({"origins": ["https://a.com",
+                  "https://b.com", "https://c.com", "https://d.com",
+                  "https://e.com", ")",
+                                      kIwaOrigin, R"("]})"})),
+            ValidationStatus::kNoJsonMatchHitLimits);
+  // An app consumes a slot even when the caller is a web origin.
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(
+                url::Origin::Create(GURL("https://e.com")),
+                base::StrCat({R"({"origins": [")", kIwaOrigin,
+                              R"(", "https://a.com", "https://b.com",
+                  "https://c.com", "https://d.com", "https://e.com"]})"})),
+            ValidationStatus::kNoJsonMatchHitLimits);
+}
+
+TEST_F(RemoteValidationIsolatedAppTest, DuplicateAppsShareSlot) {
+  const auto caller = url::Origin::Create(GURL(kIwaOrigin));
+  const std::string json = base::StrCat(
+      {R"({"origins": [")", kOtherIwaOrigin, R"(", ")", kOtherIwaOrigin,
+       R"(", "https://a.com", "https://b.com", "https://c.com", ")", kIwaOrigin,
+       R"("]})"});
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(caller, json),
+            ValidationStatus::kSuccess);
+}
+
+TEST_F(RemoteValidationIsolatedAppTest, DistinctAppsConsumeDistinctSlots) {
+  const auto caller = url::Origin::Create(GURL(kIwaOrigin));
+  std::string json = R"({"origins": [)";
+  std::string other_host = url::Origin::Create(GURL(kOtherIwaOrigin)).host();
+  for (char first = 'a'; first <= 'e'; ++first) {
+    other_host[0] = first;
+    json += base::StrCat({R"("isolated-app://)", other_host, R"(",)"});
+    if (first == 'd') {
+      EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(
+                    caller, base::StrCat({json, R"(")", kIwaOrigin, R"("]})"})),
+                ValidationStatus::kSuccess);
+    }
+  }
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(
+                caller, base::StrCat({json, R"(")", kIwaOrigin, R"("]})"})),
+            ValidationStatus::kNoJsonMatchHitLimits);
+}
+
+TEST_F(RemoteValidationIsolatedAppTest, AppLabelsDoNotCollideWithDnsLabels) {
+  const auto caller = url::Origin::Create(GURL("https://d.com"));
+  const std::string other_host =
+      url::Origin::Create(GURL(kOtherIwaOrigin)).host();
+  const std::string json = base::StrCat(
+      {R"({"origins": [")", kOtherIwaOrigin, R"(", "https://)", other_host,
+       R"(.com", "https://a.com", "https://b.com", "https://c.com",
+          "https://d.com"]})"});
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(caller, json),
+            ValidationStatus::kNoJsonMatchHitLimits);
+}
+
+TEST_F(RemoteValidationIsolatedAppTest, WebOriginLabelGroupingIsUnchanged) {
+  const auto caller = url::Origin::Create(GURL("https://foo.com"));
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(
+                caller, R"({"origins": ["https://foo.co.uk", "https://foo.de",
+                  "https://foo.in", "https://foo.net", "https://foo.org",
+                  "https://foo.com"]})"),
+            ValidationStatus::kSuccess);
+  EXPECT_EQ(RemoteValidation::ValidateWellKnownJSON(
+                caller, R"({"origins": ["https://a.com", "https://b.com",
+                  "https://c.com", "https://d.com", "https://e.com",
+                  "https://foo.com"]})"),
+            ValidationStatus::kNoJsonMatchHitLimits);
+}
+
+TEST_F(RemoteValidationIsolatedAppTest, FetchAuthorizationFromRpDomain) {
+  base::test::TestFuture<ValidationStatus> future;
+  auto validation = RemoteValidation::Create(
+      url::Origin::Create(GURL(kIwaOrigin)), "sbdservices.org",
+      shared_url_loader_factory_, /*content_security_policies=*/{},
+      /*log_use_counter_callback=*/base::DoNothing(), future.GetCallback());
+
+  auto head = network::mojom::URLResponseHead::New();
+  head->mime_type = "application/json";
+  test_url_loader_factory_.AddResponse(
+      GURL("https://sbdservices.org/.well-known/webauthn"), std::move(head),
+      base::StrCat({R"({"origins": [")", kIwaOrigin, R"("]})"}),
+      network::URLLoaderCompletionStatus(net::OK));
+  EXPECT_EQ(future.Get(), ValidationStatus::kSuccess);
+}
+
+TEST_F(RemoteValidationIsolatedAppTest, FetchRequiresExplicitAppAuthorization) {
+  base::test::TestFuture<ValidationStatus> future;
+  auto validation = RemoteValidation::Create(
+      url::Origin::Create(GURL(kIwaOrigin)), "sbdservices.org",
+      shared_url_loader_factory_, /*content_security_policies=*/{},
+      /*log_use_counter_callback=*/base::DoNothing(), future.GetCallback());
+
+  auto head = network::mojom::URLResponseHead::New();
+  head->mime_type = "application/json";
+  test_url_loader_factory_.AddResponse(
+      GURL("https://sbdservices.org/.well-known/webauthn"), std::move(head),
+      base::StrCat({R"({"origins": ["https://sbdservices.org", ")",
+                    kOtherIwaOrigin, R"("]})"}),
+      network::URLLoaderCompletionStatus(net::OK));
+  EXPECT_EQ(future.Get(), ValidationStatus::kNoJsonMatch);
+}
+
+TEST_F(RemoteValidationIsolatedAppTest, FetchRequiresJsonContentType) {
+  base::test::TestFuture<ValidationStatus> future;
+  auto validation = RemoteValidation::Create(
+      url::Origin::Create(GURL(kIwaOrigin)), "sbdservices.org",
+      shared_url_loader_factory_, /*content_security_policies=*/{},
+      /*log_use_counter_callback=*/base::DoNothing(), future.GetCallback());
+
+  auto head = network::mojom::URLResponseHead::New();
+  head->mime_type = "text/html";
+  test_url_loader_factory_.AddResponse(
+      GURL("https://sbdservices.org/.well-known/webauthn"), std::move(head),
+      base::StrCat({R"({"origins": [")", kIwaOrigin, R"("]})"}),
+      network::URLLoaderCompletionStatus(net::OK));
+  EXPECT_EQ(future.Get(), ValidationStatus::kWrongContentType);
+}
 
 TEST_F(RemoteValidationTest, CspDisallowedInitial) {
   base::HistogramTester histograms;
