@@ -36,6 +36,10 @@ class BuildPropsCodeSignConfig(CodeSignConfig):
         return '@MAJOR@.@MINOR@.@BUILD@.@PATCH@'
 
     @property
+    def iwa_lab_provisioning_profile_basename(self):
+        return '@IWA_LAB_PROFILE_BASENAME@'
+
+    @property
     def base_bundle_id(self):
         return '@MAC_BUNDLE_ID@'
 

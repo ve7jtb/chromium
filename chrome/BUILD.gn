@@ -51,6 +51,7 @@ if (is_android) {
   import("//build/config/mac/rules.gni")
   import("//build/util/branding.gni")
   import("//chrome/browser/buildflags.gni")
+  import("//chrome/installer/mac/iwa_lab_signing.gni")
   import("//chrome/updater/branding.gni")
   import("//chrome/version.gni")
   import("//content/public/app/mac_helpers.gni")
@@ -793,12 +794,37 @@ if (is_win) {
     ]
   }
 
+  if (iwa_lab_mac_provisioning_profile != "") {
+    action("prepare_iwa_lab_entitlements") {
+      script = "installer/mac/prepare_iwa_lab_entitlements.py"
+      inputs = [ iwa_lab_mac_provisioning_profile ]
+      outputs = [ "$target_gen_dir/iwa_lab-entitlements.plist" ]
+      args = [
+        "--profile",
+        rebase_path(iwa_lab_mac_provisioning_profile, root_build_dir),
+        "--team-id",
+        chrome_mac_team_id,
+        "--bundle-id",
+        chrome_mac_bundle_id,
+        "--output",
+        rebase_path(outputs[0], root_build_dir),
+      ]
+      if (iwa_lab_mac_browser_passkeys) {
+        args += [ "--browser-passkeys" ]
+      }
+    }
+  }
+
   compile_entitlements("entitlements") {
     entitlements_templates = [ "app/app-entitlements.plist" ]
     if (is_chrome_branded && include_branded_entitlements) {
       # These entitlements are bound to the official Google Chrome signing
       # certificate and will not necessarily work in any other build.
       entitlements_templates += [ "app/app-entitlements-chrome.plist" ]
+    }
+    if (iwa_lab_mac_provisioning_profile != "") {
+      deps = [ ":prepare_iwa_lab_entitlements" ]
+      entitlements_templates += [ "$target_gen_dir/iwa_lab-entitlements.plist" ]
     }
     output_name = "$target_gen_dir/app-entitlements.plist"
     substitutions = [

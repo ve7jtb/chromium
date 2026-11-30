@@ -1,0 +1,22 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//build/util/branding.gni")
+
+declare_args() {
+  # Absolute path to a Developer ID provisioning profile for this fork. Empty
+  # keeps development builds free of profile-restricted entitlements.
+  iwa_lab_mac_provisioning_profile = ""
+
+  # Requires Apple's browser passkey capability in the supplied profile.
+  iwa_lab_mac_browser_passkeys = false
+}
+
+assert(!iwa_lab_mac_browser_passkeys || iwa_lab_mac_provisioning_profile != "",
+       "Apple Passwords support requires iwa_lab_mac_provisioning_profile.")
+assert(iwa_lab_mac_provisioning_profile == "" ||
+           (!is_chrome_branded &&
+                chrome_mac_bundle_id == "org.ve7jtb.ChromiumIWALab" &&
+                chrome_mac_team_id != ""),
+       "IWA Lab signing requires the fork's bundle ID and a nonempty team ID.")

@@ -8,10 +8,10 @@ from signing.build_props_config import BuildPropsCodeSignConfig
 class ChromiumCodeSignConfig(BuildPropsCodeSignConfig):
     """A CodeSignConfig used for signing non-official Chromium builds.
 
-    This is primarily used for testing, so it does not include certain
-    signing elements like provisioning profiles.
+    Development builds do not embed provisioning profiles. IWA Lab release
+    builds can supply a validated profile through the GN signing configuration.
     """
 
     @property
     def provisioning_profile_basename(self):
-        return None
+        return self.iwa_lab_provisioning_profile_basename or None
