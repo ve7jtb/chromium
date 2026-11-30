@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/base64.h"
@@ -33,6 +34,11 @@
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/passwords/passwords_client_ui_delegate.h"
+#include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_url_info.h"
+#include "chrome/browser/web_applications/web_app.h"
+#include "chrome/browser/web_applications/web_app_filter.h"
+#include "chrome/browser/web_applications/web_app_provider.h"
+#include "chrome/browser/web_applications/web_app_registrar.h"
 #include "chrome/browser/webauthn/enclave_manager.h"
 #include "chrome/browser/webauthn/enclave_manager_factory.h"
 #include "chrome/browser/webauthn/gpm/local_gpm_passkeys_util.h"
@@ -88,6 +94,53 @@
 #endif
 
 namespace {
+
+// The browser validates the installed app separately before using this mapping.
+// Namespace credentials by the full IWA origin, as for extensions, so an HTTPS
+// origin with the same hostname cannot create or exercise an IWA credential.
+std::optional<std::string> IwaPackageRpIdOverride(
+    const std::string& relying_party_id,
+    const url::Origin& caller_origin) {
+  auto info = web_app::IsolatedWebAppUrlInfo::Create(caller_origin.GetURL());
+  if (!info.has_value() || info->web_bundle_id().is_for_proxy_mode() ||
+      info->origin() != caller_origin ||
+      relying_party_id != info->web_bundle_id().id()) {
+    return std::nullopt;
+  }
+  return caller_origin.Serialize();
+}
+
+bool InstalledSignedIwaCanClaimPackageRpId(
+    content::BrowserContext* browser_context,
+    const std::string& relying_party_id,
+    const url::Origin& caller_origin) {
+  if (!IwaPackageRpIdOverride(relying_party_id, caller_origin)) {
+    return false;
+  }
+  Profile* profile = Profile::FromBrowserContext(browser_context);
+  if (profile->IsOffTheRecord()) {
+    return false;
+  }
+  auto* provider = web_app::WebAppProvider::GetForWebApps(profile);
+  if (!provider || !provider->is_registry_ready()) {
+    return false;
+  }
+  const auto info =
+      web_app::IsolatedWebAppUrlInfo::Create(caller_origin.GetURL());
+  // This is a synchronous, read-only UI-thread query with no asynchronous gap.
+  // The registry is ready, and no app pointer escapes this function.
+  const auto& registrar = provider->registrar_unsafe();
+  const auto* app = registrar.GetAppById(
+      info->app_id(), web_app::WebAppFilter::IsIsolatedApp());
+  return app && !app->is_uninstalling() &&
+         (app->install_state() ==
+              web_app::proto::INSTALLED_WITH_OS_INTEGRATION ||
+          app->install_state() ==
+              web_app::proto::INSTALLED_WITHOUT_OS_INTEGRATION) &&
+         url::Origin::Create(app->start_url()) == caller_origin &&
+         !std::holds_alternative<web_app::IwaStorageProxy>(
+             app->isolation_data()->location().variant());
+}
 
 // Returns true iff |relying_party_id| is listed in the
 // SecurityKeyPermitAttestation policy.
@@ -204,6 +257,10 @@ bool ChromeWebAuthenticationDelegate::
         content::BrowserContext* browser_context,
         const url::Origin& caller_origin,
         const std::string& relying_party_id) {
+  if (InstalledSignedIwaCanClaimPackageRpId(browser_context, relying_party_id,
+                                            caller_origin)) {
+    return true;
+  }
   // Allow chrome-extensions:// origins to make WebAuthn requests.
   // `MaybeGetRelyingPartyId` will override the RP ID if it matches the
   // extension origin.
@@ -224,6 +281,10 @@ std::optional<std::string>
 ChromeWebAuthenticationDelegate::MaybeGetRelyingPartyIdOverride(
     const std::string& claimed_relying_party_id,
     const url::Origin& caller_origin) {
+  if (auto rp_id =
+          IwaPackageRpIdOverride(claimed_relying_party_id, caller_origin)) {
+    return rp_id;
+  }
   // Extensions may claim their origin as an RP ID. In that case, we use the
   // whole origin to avoid collisions with the RP ID space for HTTPS origins.
   // Extensions may not claim other extensions RP IDs, even if they have host
