@@ -177,7 +177,9 @@ bool CredentialMetadata::operator==(const CredentialMetadata& other) const {
          user_display_name == other.user_display_name &&
          is_resident == other.is_resident &&
          sign_counter_type == other.sign_counter_type &&
-         wrapped_prf_seed == other.wrapped_prf_seed;
+         wrapped_prf_seed == other.wrapped_prf_seed &&
+         algorithm == other.algorithm &&
+         mldsa_public_key == other.mldsa_public_key;
 }
 
 std::string GenerateCredentialMetadataSecret() {
@@ -218,9 +220,14 @@ std::vector<uint8_t> SealCredentialMetadata(
       MaybeTruncateWithTrailingEllipsis(metadata.user_display_name)));
   cbor_metadata.emplace_back(metadata.is_resident);
   cbor_metadata.emplace_back(static_cast<uint8_t>(metadata.sign_counter_type));
-  if (metadata.version == CredentialMetadata::Version::kV5) {
-    CHECK(!metadata.wrapped_prf_seed.empty());
+  if (metadata.version >= CredentialMetadata::Version::kV5) {
+    CHECK(metadata.version != CredentialMetadata::Version::kV5 ||
+          !metadata.wrapped_prf_seed.empty());
     cbor_metadata.emplace_back(metadata.wrapped_prf_seed);
+  }
+  if (metadata.version == CredentialMetadata::Version::kV6) {
+    cbor_metadata.emplace_back(metadata.algorithm);
+    cbor_metadata.emplace_back(metadata.mldsa_public_key);
   }
   std::optional<std::vector<uint8_t>> pt = cbor::Writer::Write(cbor_metadata);
   DCHECK(pt);
@@ -352,15 +359,28 @@ static std::optional<CredentialMetadata> UnsealV2OrLaterCredentialMetadata(
 
   static_assert(
       CredentialMetadata::Version::MAX_VERSION ==
-          CredentialMetadata::Version::kV5,
+          CredentialMetadata::Version::kV6,
       "Ensure unsealing code is able to handle added CredentialMetadata "
       "versions");
   DCHECK_GE(version, CredentialMetadata::Version::kV3);
-  const bool has_prf = version == CredentialMetadata::Version::kV5;
-  if (array.size() != (has_prf ? 6u : 5u) || !array[4].is_unsigned() ||
-      (has_prf &&
-       (!array[5].is_bytestring() || array[5].GetBytestring().empty()))) {
+  const bool is_mldsa = version == CredentialMetadata::Version::kV6;
+  const bool has_prf_field = version >= CredentialMetadata::Version::kV5;
+  if (array.size() != (is_mldsa ? 8u : (has_prf_field ? 6u : 5u)) ||
+      !array[4].is_unsigned() || (has_prf_field && !array[5].is_bytestring()) ||
+      (version == CredentialMetadata::Version::kV5 &&
+       array[5].GetBytestring().empty())) {
     return std::nullopt;
+  }
+  if (is_mldsa) {
+    if (!array[6].is_integer() || !array[7].is_bytestring()) {
+      return std::nullopt;
+    }
+    const auto algorithm = array[6].GetInteger();
+    const auto public_key_size = array[7].GetBytestring().size();
+    if (!((algorithm == -49 && public_key_size == 1952) ||
+          (algorithm == -50 && public_key_size == 2592))) {
+      return std::nullopt;
+    }
   }
   // Decode SignCounter enum:
   const int64_t counter_type = array[4].GetUnsigned();
@@ -372,8 +392,12 @@ static std::optional<CredentialMetadata> UnsealV2OrLaterCredentialMetadata(
                               std::string(array[2].GetBytestringAsString()),
                               array[3].GetBool(),
                               CredentialMetadata::SignCounter(counter_type));
-  if (has_prf) {
+  if (has_prf_field) {
     metadata.wrapped_prf_seed = array[5].GetBytestring();
+  }
+  if (is_mldsa) {
+    metadata.algorithm = static_cast<int32_t>(array[6].GetInteger());
+    metadata.mldsa_public_key = array[7].GetBytestring();
   }
   return metadata;
 }
@@ -398,7 +422,7 @@ std::optional<CredentialMetadata> UnsealMetadataFromApplicationTag(
     base::span<const uint8_t> application_tag) {
   static_assert(
       CredentialMetadata::Version::MAX_VERSION ==
-          CredentialMetadata::Version::kV5,
+          CredentialMetadata::Version::kV6,
       "Ensure unsealing code is able to handle added CredentialMetadata "
       "versions");
 
@@ -406,7 +430,7 @@ std::optional<CredentialMetadata> UnsealMetadataFromApplicationTag(
   // decryption because the version is part of the AEAD authententication tag.
   for (const auto version :
        {CredentialMetadata::Version::kV3, CredentialMetadata::Version::kV4,
-        CredentialMetadata::Version::kV5}) {
+        CredentialMetadata::Version::kV5, CredentialMetadata::Version::kV6}) {
     if (std::optional<CredentialMetadata> metadata =
             UnsealV2OrLaterCredentialMetadata(version, secret, rp_id,
                                               application_tag)) {

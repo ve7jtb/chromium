@@ -50,6 +50,7 @@ class COMPONENT_EXPORT(DEVICE_FIDO) MakeCredentialOperation : public Operation {
   const CtapMakeCredentialRequest request_;
   const raw_ptr<TouchIdCredentialStore> credential_store_;
   Callback callback_;
+  int32_t algorithm_ = static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256);
 };
 
 }  // namespace device::fido::mac

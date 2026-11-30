@@ -19,15 +19,25 @@
 #include "base/apple/scoped_cftyperef.h"
 #include "base/containers/to_vector.h"
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
+#include "components/cbor/reader.h"
+#include "components/cbor/writer.h"
 #include "components/device_event_log/device_event_log.h"
 #include "crypto/apple/keychain_v2.h"
+#include "crypto/hash.h"
+#include "crypto/keypair.h"
 #include "crypto/random.h"
+#include "crypto/sign.h"
 #include "device/fido/authenticator_data.h"
 #include "device/fido/mac/credential_metadata.h"
+#include "device/fido/mac/mldsa.h"
 #include "device/fido/mac/touch_id_context.h"
+#include "device/fido/mac/util.h"
 #include "third_party/boringssl/src/include/openssl/mem.h"
 
 using base::apple::CFToNSPtrCast;
@@ -52,6 +62,36 @@ NSMutableDictionary* DefaultKeychainQuery(const AuthenticatorConfig& config,
         base::SysUTF8ToNSString(EncodeRpId(config.metadata_secret, *rp_id));
   }
   return query;
+}
+
+// ML-DSA/ML-KEM representations are opaque device-bound blobs, stored as a
+// device-only UV-protected secret. The existing P-256 item is only an index
+// for enumeration/metadata/lifecycle; it never wraps or signs ML-DSA material.
+NSMutableDictionary* MldsaKeychainQuery(
+    const AuthenticatorConfig& config,
+    base::span<const uint8_t> credential_id) {
+  return [@{
+    CFToNSPtrCast(kSecClass) : CFToNSPtrCast(kSecClassGenericPassword),
+    CFToNSPtrCast(kSecAttrAccessGroup) :
+        base::SysUTF8ToNSString(config.keychain_access_group),
+    CFToNSPtrCast(kSecAttrService) : base::SysUTF8ToNSString(
+        EncodeRpId(config.metadata_secret, "Chromium WebAuthn MLDSA v1")),
+    CFToNSPtrCast(kSecAttrAccount) :
+        base::SysUTF8ToNSString(base::HexEncode(credential_id)),
+    CFToNSPtrCast(kSecUseDataProtectionKeychain) : @YES,
+  } mutableCopy];
+}
+
+std::unique_ptr<PublicKey> MldsaPublicKey(const CredentialMetadata& metadata) {
+  cbor::Value::MapValue map;
+  map.emplace(1, 7);  // COSE AKP
+  map.emplace(3, metadata.algorithm);
+  map.emplace(-1, metadata.mldsa_public_key);
+  auto encoded = cbor::Writer::Write(cbor::Value(map));
+  if (!encoded) {
+    return nullptr;
+  }
+  return PublicKey::FromCOSEKey(metadata.algorithm, *encoded, map);
 }
 
 // Erase all keychain items with a creation date that is not within [not_before,
@@ -195,7 +235,7 @@ bool Credential::operator==(const Credential& other) const {
 
 bool Credential::RequiresUvForSignature() const {
   return metadata.version < CredentialMetadata::Version::kV4 ||
-         metadata.version == CredentialMetadata::Version::kV5;
+         metadata.version >= CredentialMetadata::Version::kV5;
 }
 
 struct TouchIdCredentialStore::ObjCStorage {
@@ -327,12 +367,201 @@ TouchIdCredentialStore::CreateCredential(
       std::move(public_key));
 }
 
+// static
+bool TouchIdCredentialStore::SupportsAlgorithm(int32_t algorithm) {
+  return algorithm == static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256) ||
+         MldsaProvider::Get().IsSupported(algorithm);
+}
+
+std::array<uint8_t, 32> TouchIdCredentialStore::MldsaBinding(
+    const Credential& credential) const {
+  cbor::Value::ArrayValue fields;
+  fields.emplace_back(base::as_byte_span(config_.metadata_secret));
+  fields.emplace_back(credential.rp_id);
+  fields.emplace_back(credential.credential_id);
+  return crypto::hash::Sha256(
+      *cbor::Writer::Write(cbor::Value(std::move(fields))));
+}
+
+std::optional<std::pair<Credential, std::unique_ptr<PublicKey>>>
+TouchIdCredentialStore::CreateCredentialForAlgorithm(
+    const std::string& rp_id,
+    const PublicKeyCredentialUserEntity& user,
+    Discoverable discoverable,
+    int32_t algorithm,
+    bool enable_prf) const {
+  if (!SupportsAlgorithm(algorithm)) {
+    return std::nullopt;
+  }
+  const bool is_mldsa =
+      algorithm != static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256);
+  auto indexed =
+      CreateCredential(rp_id, user, discoverable, enable_prf && !is_mldsa);
+  if (!indexed) {
+    return std::nullopt;
+  }
+  auto [credential, index_public_key] = std::move(*indexed);
+  if (!is_mldsa) {
+    auto public_key = SecKeyRefToECPublicKey(index_public_key.get());
+    if (!public_key) {
+      DeleteCredentialById(credential.credential_id);
+      return std::nullopt;
+    }
+    return std::make_pair(std::move(credential), std::move(public_key));
+  }
+  base::ScopedClosureRunner cleanup(base::BindOnce(
+      [](const TouchIdCredentialStore* store, std::vector<uint8_t> id) {
+        store->DeleteCredentialById(id);
+      },
+      base::Unretained(this), credential.credential_id));
+  auto key = MldsaProvider::Get().Generate(
+      algorithm, enable_prf, MldsaBinding(credential),
+      objc_storage_->authentication_context);
+  if (!key || key->representation.empty() ||
+      (enable_prf && (key->prf_key_representation.empty() ||
+                      key->wrapped_prf_seed.empty()))) {
+    return std::nullopt;
+  }
+  credential.metadata.version = CredentialMetadata::Version::kV6;
+  credential.metadata.algorithm = algorithm;
+  credential.metadata.mldsa_public_key = std::move(key->public_key);
+  credential.metadata.wrapped_prf_seed = std::move(key->wrapped_prf_seed);
+  auto public_key = MldsaPublicKey(credential.metadata);
+  if (!public_key) {
+    return std::nullopt;
+  }
+
+  cbor::Value::ArrayValue material;
+  material.emplace_back(std::move(key->representation));
+  material.emplace_back(std::move(key->prf_key_representation));
+  const auto encoded = cbor::Writer::Write(cbor::Value(std::move(material)));
+  NSMutableDictionary* secret =
+      MldsaKeychainQuery(config_, credential.credential_id);
+  base::apple::ScopedCFTypeRef<SecAccessControlRef> access(
+      SecAccessControlCreateWithFlags(
+          kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+          kSecAccessControlUserPresence, nullptr));
+  if (!access) {
+    return std::nullopt;
+  }
+  secret[CFToNSPtrCast(kSecAttrAccessControl)] = (__bridge id)access.get();
+  secret[CFToNSPtrCast(kSecAttrSynchronizable)] = @NO;
+  secret[CFToNSPtrCast(kSecValueData)] = [NSData dataWithBytes:encoded->data()
+                                                        length:encoded->size()];
+  if (objc_storage_->authentication_context) {
+    secret[CFToNSPtrCast(kSecUseAuthenticationContext)] =
+        objc_storage_->authentication_context;
+  }
+  if (crypto::apple::KeychainV2::GetInstance().ItemAdd(
+          NSToCFPtrCast(secret), nullptr) != errSecSuccess) {
+    return std::nullopt;
+  }
+  const auto sealed = SealCredentialMetadata(config_.metadata_secret, rp_id,
+                                             credential.metadata);
+  NSMutableDictionary* query = DefaultKeychainQuery(config_, rp_id);
+  query[CFToNSPtrCast(kSecAttrApplicationLabel)] =
+      [NSData dataWithBytes:credential.credential_id.data()
+                     length:credential.credential_id.size()];
+  NSDictionary* update = @{
+    CFToNSPtrCast(kSecAttrApplicationTag) : [NSData dataWithBytes:sealed.data()
+                                                           length:sealed.size()]
+  };
+  if (crypto::apple::KeychainV2::GetInstance().ItemUpdate(
+          NSToCFPtrCast(query), NSToCFPtrCast(update)) != errSecSuccess) {
+    return std::nullopt;
+  }
+  (void)cleanup.Release();
+  return std::make_pair(std::move(credential), std::move(public_key));
+}
+
+std::optional<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>>
+TouchIdCredentialStore::ReadMldsaKeyMaterial(
+    const Credential& credential) const {
+  NSMutableDictionary* query =
+      MldsaKeychainQuery(config_, credential.credential_id);
+  query[CFToNSPtrCast(kSecReturnData)] = @YES;
+  query[CFToNSPtrCast(kSecReturnAttributes)] = @YES;
+  if (objc_storage_->authentication_context) {
+    query[CFToNSPtrCast(kSecUseAuthenticationContext)] =
+        objc_storage_->authentication_context;
+  }
+  base::apple::ScopedCFTypeRef<CFDictionaryRef> result;
+  if (crypto::apple::KeychainV2::GetInstance().ItemCopyMatching(
+          NSToCFPtrCast(query),
+          reinterpret_cast<CFTypeRef*>(result.InitializeInto())) !=
+      errSecSuccess) {
+    return std::nullopt;
+  }
+  CFDataRef data = base::apple::GetValueFromDictionary<CFDataRef>(
+      result.get(), kSecValueData);
+  if (!data) {
+    return std::nullopt;
+  }
+  auto decoded = cbor::Reader::Read(base::apple::CFDataToSpan(data));
+  if (!decoded || !decoded->is_array() || decoded->GetArray().size() != 2 ||
+      !decoded->GetArray()[0].is_bytestring() ||
+      !decoded->GetArray()[1].is_bytestring()) {
+    return std::nullopt;
+  }
+  return std::make_pair(decoded->GetArray()[0].GetBytestring(),
+                        decoded->GetArray()[1].GetBytestring());
+}
+
+std::optional<std::vector<uint8_t>> TouchIdCredentialStore::SignCredential(
+    const Credential& credential,
+    const AuthenticatorData& authenticator_data,
+    base::span<const uint8_t, kClientDataHashLength> client_data_hash) const {
+  if (credential.metadata.algorithm ==
+      static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256)) {
+    return GenerateSignature(authenticator_data, client_data_hash,
+                             credential.private_key.get());
+  }
+  auto material = ReadMldsaKeyMaterial(credential);
+  if (!material) {
+    return std::nullopt;
+  }
+  auto message = authenticator_data.SerializeToByteArray();
+  message.insert(message.end(), client_data_hash.begin(),
+                 client_data_hash.end());
+  auto signature =
+      MldsaProvider::Get().Sign(credential.metadata.algorithm, material->first,
+                                message, objc_storage_->authentication_context);
+  // Bind the persisted opaque representation to the public key in metadata.
+  auto key = credential.metadata.algorithm == -49
+                 ? crypto::keypair::PublicKey::FromMldsa65PublicKey(
+                       credential.metadata.mldsa_public_key)
+                 : crypto::keypair::PublicKey::FromMldsa87PublicKey(
+                       credential.metadata.mldsa_public_key);
+  if (!signature || !key ||
+      !crypto::sign::Verify(credential.metadata.algorithm == -49
+                                ? crypto::sign::MLDSA_65
+                                : crypto::sign::MLDSA_87,
+                            *key, message, *signature)) {
+    return std::nullopt;
+  }
+  return signature;
+}
+
 std::optional<std::vector<uint8_t>> TouchIdCredentialStore::EvaluatePrf(
     const Credential& credential,
     const PRFInput& input) const {
-  if (credential.metadata.version != CredentialMetadata::Version::kV5 ||
-      credential.metadata.wrapped_prf_seed.empty()) {
+  if (credential.metadata.wrapped_prf_seed.empty()) {
     return std::nullopt;
+  }
+  if (credential.metadata.version == CredentialMetadata::Version::kV6) {
+    auto material = ReadMldsaKeyMaterial(credential);
+    if (!material || material->second.empty()) {
+      return std::nullopt;
+    }
+    auto seed = MldsaProvider::Get().UnwrapPrf(
+        material->second, credential.metadata.wrapped_prf_seed,
+        MldsaBinding(credential), objc_storage_->authentication_context);
+    if (!seed || seed->size() != 32) {
+      return std::nullopt;
+    }
+    auto results = input.EvaluateHMAC(*seed);
+    OPENSSL_cleanse(seed->data(), seed->size());
+    return results;
   }
   const auto& envelope = credential.metadata.wrapped_prf_seed;
   base::apple::ScopedCFTypeRef<CFDataRef> ciphertext(
@@ -672,6 +901,13 @@ TouchIdCredentialStore::FindCredentialsImpl(
 
 bool TouchIdCredentialStore::DeleteCredentialById(
     base::span<const uint8_t> credential_id) const {
+  // Remove the optional ML-DSA/ML-KEM secret before the index. On failure,
+  // preserve the index so the user can retry deletion rather than orphaning it.
+  OSStatus secret_status = crypto::apple::KeychainV2::GetInstance().ItemDelete(
+      NSToCFPtrCast(MldsaKeychainQuery(config_, credential_id)));
+  if (secret_status != errSecSuccess && secret_status != errSecItemNotFound) {
+    return false;
+  }
   // The reasonable way to delete a credential would be by SecKeyRef, like so:
   //
   //   NSDictionary* query = @{

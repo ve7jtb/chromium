@@ -149,6 +149,16 @@ const AuthenticatorSupportedOptions& TouchIdAuthenticator::Options() const {
   return *options;
 }
 
+std::optional<base::span<const int32_t>> TouchIdAuthenticator::GetAlgorithms() {
+  algorithms_.clear();
+  for (int32_t algorithm : {-7, -49, -50}) {
+    if (TouchIdCredentialStore::SupportsAlgorithm(algorithm)) {
+      algorithms_.push_back(algorithm);
+    }
+  }
+  return base::span<const int32_t>(algorithms_);
+}
+
 void TouchIdAuthenticator::GetTouch(base::OnceClosure callback) {
   // If at any point request processing wants to collect a "touch" from this
   // authenticator, pretend that happens immediately because UI interaction

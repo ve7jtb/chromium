@@ -786,10 +786,9 @@ template("single_apple_toolchain") {
       pool = "//build/toolchain/apple:bundle_pool($default_toolchain)"
     }
 
-    # Swift is only used on iOS, not macOS. We want to minimize the number
-    # of Xcode-based tools used by the macOS toolchain, so we intentionally
-    # disallow future uses of Swift on macOS. https://crbug.com/965663.
-    if (toolchain_args.current_os == "ios") {
+    # CryptoKit's Secure Enclave ML-DSA APIs require a Swift bridge on macOS.
+    if (toolchain_args.current_os == "ios" ||
+        toolchain_args.current_os == "mac") {
       tool("swift") {
         _tool = rebase_path("//build/toolchain/apple/swiftc.py", root_build_dir)
 
@@ -873,13 +872,23 @@ template("single_apple_toolchain") {
           _env_vars += " XCODE_VERSION=${toolchain_args.xcode_build}"
         }
 
-        if (invoker.sdk_developer_dir != "") {
+        if (defined(invoker.sdk_developer_dir) &&
+            invoker.sdk_developer_dir != "") {
           _env_vars += " DEVELOPER_DIR=${invoker.sdk_developer_dir}"
         }
 
         if (swift_toolchain_path != "") {
           _extra_flags += " --swift-toolchain-path " +
                           rebase_path(swift_toolchain_path, root_build_dir)
+        }
+
+        if (toolchain_args.current_os == "mac" && swift_toolchain_path == "") {
+          # Use the Swift compiler from the configured macOS Xcode toolchain,
+          # rather than whichever Xcode /usr/bin/swiftc selects globally.
+          _mac_swift_toolchain = rebase_path("${invoker.bin_path}/../..",
+                                             root_build_dir,
+                                             root_build_dir)
+          _extra_flags += " --swift-toolchain-path $_mac_swift_toolchain"
         }
 
         if (swift_whole_module_optimization) {
