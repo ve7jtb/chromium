@@ -56,19 +56,12 @@ source_set("smart_card") {
 
     if (is_mac || is_linux || is_win) {
       sources += [
-        "pcsc/pcsc_api.cc",
-        "pcsc/pcsc_api.h",
-        "pcsc/pcsc_constants.h",
         "pcsc/pcsc_smart_card_context_factory.cc",
         "pcsc/pcsc_smart_card_context_factory.h",
         "pcsc/pcsc_smart_card_util.cc",
         "pcsc/pcsc_smart_card_util.h",
       ]
-      if (is_mac) {
-        frameworks = [ "PCSC.framework" ]
-      } else if (is_win) {
-        libs = [ "winscard.lib" ]
-      }
+      public_deps = [ "//device/pcsc" ]
     }
 
     if (is_chromeos) {

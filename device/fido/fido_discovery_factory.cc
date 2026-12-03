@@ -16,6 +16,10 @@
 #include "device/fido/hid/fido_hid_discovery.h"
 #include "device/fido/public/features.h"
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "device/fido/nfc/nfc_discovery.h"
+#endif
+
 #if BUILDFLAG(IS_WIN)
 // clang-format off
 // rpc.h needs to be included before winuser.h.
@@ -96,8 +100,11 @@ std::vector<std::unique_ptr<FidoDiscoveryBase>> FidoDiscoveryFactory::Create(
       }
       return {};
     case FidoTransportProtocol::kNearFieldCommunication:
-      // TODO(crbug.com/40568770): Add NFC support.
+      #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+      return SingleDiscovery(std::make_unique<nfc::Discovery>());
+#else
       return {};
+#endif
     case FidoTransportProtocol::kInternal: {
       std::vector<std::unique_ptr<FidoDiscoveryBase>> discoveries;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_CHROMEOS)

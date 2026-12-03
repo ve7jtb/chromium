@@ -124,7 +124,11 @@ constexpr int GetMessageIdForTransportDescription(
     AuthenticatorTransport transport) {
   switch (transport) {
     case AuthenticatorTransport::kUsbHumanInterfaceDevice:
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+      return IDS_WEBAUTHN_TRANSPORT_EXTERNAL_SECURITY_KEY;
+#else
       return IDS_WEBAUTHN_TRANSPORT_USB;
+#endif
     case AuthenticatorTransport::kInternal:
 #if BUILDFLAG(IS_MAC)
       return IDS_WEBAUTHN_YOUR_CHROME_PROFILE;
@@ -2086,9 +2090,13 @@ void AuthenticatorRequestDialogController::PopulateMechanisms() {
   // If the new UI is enabled, only show USB as an option if the QR code is
   // not available, if tapping it would trigger a prompt to enable BLE, or if
   // hints suggest that hybrid and USB should be separate options.
-  const bool include_usb_option =
+  const bool has_security_key_transport =
       transport_availability_.available_transports.Has(
-          AuthenticatorTransport::kUsbHumanInterfaceDevice) &&
+          AuthenticatorTransport::kUsbHumanInterfaceDevice) ||
+      transport_availability_.available_transports.Has(
+          AuthenticatorTransport::kNearFieldCommunication);
+  const bool include_usb_option =
+      has_security_key_transport &&
       (!include_add_phone_option ||
        transport_availability_.ble_status != BleStatus::kOn ||
        hints_.transport == AuthenticatorTransport::kUsbHumanInterfaceDevice ||
@@ -2096,9 +2104,7 @@ void AuthenticatorRequestDialogController::PopulateMechanisms() {
 
   if (include_add_phone_option) {
     model_->show_security_key_on_qr_sheet =
-        transport_availability_.available_transports.Has(
-            AuthenticatorTransport::kUsbHumanInterfaceDevice) &&
-        !include_usb_option;
+        has_security_key_transport && !include_usb_option;
     std::u16string label = l10n_util::GetStringUTF16(
         GetHybridButtonLabel(model_->show_security_key_on_qr_sheet));
     Mechanism::Type mechanism_type = Mechanism::Hybrid();
@@ -2115,7 +2121,9 @@ void AuthenticatorRequestDialogController::PopulateMechanisms() {
   }
 
   for (const auto transport : transports_to_list_if_active) {
-    if (!transport_availability_.available_transports.Has(transport)) {
+    if (!transport_availability_.available_transports.Has(transport) &&
+        !(transport == AuthenticatorTransport::kUsbHumanInterfaceDevice &&
+          has_security_key_transport)) {
       continue;
     }
 

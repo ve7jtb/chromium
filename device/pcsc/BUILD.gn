@@ -1,0 +1,20 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(is_mac || is_linux || is_win)
+
+component("pcsc") {
+  sources = [
+    "pcsc_api.cc",
+    "pcsc_api.h",
+    "pcsc_constants.h",
+  ]
+  defines = [ "IS_DEVICE_PCSC_IMPL" ]
+  deps = [ "//base" ]
+  if (is_mac) {
+    frameworks = [ "PCSC.framework" ]
+  } else if (is_win) {
+    libs = [ "winscard.lib" ]
+  }
+}
