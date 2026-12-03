@@ -4,9 +4,12 @@
 #include <array>
 #include <atomic>
 #include <deque>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/task/execution_fence.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "device/fido/fido_device.h"
@@ -26,6 +29,12 @@ namespace {
 using namespace smart_card::pcsc;
 using testing::_;
 using testing::ElementsAre;
+
+std::vector<uint8_t> Hex(std::string_view bytes) {
+  std::vector<uint8_t> result;
+  EXPECT_TRUE(base::HexStringToBytes(bytes, &result));
+  return result;
+}
 
 class NfcApduTest : public testing::Test {
  public:
@@ -69,13 +78,39 @@ TEST_F(NfcApduTest, Ctap2AndIsoResponseChaining) {
   EXPECT_THAT(sent_[0], ElementsAre(0x80, 0x10, 0x80, 0, 1, 4, 0));
   EXPECT_THAT(sent_[1], ElementsAre(0x80, 0xc0, 0, 0, 2));
 }
-TEST_F(NfcApduTest, RequestChaining) {
+TEST_F(NfcApduTest, Ctap23FragmentationExample) {
+  // CTAP 2.3 section 11.3.6: the example makeCredential payload and first
+  // outgoing APDU must match byte-for-byte. The final P1 opts into the
+  // GETRESPONSE feature from section 11.3.7.1 (the example uses P1=0).
+  // https://fidoalliance.org/specs/fido-v2.3-ps-20260226/fido-client-to-authenticator-protocol-v2.3-ps-20260226.html#fragmentation
+  constexpr std::string_view first =
+      "01A8015820687134968222EC17202E42505F8ED2B16AE22F16BB05B88C25DB9E"
+      "602645F14102A262696469746573742E63746170646E616D6569746573742E63"
+      "74617003A362696458202B6689BB18F4169F069FBCDF50CB6EA3C60A861B9A7B"
+      "63946983E0B577B78C70646E616D6571746573746374617040637461702E636F"
+      "6D6B646973706C61794E616D65695465737420437461700483A263616C672664"
+      "747970656A7075626C69632D6B6579A263616C6739010064747970656A707562"
+      "6C69632D6B6579A263616C67382464747970656A7075626C69632D6B657906A1"
+      "6B686D61632D736563726574F507A162";
+  constexpr std::string_view last =
+      "726BF50850FC43AAA411D948CC6C37068B8DA1D5080901";
+  auto command = Hex(std::string(first) + std::string(last));
   replies_ = {{0x90, 0}, {0, 0x90, 0}};
-  ASSERT_EQ(Run(std::vector<uint8_t>(256, 0x42)), (std::vector<uint8_t>{0}));
+  ASSERT_EQ(Run(command), (std::vector<uint8_t>{0}));
   ASSERT_EQ(sent_.size(), 2u);
-  EXPECT_EQ(sent_[0].size(), 260u);
-  EXPECT_EQ(sent_[0][0], 0x90);
-  EXPECT_THAT(sent_[1], ElementsAre(0x80, 0x10, 0x80, 0, 1, 0x42, 0));
+  EXPECT_EQ(sent_[0], Hex("90100000F0" + std::string(first)));
+  EXPECT_EQ(sent_[1], Hex("8010800017" + std::string(last) + "00"));
+}
+TEST_F(NfcApduTest, EveryIntermediateFragmentHasZeroP1) {
+  replies_ = {{0x90, 0}, {0x90, 0}, {0, 0x90, 0}};
+  ASSERT_EQ(Run(std::vector<uint8_t>(481, 0x42)), (std::vector<uint8_t>{0}));
+  ASSERT_EQ(sent_.size(), 3u);
+  for (size_t i = 0; i < 2; ++i) {
+    ASSERT_EQ(sent_[i].size(), 245u);
+    EXPECT_THAT(base::span(sent_[i]).first(size_t{5}),
+                ElementsAre(0x90, 0x10, 0, 0, 0xf0));
+  }
+  EXPECT_THAT(sent_[2], ElementsAre(0x80, 0x10, 0x80, 0, 1, 0x42, 0));
 }
 TEST_F(NfcApduTest, RejectsBadIntermediateResponse) {
   replies_ = {{0xaa, 0x90, 0}};
@@ -145,7 +180,7 @@ class FakePcsc : public PcscApi {
     if (!service.load()) {
       return kSCardENoService;
     }
-    *out = 1;
+    *out = ++contexts;
     return kSCardSSuccess;
   }
   uint32_t ReleaseContext(PcscContext) const override { return kSCardSSuccess; }
@@ -180,26 +215,40 @@ class FakePcsc : public PcscApi {
     if (busy.load()) {
       return kSCardESharingViolation;
     }
-    *out = ++connections;
+    PcscCard candidate = ++next_handle;
+    PcscCard expected = 0;
+    if (!active_handle.compare_exchange_strong(expected, candidate)) {
+      return kSCardESharingViolation;
+    }
+    ++connections;
+    *out = candidate;
     *protocol = kSCardProtocolT1;
     return kSCardSSuccess;
   }
-  uint32_t Disconnect(PcscCard, uint32_t disposition) const override {
+  uint32_t Disconnect(PcscCard handle, uint32_t disposition) const override {
     EXPECT_EQ(disposition, kSCardLeaveCard);
+    EXPECT_EQ(active_handle.exchange(0), handle);
     ++disconnects;
     return kSCardSSuccess;
   }
-  uint32_t Transmit(PcscCard,
+  uint32_t Transmit(PcscCard handle,
                     PcscProtocolPci,
                     base::span<const uint8_t> send,
                     std::vector<uint8_t>* out) const override {
+    EXPECT_EQ(active_handle.load(), handle);
     if (send[1] == 0xa4) {
+      if (fail_select) {
+        return kSCardFCommError;
+      }
       *out = fido ? std::vector<uint8_t>{'U', '2', 'F', '_', 'V', '2', 0x90, 0}
                   : std::vector<uint8_t>{0x6a, 0x82};
     } else {
       ++commands;
+      if (during_command) {
+        during_command.Run();
+      }
       if (fail_transmit) {
-        return kSCardWRemovedCard;
+        return transmit_error;
       }
       if (send.size() == 7 && send[1] == 0x10 && send[5] == 4) {
         out->assign(std::begin(test_data::kTestAuthenticatorGetInfoResponse),
@@ -212,7 +261,11 @@ class FakePcsc : public PcscApi {
     return kSCardSSuccess;
   }
   std::atomic_bool service{true}, reader{true}, busy{false}, fido{true};
-  std::atomic_bool fail_transmit{false};
+  std::atomic_bool fail_transmit{false}, fail_select{false};
+  std::atomic_uint32_t transmit_error{kSCardWRemovedCard};
+  base::RepeatingClosure during_command;
+  mutable std::atomic<PcscCard> active_handle{0}, next_handle{0};
+  mutable std::atomic_uint32_t contexts{0};
   std::atomic_uint32_t presence{kSCardStateEmpty};
   mutable std::atomic_uint32_t connections{0}, disconnects{0}, commands{0};
 };
@@ -327,14 +380,16 @@ TEST_F(NfcDiscoveryTest, UnplugAndServiceRestart) {
 TEST_F(NfcDiscoveryTest, TransactIsAsyncAndCancelledQueueDoesNotSend) {
   Insert();
   base::test::TestFuture<std::optional<std::vector<uint8_t>>> future;
-  auto token = Device()->DeviceTransact({2}, future.GetCallback());
-  EXPECT_FALSE(future.IsReady());
-  Device()->Cancel(token);
+  {
+    base::ScopedThreadPoolExecutionFence fence;
+    auto token = Device()->DeviceTransact({2}, future.GetCallback());
+    EXPECT_FALSE(future.IsReady());
+    Device()->Cancel(token);
+  }
   EXPECT_EQ(future.Get(), (std::vector<uint8_t>{0x2d}));
   Tick();
-  EXPECT_FALSE(Device());
+  EXPECT_TRUE(Device());
   EXPECT_EQ(api_.commands, 0u);
-  Insert(2);
   ASSERT_TRUE(Device());
   base::test::TestFuture<std::optional<std::vector<uint8_t>>> second;
   Device()->DeviceTransact({2}, second.GetCallback());
@@ -354,13 +409,115 @@ TEST_F(NfcDiscoveryTest, RemovalDuringTransactionAndRetap) {
   Insert(2);
   EXPECT_TRUE(Device());
 }
+TEST_F(NfcDiscoveryTest, TransientFailureRecoversWithoutRetap) {
+  Insert();
+  const auto id = Device()->GetId();
+  const auto presence = api_.presence.load();
+  api_.transmit_error = kSCardFCommError;
+  api_.fail_transmit = true;
+  base::test::TestFuture<std::optional<std::vector<uint8_t>>> failed;
+  Device()->DeviceTransact({2}, failed.GetCallback());
+  task_environment_.RunUntilIdle();
+  EXPECT_FALSE(Device());
+  EXPECT_FALSE(failed.IsReady());
+  EXPECT_EQ(api_.active_handle, 0u);
+  api_.fail_transmit = false;
+  Tick();
+  ASSERT_TRUE(Device());
+  EXPECT_EQ(api_.presence, presence);
+  EXPECT_NE(Device()->GetId(), id);
+  base::test::TestFuture<void> initialized;
+  Device()->DiscoverSupportedProtocolAndDeviceInfo(initialized.GetCallback());
+  ASSERT_TRUE(initialized.Wait());
+  EXPECT_TRUE(Device()->SupportedProtocolIsInitialized());
+  EXPECT_EQ(api_.connections, api_.disconnects);
+}
+TEST_F(NfcDiscoveryTest, TransientProbeFailureIsRetried) {
+  api_.fail_select = true;
+  Insert();
+  EXPECT_FALSE(Device());
+  EXPECT_EQ(api_.active_handle, 0u);
+  api_.fail_select = false;
+  Tick();
+  EXPECT_TRUE(Device());
+}
+TEST_F(NfcDiscoveryTest, DiscoveredCardDoesNotBlockAnotherPcscClient) {
+  Insert();
+  const auto id = Device()->GetId();
+  PcscCard external = 0;
+  uint32_t protocol = 0;
+  ASSERT_EQ(api_.Connect(99, "USB contactless reader", kSCardShareExclusive,
+                         kSCardProtocolT1, &external, &protocol),
+            kSCardSSuccess);
+  base::test::TestFuture<std::optional<std::vector<uint8_t>>> unavailable;
+  Device()->DeviceTransact({2}, unavailable.GetCallback());
+  task_environment_.RunUntilIdle();
+  EXPECT_FALSE(Device());
+  EXPECT_EQ(api_.active_handle, external);
+  EXPECT_EQ(api_.commands, 0u);
+  Tick();  // Discovery also cannot interrupt the other client's ownership.
+  EXPECT_FALSE(Device());
+  EXPECT_EQ(api_.active_handle, external);
+  api_.Disconnect(external, kSCardLeaveCard);
+  Tick();
+  ASSERT_TRUE(Device());
+  EXPECT_NE(Device()->GetId(), id);
+  EXPECT_EQ(api_.active_handle, 0u);
+}
+TEST_F(NfcDiscoveryTest, ExclusiveAccessIsScopedToActiveExchange) {
+  Insert();
+  api_.during_command = base::BindRepeating(
+      [](FakePcsc* api) {
+        PcscCard external = 0;
+        uint32_t protocol = 0;
+        EXPECT_EQ(
+            api->Connect(99, "USB contactless reader", kSCardShareExclusive,
+                         kSCardProtocolT1, &external, &protocol),
+            kSCardESharingViolation);
+      },
+      &api_);
+  base::test::TestFuture<std::optional<std::vector<uint8_t>>> future;
+  Device()->DeviceTransact({2}, future.GetCallback());
+  EXPECT_EQ(future.Get(), (std::vector<uint8_t>{0, 0xa0}));
+  EXPECT_EQ(api_.active_handle, 0u);
+  PcscCard external = 0;
+  uint32_t protocol = 0;
+  ASSERT_EQ(api_.Connect(99, "USB contactless reader", kSCardShareExclusive,
+                         kSCardProtocolT1, &external, &protocol),
+            kSCardSSuccess);
+  api_.Disconnect(external, kSCardLeaveCard);
+  EXPECT_EQ(api_.connections, api_.disconnects);
+}
+TEST_F(NfcDiscoveryTest, TwoDiscoveriesCanUseTheSameReader) {
+  Insert();
+  testing::NiceMock<MockFidoDiscoveryObserver> observer;
+  Discovery second(api_);
+  second.set_observer(&observer);
+  second.Start();
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(second.GetAuthenticatorsForTesting().size(), 1u);
+  auto* other = second
+                    .GetAuthenticatorForTesting(
+                        second.GetAuthenticatorsForTesting()[0]->GetId())
+                    ->device();
+  EXPECT_EQ(api_.active_handle, 0u);
+  base::test::TestFuture<void> first_ready, second_ready;
+  Device()->DiscoverSupportedProtocolAndDeviceInfo(first_ready.GetCallback());
+  ASSERT_TRUE(first_ready.Wait());
+  other->DiscoverSupportedProtocolAndDeviceInfo(second_ready.GetCallback());
+  ASSERT_TRUE(second_ready.Wait());
+  EXPECT_TRUE(Device()->SupportedProtocolIsInitialized());
+  EXPECT_TRUE(other->SupportedProtocolIsInitialized());
+  EXPECT_EQ(api_.active_handle, 0u);
+  EXPECT_EQ(api_.connections, api_.disconnects);
+}
 TEST_F(NfcDiscoveryTest, StopPreservesLiveAuthenticatorsUntilDestruction) {
   Insert();
   auto weak = Device()->GetWeakPtr();
   discovery_->Stop();
   task_environment_.RunUntilIdle();
   EXPECT_TRUE(weak);
-  EXPECT_EQ(api_.disconnects, 0u);
+  EXPECT_EQ(api_.active_handle, 0u);
   api_.presence = kSCardStateEmpty;
   Tick();
   EXPECT_EQ(Device(), weak.get());
@@ -370,7 +527,8 @@ TEST_F(NfcDiscoveryTest, StopPreservesLiveAuthenticatorsUntilDestruction) {
   discovery_.reset();
   task_environment_.RunUntilIdle();
   EXPECT_FALSE(weak);
-  EXPECT_EQ(api_.disconnects, 1u);
+  EXPECT_EQ(api_.active_handle, 0u);
+  EXPECT_EQ(api_.connections, api_.disconnects);
 }
 
 }  // namespace
