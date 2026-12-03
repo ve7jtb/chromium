@@ -155,6 +155,11 @@ test("device_unittests") {
     "//url",
   ]
 
+  if (is_mac || is_linux) {
+    deps += [ "//device/pcsc" ]
+    sources += [ "fido/nfc/nfc_unittest.cc" ]
+  }
+
   data_deps = [
     "bluetooth/strings:bluetooth_test_strings",
     "//services/device/public/cpp/usb:usb_ids_resources_data",

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/containers/span.h"
+#include "device/pcsc/pcsc_api.h"
 #include "services/device/public/mojom/smart_card.mojom.h"
 
 namespace smart_card::pcsc {
@@ -38,9 +39,6 @@ device::mojom::SmartCardReaderStateFlagsPtr MojoReaderStateFlagsFromPcsc(
     uint32_t pcsc_state);
 
 uint16_t MojoEventCountFromPcsc(uint32_t pcsc_state);
-
-// Parses a PC/SC multi-string (NUL-separated, double-NUL-terminated).
-std::vector<std::string> ParsePcscMultiString(base::span<const char> buffer);
 
 }  // namespace smart_card::pcsc
 
