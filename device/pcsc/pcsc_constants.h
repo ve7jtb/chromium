@@ -2,8 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_SMART_CARD_PCSC_PCSC_CONSTANTS_H_
-#define CHROME_BROWSER_SMART_CARD_PCSC_PCSC_CONSTANTS_H_
+#ifndef DEVICE_PCSC_PCSC_CONSTANTS_H_
+#define DEVICE_PCSC_PCSC_CONSTANTS_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -25,8 +25,8 @@ inline constexpr uint32_t kSCardShareExclusive = 0x0001;
 inline constexpr uint32_t kSCardShareShared = 0x0002;
 inline constexpr uint32_t kSCardShareDirect = 0x0003;
 
-// Protocols (canonical pcsc-lite/macOS values; PcscApi translates kSCardProtocolRaw
-// to Windows SCARD_PROTOCOL_RAW (0x00010000) on Windows).
+// Protocols (canonical pcsc-lite/macOS values; PcscApi translates
+// kSCardProtocolRaw to Windows SCARD_PROTOCOL_RAW (0x00010000) on Windows).
 inline constexpr uint32_t kSCardProtocolUndefined = 0x0000;
 inline constexpr uint32_t kSCardProtocolT0 = 0x0001;
 inline constexpr uint32_t kSCardProtocolT1 = 0x0002;
@@ -99,4 +99,4 @@ inline constexpr uint32_t kSCardWRemovedCard = 0x80100069;
 
 }  // namespace smart_card::pcsc
 
-#endif  // CHROME_BROWSER_SMART_CARD_PCSC_PCSC_CONSTANTS_H_
+#endif  // DEVICE_PCSC_PCSC_CONSTANTS_H_

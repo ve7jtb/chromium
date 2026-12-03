@@ -409,6 +409,7 @@ TEST_F(AuthenticatorRequestDialogControllerTest, Mechanisms) {
   const auto mc = RequestType::kMakeCredential;
   const auto ga = RequestType::kGetAssertion;
   const auto usb = AuthenticatorTransport::kUsbHumanInterfaceDevice;
+  const auto nfc = AuthenticatorTransport::kNearFieldCommunication;
   const auto internal = AuthenticatorTransport::kInternal;
   const auto cable = AuthenticatorTransport::kHybrid;
   const auto cred1 = CredentialInfoFrom(kCred1);
@@ -510,6 +511,11 @@ TEST_F(AuthenticatorRequestDialogControllerTest, Mechanisms) {
       // If there's only a single mechanism, it should activate.
       {L, mc, {usb}, {}, {t(usb)}, usb_ui},
       {L, ga, {usb}, {}, {t(usb)}, usb_ui},
+      // The same security-key flow must be available before an NFC tap,
+      // including RP allow lists that advertise NFC only.
+      {L, ga, {nfc}, {}, {t(usb)}, usb_ui},
+      {L, ga, {usb, nfc}, {}, {t(usb)}, usb_ui},
+      {L, ga, {nfc, cable}, {}, {hybrid}, qr},
       {L, ga, {usb, cable}, {}, {hybrid}, qr},
       {L, ga, {usb, cable}, {}, {hybrid}, qr},
       // If the platform authenticator has a credential it should activate.

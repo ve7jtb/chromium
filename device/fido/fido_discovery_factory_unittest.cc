@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "base/test/task_environment.h"
 #include "device/bluetooth/bluetooth_adapter_factory.h"
 #include "device/fido/cable/v2_constants.h"
 #include "device/fido/fido_discovery_base.h"
@@ -20,6 +21,21 @@
 #endif  // BUILDFLAG(IS_WIN)
 
 namespace device {
+
+TEST(FidoDiscoveryFactoryTest, NativeNfcDiscoveryPlatforms) {
+  base::test::TaskEnvironment task_environment;
+  FidoDiscoveryFactory factory;
+  auto discoveries =
+      factory.Create(FidoTransportProtocol::kNearFieldCommunication);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  ASSERT_EQ(discoveries.size(), 1u);
+  EXPECT_EQ(discoveries[0]->transport(),
+            FidoTransportProtocol::kNearFieldCommunication);
+#else
+  // Windows NFC remains owned by webauthn.dll.
+  EXPECT_TRUE(discoveries.empty());
+#endif
+}
 
 #if BUILDFLAG(IS_WIN)
 // Tests that a hybrid discovery is not created if Windows handles hybrid.
