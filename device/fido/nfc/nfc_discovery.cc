@@ -25,6 +25,36 @@ namespace {
 using namespace smart_card::pcsc;
 using CancelFlag = std::shared_ptr<std::atomic_bool>;
 
+// A probe or Exchange owns exclusive access only while it is actually using
+// the card. No handle is retained while the user chooses a sign-in method or
+// enters a PIN. LeaveCard preserves card power; every operation reselects FIDO
+// because another PC/SC client may have selected a different applet meanwhile.
+class ScopedCard {
+ public:
+  ScopedCard(const PcscApi& api, PcscContext context, const std::string& reader)
+      : api_(api) {
+    uint32_t protocol = 0;
+    valid_ =
+        api_->Connect(context, reader, kSCardShareExclusive, kSCardProtocolT1,
+                      &handle_, &protocol) == kSCardSSuccess &&
+        protocol == kSCardProtocolT1;
+  }
+  ScopedCard(const ScopedCard&) = delete;
+  ScopedCard& operator=(const ScopedCard&) = delete;
+  ~ScopedCard() {
+    if (handle_) {
+      api_->Disconnect(handle_, kSCardLeaveCard);
+    }
+  }
+  bool valid() const { return valid_; }
+  PcscCard handle() const { return handle_; }
+
+ private:
+  const raw_ref<const PcscApi> api_;
+  PcscCard handle_ = 0;
+  bool valid_ = false;
+};
+
 // All OS handles, including their destruction, stay on this MayBlock sequence.
 // Polling uses non-blocking GetStatusChange plus a timer so an empty reader or
 // stopped PC/SC service never occupies a worker thread indefinitely.
@@ -69,37 +99,33 @@ class ReaderWorker {
           state.event_state & (0xffff0000u | kSCardStatePresent);
       auto it = cards_.find(state.reader);
       if (it != cards_.end() && it->second.stamp == stamp &&
-          it->second.atr == state.atr) {
+          it->second.atr == state.atr &&
+          it->second.state != Card::State::kRetry) {
         continue;
       }
-      if (it != cards_.end()) {
-        Close(it->second);
-        cards_.erase(it);
-      }
-      Card card;
+      Card& card = cards_[state.reader];
+      card = Card();
       card.stamp = stamp;
       card.atr = state.atr;
-      // Exclusive access keeps the selected applet and CTAP state isolated
-      // from other PC/SC clients throughout this live session.
-      uint32_t protocol = 0;
-      result = api_->Connect(context_, state.reader, kSCardShareExclusive,
-                             kSCardProtocolT1, &card.handle, &protocol);
-      if (result != kSCardSSuccess) {
-        continue;  // Retry sharing conflicts while the request remains active.
+      ScopedCard connection(*api_, context_, state.reader);
+      if (!connection.valid()) {
+        continue;  // Retry sharing conflicts without holding a handle.
       }
-      if (protocol == kSCardProtocolT1 &&
-          SelectFidoApplet(base::BindRepeating(&ReaderWorker::TransmitCard,
-                                               base::Unretained(this),
-                                               card.handle))) {
+      bool transport_error = false;
+      auto transmit = base::BindRepeating(
+          &ReaderWorker::TransmitCard, base::Unretained(this),
+          connection.handle(), &transport_error);
+      if (SelectFidoApplet(transmit)) {
+        card.state = Card::State::kFido;
         card.id = "nfc:" + base::UnguessableToken::Create().ToString();
-      } else {
-        Close(card);  // Remember non-FIDO cards until removal or state change.
+      } else if (!transport_error) {
+        // Only a completed negative probe is cached as non-FIDO. Transport
+        // failures must be retried even if presence/ATR have not changed.
+        card.state = Card::State::kNotFido;
       }
-      cards_.emplace(state.reader, std::move(card));
     }
     for (auto it = cards_.begin(); it != cards_.end();) {
       if (!std::ranges::contains(present, it->first)) {
-        Close(it->second);
         it = cards_.erase(it);
       } else {
         ++it;
@@ -119,16 +145,31 @@ class ReaderWorker {
                                                bool ctap2,
                                                CancelFlag cancelled) {
     for (auto& [reader, card] : cards_) {
-      if (card.id != id || !card.handle) {
+      if (card.id != id) {
         continue;
       }
-      auto response =
-          Exchange(base::BindRepeating(&ReaderWorker::TransmitCard,
-                                       base::Unretained(this), card.handle),
-                   command, ctap2, *cancelled);
-      if (!response || cancelled->load()) {
-        Close(card);
+      auto retry = [&card] {
+        card.state = Card::State::kRetry;
         card.id.clear();
+      };
+      if (cancelled->load()) {
+        retry();
+        return std::vector<uint8_t>{0x2d};
+      }
+      ScopedCard connection(*api_, context_, reader);
+      bool transport_error = false;
+      auto transmit = base::BindRepeating(
+          &ReaderWorker::TransmitCard, base::Unretained(this),
+          connection.handle(), &transport_error);
+      if (!connection.valid() || !SelectFidoApplet(transmit)) {
+        retry();
+        return std::nullopt;
+      }
+      auto response = Exchange(transmit, command, ctap2, *cancelled);
+      if (!response || cancelled->load()) {
+        // Retire the failed live session, not the physical card. A later poll
+        // probes again and assigns a fresh ID without replaying this command.
+        retry();
       }
       return response;
     }
@@ -137,30 +178,25 @@ class ReaderWorker {
 
  private:
   struct Card {
-    PcscCard handle = 0;
+    enum class State { kRetry, kFido, kNotFido };
+    State state = State::kRetry;
     uint32_t stamp = 0;
     std::vector<uint8_t> atr;
     std::string id;
   };
   std::optional<std::vector<uint8_t>> TransmitCard(
       PcscCard handle,
+      bool* transport_error,
       std::vector<uint8_t> command) {
     std::vector<uint8_t> response;
     if (api_->Transmit(handle, PcscProtocolPci::kT1, command, &response) !=
         kSCardSSuccess) {
+      *transport_error = true;
       return std::nullopt;
     }
     return response;
   }
-  void Close(Card& card) {
-    if (card.handle) {
-      api_->Disconnect(std::exchange(card.handle, 0), kSCardLeaveCard);
-    }
-  }
   void Reset() {
-    for (auto& [reader, card] : cards_) {
-      Close(card);
-    }
     cards_.clear();
     if (context_) {
       api_->ReleaseContext(std::exchange(context_, 0));

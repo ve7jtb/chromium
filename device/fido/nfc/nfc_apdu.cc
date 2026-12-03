@@ -59,10 +59,13 @@ std::optional<std::vector<uint8_t>> Exchange(
     if (cancelled.load()) {
       return std::vector<uint8_t>{0x2d};  // CTAP2_ERR_KEEPALIVE_CANCEL
     }
-    const size_t count = std::min(command.size(), size_t{255});
+    const size_t count = std::min(command.size(), size_t{240});
     const bool more = command.size() > count;
+    // CTAP 2.3 section 11.3.6 requires P1=0 for intermediate CTAP2
+    // fragments. Only the final NFCCTAP_MSG advertises GETRESPONSE support.
     std::vector<uint8_t> apdu{static_cast<uint8_t>(cla | (more ? 0x10 : 0)),
-                              ins, p1, p2};
+                              ins, static_cast<uint8_t>(ctap2 && more ? 0 : p1),
+                              p2};
     if (count) {
       apdu.push_back(static_cast<uint8_t>(count));
       apdu.insert(apdu.end(), command.begin(), command.begin() + count);
