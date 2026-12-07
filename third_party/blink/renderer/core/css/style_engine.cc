@@ -34,7 +34,6 @@
 
 #include "base/auto_reset.h"
 #include "base/functional/function_ref.h"
-#include "base/hash/hash.h"
 #include "base/rand_util.h"
 #include "third_party/blink/public/mojom/timing/resource_timing.mojom-blink.h"
 #include "third_party/blink/renderer/core/css/cascade_layer_map.h"
@@ -54,6 +53,8 @@
 #include "third_party/blink/renderer/core/css/font_face_cache.h"
 #include "third_party/blink/renderer/core/css/invalidation/invalidation_set.h"
 #include "third_party/blink/renderer/core/css/media_feature_overrides.h"
+#include "third_party/blink/renderer/core/css/media_list.h"
+#include "third_party/blink/renderer/core/css/media_query_evaluator.h"
 #include "third_party/blink/renderer/core/css/media_values.h"
 #include "third_party/blink/renderer/core/css/mixin_map.h"
 #include "third_party/blink/renderer/core/css/navigation_query.h"
@@ -91,8 +92,10 @@
 #include "third_party/blink/renderer/core/dom/processing_instruction.h"
 #include "third_party/blink/renderer/core/dom/scriptable_document_parser.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
+#include "third_party/blink/renderer/core/dom/slot_assignment_recalc_forbidden_scope.h"
 #include "third_party/blink/renderer/core/frame/frame_owner.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
+#include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/frame/settings.h"
 #include "third_party/blink/renderer/core/frame/viewport_data.h"
 #include "third_party/blink/renderer/core/frame/visual_viewport.h"
@@ -128,6 +131,8 @@
 #include "third_party/blink/renderer/core/view_transition/view_transition.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_supplement.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_utils.h"
+#include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
+#include "third_party/blink/renderer/platform/crypto.h"
 #include "third_party/blink/renderer/platform/fonts/font_selector.h"
 #include "third_party/blink/renderer/platform/geometry/physical_size.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
@@ -141,6 +146,28 @@
 namespace blink {
 
 namespace {
+
+constexpr wtf_size_t kSheetCacheHashThreshold = 1024;
+
+AtomicString KeyForStyleSheetContents(const String& text) {
+  // The style sheet text can be long; hundreds of kilobytes. In order not to
+  // insert such a huge string into the AtomicString table, we take its
+  // cryptographic hash instead and use that.
+  // Note that in many cases, we won't actually be able to free the
+  // memory used by the string, since it may e.g. be already stuck in
+  // the DOM (as text contents of the <style> tag), but it may eventually
+  // be parked (compressed, or stored to disk) if there's memory pressure,
+  // or otherwise dropped, so this keeps us from being the only thing
+  // that keeps it alive.
+  if (text.length() >= kSheetCacheHashThreshold) {
+    DigestValue digest;
+    if (!ComputeDigest(HashAlgorithm::kSha256, text.RawByteSpan(), digest)) {
+      return g_null_atom;
+    }
+    return AtomicString(digest);
+  }
+  return AtomicString(text);
+}
 
 CSSFontSelector* CreateCSSFontSelectorFor(Document& document) {
   DCHECK(document.GetFrame());
@@ -279,6 +306,7 @@ StyleEngine::~StyleEngine() = default;
 
 StyleSheetCollection& StyleEngine::EnsureStyleSheetCollectionFor(
     TreeScope& tree_scope) {
+  CHECK_EQ(tree_scope.GetDocument(), GetDocument());
   if (tree_scope == document_) {
     return GetDocumentStyleSheetCollection();
   }
@@ -428,7 +456,8 @@ void StyleEngine::RemovePendingBlockingSheet(Node& style_sheet_candidate_node,
 }
 
 void StyleEngine::SetNeedsActiveStyleUpdate(TreeScope& tree_scope) {
-  DCHECK(tree_scope.RootNode().isConnected());
+  CHECK(tree_scope.RootNode().isConnected());
+  CHECK_EQ(tree_scope.GetDocument(), GetDocument());
   if (GetDocument().IsActive()) {
     MarkTreeScopeDirty(tree_scope);
   }
@@ -499,10 +528,10 @@ void StyleEngine::AdoptedStyleSheetAdded(TreeScope& tree_scope,
 
 void StyleEngine::AdoptedStyleSheetRemoved(TreeScope& tree_scope,
                                            CSSStyleSheet* sheet) {
+  sheet->RemovedReferenceFromTreeScope(tree_scope);
   if (GetDocument().IsDetached()) {
     return;
   }
-  sheet->RemovedReferenceFromTreeScope(tree_scope);
   if (!tree_scope.RootNode().isConnected()) {
     return;
   }
@@ -517,7 +546,10 @@ void StyleEngine::MediaQueryAffectingValueChanged(TreeScope& tree_scope,
   auto* collection = StyleSheetCollectionFor(tree_scope);
   DCHECK(collection);
   // Regular media queries are invalidated through rebuilding of the RuleSets.
-  if (AffectedByMediaValueChange(collection->ActiveStyleSheets(), change)) {
+  if (AffectedByMediaValueChange(collection->ActiveStyleSheets(), change) ||
+      (media_query_evaluator_ &&
+       collection->DidLinkMediaResultsChange(*media_query_evaluator_,
+                                             media_query_result_flags_))) {
     SetNeedsActiveStyleUpdate(tree_scope);
   }
 
@@ -579,12 +611,12 @@ void StyleEngine::MediaQueryAffectingValueChanged(
   }
 }
 
-void StyleEngine::AddTextTrack(TextTrack* text_track) {
-  text_tracks_.insert(text_track);
+bool StyleEngine::AddTextTrack(TextTrack& text_track) {
+  return text_tracks_.insert(&text_track).is_new_entry;
 }
 
-void StyleEngine::RemoveTextTrack(TextTrack* text_track) {
-  text_tracks_.erase(text_track);
+void StyleEngine::RemoveTextTrack(TextTrack& text_track) {
+  text_tracks_.erase(&text_track);
 }
 
 Element* StyleEngine::EnsureVTTOriginatingElement() {
@@ -602,21 +634,10 @@ void StyleEngine::MediaQueryAffectingValueChanged(
     return;
   }
 
-  for (auto& text_track : text_tracks) {
-    bool style_needs_recalc = false;
-    auto style_sheets = text_track->GetCSSStyleSheets();
-    for (const auto& sheet : style_sheets) {
-      StyleSheetContents* contents = sheet->Contents();
-      if (contents->HasMediaQueries()) {
-        style_needs_recalc = true;
-        contents->ClearRuleSet();
-      }
-    }
-
-    if (style_needs_recalc && text_track->Owner()) {
-      // Use kSubtreeTreeStyleChange instead of RuleSet style invalidation
-      // because it won't be expensive for tracks and we won't have dynamic
-      // changes.
+  for (TextTrack* text_track : text_tracks) {
+    if (text_track->ClearMediaQueryRuleSets()) {
+      // Use kSubtreeStyleChange instead of RuleSet style invalidation because
+      // it won't be expensive for tracks and we won't have dynamic changes.
       text_track->Owner()->SetNeedsStyleRecalc(
           kSubtreeStyleChange,
           StyleChangeReasonForTracing::Create(style_change_reason::kShadow));
@@ -636,13 +657,14 @@ void StyleEngine::MediaQueryAffectingValueChanged(MediaValueChange change) {
   }
 }
 
-void StyleEngine::PrepareUpdateActiveStyleSheetsInShadow(
-    TreeScope* tree_scope,
-    UnorderedTreeScopeSet& tree_scopes_removed) {
-  DCHECK_NE(tree_scope, document_);
-  auto* collection = StyleSheetCollectionFor(*tree_scope);
+void StyleEngine::PrepareActiveStyleSheetsAndUpdateMixins(
+    TreeScope& tree_scope,
+    const MediaQueryEvaluator& medium,
+    UnorderedTreeScopeSet& scopes_with_changed_mixins) {
+  auto* collection = StyleSheetCollectionFor(tree_scope);
   DCHECK(collection);
-  collection->PrepareUpdateActiveStyleSheets();
+  collection->PrepareUpdateActiveStyleSheets(medium, media_query_result_flags_);
+  collection->UpdateMixins(medium, scopes_with_changed_mixins);
 }
 
 void StyleEngine::UpdateActiveUserStyleSheets() {
@@ -684,16 +706,13 @@ void StyleEngine::UpdateActiveStyleSheets() {
 
   UnorderedTreeScopeSet scopes_with_changed_mixins;
   if (ShouldUpdateDocumentStyleSheetCollection()) {
-    document_style_sheet_collection_->PrepareUpdateActiveStyleSheets();
-    document_style_sheet_collection_->UpdateMixins(medium,
-                                                   scopes_with_changed_mixins);
+    PrepareActiveStyleSheetsAndUpdateMixins(GetDocument(), medium,
+                                            scopes_with_changed_mixins);
   }
   if (ShouldUpdateShadowTreeStyleSheetCollection()) {
-    UnorderedTreeScopeSet tree_scopes_removed;
     for (TreeScope* tree_scope : initially_dirty_tree_scopes) {
-      PrepareUpdateActiveStyleSheetsInShadow(tree_scope, tree_scopes_removed);
-      StyleSheetCollectionFor(*tree_scope)
-          ->UpdateMixins(medium, scopes_with_changed_mixins);
+      PrepareActiveStyleSheetsAndUpdateMixins(*tree_scope, medium,
+                                              scopes_with_changed_mixins);
     }
   }
 
@@ -743,12 +762,10 @@ void StyleEngine::UpdateActiveStyleSheets() {
       }
     }
 
-    UnorderedTreeScopeSet tree_scopes_removed;
     for (TreeScope* tree_scope : scopes_to_prepare) {
       dirty_tree_scopes_.insert(tree_scope);
-      PrepareUpdateActiveStyleSheetsInShadow(tree_scope, tree_scopes_removed);
-      StyleSheetCollectionFor(*tree_scope)
-          ->UpdateMixins(medium, scopes_with_changed_mixins);
+      PrepareActiveStyleSheetsAndUpdateMixins(*tree_scope, medium,
+                                              scopes_with_changed_mixins);
     }
     for (TreeScope* tree_scope : scopes_with_inherited_mixin_changes) {
       StyleSheetCollection& collection = *StyleSheetCollectionFor(*tree_scope);
@@ -1118,6 +1135,7 @@ void StyleEngine::DidDetach() {
   global_rule_set_ = nullptr;
   dirty_tree_scopes_.clear();
   active_tree_scopes_.clear();
+  text_tracks_.clear();
   viewport_resolver_ = nullptr;
   media_query_evaluator_ = nullptr;
   style_invalidation_root_.Clear();
@@ -1313,22 +1331,22 @@ StyleSheetContents* StyleEngine::FindStyleSheetContents(
   if (!parser_context) {
     return nullptr;
   }
-  AtomicString key;
-  if (text.length() >= 1024) {
-    size_t digest = FastHash(text.RawByteSpan());
-    key = AtomicString(base::byte_span_from_ref(digest));
-  } else {
-    key = AtomicString(text);
+  AtomicString key = KeyForStyleSheetContents(text);
+  if (key.IsNull()) {
+    return nullptr;
   }
 
-  auto it = text_to_sheet_cache_.find(key);
-  if (it == text_to_sheet_cache_.end()) {
+  auto& cache = text.length() >= kSheetCacheHashThreshold
+                    ? hashed_text_to_sheet_cache_
+                    : text_to_sheet_cache_;
+  auto it = cache.find(key);
+  if (it == cache.end()) {
     return nullptr;
   }
   StyleSheetContents* contents = it->value;
   if (!contents || !contents->IsCacheableForStyleElement() ||
       !contents->ParserContext()) {
-    text_to_sheet_cache_.erase(it);
+    cache.erase(it);
     return nullptr;
   }
   if (*contents->ParserContext() != *parser_context) {
@@ -1345,24 +1363,14 @@ void StyleEngine::AddStyleSheetContents(const String& text,
       !contents->ParserContext()) {
     return;
   }
-  // The style sheet text can be long; hundreds of kilobytes. In order not to
-  // insert such a huge string into the AtomicString table, we take its hash
-  // instead and use that. (This is not a cryptographic hash, so a page could
-  // cause collisions if it wanted to, but only within its own renderer.)
-  // Note that in many cases, we won't actually be able to free the
-  // memory used by the string, since it may e.g. be already stuck in
-  // the DOM (as text contents of the <style> tag), but it may eventually
-  // be parked (compressed, or stored to disk) if there's memory pressure,
-  // or otherwise dropped, so this keeps us from being the only thing
-  // that keeps it alive.
-  AtomicString key;
-  if (text.length() >= 1024) {
-    size_t digest = FastHash(text.RawByteSpan());
-    key = AtomicString(base::byte_span_from_ref(digest));
-  } else {
-    key = AtomicString(text);
+  AtomicString key = KeyForStyleSheetContents(text);
+  if (key.IsNull()) {
+    return;
   }
-  text_to_sheet_cache_.Set(key, contents);
+  auto& cache = text.length() >= kSheetCacheHashThreshold
+                    ? hashed_text_to_sheet_cache_
+                    : text_to_sheet_cache_;
+  cache.Set(key, contents);
 }
 
 void StyleEngine::CollectUserStyleFeaturesTo(RuleFeatureSet& features) const {
@@ -4226,6 +4234,7 @@ void StyleEngine::RecalcStyle(StyleRecalcChange change,
                               const StyleRecalcContext& style_recalc_context) {
   DCHECK(GetDocument().documentElement());
   ScriptForbiddenScope forbid_script;
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
   SkipStyleRecalcScope skip_scope(*this);
   CheckPseudoHasCacheScope check_pseudo_has_cache_scope(
       &GetDocument(), /*within_selector_checking=*/false);
@@ -4256,6 +4265,7 @@ void StyleEngine::RecalcPositionTryStyleForPseudoElement(
     const StyleRecalcChange style_recalc_change,
     const StyleRecalcContext& style_recalc_context) {
   ScriptForbiddenScope forbid_script;
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
   SkipStyleRecalcScope skip_scope(*this);
   CheckPseudoHasCacheScope check_pseudo_has_cache_scope(
       &GetDocument(), /*within-selector_checking=*/false);
@@ -4267,6 +4277,8 @@ void StyleEngine::RecalcPositionTryStyleForPseudoElement(
 }
 
 void StyleEngine::RecalcStyle() {
+  ScriptForbiddenScope forbid_script;
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
   RecalcStyle(
       {}, StyleRecalcContext::FromAncestors(style_recalc_root_.RootElement()));
 }
@@ -4296,6 +4308,8 @@ void StyleEngine::RebuildLayoutTree(Element* size_container) {
   {
     DCHECK(GetDocument().documentElement());
     DCHECK(!InRebuildLayoutTree());
+    ScriptForbiddenScope forbid_script;
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
     base::AutoReset<bool> rebuild_scope(&in_layout_tree_rebuild_, true);
 
     // We need a root scope here in case we recalc style for ::first-letter
@@ -4337,6 +4351,8 @@ void StyleEngine::ReattachContainerSubtree(Element& container) {
   DCHECK(container.NeedsReattachLayoutTree());
   DCHECK(CountersChanged() || DynamicTo<HTMLFieldSetElement>(container));
 
+  ScriptForbiddenScope forbid_script;
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
   base::AutoReset<bool> rebuild_scope(&in_layout_tree_rebuild_, true);
   container.ReattachLayoutTreeChildren(base::PassKey<StyleEngine>());
   RebuildLayoutTreeForTraversalRootAncestors(&container,
@@ -4987,6 +5003,36 @@ StyleEngine::FindFunctionAcrossScopes(const AtomicString& name,
   return {nullptr, nullptr};
 }
 
+void StyleEngine::AddPendingAnimationStyleRecalc(Element& element) {
+  DCHECK_EQ(&element.GetDocument(), &GetDocument());
+  pending_animation_style_recalc_elements_.insert(&element);
+  if (LocalFrameView* view = GetDocument().View()) {
+    view->ScheduleAnimation(cc::BeginMainFrameReason::kAnimation);
+  }
+}
+
+bool StyleEngine::HasPendingAnimationStyleRecalc(const Element& element) const {
+  return pending_animation_style_recalc_elements_.Contains(
+      const_cast<Element*>(&element));
+}
+
+void StyleEngine::ApplyPendingAnimationStyleRecalcs() {
+  CHECK(!GetDocument().InStyleRecalc());
+  CHECK(!InApplyAnimationUpdate());
+  if (pending_animation_style_recalc_elements_.empty()) {
+    return;
+  }
+  HeapHashSet<WeakMember<Element>> pending;
+  pending.swap(pending_animation_style_recalc_elements_);
+  for (Element* element : pending) {
+    if (!element || !element->isConnected() ||
+        element->GetDocument() != GetDocument()) {
+      continue;
+    }
+    element->SetNeedsAnimationStyleRecalc();
+  }
+}
+
 void StyleEngine::Trace(Visitor* visitor) const {
   visitor->Trace(document_);
   visitor->Trace(injected_user_style_sheets_);
@@ -5015,9 +5061,12 @@ void StyleEngine::Trace(Visitor* visitor) const {
   visitor->Trace(layout_tree_rebuild_root_);
   visitor->Trace(font_selector_);
   visitor->Trace(text_to_sheet_cache_);
+  visitor->Trace(hashed_text_to_sheet_cache_);
   visitor->Trace(tracker_);
   visitor->Trace(text_tracks_);
   visitor->Trace(vtt_originating_element_);
+  visitor->Trace(applying_animation_update_element_);
+  visitor->Trace(pending_animation_style_recalc_elements_);
   visitor->Trace(parent_for_detached_subtree_);
   visitor->Trace(view_transition_rule_);
   visitor->Trace(view_transition_preview_rule_);
@@ -5037,14 +5086,43 @@ void StyleEngine::Trace(Visitor* visitor) const {
   FontSelectorClient::Trace(visitor);
 }
 
+void StyleEngine::UpdateStyleRecalcRootAfterDetach() {
+  if (GetDocument().InStyleRecalc()) {
+    return;
+  }
+  if (Node* root_node = style_recalc_root_.GetRootNode();
+      root_node && !root_node->IsDocumentNode() &&
+      !root_node->IsDirtyForStyleRecalc() &&
+      !root_node->ChildNeedsStyleRecalc()) {
+    style_recalc_root_.Clear();
+    if (Element* document_element = GetDocument().documentElement();
+        document_element && (document_element->IsDirtyForStyleRecalc() ||
+                             document_element->ChildNeedsStyleRecalc())) {
+      style_recalc_root_.Update(nullptr, &GetDocument());
+    }
+  }
+}
+
 void StyleEngine::DetachDisplayLockedFlatTreeMovedNodesIfNeeded() {
   if (flat_tree_moved_nodes_.empty()) {
     return;
   }
   HeapHashSet<WeakMember<Node>> moved_nodes;
   moved_nodes.swap(flat_tree_moved_nodes_);
-  if (GetDocument().GetDisplayLockDocumentState().LockedDisplayLockCount() ==
-      0) {
+  DisplayLockDocumentState& display_lock_state =
+      GetDocument().GetDisplayLockDocumentState();
+  if (!GetDocument().TopLayerElements().empty()) {
+    // Flat-tree moves via moveBefore() or slot reassignment keep open
+    // popovers/dialogs in the top layer without calling
+    // ElementAddedToTopLayer() or ElementRemovedFromTopLayer(). Recompute which
+    // display locks have top-layer descendants now that slot assignments are
+    // clean. This must happen even if no locks are currently locked (so
+    // unlocked locks update SubtreeHasTopLayerElement()) and before checking
+    // LockedAncestorPreventingStyle() below (as a moved top-layer descendant
+    // unlocks an off-screen content-visibility:auto ancestor).
+    display_lock_state.UpdateTopLayerElementAncestorLocks();
+  }
+  if (display_lock_state.LockedDisplayLockCount() == 0) {
     return;
   }
   for (Node* node : moved_nodes) {
@@ -5061,17 +5139,7 @@ void StyleEngine::DetachDisplayLockedFlatTreeMovedNodesIfNeeded() {
       {
         DetachLayoutTreeScope detach_scope(*this);
         node->DetachLayoutTree();
-        if (Node* root_node = style_recalc_root_.GetRootNode();
-            root_node && !root_node->IsDocumentNode() &&
-            !root_node->IsDirtyForStyleRecalc() &&
-            !root_node->ChildNeedsStyleRecalc()) {
-          style_recalc_root_.Clear();
-          if (Element* document_element = GetDocument().documentElement();
-              document_element && (document_element->IsDirtyForStyleRecalc() ||
-                                   document_element->ChildNeedsStyleRecalc())) {
-            style_recalc_root_.Update(nullptr, &GetDocument());
-          }
-        }
+        UpdateStyleRecalcRootAfterDetach();
       }
       node->SetStyleChangeOnInsertion();
       node->SetForceReattachLayoutTree();
@@ -5131,6 +5199,14 @@ void StyleEngine::InvalidateSVGResourcesAfterDetach() {
 bool StyleEngine::AllowSkipStyleRecalcForScope() const {
   if (InContainerQueryStyleRecalc()) {
     return true;
+  }
+  if (InPositionTryStyleRecalc()) {
+    // Speculative @position-try fallback can't skip style, because a fallback
+    // that overflows and reverts before laying out descendants can leave a
+    // skipped size container inside a subtree that will no longer be laid out
+    // (for example, a content-visibility: auto lock temporarily allowed by an
+    // anchored() scroll-marker-group rule), so its recalc would never resume.
+    return false;
   }
   if (LocalFrameView* view = GetDocument().View()) {
     // Existing layout roots before starting style recalc may end up being

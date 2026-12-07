@@ -1077,10 +1077,12 @@ public class WebContentsAccessibilityTest {
 
     @Test
     @SmallTest
-    @DisabledTest(message = "crbug.com/490529464")
     @MinAndroidSdkLevel(Build.VERSION_CODES.TIRAMISU)
     @EnableFeatures(ContentFeatures.ACCESSIBILITY_REQUEST_SCOPED_CONTENT_CHANGED_EVENTS)
     public void testStaleNode_LabeledBy() throws Throwable {
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> AccessibilityStateTestHelper.setIsAccessibilityToolPresentForTesting(true));
+
         // HTML from description.
         String html =
                 """
@@ -1108,11 +1110,6 @@ public class WebContentsAccessibilityTest {
         // To avoid targeting root node
         mActivityTestRule.mWcax.setMaxContentChangedEventsToFireForTesting(10);
 
-        var histogramWatcher =
-                HistogramWatcher.newBuilder()
-                        .expectIntRecord(ACCESSIBILITY_FAKE_CACHE_PERCENTAGE_STALE_NODES, 0)
-                        .build();
-
         int label1Vvid = waitForNodeMatching(sViewIdResourceNameMatcher, "label1");
         int infoPanel1Vvid = waitForNodeMatching(sViewIdResourceNameMatcher, "info_panel_1");
         int infoPanel2Vvid = waitForNodeMatching(sViewIdResourceNameMatcher, "info_panel_2");
@@ -1137,11 +1134,17 @@ public class WebContentsAccessibilityTest {
         // Signal end of test to trigger validation.
         mActivityTestRule.sendEndOfTestSignal();
 
-        // Record histograms.
-        mActivityTestRule.mWcax.forceRecordFakeCacheHistogramsForTesting();
-
-        // Assert histogram was recorded.
-        histogramWatcher.assertExpected();
+        // Record histograms on UI thread to match experiment callback threading.
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    var histogramWatcher =
+                            HistogramWatcher.newBuilder()
+                                    .expectIntRecord(
+                                            ACCESSIBILITY_FAKE_CACHE_PERCENTAGE_STALE_NODES, 0)
+                                    .build();
+                    mActivityTestRule.mWcax.forceRecordFakeCacheHistogramsForTesting();
+                    histogramWatcher.assertExpected();
+                });
     }
 
     /** Test that UMA histograms are recorded for AX Mode Complete. */
@@ -1485,7 +1488,6 @@ public class WebContentsAccessibilityTest {
     @Test
     @SmallTest
     @DisableFeatures(ContentFeatures.ACCESSIBILITY_DEPRECATE_JAVA_NODE_CACHE)
-    @DisabledTest(message = "Flaky, see crbug.com/457725708")
     public void testUMAHistograms_Cache() throws Throwable {
         // Build a simple web page with a few nodes to traverse.
         setupTestWithHTML(
@@ -4594,6 +4596,7 @@ public class WebContentsAccessibilityTest {
      */
     @Test
     @SmallTest
+    @DisabledTest(message = "https://crbug.com/592684022")
     public void testPerformAction_setExtendedSelection_ignoredNodes() throws Throwable {
         setupTestWithHTML("<p id=\"target\">Selectable text</p>");
 
@@ -5572,6 +5575,59 @@ public class WebContentsAccessibilityTest {
                 /* expectChildOffsetOnRoot= */ false);
     }
 
+    /**
+     * Test extending selection right past a trailing {@code <br>} line break ({@code (br, 1,
+     * kText)}), both before and after inline text boxes are loaded. The trailing {@code
+     * aria-hidden} span keeps a valid DOM position after {@code <br>} while making {@code <br>} the
+     * last child of {@code p} in the accessibility tree so offset 7 resolves to {@code (br, 1)}.
+     */
+    @Test
+    @SmallTest
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_SELECTION_OFFSET_TYPES)
+    public void testPerformAction_setExtendedSelection_acrossLineBreak() throws Throwable {
+        setupTestWithHTML("<p id='p'>Line 1<br><span aria-hidden='true'>Hidden</span></p>");
+
+        int rootVvid = waitForNodeMatching(sClassNameMatcher, "android.webkit.WebView");
+        int pVvid = waitForNodeMatching(sViewIdResourceNameMatcher, "p");
+
+        // Offset 6 is before `<br>`; offset 7 is immediately after `<br>`. Select up to 6 first so
+        // advancing to 7 changes the selection and dispatches a selection event.
+        setAndAssertExtendedSelection(
+                rootVvid, pVvid, 0, OFFSET_TYPE_TEXT, pVvid, 6, OFFSET_TYPE_TEXT);
+        setAndAssertExtendedSelection(
+                rootVvid, pVvid, 0, OFFSET_TYPE_TEXT, pVvid, 7, OFFSET_TYPE_TEXT);
+
+        // Repeat with inline text boxes loaded on `p`.
+        focusNode(pVvid);
+        setAndAssertExtendedSelection(
+                rootVvid, pVvid, 0, OFFSET_TYPE_TEXT, pVvid, 6, OFFSET_TYPE_TEXT);
+        setAndAssertExtendedSelection(
+                rootVvid, pVvid, 0, OFFSET_TYPE_TEXT, pVvid, 7, OFFSET_TYPE_TEXT);
+    }
+
+    /**
+     * End-to-end smoke test for legacy {@code ACTION_SET_SELECTION} on a {@code contenteditable}
+     * starting with a void {@code <img>} element, where {@code CreatePositionForSelectionAt(0)}
+     * sends {@code (img, 0, OffsetType::kText)}. Since {@code <img>} has text length 0 on Android,
+     * this verifies the action succeeds without hitting the {@code DUMP_WILL_BE_CHECK} in {@code
+     * WebAXObject::SetSelection()}, rather than distinguishing before vs. after {@code <img>}
+     * (covered by {@code WebAXObjectSetSelectionOnVoidLeafAndEmptyContainer} in Blink).
+     */
+    @Test
+    @SmallTest
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_SELECTION_OFFSET_TYPES)
+    public void testPerformAction_setSelection_contentEditableStartingWithImage() throws Throwable {
+        setupTestWithHTML("<div id='ce' contenteditable='true'><img alt='pic'>Hello</div>");
+
+        int ceVvid = waitForNodeMatching(sViewIdResourceNameMatcher, "ce");
+        Assert.assertTrue(setSelection(ceVvid, /* start= */ 0, /* end= */ 3));
+
+        mActivityTestRule.sendEndOfTestSignal();
+        AccessibilityNodeInfoCompat ceNodeInfo = createAccessibilityNodeInfo(ceVvid);
+        Assert.assertEquals(PERFORM_ACTION_ERROR, 0, ceNodeInfo.getTextSelectionStart());
+        Assert.assertEquals(PERFORM_ACTION_ERROR, 3, ceNodeInfo.getTextSelectionEnd());
+    }
+
     /** Test that the performAction for ACTION_CUT works properly with accessibility. */
     @Test
     @SmallTest
@@ -6149,7 +6205,6 @@ public class WebContentsAccessibilityTest {
     /** Test that the performAction for ACTION_SHOW_ON_SCREEN works properly with accessibility. */
     @Test
     @SmallTest
-    @DisabledTest(message = "https://crbug.com/1294296")
     public void testPerformAction_showOnScreen() throws Throwable {
         // Build a simple web page with a scrollable view.
         setupTestFromFile("content/test/data/android/scroll_element_offscreen.html");
@@ -6158,7 +6213,6 @@ public class WebContentsAccessibilityTest {
         int vvid = waitForNodeMatching(sTextMatcher, "Example Text 77");
         mNodeInfo = createAccessibilityNodeInfo(vvid);
         Assert.assertNotNull(NODE_TIMEOUT_ERROR, mNodeInfo);
-        Assert.assertNotNull(NODE_EXTRAS_UNCLIPPED_ERROR, mNodeInfo.getExtras());
         Rect originalBounds = new Rect(-1, -1, -1, -1);
         mNodeInfo.getBoundsInScreen(originalBounds);
         Assert.assertTrue(BOUNDING_BOX_ERROR, originalBounds.top > 0);
@@ -6167,27 +6221,29 @@ public class WebContentsAccessibilityTest {
                 OFFSCREEN_BUNDLE_EXTRA_ERROR,
                 mNodeInfo.getExtras().containsKey(EXTRAS_KEY_OFFSCREEN));
 
-        // Send an action and poll for update.
-        Assert.assertTrue(
-                performActionOnUiThread(
-                        vvid,
-                        ACTION_SHOW_ON_SCREEN,
-                        null,
-                        () -> {
-                            return !createAccessibilityNodeInfo(vvid)
-                                    .getExtras()
-                                    .containsKey(EXTRAS_KEY_OFFSCREEN);
-                        }));
-        mNodeInfo = createAccessibilityNodeInfo(vvid);
-        Rect updatedBounds = new Rect(-1, -1, -1, -1);
-        mNodeInfo.getBoundsInScreen(updatedBounds);
-
-        // Verify the bounds have decreased (moved up), and the offscreen extra has been removed.
-        Assert.assertTrue(BOUNDING_BOX_ERROR, originalBounds.top > updatedBounds.top);
-        Assert.assertTrue(BOUNDING_BOX_ERROR, originalBounds.bottom > updatedBounds.bottom);
-        Assert.assertFalse(
-                OFFSCREEN_BUNDLE_EXTRA_ERROR,
-                mNodeInfo.getExtras().containsKey(EXTRAS_KEY_OFFSCREEN));
+        // Send an action and poll until scroll offset, bounds, and offscreen state converge.
+        Assert.assertTrue(performActionOnUiThread(vvid, ACTION_SHOW_ON_SCREEN, null));
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    float scrollY = mActivityTestRule.mWcax.getScrollYForTesting();
+                    Criteria.checkThat(scrollY, Matchers.greaterThan(0f));
+                    AccessibilityNodeInfoCompat info = createAccessibilityNodeInfo(vvid);
+                    Criteria.checkThat(NODE_TIMEOUT_ERROR, info, Matchers.notNullValue());
+                    Criteria.checkThat(
+                            OFFSCREEN_BUNDLE_EXTRA_ERROR,
+                            info.getExtras().containsKey(EXTRAS_KEY_OFFSCREEN),
+                            Matchers.is(false));
+                    Rect updatedBounds = new Rect();
+                    info.getBoundsInScreen(updatedBounds);
+                    Criteria.checkThat(
+                            BOUNDING_BOX_ERROR,
+                            updatedBounds.top,
+                            Matchers.lessThan(originalBounds.top));
+                    Criteria.checkThat(
+                            BOUNDING_BOX_ERROR,
+                            updatedBounds.bottom,
+                            Matchers.lessThan(originalBounds.bottom));
+                });
     }
 
     /**
@@ -7252,6 +7308,10 @@ public class WebContentsAccessibilityTest {
         Assert.assertNotNull(NODE_TIMEOUT_ERROR, nodeInfo1);
         Assert.assertNotNull(NODE_TIMEOUT_ERROR, nodeInfo2);
         Assert.assertNotNull(NODE_TIMEOUT_ERROR, nodeInfo3);
+
+        // Flush an atomic update so mMaxNodesInCache records all 4 cached nodes (root + 3
+        // paragraphs) before focusNode() evicts entries from mNodeInfoCache.
+        mActivityTestRule.sendReadyForTestSignal();
 
         // Focus each node in turn to generate events.
         focusNode(vvId1);

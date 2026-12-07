@@ -157,6 +157,7 @@ external/wpt/html/cross-origin-opener-policy/javascript-url.https.html*
 external/wpt/html/links/stylesheet/quirk-origin-check-recursive-import.html
 external/wpt/html/rendering/widgets/baseline-alignment-and-overflow.tentative.html
 external/wpt/html/rendering/widgets/input-time-content-size.html
+external/wpt/html/rendering/widgets/textarea-scrollbar-sizing-001.html
 external/wpt/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-iframe-loading-lazy-nav-form-submit.html
 external/wpt/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-iframe-loading-lazy-nav-link-click-fragment.html
 external/wpt/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-iframe-loading-lazy-nav-meta-refresh.optional.html
@@ -461,6 +462,7 @@ virtual/direct-sockets/external/wpt/direct-sockets/disabled-by-permissions-polic
 virtual/direct-sockets/external/wpt/direct-sockets/tcp_socket.https.html
 virtual/direct-sockets/external/wpt/direct-sockets/udp_socket.https.html
 virtual/direct-sockets/external/wpt/direct-sockets/udp_socket_multicast.https.html
+virtual/direct-sockets/external/wpt/direct-sockets/window-open-brand-check.https.html
 virtual/isolated-context/wpt_internal/*
 virtual/isolated-context-stable/wpt_internal/*
 external/wpt/subapps/*

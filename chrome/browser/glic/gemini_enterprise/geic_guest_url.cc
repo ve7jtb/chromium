@@ -4,6 +4,7 @@
 
 #include "chrome/browser/glic/gemini_enterprise/geic_guest_url.h"
 
+#include <algorithm>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -13,6 +14,7 @@
 
 #include "base/containers/fixed_flat_map.h"
 #include "base/containers/map_util.h"
+#include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
@@ -26,6 +28,107 @@
 namespace geic {
 
 namespace {
+
+constexpr std::string_view kSidePanelPath = "/side-panel";
+constexpr std::string_view kWorkMountSegment = "work";
+constexpr std::string_view kGeminiEnterpriseMountSegment = "gemini-enterprise";
+constexpr std::string_view kUserMountSegment = "u";
+
+// Returns the client type for bare `/side-panel` from `host`. Kept separate
+// from `GetGeicSkillsPath()`'s `kGeminiAtWorkHostDefaultMounts` because
+// `SkillsUrl()` intentionally treats only `gemini.cloud.google` and
+// `gemini.google.com` as mountless/work hosts (preserving `/r/skills` on
+// `enterprise.gemini.{google.com,cloud.google}`), whereas bare `/side-panel`
+// routes root catch-all hosts (`enterprise.gemini.{google.com,cloud.google}`,
+// `gemini.cloud.google`) to Gemini Agent and `gemini.google.com` away from GE
+// Classic.
+GeicGuestClientType GetBareSidePanelClientType(std::string_view host) {
+  static constexpr auto kBareSidePanelClientTypes =
+      base::MakeFixedFlatMap<std::string_view, GeicGuestClientType>({
+          {"enterprise.gemini.cloud.google", GeicGuestClientType::kGeminiAgent},
+          {"enterprise.gemini.google.com", GeicGuestClientType::kGeminiAgent},
+          {"gemini.cloud.google", GeicGuestClientType::kGeminiAgent},
+          {"gemini.google.com", GeicGuestClientType::kUnrecognized},
+      });
+  if (const GeicGuestClientType* client_type =
+          base::FindOrNull(kBareSidePanelClientTypes, host)) {
+    return *client_type;
+  }
+  return GeicGuestClientType::kClassic;
+}
+
+// Matches standalone Gemini Agent CID landing path prefixes of the form
+// `/[work|gemini-enterprise][/u/<n>][/<location>]/cid/<cid>` (without a
+// trailing slash).
+const re2::RE2& GetGeminiAgentCidPathPattern() {
+  static const base::NoDestructor<re2::RE2> kPattern(
+      R"(^(?:/work|/gemini-enterprise)?(?:/u/\d+)?(?:/[^/]+)?/cid/[^/]+$)");
+  return *kPattern;
+}
+
+std::string_view StripSingleTrailingSlash(std::string_view path) {
+  if (path.size() > 1 && path.ends_with('/')) {
+    path.remove_suffix(1);
+  }
+  return path;
+}
+
+bool IsGeminiAgentSidePanelPrefix(std::string_view prefix) {
+  if (!prefix.starts_with('/')) {
+    return false;
+  }
+
+  // CID-scoped Gemini Agent routes: `<prefix>/cid/<cid>/side-panel` (e.g.
+  // `/gemini-enterprise/cid/<cid>/side-panel`, `/work/cid/<cid>/side-panel`,
+  // `/cid/<cid>/side-panel`, `/work/us/cid/<cid>/side-panel`).
+  if (re2::RE2::FullMatch(prefix, GetGeminiAgentCidPathPattern())) {
+    return true;
+  }
+
+  // Mount-scoped Gemini Agent routes without a CID: `/work/side-panel`,
+  // `/work/u/<n>/side-panel`, `/u/<n>/side-panel`, and `/gemini-enterprise/...`
+  // equivalents. Require at least an optional mount prefix or a `u/<digits>`
+  // segment, with no empty or trailing segments.
+  std::vector<std::string_view> segments = base::SplitStringPiece(
+      prefix.substr(1), "/", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+  auto it = segments.begin();
+  bool has_mount = false;
+  if (it != segments.end() &&
+      (*it == kWorkMountSegment || *it == kGeminiEnterpriseMountSegment)) {
+    has_mount = true;
+    ++it;
+  }
+  bool has_user = false;
+  if (std::distance(it, segments.end()) == 2 && *it == kUserMountSegment &&
+      !std::next(it)->empty() &&
+      std::ranges::all_of(*std::next(it), base::IsAsciiDigit<char>)) {
+    has_user = true;
+    it = segments.end();
+  }
+  return (has_mount || has_user) && it == segments.end();
+}
+
+GeicGuestClientType ClassifyGuestClientUrl(const GURL& url) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    return GeicGuestClientType::kUnrecognized;
+  }
+
+  const std::string_view path = StripSingleTrailingSlash(url.path());
+
+  if (path == kSidePanelPath) {
+    return GetBareSidePanelClientType(url.host());
+  }
+
+  if (!path.ends_with(kSidePanelPath)) {
+    return GeicGuestClientType::kUnrecognized;
+  }
+
+  const std::string_view prefix =
+      path.substr(0, path.size() - kSidePanelPath.size());
+  return IsGeminiAgentSidePanelPrefix(prefix)
+             ? GeicGuestClientType::kGeminiAgent
+             : GeicGuestClientType::kUnrecognized;
+}
 
 struct UnwrappedGuestUrl {
   GURL url;
@@ -49,51 +152,6 @@ bool IsValidFinchGuestUrl(const GURL& url) {
   return IsSecureGuestUrl(url) &&
          (IsAllowedGeminiEnterpriseHost(url) ||
           IsAllowedGeminiEnterprisePreProductionHost(url));
-}
-
-// Rewrites standalone Gemini Enterprise web app URLs (`/home/cid/<configId>` or
-// `/<location>/home/cid/<configId>`) to the side-panel endpoint
-// (`/side-panel?configId=<configId>` or
-// `/side-panel?configId=<configId>&location=<location>`) at consumption time
-// rather than in the policy handler so the stored policy pref retains the raw
-// web application URL and CLI/Finch overrides are canonicalized as well.
-GURL CanonicalizeGuestUrl(const GURL& input_url) {
-  if (!input_url.is_valid()) {
-    return GURL();
-  }
-
-  static constexpr std::string_view kHomeCidMarker = "/home/cid/";
-  std::string_view path = input_url.path();
-  std::string_view location;
-  std::string_view config_id;
-
-  size_t marker_pos = path.find(kHomeCidMarker);
-  if (marker_pos == 0) {
-    config_id = path.substr(kHomeCidMarker.size());
-  } else if (marker_pos != std::string_view::npos && marker_pos > 1) {
-    // Expected path: `/<location>/home/cid/...`.
-    std::string_view prefix = path.substr(1, marker_pos - 1);
-    if (prefix.find('/') == std::string_view::npos) {
-      location = prefix;
-      config_id = path.substr(marker_pos + kHomeCidMarker.size());
-    }
-  }
-
-  if (config_id.ends_with("/")) {
-    config_id.remove_suffix(1);
-  }
-  if (config_id.empty()) {
-    return input_url;
-  }
-
-  GURL::Replacements replacements;
-  replacements.SetPathStr("/side-panel");
-  GURL result = net::AppendOrReplaceQueryParameter(
-      input_url.ReplaceComponents(replacements), "configId", config_id);
-  if (!location.empty()) {
-    result = net::AppendOrReplaceQueryParameter(result, "location", location);
-  }
-  return result;
 }
 
 std::optional<UnwrappedGuestUrl> ToUnwrappedGuestUrl(
@@ -188,6 +246,71 @@ std::string GetGeicSkillsPath(const GURL& url,
 
 }  // namespace
 
+GURL CanonicalizeGuestUrl(const GURL& input_url) {
+  if (!input_url.is_valid()) {
+    return GURL();
+  }
+  if (!input_url.SchemeIsHTTPOrHTTPS()) {
+    return input_url;
+  }
+
+  static constexpr std::string_view kHomeCidMarker = "/home/cid/";
+  const std::string_view path = input_url.path();
+  size_t marker_pos = path.find(kHomeCidMarker);
+  if (marker_pos != std::string_view::npos) {
+    std::string_view location;
+    std::string_view config_id;
+
+    if (marker_pos == 0) {
+      config_id = path.substr(kHomeCidMarker.size());
+    } else if (marker_pos > 1) {
+      // Expected path: `/<location>/home/cid/<configId>[/]`.
+      std::string_view prefix = path.substr(1, marker_pos - 1);
+      if (prefix.find('/') == std::string_view::npos) {
+        location = prefix;
+        config_id = path.substr(marker_pos + kHomeCidMarker.size());
+      }
+    }
+
+    if (config_id.ends_with('/')) {
+      config_id.remove_suffix(1);
+    }
+    if (config_id.empty() || config_id.find('/') != std::string_view::npos) {
+      return input_url;
+    }
+
+    GURL::Replacements replacements;
+    replacements.SetPathStr(kSidePanelPath);
+    GURL result = net::AppendOrReplaceQueryParameter(
+        input_url.ReplaceComponents(replacements), "configId", config_id);
+    if (!location.empty()) {
+      result = net::AppendOrReplaceQueryParameter(result, "location", location);
+    }
+    return result;
+  }
+
+  // Rewrite Gemini Agent standalone landing paths to `<base>/side-panel`.
+  const std::string_view cid_base = StripSingleTrailingSlash(path);
+  if (re2::RE2::FullMatch(cid_base, GetGeminiAgentCidPathPattern())) {
+    const std::string side_panel_path =
+        base::StrCat({cid_base, kSidePanelPath});
+    GURL::Replacements replacements;
+    replacements.SetPathStr(side_panel_path);
+    return input_url.ReplaceComponents(replacements);
+  }
+
+  // Strip a trailing slash from canonical `.../side-panel/` paths so that
+  // `/cid/<cid>`, `/cid/<cid>/side-panel`, and `/cid/<cid>/side-panel/` share a
+  // single canonical URL and FRE/storage key.
+  if (path.ends_with("/side-panel/")) {
+    GURL::Replacements replacements;
+    replacements.SetPathStr(path.substr(0, path.size() - 1));
+    return input_url.ReplaceComponents(replacements);
+  }
+
+  return input_url;
+}
+
 // static
 base::expected<GeicGuestUrl, GuestUrlError> GeicGuestUrl::FromSwitch(
     std::string_view spec,
@@ -260,6 +383,22 @@ GURL GeicGuestUrl::SkillsUrl() const {
     replacements.ClearQuery();
   }
   return url.ReplaceComponents(replacements);
+}
+
+GeicGuestClientType GeicGuestUrl::GetClientType() const {
+  return ClassifyGuestClientUrl(url_);
+}
+
+bool GeicGuestUrl::IsBareRoot() const {
+  return url_.is_valid() && url_.path() == "/";
+}
+
+GeicGuestClientType GeicGuestUrl::GetClientTypeForNavigation(
+    const GURL& committed_url) const {
+  if (IsBareRoot()) {
+    return ClassifyGuestClientUrl(committed_url);
+  }
+  return GetClientType();
 }
 
 }  // namespace geic

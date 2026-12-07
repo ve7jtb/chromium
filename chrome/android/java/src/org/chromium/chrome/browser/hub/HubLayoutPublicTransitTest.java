@@ -16,6 +16,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 
+import org.chromium.base.test.transit.ActivityElement;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.DisableIf;
@@ -74,7 +75,6 @@ public class HubLayoutPublicTransitTest {
 
     @Test
     @LargeTest
-    @DisabledTest(message = "crbug.com/567353272")
     public void testEnterHubAndLeaveViaAppMenuNewTab() {
         WebPageStation firstPage = mCtaTestRule.startOnBlankPage();
         RegularTabSwitcherStation tabSwitcher = firstPage.openRegularTabSwitcher();
@@ -207,6 +207,7 @@ public class HubLayoutPublicTransitTest {
         newTabPage =
                 mCtaTestRule
                         .pauseAndResumeActivityTo(tabSwitcher)
+                        .withTimeout(ActivityElement.NEW_TASK_TIMEOUT_MS)
                         .arriveAt(
                                 RegularNewTabPageStation.newBuilder()
                                         .initSelectingExistingTab()

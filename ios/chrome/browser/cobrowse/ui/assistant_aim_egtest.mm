@@ -11,6 +11,7 @@
 #import "base/test/ios/wait_util.h"
 #import "base/time/time.h"
 #import "components/omnibox/browser/aim_eligibility_service_features.h"
+#import "components/omnibox/browser/omnibox_pref_names.h"
 #import "components/omnibox/common/composebox_features.h"
 #import "ios/chrome/browser/assistant/ui/assistant_container_constants.h"
 #import "ios/chrome/browser/assistant/ui/assistant_container_detent.h"
@@ -49,8 +50,16 @@ constexpr char kChromiumLogoPagePath[] = "/chromium_logo_page.html";
 NSString* const kPonyPageTitle = @"ponies";
 NSString* const kChromiumLogoPageTitle = @"chromium logo";
 
-// Handles simulated search requests to provide an AIM-eligible page with a
-// link.
+// Extended timeout for loading web content in a newly created `WKWebView` (a
+// new tab or the standalone Co-browse sheet). Launching a fresh WebContent
+// process on parallel simulators with coverage instrumentation can take ~7s
+// alone, pushing total load time past the default 10s
+// `kWaitForPageLoadTimeout`.
+constexpr base::TimeDelta kWaitForNewWebContentTimeout =
+    2 * base::test::ios::kWaitForPageLoadTimeout;
+
+// Handles simulated search and Co-browse test requests, including AIM-eligible
+// pages with links and subframes.
 std::unique_ptr<net::test_server::HttpResponse> HandleSearchRequest(
     const net::test_server::HttpRequest& request) {
   if (request.relative_url.find("/page") == 0) {
@@ -63,12 +72,99 @@ std::unique_ptr<net::test_server::HttpResponse> HandleSearchRequest(
                           "</body></html>");
     return response;
   }
+  if (request.relative_url.find("/cobrowse_blocked_popup") == 0) {
+    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+    response->set_code(net::HTTP_OK);
+    response->set_content_type("text/html");
+    response->set_content(
+        "<html><head><meta name=\"viewport\" "
+        "content=\"width=device-width, initial-scale=1\"></head>"
+        "<body><h1>Blocked Popup</h1>"
+        "<p>Opened by Co-browse subframe without user tap.</p>"
+        "</body></html>");
+    return response;
+  }
+  if (request.relative_url.find("/cobrowse_popup_subframe") == 0) {
+    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+    response->set_code(net::HTTP_OK);
+    response->set_content_type("text/html");
+    response->set_content(
+        "<html><body>"
+        "<script>"
+        "  window.open('/cobrowse_blocked_popup', '_blank');"
+        "  window.parent.postMessage('subframe_popup_attempted', '*');"
+        "</script>"
+        "</body></html>");
+    return response;
+  }
+  if (request.relative_url.find("/cobrowse_referer_check") == 0) {
+    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+    response->set_code(net::HTTP_OK);
+    response->set_content_type("text/html");
+    auto it = request.headers.find("Referer");
+    std::string referer = (it != request.headers.end()) ? it->second : "none";
+    response->set_content(
+        "<html><head><meta name=\"viewport\" "
+        "content=\"width=device-width, initial-scale=1\"></head>"
+        "<body><h1>Referer Check</h1><p>Referer: " +
+        referer + "</p></body></html>");
+    return response;
+  }
   if (request.relative_url.find("/search") != 0) {
     return nullptr;
   }
   auto response = std::make_unique<net::test_server::BasicHttpResponse>();
   response->set_code(net::HTTP_OK);
   response->set_content_type("text/html");
+  if (request.relative_url.find("csuir=1") != std::string::npos &&
+      request.relative_url.find("q=subframe_popup") != std::string::npos) {
+    response->set_content(
+        "<html><head><meta name=\"viewport\" "
+        "content=\"width=device-width, initial-scale=1\"></head>"
+        "<body>"
+        "<h1>Fake AIM Page</h1>"
+        "<p><a href=\"/cobrowse_referer_check\" target=\"_blank\">"
+        "Safe link</a></p>"
+        "<script>"
+        "  window.webkit.messageHandlers.AimCobrowseMessageHandler"
+        "    .postMessage({'message': 'CgA='});"
+        "  window.addEventListener('message', function(event) {"
+        "    if (event.data === 'subframe_popup_attempted') {"
+        "      var status = document.createElement('p');"
+        "      status.textContent = 'Subframe popup attempted';"
+        "      document.body.appendChild(status);"
+        "    }"
+        "  });"
+        "</script>"
+        "<iframe src=\"/cobrowse_popup_subframe\" width=\"1\" height=\"1\" "
+        "style=\"border:0;\"></iframe>"
+        "</body></html>");
+    return response;
+  }
+  if (request.relative_url.find("csuir=1") != std::string::npos &&
+      request.relative_url.find("q=disallowed_scheme") != std::string::npos) {
+    response->set_content(
+        "<html><head><meta name=\"viewport\" "
+        "content=\"width=device-width, initial-scale=1\"></head>"
+        "<body>"
+        "<h1>Fake AIM Page</h1>"
+        "<script>"
+        "  window.webkit.messageHandlers.AimCobrowseMessageHandler"
+        "    .postMessage({'message': 'CgA='});"
+        "  function openInternalPage() {"
+        "    window.open('chrome://version', '_blank');"
+        "    var status = document.createElement('p');"
+        "    status.textContent = 'Internal page attempted';"
+        "    document.body.appendChild(status);"
+        "  }"
+        "</script>"
+        "<p><button type=\"button\" onclick=\"openInternalPage()\">"
+        "Open internal page</button></p>"
+        "<p><a href=\"/chromium_logo_page.html\" target=\"_blank\">"
+        "Safe link</a></p>"
+        "</body></html>");
+    return response;
+  }
   response->set_content(
       "<html><body>"
       "<h1>Fake AIM Page</h1>"
@@ -136,20 +232,15 @@ void OpenCoBrowse(const GURL& url) {
   }
 
   // Tap on the plus button to open the menu.
-  id<GREYMatcher> plusButton = grey_allOf(
-      grey_accessibilityID(kComposeboxPlusButtonAccessibilityIdentifier),
-      grey_sufficientlyVisible(), nil);
-  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:plusButton];
-  [[EarlGrey selectElementWithMatcher:plusButton] performAction:grey_tap()];
+  [ChromeEarlGrey
+      waitForAndTapButton:grey_accessibilityID(
+                              kComposeboxPlusButtonAccessibilityIdentifier)];
 
   // Tap "Attach current tab" to trigger Co-browse.
-  id<GREYMatcher> attachCurrentTabMatcher =
-      grey_allOf(grey_accessibilityID(
-                     kComposeboxAttachCurrentTabActionAccessibilityIdentifier),
-                 grey_sufficientlyVisible(), nil);
-  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:attachCurrentTabMatcher];
-  [[EarlGrey selectElementWithMatcher:attachCurrentTabMatcher]
-      performAction:grey_tap()];
+  [ChromeEarlGrey
+      waitForAndTapButton:
+          grey_accessibilityID(
+              kComposeboxAttachCurrentTabActionAccessibilityIdentifier)];
 
   // Wait for the send button to be enabled. Attaching a tab extracts page
   // context and encodes a full-screen snapshot, which can exceed the default
@@ -187,11 +278,9 @@ id<GREYMatcher> CloseButton() {
 void VerifySharedTabs(NSArray<NSString*>* expectedTitles,
                       NSArray<NSString*>* absentTitles,
                       BOOL dismissAfterVerification) {
-  id<GREYMatcher> plusButton = grey_allOf(
-      grey_accessibilityID(kComposeboxPlusButtonAccessibilityIdentifier),
-      grey_sufficientlyVisible(), nil);
-  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:plusButton];
-  [[EarlGrey selectElementWithMatcher:plusButton] performAction:grey_tap()];
+  [ChromeEarlGrey
+      waitForAndTapButton:grey_accessibilityID(
+                              kComposeboxPlusButtonAccessibilityIdentifier)];
 
   id<GREYMatcher> sharedTabsMenuItem = grey_allOf(
       grey_text(l10n_util::GetNSString(IDS_IOS_COMPOSEBOX_MENU_SHARED_TABS)),
@@ -214,9 +303,7 @@ void VerifySharedTabs(NSArray<NSString*>* expectedTitles,
     return;
   }
 
-  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:sharedTabsMenuItem];
-  [[EarlGrey selectElementWithMatcher:sharedTabsMenuItem]
-      performAction:grey_tap()];
+  [ChromeEarlGrey waitForAndTapButton:sharedTabsMenuItem];
 
   auto cellMatcher = [](NSString* title) {
     return grey_allOf(
@@ -286,18 +373,13 @@ void VerifySharedTabs(NSArray<NSString*>* expectedTitles,
 // Removes a shared tab with `title` from the Shared Tabs sheet and dismisses
 // the sheet.
 void RemoveSharedTab(NSString* title) {
-  id<GREYMatcher> plusButton = grey_allOf(
-      grey_accessibilityID(kComposeboxPlusButtonAccessibilityIdentifier),
-      grey_sufficientlyVisible(), nil);
-  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:plusButton];
-  [[EarlGrey selectElementWithMatcher:plusButton] performAction:grey_tap()];
+  [ChromeEarlGrey
+      waitForAndTapButton:grey_accessibilityID(
+                              kComposeboxPlusButtonAccessibilityIdentifier)];
 
-  id<GREYMatcher> sharedTabsMenuItem = grey_allOf(
-      grey_text(l10n_util::GetNSString(IDS_IOS_COMPOSEBOX_MENU_SHARED_TABS)),
-      grey_sufficientlyVisible(), nil);
-  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:sharedTabsMenuItem];
-  [[EarlGrey selectElementWithMatcher:sharedTabsMenuItem]
-      performAction:grey_tap()];
+  [ChromeEarlGrey
+      waitForAndTapButton:grey_text(l10n_util::GetNSString(
+                              IDS_IOS_COMPOSEBOX_MENU_SHARED_TABS))];
 
   id<GREYMatcher> cellMatcher = grey_allOf(
       grey_text(title),
@@ -426,7 +508,13 @@ void RemoveSharedTab(NSString* title) {
                             testNavigateInMainBrowserUpdatesCobrowseContext)] ||
       [self isRunningTest:@selector(testAssistantPersistsOnColdStart)] ||
       [self isRunningTest:@selector(
-                              testEphemeralAssistantClosesOnSheetLinkClick)]) {
+                              testEphemeralAssistantClosesOnSheetLinkClick)] ||
+      [self
+          isRunningTest:@selector(
+                            testCobrowseSheetBlocksUnrequestedSubframePopup)] ||
+      [self
+          isRunningTest:
+              @selector(testCobrowseSheetDropsDisallowedSchemeNewTabRequest)]) {
     config.features_enabled.push_back(kEnableCobrowseOnAimSrpTap);
   }
 
@@ -1841,7 +1929,11 @@ void RemoveSharedTab(NSString* title) {
   VerifySharedTabs(@[], @[ kPonyPageTitle ],
                    /*dismissAfterVerification=*/YES);
 
-  // 6. Explicitly re-add pony.html manually via the Tab Picker.
+  // 6. Explicitly re-add pony.html manually via the Tab Picker. Refocus the
+  // input plate first so the plus button is unhidden if dismissing the plus
+  // menu resigned first responder.
+  [[EarlGrey selectElementWithMatcher:cobrowseOmniboxLarge]
+      performAction:grey_tap()];
   OpenComposeboxTabPicker();
   SelectTabInTabPickerWithTitle(kPonyPageTitle);
   [[EarlGrey
@@ -2212,6 +2304,158 @@ void RemoveSharedTab(NSString* title) {
   // scrolling.
   VerifySharedTabs(expectedTitles, @[],
                    /*dismissAfterVerification=*/YES);
+}
+
+// Tests that an allowed subframe inside the Co-browse sheet cannot open a new
+// tab without a user tap, while a subsequent user tap on an HTTP link opens a
+// new tab without leaking the AIM query URL in the Referer header.
+- (void)testCobrowseSheetBlocksUnrequestedSubframePopup {
+  [ChromeEarlGrey loadURL:[self simulatedAimURLForQuery:"subframe_popup"]];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+  [ChromeEarlGrey waitForWebStateContainingText:"Fake AIM Page"];
+
+  // Tap a search result link to open `/pony.html` in a second tab and launch
+  // the Co-browse sheet. Inside the sheet, an embedded subframe immediately
+  // calls `window.open('/cobrowse_blocked_popup', '_blank')` without any user
+  // tap.
+  [ChromeEarlGrey tapWebStateElementWithID:@"my_link"];
+  GREYAssertTrue(base::test::ios::WaitUntilConditionOrTimeout(
+                     base::test::ios::kWaitForActionTimeout,
+                     ^{
+                       return [ChromeEarlGrey mainTabCount] >= 2UL;
+                     }),
+                 @"Expected tapping search result link to open a new tab.");
+  WaitForDetent(AssistantContainerDetent::kMinimized);
+  TapGrabberAndWaitForDetent([self defaultExpandedDetent]);
+
+  // Wait for the subframe's marker text to appear in the sheet so we know the
+  // unrequested `window.open()` call has actually executed.
+  XCUIApplication* app = [[XCUIApplication alloc] init];
+  XCUIElement* sheet =
+      app.otherElements[kAssistantContainerAccessibilityIdentifier];
+  XCUIElement* popupMarker = sheet.staticTexts[@"Subframe popup attempted"];
+  GREYAssertTrue(
+      [popupMarker waitForExistenceWithTimeout:kWaitForNewWebContentTimeout
+                                                   .InSecondsF()],
+      @"Expected subframe popup script to finish running inside the sheet.");
+
+  // Verify the unrequested popup was blocked: no third tab opened and the
+  // active tab is still `/pony.html`.
+  GREYAssertEqual(2UL, [ChromeEarlGrey mainTabCount],
+                  @"Unrequested popup from Co-browse subframe should not open "
+                  @"a new tab.");
+  [ChromeEarlGrey waitForWebStateContainingText:"pony jokes"
+                                        timeout:kWaitForNewWebContentTimeout];
+
+  // Verify a genuine user tap on an HTTP link in the same sheet still opens in
+  // a new tab, and does not send the AIM query URL as a Referer header.
+  XCUIElement* safeLink = sheet.links[@"Safe link"];
+  GREYAssertTrue(
+      [safeLink
+          waitForExistenceWithTimeout:base::test::ios::kWaitForUIElementTimeout
+                                          .InSecondsF()],
+      @"Expected safe link inside Co-browse sheet.");
+  [safeLink tap];
+
+  [ChromeEarlGrey waitForMainTabCount:3];
+  GREYAssertNil(
+      [ChromeEarlGrey
+          waitForPageToFinishLoadingWithTimeout:kWaitForNewWebContentTimeout],
+      @"Timed out waiting for new tab to finish loading.");
+  [ChromeEarlGrey waitForWebStateContainingText:"Referer: none"
+                                        timeout:kWaitForNewWebContentTimeout];
+}
+
+// Tests that calling `window.open('chrome://version', '_blank')` from a user
+// tap inside the Co-browse sheet does not open a new tab, while a subsequent
+// user tap on an HTTP link opens in a new tab.
+- (void)testCobrowseSheetDropsDisallowedSchemeNewTabRequest {
+  [ChromeEarlGrey loadURL:[self simulatedAimURLForQuery:"disallowed_scheme"]];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+  [ChromeEarlGrey waitForWebStateContainingText:"Fake AIM Page"];
+
+  [ChromeEarlGrey tapWebStateElementWithID:@"my_link"];
+  [ChromeEarlGrey waitForMainTabCount:2];
+  GREYAssertNil(
+      [ChromeEarlGrey
+          waitForPageToFinishLoadingWithTimeout:kWaitForNewWebContentTimeout],
+      @"Timed out waiting for second tab to finish loading.");
+  [ChromeEarlGrey waitForWebStateContainingText:"pony jokes"
+                                        timeout:kWaitForNewWebContentTimeout];
+  WaitForDetent(AssistantContainerDetent::kMinimized);
+  TapGrabberAndWaitForDetent([self defaultExpandedDetent]);
+
+  XCUIApplication* app = [[XCUIApplication alloc] init];
+  XCUIElement* sheet =
+      app.otherElements[kAssistantContainerAccessibilityIdentifier];
+  XCUIElement* internalButton = sheet.buttons[@"Open internal page"];
+  GREYAssertTrue(
+      [internalButton waitForExistenceWithTimeout:kWaitForNewWebContentTimeout
+                                                      .InSecondsF()],
+      @"Expected chrome:// button inside Co-browse sheet.");
+  [internalButton tap];
+
+  // Wait for the button's click handler to finish running `window.open()`, then
+  // verify that `chrome://version` did not open in a new tab and the sheet
+  // remained expanded.
+  XCUIElement* attemptMarker = sheet.staticTexts[@"Internal page attempted"];
+  GREYAssertTrue(
+      [attemptMarker
+          waitForExistenceWithTimeout:base::test::ios::kWaitForUIElementTimeout
+                                          .InSecondsF()],
+      @"Expected chrome:// window.open handler to finish running.");
+  GREYAssertEqual(2UL, [ChromeEarlGrey mainTabCount],
+                  @"Disallowed chrome:// window.open in Co-browse sheet should "
+                  @"not open a new tab.");
+  [ChromeEarlGrey waitForWebStateContainingText:"pony jokes"];
+  WaitForDetent([self defaultExpandedDetent]);
+
+  // Verify tapping a legitimate HTTP link in the same sheet still opens a new
+  // tab, confirming the sheet was interactive.
+  XCUIElement* safeLink = sheet.links[@"Safe link"];
+  GREYAssertTrue(
+      [safeLink
+          waitForExistenceWithTimeout:base::test::ios::kWaitForUIElementTimeout
+                                          .InSecondsF()],
+      @"Expected safe link inside Co-browse sheet.");
+  [safeLink tap];
+
+  [ChromeEarlGrey waitForMainTabCount:3];
+  GREYAssertNil(
+      [ChromeEarlGrey
+          waitForPageToFinishLoadingWithTimeout:kWaitForNewWebContentTimeout],
+      @"Timed out waiting for new tab to finish loading.");
+  [ChromeEarlGrey waitForWebStateContainingText:"chromium logo"
+                                        timeout:kWaitForNewWebContentTimeout];
+}
+
+@end
+
+#pragma mark - Bottom Omnibox Tests
+
+// Test suite for Assistant AIM with bottom omnibox enabled. Inherits all tests
+// from `AssistantAIMTestCase`.
+@interface AssistantAIMBottomOmniboxTestCase : AssistantAIMTestCase
+@end
+
+@implementation AssistantAIMBottomOmniboxTestCase
+
++ (NSArray*)testInvocations {
+  if (![ChromeEarlGrey isBottomOmniboxAvailable]) {
+    return @[];
+  }
+  return [super testInvocations];
+}
+
+- (void)setUp {
+  [super setUp];
+  [ChromeEarlGrey setBoolValue:YES
+             forLocalStatePref:omnibox::kIsOmniboxInBottomPosition];
+  GREYWaitForAppToIdle(@"App failed to idle");
+  [self addTeardownBlock:^{
+    [ChromeEarlGrey
+        resetDataForLocalStatePref:omnibox::kIsOmniboxInBottomPosition];
+  }];
 }
 
 @end

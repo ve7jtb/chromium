@@ -37,6 +37,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/common/child_process_id.h"
 #include "media/base/output_device_info.h"
 #include "media/mojo/mojom/audio_output_stream.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
@@ -201,7 +202,7 @@ class RenderFrameAudioOutputStreamFactory::Core final
   // Helper method for storing native logs.
   void SendLogMessage(const std::string& message) const;
 
-  const int process_id_;
+  const ChildProcessId process_id_;
   const GlobalRenderFrameHostId global_render_frame_host_id_;
   const GlobalRenderFrameHostToken main_frame_token_;
   // True if the frame's FrameTree was prerendering when `this` was constructed
@@ -324,7 +325,7 @@ RenderFrameAudioOutputStreamFactory::Core::Core(
     MediaStreamManager* media_stream_manager,
     mojo::PendingReceiver<blink::mojom::RendererAudioOutputStreamFactory>
         receiver)
-    : process_id_(frame->GetProcess()->GetDeprecatedID()),
+    : process_id_(frame->GetProcess()->GetID()),
       global_render_frame_host_id_(frame->GetGlobalId()),
       main_frame_token_(frame->GetMainFrame()->GetGlobalFrameToken()),
       // Like `RenderFrameHostImpl`'s `mojo_binder_policy_applier_`, use the
@@ -341,17 +342,17 @@ RenderFrameAudioOutputStreamFactory::Core::Core(
                              global_render_frame_host_id_) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M152);
 
-  ForwardingAudioStreamFactory::Core* tmp_factory =
-      ForwardingAudioStreamFactory::CoreForFrame(frame);
+  ForwardingAudioStreamFactory* factory =
+      ForwardingAudioStreamFactory::ForFrame(frame);
 
-  if (!tmp_factory) {
+  if (!factory) {
     // The only case when we not have a forwarding factory at this point is when
     // the frame belongs to an interstitial. Interstitials don't need audio, so
     // it's fine to drop the request.
     return;
   }
 
-  forwarding_factory_ = tmp_factory->AsWeakPtr();
+  forwarding_factory_ = factory->core();
 
   // Unretained is safe since the destruction of |this| is posted to the IO
   // thread.
@@ -500,7 +501,8 @@ void RenderFrameAudioOutputStreamFactory::Core::SendLogMessage(
     const std::string& message) const {
   MediaStreamManager::SendMessageToNativeLog(
       "RFAOSF::" + message +
-      base::StringPrintf(" [process_id=%d, frame_id=%d]", process_id_,
+      base::StringPrintf(" [process_id=%d, frame_id=%d]",
+                         process_id_.GetUnsafeValue(),
                          global_render_frame_host_id_.frame_routing_id));
 }
 

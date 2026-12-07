@@ -23,8 +23,16 @@ PopulateExperimentalTriggeringFeatureParams(const base::Feature& feature) {
   glic::GlicExperimentalTriggeringFeatureParams params;
   params.opt_in_url = base::GetFieldTrialParamByFeatureAsString(
       feature, kGlicExperimentalTriggeringOptInUrlParam, params.opt_in_url);
+  params.load_timeout = base::GetFieldTrialParamByFeatureAsTimeDelta(
+      feature, kGlicExperimentalTriggeringLoadTimeoutParam,
+      params.load_timeout);
   return params;
 }
+
+// Default-enabled platforms: all (killswitch; gated by
+// kGlicExperimentalTriggering).
+BASE_FEATURE(kGlicExperimentalTriggeringScreenshot,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kAutoOpenGlicForPdf, base::FEATURE_DISABLED_BY_DEFAULT);
 glic::GlicPdfAutoOpenFeatureParams PopulatePdfAutoOpenFeatureParams(
@@ -149,10 +157,22 @@ BASE_FEATURE(kGlicDynamicChromeTools,
 #endif
 );
 
-BASE_FEATURE(kGeicPinOnBind, base::FEATURE_DISABLED_BY_DEFAULT);
+// Default-enabled platforms: all (pins daisy-chained tabs on bind for GEiC
+// across desktop and Android after fixing sign-in tab daisy-chaining).
+BASE_FEATURE(kGeicPinOnBind, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Default-enabled platforms: all (kill switch for the modal Drive picker; only
 // desktop advertises the capability, so this has no effect on Android).
 BASE_FEATURE(kGlicDrivePicker, base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kGlicShareImage, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When off, disables both live mode and the glic floating panel.
+BASE_FEATURE(kGlicLiveMode,
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
 }  // namespace features

@@ -138,6 +138,21 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//net/dns/public/doh_provider_entry.cc:DohProviderId) -->
 
+<!-- LINT.IfChange(GzipFilterEncoding) -->
+
+<variants name="GzipFilterEncoding">
+  <variant name=""
+      summary="all bodies with the &quot;gzip&quot; (or &quot;x-gzip&quot;)
+               and &quot;deflate&quot; content encodings"/>
+  <variant name=".Deflate"
+      summary="bodies with the &quot;deflate&quot; content encoding"/>
+  <variant name=".Gzip"
+      summary="bodies with the &quot;gzip&quot; (or &quot;x-gzip&quot;)
+               content encoding"/>
+</variants>
+
+<!-- LINT.ThenChange(//net/filter/gzip_source_stream.cc:GzipFilterEncoding) -->
+
 <variants name="HostType">
   <variant name="" summary="non Google Hosts"/>
   <variant name=".GoogleHost" summary="Google Host"/>
@@ -363,6 +378,17 @@ chromium-metrics-reviews@google.com.
   <variant name="WaitForNewNetworkPostWriteError"
       summary="Triggered by waiting for a new network post write error."/>
 </variants>
+
+<!-- LINT.IfChange(WebSocketPerMessageDeflateDirection) -->
+
+<variants name="WebSocketPerMessageDeflateDirection">
+  <variant name="Compression"
+      summary="the compression of the messages that the browser sends"/>
+  <variant name="Decompression"
+      summary="the decompression of the messages that the browser receives"/>
+</variants>
+
+<!-- LINT.ThenChange(//net/websockets/websocket_deflate_stream.cc:WebSocketPerMessageDeflateDirection) -->
 
 <variants name="WillProcessResponseThrottleNames">
   <variant name="MimeSniffingThrottle"/>
@@ -1287,12 +1313,15 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.AlternateServiceFailed" enum="NetErrorCodes"
-    expires_after="2025-04-13">
+    expires_after="2027-12-03">
   <owner>tbansal@chromium.org</owner>
   <owner>src/net/OWNERS</owner>
   <summary>
     Positive net error codes that failed alternative protocol requests end with.
     Recorded only when an alternative job fails, and the main job succeeds.
+
+    Warning: this histogram was expired from 2025-04-13 to 2026-12-03; data may
+    be missing.
   </summary>
 </histogram>
 
@@ -1576,7 +1605,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.Certificate.SerialNumberLength" units="bytes"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>davidben@chromium.org</owner>
   <owner>chrome-secure-web-and-net@chromium.org</owner>
   <summary>
@@ -1587,7 +1616,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.Certificate.SerialNumberType"
-    enum="NetCertificateSerialNumberType" expires_after="2027-03-28">
+    enum="NetCertificateSerialNumberType" expires_after="2027-05-30">
   <owner>davidben@chromium.org</owner>
   <owner>chrome-secure-web-and-net@chromium.org</owner>
   <summary>
@@ -1927,6 +1956,18 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Net.DeviceBoundSessions.ConsumedPreProvisionedKeyAge"
+    units="ms" expires_after="2027-10-21">
+  <owner>jdoerrie@chromium.org</owner>
+  <owner>chrome-counter-abuse-alerts@google.com</owner>
+  <summary>
+    Time elapsed between storing a pre-provisioned DBSC-SSO relying party key
+    and consuming it on a successful relying party session registration.
+    Recorded once per claimed key in
+    SingleSignOnKeyManager::ConsumePreProvisionedKey().
+  </summary>
+</histogram>
+
 <histogram name="Net.DeviceBoundSessions.DeferralResultByOutcome.{Outcome}"
     enum="DeviceBoundSessionRefreshResult" expires_after="2027-04-11">
   <owner>drubery@chromium.org</owner>
@@ -1989,7 +2030,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.DeviceBoundSessions.GoogleRegistrationIsFromStandard"
-    enum="Boolean" expires_after="2027-03-28">
+    enum="Boolean" expires_after="2027-05-30">
   <owner>thefrog@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -2014,7 +2055,8 @@ chromium-metrics-reviews@google.com.
     cookie refresh.
 
     Logged right before starting the HTTP transaction (or restarting after a
-    redirect or authentication challenge), after cookies are attached and any
+    redirect, an authentication challenge or, starting in M160, a
+    Secure-Session-GenerateKey response), after cookies are attached and any
     deferral for cookie refresh has completed. Only recorded for requests that
     allow credentials and have not explicitly opted out of DBSC deferrals.
     {Type}
@@ -2153,7 +2195,9 @@ chromium-metrics-reviews@google.com.
     It records the reasons we may not have attempted to refresh despite a bound
     cookie expiring soon. This is logged every time a request is made with a
     bound cookie expiring soon. For the final result of proactive refresh, see
-    Net.DeviceBoundSessions.RefreshResult.Proactive.
+    Net.DeviceBoundSessions.RefreshResult.Proactive. Attempts that first restore
+    the session's binding key are logged separately. If that restore fails, no
+    Net.DeviceBoundSessions.RefreshResult.Proactive is logged.
   </summary>
 </histogram>
 
@@ -2203,7 +2247,9 @@ chromium-metrics-reviews@google.com.
     This records the duration of a proactive refresh of a Device Bound Session
     (https://github.com/w3c/webappsec-dbsc/blob/main/README.md#refresh-procedure).
     This is logged every time a proactive refresh is done, which is triggered by
-    a request with a bound cookie expiring soon.
+    a request with a bound cookie expiring soon. If the session's binding key
+    has to be restored first, this includes the time to restore it, and it is
+    also logged if restoring the key fails.
   </summary>
 </histogram>
 
@@ -2370,14 +2416,15 @@ chromium-metrics-reviews@google.com.
     (https://github.com/w3c/webappsec-dbsc/blob/main/README.md).
 
     Logged right before starting the HTTP transaction (or restarting after a
-    redirect or authentication challenge), after cookies are attached and any
+    redirect, an authentication challenge or, starting in M160, a
+    Secure-Session-GenerateKey response), after cookies are attached and any
     deferral for cookie refresh has completed. Recorded for all requests that
     allow credentials.
   </summary>
 </histogram>
 
 <histogram name="Net.DeviceBoundSessions.RequestDeferralDecision3"
-    enum="DeviceBoundSessionUsage2" expires_after="2027-03-28">
+    enum="DeviceBoundSessionUsage2" expires_after="2027-05-30">
   <owner>thefrog@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -2386,7 +2433,8 @@ chromium-metrics-reviews@google.com.
     for that decision.
 
     Logged right before starting the HTTP transaction (or restarting after a
-    redirect or authentication challenge), after cookies are attached and any
+    redirect, an authentication challenge or, starting in M160, a
+    Secure-Session-GenerateKey response), after cookies are attached and any
     deferral for cookie refresh has completed. Recorded for all requests that
     allow credentials.
   </summary>
@@ -2414,6 +2462,23 @@ chromium-metrics-reviews@google.com.
     This is logged every time one round trip of a network request is deferred.
     Under normal operations, a small fraction of network requests are deferred
     at most once. See also Net.DeviceBoundSessions.TotalRequestDeferredDuration.
+  </summary>
+</histogram>
+
+<histogram
+    name="Net.DeviceBoundSessions.RequestDeferredDuration.JoinedProactiveRefresh"
+    units="ms" expires_after="2027-05-02">
+  <owner>ahijazi@chromium.org</owner>
+  <owner>chrome-counter-abuse-alerts@google.com</owner>
+  <summary>
+    Like Net.DeviceBoundSessions.RequestDeferredDuration, but only logged for
+    requests that waited on a refresh that started in the background (a
+    proactive or prewarm refresh) instead of one started for a deferred request.
+    Includes every request that waited on that refresh, not only the first one
+    to join it. Logged once per deferral when the waiting requests are
+    unblocked, usually when the refresh completes. Unlike
+    Net.DeviceBoundSessions.RequestDeferredDuration, this goes up to 3 minutes,
+    so waits that end at the 20s or 30s refresh fetch timeout are visible.
   </summary>
 </histogram>
 
@@ -3908,7 +3973,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.EphemeralPortRandomizer.ConnectResult"
-    enum="NetErrorCodes" expires_after="2027-03-31">
+    enum="NetErrorCodes" expires_after="2027-05-30">
   <owner>arichiv@chromium.org</owner>
   <owner>awillia@chromium.org</owner>
   <owner>katabolism-finch@google.com</owner>
@@ -3919,7 +3984,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.EphemeralPortRandomizer.PickPortExhausted" enum="Boolean"
-    expires_after="2027-03-31">
+    expires_after="2027-05-30">
   <owner>arichiv@chromium.org</owner>
   <owner>awillia@chromium.org</owner>
   <owner>katabolism-finch@google.com</owner>
@@ -4016,6 +4081,81 @@ chromium-metrics-reviews@google.com.
     the error page html is being prepared. See
     `NetErrorHelper::GenerateLocalizedErrorPage` (crbug.com/1280518).
   </summary>
+</histogram>
+
+<histogram name="Net.GzipFilter.DecodingThroughput{GzipFilterEncoding}"
+    units="KB/ms" expires_after="2027-05-23">
+  <owner>miketaylr@google.com</owner>
+  <owner>marcobartoli@microsoft.com</owner>
+  <owner>net-dev@chromium.org</owner>
+  <improvement direction="HIGHER_IS_BETTER"/>
+  <summary>
+    The decoding speed of one gzip- or deflate-compressed response body: its
+    decompressed size in KB (1000 bytes) per millisecond of
+    Net.GzipFilter.DecodingTime, which is the same as MB/s. Recorded once per
+    body, when its decoding is done, which excludes bodies of raw deflate data
+    (see Net.GzipFilter.Status), and it is at least 32 KiB when decompressed, so
+    that its decoding time is precise, for {GzipFilterEncoding}. Not recorded on
+    clients without a high-resolution clock. The RustZlibInNet feature switches
+    the decoder from //third_party/zlib to the Rust zlib-rs crate.
+  </summary>
+  <token key="GzipFilterEncoding" variants="GzipFilterEncoding"/>
+</histogram>
+
+<histogram name="Net.GzipFilter.DecodingTime{GzipFilterEncoding}"
+    units="microseconds" expires_after="2027-05-23">
+  <owner>miketaylr@google.com</owner>
+  <owner>marcobartoli@microsoft.com</owner>
+  <owner>net-dev@chromium.org</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    The time spent decoding one gzip- or deflate-compressed response body. It is
+    the sum of the time of all calls to the decoder, so it doesn't include the
+    time waiting for network data. Recorded once per body, when its decoding is
+    done, which excludes bodies of raw deflate data (see Net.GzipFilter.Status),
+    for {GzipFilterEncoding}. Not recorded on clients without a high-resolution
+    clock. The RustZlibInNet feature switches the decoder from
+    //third_party/zlib to the Rust zlib-rs crate.
+  </summary>
+  <token key="GzipFilterEncoding" variants="GzipFilterEncoding"/>
+</histogram>
+
+<histogram name="Net.GzipFilter.ErrorCode{GzipFilterEncoding}"
+    enum="ZlibErrorCode" expires_after="2027-05-23">
+  <owner>miketaylr@google.com</owner>
+  <owner>marcobartoli@microsoft.com</owner>
+  <owner>net-dev@chromium.org</owner>
+  <summary>
+    The error that the decoder found in a gzip- or deflate-compressed response
+    body that it failed to decode: the return code of zlib's inflate(). Recorded
+    once per such body, when the stream that decodes it is destroyed, for
+    {GzipFilterEncoding}. Not recorded for bodies with an invalid gzip header,
+    which //net rejects before the decoder gets them. The RustZlibInNet feature
+    switches the decoder from //third_party/zlib to the Rust zlib-rs crate,
+    which uses the same return codes.
+  </summary>
+  <token key="GzipFilterEncoding" variants="GzipFilterEncoding"/>
+</histogram>
+
+<histogram name="Net.GzipFilter.Status{GzipFilterEncoding}"
+    enum="GzipFilterDecodingStatus" expires_after="2027-05-23">
+  <owner>miketaylr@google.com</owner>
+  <owner>marcobartoli@microsoft.com</owner>
+  <owner>net-dev@chromium.org</owner>
+  <summary>
+    The final state of the decoding of a gzip- or deflate-compressed response
+    body. Recorded once per body that the stream that decodes it got any data
+    of, when the stream is destroyed, for {GzipFilterEncoding}. With gzip, the
+    decoding is done at the end of the deflate data, even without the gzip
+    footer. With deflate, it is done at the end of the zlib data, after its
+    Adler-32 checksum, so bodies of raw deflate data without the zlib header and
+    checksum, which //net decodes by adding a zlib header, stay in progress even
+    when they are decoded completely. The decoding fails on an invalid gzip
+    header or deflate data, and with deflate, on an invalid checksum. The
+    RustZlibInNet feature switches the decoder from //third_party/zlib to the
+    Rust zlib-rs crate.
+  </summary>
+  <token key="GzipFilterEncoding" variants="GzipFilterEncoding"/>
 </histogram>
 
 <histogram name="Net.HttpAuth.NegotiateCnameValidationResult"
@@ -4604,7 +4744,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.HttpStreamFactory.OnStreamReadyCallbackDelay" units="ms"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>bashi@chromium.org</owner>
   <owner>blink-network-stack@google.com</owner>
   <summary>
@@ -6598,7 +6738,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Net.QuicSession.ConnectionClose.HandshakeFailureBlackHole.QuicError"
-    enum="QuicErrorCodes" expires_after="2023-09-17">
+    enum="QuicErrorCodes" expires_after="2027-12-03">
   <owner>dschinazi@chromium.org</owner>
   <owner>src/net/quic/OWNERS</owner>
   <summary>
@@ -6607,6 +6747,9 @@ chromium-metrics-reviews@google.com.
     provides a breakdown of the entires in
     Net.QuicSession.ConnectionClose.HandshakeNotConfirmed.Reason where the value
     is BLACK_HOLE.
+
+    Warning: this histogram was expired from 2023-09-17 to 2026-12-03; data may
+    be missing.
   </summary>
 </histogram>
 
@@ -6859,20 +7002,26 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.QuicSession.CryptoRetransmitCount.HandshakeConfirmed"
-    units="count" expires_after="2025-08-31">
+    units="count" expires_after="2027-12-03">
   <owner>fayang@chromium.org</owner>
   <owner>src/net/quic/OWNERS</owner>
   <summary>
     Times of retransmission time out of connections with successful handshake.
+
+    Warning: this histogram was expired from 2025-08-31 to 2026-12-03; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="Net.QuicSession.CryptoRetransmitCount.HandshakeNotConfirmed"
-    units="count" expires_after="2025-08-31">
+    units="count" expires_after="2027-12-03">
   <owner>fayang@chromium.org</owner>
   <owner>src/net/quic/OWNERS</owner>
   <summary>
     Times of crypto retransmission timeout of connections with failed handshake.
+
+    Warning: this histogram was expired from 2025-08-31 to 2026-12-03; data may
+    be missing.
   </summary>
 </histogram>
 
@@ -8319,6 +8468,31 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Net.QuicSession.ZeroRttNoTicketReason{HostType}"
+    enum="QuicZeroRttNoTicketReason" expires_after="2027-05-17">
+  <owner>aymanm@google.com</owner>
+  <owner>src/net/quic/OWNERS</owner>
+  <summary>
+    Why a QUIC handshake had no TLS session ticket to offer, which rules out
+    0-RTT. Recorded for connections to {HostType} when a QUIC handshake is
+    completed, for the handshakes that Net.QuicSession.ZeroRttReason records in
+    its bucket for a client that did not offer a session. Not recorded for QUIC
+    versions that do not use TLS.
+
+    The reason comes from what a QuicSessionPool (typically one per profile /
+    NetworkContext, not browser-wide) remembers, in memory, about the tickets it
+    looked up since it was created. Cold start means that no ticket was looked
+    up for the server before, so it also counts servers that the client never
+    connected to. At most 4096 servers are tracked. Once that many were looked
+    up, a first lookup for another server is recorded as other, not as cold
+    start.
+  </summary>
+  <token key="HostType">
+    <variant name="" summary="any server"/>
+    <variant name=".Google" summary="Google hosted servers"/>
+  </token>
+</histogram>
+
 <histogram name="Net.QuicSession.ZeroRttReason{HostType}"
     enum="SSLHandshakeEarlyDataReason" expires_after="2027-04-04">
   <owner>dschinazi@chromium.org</owner>
@@ -8720,7 +8894,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.RestrictedCookieManager.SiteForCookiesOK.Subsampled"
-    enum="BooleanMatched" expires_after="2027-03-21">
+    enum="BooleanMatched" expires_after="2027-05-30">
   <owner>morlovich@chromium.org</owner>
   <owner>src/net/cookies/OWNERS</owner>
   <summary>
@@ -9967,13 +10141,16 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.SSL.ECHResult" enum="SSLECHResult"
-    expires_after="2026-05-03">
+    expires_after="2027-12-03">
   <owner>davidben@chromium.org</owner>
   <owner>trusty-transport@chromium.org</owner>
   <summary>
     For each TLS connection that offered Encrypted ClientHello (ECH), what was
     the result of that connection. In particular, this measures if the recovery
     flow was needed and, if so, whether it fixed the connection.
+
+    Warning: this histogram was expired from 2026-05-03 to 2026-12-03; data may
+    be missing.
   </summary>
 </histogram>
 
@@ -10079,6 +10256,11 @@ chromium-metrics-reviews@google.com.
   <summary>
     The time it takes to execute SSLClientSocketImpl::OnHandshakeIOComplete.
     Measured at the end of OnHandshakeIOComplete. Subsampled to 1/1000.
+
+    Note: This only measures subsequent async handshake I/O callbacks (such as
+    processing ServerHello and computing shared secrets), not the initial
+    synchronous handshake step inside SSLClientSocketImpl::Connect() where the
+    ClientHello and initial key shares are generated.
   </summary>
 </histogram>
 
@@ -10523,7 +10705,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Net.TcpSocketPoolLimitRandomization.Transition.{Action}.{PastState}To{NextState}"
-    units="sockets" expires_after="2027-03-31">
+    units="sockets" expires_after="2027-05-30">
   <owner>arichiv@chromium.org</owner>
   <owner>katabolism-finch@google.com</owner>
   <summary>
@@ -10750,7 +10932,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.URLLoader.HasHeaderClient" enum="Boolean"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>bashi@chromium.org</owner>
   <owner>blink-network-stack@google.com</owner>
   <summary>
@@ -10760,7 +10942,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Net.URLLoader.OnBeforeSendHeadersDuration" units="ms"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>bashi@chromium.org</owner>
   <owner>blink-network-stack@google.com</owner>
   <summary>
@@ -10938,6 +11120,111 @@ chromium-metrics-reviews@google.com.
     that supports Extended CONNECT. Recorded for WebSocket handshakes when QUIC
     and WebSocket-over-HTTP/3 are enabled and the proxy is direct.
   </summary>
+</histogram>
+
+<histogram name="Net.WebSocket.PerMessageDeflate.CompressionPercent" units="%"
+    expires_after="2027-05-23">
+  <owner>miketaylr@google.com</owner>
+  <owner>marcobartoli@microsoft.com</owner>
+  <owner>net-dev@chromium.org</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    The size of the messages that the browser compressed on a WebSocket
+    connection with the permessage-deflate extension (RFC 7692), after
+    compression, as a percentage of their size before compression. Recorded once
+    per connection that compressed any data, when the connection is closed, if
+    its compression is done (see
+    Net.WebSocket.PerMessageDeflate.Compression.Status). Data that compression
+    makes larger, for example data that is already compressed, has a percentage
+    larger than 100, in the overflow bucket. The RustZlibInWebSockets feature
+    switches the compressor from //third_party/zlib to the Rust zlib-rs crate,
+    whose output can be different.
+  </summary>
+</histogram>
+
+<histogram
+    name="Net.WebSocket.PerMessageDeflate.{WebSocketPerMessageDeflateDirection}.ErrorCode"
+    enum="ZlibErrorCode" expires_after="2027-05-23">
+  <owner>miketaylr@google.com</owner>
+  <owner>marcobartoli@microsoft.com</owner>
+  <owner>net-dev@chromium.org</owner>
+  <summary>
+    The error that made {WebSocketPerMessageDeflateDirection} fail on a
+    WebSocket connection with the permessage-deflate extension (RFC 7692): the
+    return code of zlib's inflate() or deflate(). Recorded once per such
+    connection, when it is closed. Not recorded when the compression fails
+    without an error from deflate(). The RustZlibInWebSockets feature switches
+    the compressor and the decompressor from //third_party/zlib to the Rust
+    zlib-rs crate, which uses the same return codes.
+  </summary>
+  <token key="WebSocketPerMessageDeflateDirection"
+      variants="WebSocketPerMessageDeflateDirection"/>
+</histogram>
+
+<histogram
+    name="Net.WebSocket.PerMessageDeflate.{WebSocketPerMessageDeflateDirection}.Status"
+    enum="WebSocketPerMessageDeflateStatus" expires_after="2027-05-23">
+  <owner>miketaylr@google.com</owner>
+  <owner>marcobartoli@microsoft.com</owner>
+  <owner>net-dev@chromium.org</owner>
+  <summary>
+    The final state of {WebSocketPerMessageDeflateDirection} on a WebSocket
+    connection with the permessage-deflate extension (RFC 7692). Recorded once
+    per connection with at least one compressed message in this direction, when
+    the connection is closed. It is in progress when the connection is closed in
+    the middle of a compressed message, including when another part of the
+    WebSocket protocol fails. It is done when all the compressed messages are
+    complete. The RustZlibInWebSockets feature switches the compressor and the
+    decompressor from //third_party/zlib to the Rust zlib-rs crate.
+  </summary>
+  <token key="WebSocketPerMessageDeflateDirection"
+      variants="WebSocketPerMessageDeflateDirection"/>
+</histogram>
+
+<histogram
+    name="Net.WebSocket.PerMessageDeflate.{WebSocketPerMessageDeflateDirection}.Throughput"
+    units="KB/ms" expires_after="2027-05-23">
+  <owner>miketaylr@google.com</owner>
+  <owner>marcobartoli@microsoft.com</owner>
+  <owner>net-dev@chromium.org</owner>
+  <improvement direction="HIGHER_IS_BETTER"/>
+  <summary>
+    The speed of {WebSocketPerMessageDeflateDirection} on a WebSocket connection
+    with the permessage-deflate extension (RFC 7692): the size of the messages
+    before compression, in KB (1000 bytes), per millisecond of the time of the
+    Net.WebSocket.PerMessageDeflate.*.Time histogram in the same direction,
+    which is the same as MB/s. Recorded once per connection, when it is closed,
+    if the compression or the decompression is done (see the Status histogram in
+    the same direction) and the messages are at least 32 KiB before compression,
+    so that their time is precise. Not recorded on clients without a
+    high-resolution clock. The RustZlibInWebSockets feature switches the
+    compressor and the decompressor from //third_party/zlib to the Rust zlib-rs
+    crate.
+  </summary>
+  <token key="WebSocketPerMessageDeflateDirection"
+      variants="WebSocketPerMessageDeflateDirection"/>
+</histogram>
+
+<histogram
+    name="Net.WebSocket.PerMessageDeflate.{WebSocketPerMessageDeflateDirection}.Time"
+    units="microseconds" expires_after="2027-05-23">
+  <owner>miketaylr@google.com</owner>
+  <owner>marcobartoli@microsoft.com</owner>
+  <owner>net-dev@chromium.org</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    The time spent in {WebSocketPerMessageDeflateDirection} on a WebSocket
+    connection with the permessage-deflate extension (RFC 7692). It is the sum
+    of the time of all calls to the compressor or the decompressor, so it
+    doesn't include the time waiting for the network or the page. Recorded once
+    per connection, when it is closed, if the compression or the decompression
+    is done (see the Status histogram in the same direction). Not recorded on
+    clients without a high-resolution clock. The RustZlibInWebSockets feature
+    switches the compressor and the decompressor from //third_party/zlib to the
+    Rust zlib-rs crate.
+  </summary>
+  <token key="WebSocketPerMessageDeflateDirection"
+      variants="WebSocketPerMessageDeflateDirection"/>
 </histogram>
 
 <histogram name="Net.WebSocket.ProtocolHeaderSize" units="bytes"

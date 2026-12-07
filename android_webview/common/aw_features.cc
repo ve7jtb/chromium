@@ -157,9 +157,9 @@ BASE_FEATURE(kWebViewEnableApiCallUserActions,
 BASE_FEATURE(kWebViewEnableCrash, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables the resolution of hostnames via platform DNS APIs in WebView.
-BASE_FEATURE(kWebViewEnableDnsPlatform, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kWebViewEnableDnsPlatform, base::FEATURE_ENABLED_BY_DEFAULT);
 const base::FeatureParam<bool> kWebViewEnableDnsPlatformNoSystem{
-    &kWebViewEnableDnsPlatform, "no_system", false};
+    &kWebViewEnableDnsPlatform, "no_system", true};
 
 // When enabled, the default user agent string is fetched more quickly without
 // waiting for chromium startup to complete.
@@ -184,6 +184,13 @@ BASE_FEATURE(kWebViewForceWebAuthn, base::FEATURE_DISABLED_BY_DEFAULT);
 // available at go/webview-font-settings.
 BASE_FEATURE(kWebViewGateTextSizeAdjustOnTextAutosizing,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Grants renderers permission to request content:// URLs only once they host
+// local content (content:// or file:// pages, or loadDataWithBaseURL() with a
+// non-data base URL), instead of granting it to every renderer at launch.
+// See crbug.com/498771668.
+BASE_FEATURE(kWebViewGrantContentSchemeOnDemand,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When enabled, memory is aggressively purged when WebView apps go to the
 // background.
@@ -352,6 +359,11 @@ BASE_FEATURE(kWebViewOptInToGmsBindServiceOptimization,
 BASE_FEATURE(kWebViewPersistHttpServerProperties,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// When enabled, TransportSecurityState (including dynamic HSTS entries) will
+// be persisted to disk across app restarts.
+BASE_FEATURE(kWebViewPersistTransportSecurity,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kWebViewPrefetchAheadOfPrerender,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -372,6 +384,12 @@ BASE_FEATURE(kWebViewPrefetchPruneStaleWrappers,
 
 // Kill switch for reporting `PreloadServingMetrics` for WebView.
 BASE_FEATURE(kWebViewPreloadServingMetrics, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill switch for not flushing BackForwardCache when the supported hardware
+// accelerated features are toggled, which happens on every window detach and
+// attach.
+BASE_FEATURE(kWebViewPreserveBackForwardCacheOnDetach,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Kill switch for preserving Google Account mirroring configuration when
 // AwContents adopts a new native instance (e.g., for popup windows).
@@ -442,14 +460,25 @@ BASE_FEATURE(kWebViewRemoveInstantAppSupport,
 // enabled.
 BASE_FEATURE(kWebViewRenderDocument, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Limits WebView to one renderer process per shard of each profile, instead of
+// one renderer process overall.
+BASE_FEATURE(kWebViewRendererProcessLimitPerShard,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // When enabled, clipboard paste is restricted to focused frames and requires
 // a browser-observed user paste command in addition to user interaction.
 BASE_FEATURE(kWebViewRestrictClipboardPaste, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Only lets renderers that ChildProcessSecurityPolicy allows to request
+// content:// URLs load content:// subresources. Navigations aren't affected.
+// See crbug.com/498771668.
+BASE_FEATURE(kWebViewRestrictContentUrlSubresources,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables using a single shared gpu::SharedContextState across all
 // OutputSurfaceProviderWebView instances.
 BASE_FEATURE(kWebViewSingleSharedContextState,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // When enabled, navigation headers will be saved and restored as part
 // of saved state for WebView.
@@ -480,6 +509,12 @@ BASE_FEATURE(kWebViewSubFrameCreatedDoNotUpdateClientMap,
 BASE_FEATURE(kWebViewSurfaceControlPresentationTimestamps,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Kill switch for synchronously deleting rejected and colliding popup
+// `WebContents` in `AwWebContentsDelegate::AddNewContents()` instead of
+// posting `DeleteSoon()`.
+BASE_FEATURE(kWebViewSynchronouslyDeleteRejectedPopups,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // A Feature used for WebView variations tests. Not used in production. Please
 // do not clean up this stale feature: we intentionally keep this feature flag
 // around for testing purposes.
@@ -499,11 +534,6 @@ BASE_FEATURE(kWebViewUnreducedProductVersion, base::FEATURE_ENABLED_BY_DEFAULT);
 // changes.
 BASE_FEATURE(kWebViewUpdateDisplayObserverOnDisplayChanges,
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Use WebView's nonembedded MetricsUploadService to upload UMA metrics instead
-// of sending it directly to GMS-core when running within the SDK Runtime.
-BASE_FEATURE(kWebViewUseMetricsUploadServiceOnlySdkRuntime,
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // If enabled, all the layered studies in WebView will use WebView low entropy
 // source instead of the app's low entropy source.

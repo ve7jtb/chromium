@@ -108,6 +108,7 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/events/test/test_event.h"
+#include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/controls/button/checkbox.h"
 #include "ui/views/controls/button/toggle_button.h"
@@ -419,6 +420,25 @@ IN_PROC_BROWSER_TEST_F(PageInfoBubbleViewBrowserTest,
 
   content::WebContents* closed_contents = web_contents();
   closed_contents->Close();
+  destroyed_waiter.Wait();
+  EXPECT_FALSE(PageInfoBubbleView::IsShowing(web_contents()));
+}
+
+IN_PROC_BROWSER_TEST_F(PageInfoBubbleViewBrowserTest,
+                       StopShowingBubbleWhenPrimaryMainFrameCrashes) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title1.html")));
+  OpenPageInfoBubble(browser());
+  EXPECT_TRUE(PageInfoBubbleView::IsShowing(web_contents()));
+
+  views::BubbleDialogDelegateView* bubble =
+      PageInfoBubbleView::GetPageInfoBubbleForTesting(web_contents());
+  ASSERT_NE(nullptr, bubble);
+  views::Widget* bubble_widget = bubble->GetWidget();
+  ASSERT_NE(nullptr, bubble_widget);
+  views::test::WidgetDestroyedWaiter destroyed_waiter(bubble_widget);
+
+  content::CrashTab(web_contents());
   destroyed_waiter.Wait();
   EXPECT_FALSE(PageInfoBubbleView::IsShowing(web_contents()));
 }
@@ -806,7 +826,7 @@ IN_PROC_BROWSER_TEST_F(PageInfoBubbleViewBrowserTest,
   base::FilePath test_file;
   base::CreateTemporaryFile(&test_file);
 
-  ui::SelectFileDialog::SetFactory(
+  ui::ScopedSetSelectFileDialogFactory dialog_factory(
       std::make_unique<SelectPredeterminedFileDialogFactory>(
           std::vector<base::FilePath>{test_file}));
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));

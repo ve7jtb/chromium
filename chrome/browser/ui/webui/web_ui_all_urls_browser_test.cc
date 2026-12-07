@@ -7,12 +7,14 @@
 #include "base/strings/string_util.h"
 #include "base/test/bind.h"
 #include "chrome/browser/contextual_cueing/features.h"
+#include "chrome/browser/ttc/core/buildflags.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/webui/webui_urls_for_test.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/bidi_mapper/buildflags.h"
 #include "components/collaboration/public/features.h"
 #include "components/history_clusters/core/features.h"
 #include "components/omnibox/common/omnibox_features.h"
@@ -26,11 +28,24 @@
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "extensions/buildflags/buildflags.h"
 #include "printing/buildflags/buildflags.h"
 #include "third_party/abseil-cpp/absl/strings/ascii.h"
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+#endif
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "extensions/common/extension_features.h"
+#endif
+
+#if BUILDFLAG(ENABLE_BIDI_MAPPER)
+#include "components/bidi_mapper/features.h"
+#endif
+
+#if BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
+#include "chrome/browser/ttc/core/features.h"
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -73,12 +88,28 @@ WebUIAllUrlsBrowserTest::WebUIAllUrlsBrowserTest() {
 #endif
 
   enable_feature(features::kTabsFromOtherDevicesSidePanel);
+  enable_feature(features::kActorTaskUi);
+  enable_feature(features::kAgents);
   enable_feature(contextual_cueing::kContextualCueingV2);
 
 #if !BUILDFLAG(IS_ANDROID)
   enable_feature(features::kCraft);
   enable_feature(features::kIsolatedWebApps);
   enable_feature(organizer_panel::kOrganizerPanel);
+#endif
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  enable_feature(extensions_features::kApiGlicPrivateTabSharing);
+#endif
+
+#if BUILDFLAG(ENABLE_BIDI_MAPPER)
+  enable_feature(bidi_mapper::features::kChromeDriverExtensionApi);
+#endif
+
+#if BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
+  // chrome://ttc-internals.
+  enable_feature(ttc::kTtc);
+  enable_feature(ttc::kTtcDebugTools);
 #endif
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)

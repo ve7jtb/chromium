@@ -21,6 +21,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkAlphaType.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/gl/gl_context.h"
 
 namespace gpu {
 
@@ -59,7 +60,7 @@ class SharedImageTestBase : public testing::Test {
   GrContextType gr_context_type();
 
   // Returns true if graphite/dawn is supported for running tests.
-  bool IsGraphiteDawnSupported();
+  bool IsGraphiteSupported();
 
   // Initializes `context_state_` for `context_type`. Expected to be called as
   // part of test SetUp(). Note this function can fail with an assertion error
@@ -99,6 +100,10 @@ class SharedImageTestBase : public testing::Test {
   virtual bool DawnForceFallbackAdapter() const;
   std::unique_ptr<DawnContextProvider> dawn_context_provider_;
 #endif
+
+  // Subclass can customize GLContextAttribs used when InitializeContext()
+  // creates `gl_context_`.
+  virtual gl::GLContextAttribs GetGLContextAttribs() const;
 
   scoped_refptr<gl::GLSurface> gl_surface_;
   scoped_refptr<gl::GLContext> gl_context_;

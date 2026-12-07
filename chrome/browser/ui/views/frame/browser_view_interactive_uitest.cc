@@ -4,6 +4,9 @@
 
 #include "chrome/browser/ui/views/frame/browser_view.h"
 
+#include <memory>
+#include <utility>
+
 #include "base/functional/callback_helpers.h"
 #include "base/strings/string_util.h"
 #include "base/test/run_until.h"
@@ -14,6 +17,7 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
@@ -72,6 +76,8 @@
 #include "ui/views/test/ax_event_counter.h"
 #include "ui/views/test/views_test_utils.h"
 #include "ui/views/test/widget_activation_waiter.h"
+#include "ui/views/widget/native_widget_delegate.h"
+#include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "url/url_constants.h"
 
@@ -86,8 +92,20 @@
 #include "ash/constants/ash_features.h"
 #include "ash/wm/window_pin_util.h"
 #include "chrome/browser/ash/boca/on_task/on_task_locked_controller.h"
+#include "chrome/browser/ui/actions/chrome_action_id.h"
+#include "chrome/browser/ui/animation/browser_animation_controller.h"
+#include "chrome/browser/ui/browser_actions.h"
+#include "chrome/browser/ui/browser_command_controller.h"
+#include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
+#include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
+#include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+#include "chrome/browser/ui/views/animations/organizer_panel_animations.h"
+#include "chrome/browser/ui/views/interaction/browser_elements_views.h"
 #include "chrome/common/chrome_features.h"
+#include "ui/actions/actions.h"
+#include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/animation_test_api.h"
 #endif
 
 using views::FocusManager;
@@ -1002,6 +1020,83 @@ IN_PROC_BROWSER_TEST_F(BrowserViewTest, CutCopyPasteFocusedViewRouting) {
 }
 #endif  // !BUILDFLAG(IS_MAC)
 
+// Regression test for crbug.com/360625341: compositors such as Niri keep
+// xdg_toplevel::activated (the paint-as-active hint) set on unfocused
+// workspaces while moving keyboard activation across windows. That paint hint
+// must not keep BrowserActiveStateManager active or prevent
+// GetLastActiveBrowserWindowInterfaceWithAnyProfile() from updating when
+// switching back to a window whose paint-as-active hint stayed set.
+IN_PROC_BROWSER_TEST_F(BrowserViewTest,
+                       PaintAsActiveHintDoesNotKeepBrowserActive) {
+  BrowserWindowInterface* browser1 = browser();
+  BrowserWindowInterface* browser2 = CreateBrowser(browser()->GetProfile());
+
+  views::Widget* widget1 =
+      BrowserView::GetBrowserViewForBrowser(browser1)->GetWidget();
+  views::Widget* widget2 =
+      BrowserView::GetBrowserViewForBrowser(browser2)->GetWidget();
+  views::internal::NativeWidgetDelegate* delegate1 = widget1;
+  views::internal::NativeWidgetDelegate* delegate2 = widget2;
+
+  // Prime native activation so browser1 starts deterministically active and
+  // browser2 starts inactive regardless of async window-manager activation.
+  delegate2->OnNativeWidgetActivationChanged(/*active=*/true);
+  delegate2->OnNativeWidgetActivationChanged(/*active=*/false);
+  delegate1->OnNativeWidgetActivationChanged(/*active=*/true);
+
+  // Both windows keep the compositor paint-as-active hint set across
+  // workspaces. DesktopWindowTreeHostPlatform holds a paint-as-active lock
+  // while the hint is set.
+  auto paint_lock1 = widget1->LockPaintAsActive();
+  auto paint_lock2 = widget2->LockPaintAsActive();
+
+  // Focus moves to browser2 on workspace 2 while browser1 remains painted as
+  // active on workspace 1.
+  delegate1->OnNativeWidgetActivationChanged(/*active=*/false);
+  delegate2->OnNativeWidgetActivationChanged(/*active=*/true);
+  EXPECT_TRUE(widget1->ShouldPaintAsActive());
+  EXPECT_FALSE(browser1->IsActive());
+  EXPECT_TRUE(browser2->IsActive());
+  EXPECT_EQ(browser2, GetLastActiveBrowserWindowInterfaceWithAnyProfile());
+
+  // Focus moves back to browser1 on workspace 1 while both keep the paint hint.
+  delegate2->OnNativeWidgetActivationChanged(/*active=*/false);
+  delegate1->OnNativeWidgetActivationChanged(/*active=*/true);
+  EXPECT_TRUE(widget2->ShouldPaintAsActive());
+  EXPECT_TRUE(browser1->IsActive());
+  EXPECT_FALSE(browser2->IsActive());
+  EXPECT_EQ(browser1, GetLastActiveBrowserWindowInterfaceWithAnyProfile());
+
+  // Focus leaves all Chrome windows (for example, switching to an empty
+  // workspace or overlay launcher): browser1 becomes inactive while staying the
+  // last active browser.
+  delegate1->OnNativeWidgetActivationChanged(/*active=*/false);
+  EXPECT_TRUE(widget1->ShouldPaintAsActive());
+  EXPECT_FALSE(browser1->IsActive());
+  EXPECT_EQ(browser1, GetLastActiveBrowserWindowInterfaceWithAnyProfile());
+
+  // Child widget activation (such as a bubble or dialog) still keeps the
+  // parent browser logically active.
+  auto child_delegate = std::make_unique<views::WidgetDelegate>();
+  auto child_widget = std::make_unique<views::Widget>();
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_POPUP);
+  params.delegate = child_delegate.get();
+  params.parent = widget1->GetNativeView();
+  child_widget->Init(std::move(params));
+  child_widget->ShowInactive();
+
+  views::internal::NativeWidgetDelegate* child_native_delegate =
+      child_widget.get();
+  child_native_delegate->OnNativeWidgetActivationChanged(/*active=*/true);
+  EXPECT_TRUE(browser1->IsActive());
+
+  child_native_delegate->OnNativeWidgetActivationChanged(/*active=*/false);
+  EXPECT_FALSE(browser1->IsActive());
+  child_widget.reset();
+}
+
 #if BUILDFLAG(IS_CHROMEOS)
 // TODO(crbug.com/438540029): Rename this test suite to "TrustedPinned" to
 // disambiguate between LockedFullscreen (which is for extension API) and OnTask
@@ -1022,9 +1117,9 @@ class BrowserViewLockedFullscreenTestChromeOS
       auto* controller = chromeos::LockedStateController::From(browser());
       ASSERT_TRUE(controller);
       if (locked_for_on_task) {
-        controller->Lock(chromeos::LockedState::kOnTaskLocked);
+        ASSERT_TRUE(controller->Lock(chromeos::LockedState::kOnTaskLocked));
       } else {
-        controller->Lock(chromeos::LockedState::kExtensionLocked);
+        ASSERT_TRUE(controller->Lock(chromeos::LockedState::kExtensionLocked));
       }
     } else {
       if (!is_unified_locked_state_controller_enabled_) {
@@ -1032,6 +1127,26 @@ class BrowserViewLockedFullscreenTestChromeOS
             ->set_locked_for_on_task(locked_for_on_task);
       }
       ash::PinWindow(browser()->GetWindow()->GetNativeWindow(), trusted);
+      if (trusted) {
+        chrome::BrowserCommandController::From(browser())
+            ->LockedFullscreenStateChanged();
+      }
+    }
+  }
+
+  void UnpinWindow(bool trusted, bool locked_for_on_task = false) {
+    if (trusted && is_unified_locked_state_controller_enabled_) {
+      auto* controller = chromeos::LockedStateController::From(browser());
+      ASSERT_TRUE(controller);
+      ASSERT_TRUE(controller->Unlock(
+          locked_for_on_task ? chromeos::LockedState::kOnTaskLocked
+                             : chromeos::LockedState::kExtensionLocked));
+    } else {
+      ash::UnpinWindow(browser()->GetWindow()->GetNativeWindow());
+      if (trusted) {
+        chrome::BrowserCommandController::From(browser())
+            ->LockedFullscreenStateChanged();
+      }
     }
   }
 
@@ -1098,5 +1213,113 @@ IN_PROC_BROWSER_TEST_P(BrowserViewLockedFullscreenTestChromeOS,
 
 INSTANTIATE_TEST_SUITE_P(All,
                          BrowserViewLockedFullscreenTestChromeOS,
+                         testing::Bool());
+
+class BrowserViewLockedFullscreenOrganizerPanelTestChromeOS
+    : public BrowserViewLockedFullscreenTestChromeOS {
+ public:
+  BrowserViewLockedFullscreenOrganizerPanelTestChromeOS() {
+    organizer_feature_list_.InitAndEnableFeature(
+        organizer_panel::kOrganizerPanel);
+  }
+
+ private:
+  base::test::ScopedFeatureList organizer_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_P(BrowserViewLockedFullscreenOrganizerPanelTestChromeOS,
+                       ClosesOrganizerPanelInLockedFullscreen) {
+  auto enable_rich_animation =
+      gfx::AnimationTestApi::SetRichAnimationRenderMode(
+          gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  ASSERT_TRUE(organizer_panel::IsOrganizerPanelFeatureEnabled());
+  auto* controller = OrganizerPanelController::From(browser());
+  ASSERT_TRUE(controller);
+  auto* const browser_actions = BrowserActions::From(browser());
+  ASSERT_TRUE(browser_actions);
+  actions::ActionItem* const tab_search_action =
+      actions::ActionManager::Get().FindAction(
+          kActionTabSearch, browser_actions->root_action_item());
+  ASSERT_TRUE(tab_search_action);
+  EXPECT_TRUE(tab_search_action->GetEnabled());
+  EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_TAB_SEARCH));
+
+  chrome::ShowTabSearch(browser());
+  ASSERT_TRUE(controller->IsOrganizerPanelVisible());
+  auto* animation_controller = BrowserAnimationController::From(browser());
+  ASSERT_TRUE(animation_controller);
+  animation_controller->Reset(OrganizerPanelAnimations::kOrganizerPanel);
+  views::test::RunScheduledLayout(browser_view());
+  views::View* const panel_view =
+      BrowserElementsViews::From(browser())->GetView(kOrganizerPanelElementId);
+  ASSERT_TRUE(panel_view);
+  EXPECT_TRUE(panel_view->IsDrawn());
+
+  // Non-trusted pinning keeps the organizer panel available.
+  PinWindow(/*trusted=*/false);
+  EXPECT_TRUE(controller->IsOrganizerPanelVisible());
+  EXPECT_TRUE(tab_search_action->GetEnabled());
+  EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_TAB_SEARCH));
+  UnpinWindow(/*trusted=*/false);
+  ASSERT_TRUE(controller->IsOrganizerPanelVisible());
+
+  // Start an animated hide, then enter locked fullscreen and verify the
+  // in-progress animation snaps to completion immediately and reopening is
+  // blocked while locked.
+  controller->SetOrganizerVisible(false, /*immediate=*/false);
+  EXPECT_FALSE(controller->IsOrganizerPanelVisible());
+  EXPECT_TRUE(animation_controller->IsAnimating(
+      OrganizerPanelAnimations::kOrganizerPanel));
+
+  PinWindow(/*trusted=*/true);
+  EXPECT_FALSE(controller->IsOrganizerPanelVisible());
+  EXPECT_FALSE(animation_controller->IsAnimating(
+      OrganizerPanelAnimations::kOrganizerPanel));
+  EXPECT_EQ(std::optional<double>(0.0),
+            animation_controller->GetCurrentValue(
+                OrganizerPanelAnimations::kOrganizerPanel,
+                OrganizerPanelAnimations::kVisibleWidth));
+  views::test::RunScheduledLayout(browser_view());
+  EXPECT_FALSE(panel_view->IsDrawn());
+  EXPECT_FALSE(tab_search_action->GetEnabled());
+  EXPECT_FALSE(chrome::IsCommandEnabled(browser(), IDC_TAB_SEARCH));
+
+  chrome::ExecuteCommand(browser(), IDC_TAB_SEARCH);
+  EXPECT_FALSE(controller->IsOrganizerPanelVisible());
+  chrome::ShowTabSearch(browser());
+  EXPECT_FALSE(controller->IsOrganizerPanelVisible());
+  tab_search_action->InvokeAction();
+  EXPECT_FALSE(controller->IsOrganizerPanelVisible());
+  controller->SetOrganizerVisible(true);
+  EXPECT_FALSE(controller->IsOrganizerPanelVisible());
+
+  // Exiting locked fullscreen restores opening the organizer panel, and
+  // re-entering locked fullscreen dismisses a visible panel.
+  UnpinWindow(/*trusted=*/true);
+  EXPECT_TRUE(tab_search_action->GetEnabled());
+  EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_TAB_SEARCH));
+  chrome::ShowTabSearch(browser());
+  EXPECT_TRUE(controller->IsOrganizerPanelVisible());
+  animation_controller->Reset(OrganizerPanelAnimations::kOrganizerPanel);
+  views::test::RunScheduledLayout(browser_view());
+  EXPECT_TRUE(panel_view->IsDrawn());
+
+  PinWindow(/*trusted=*/true);
+  EXPECT_FALSE(controller->IsOrganizerPanelVisible());
+  EXPECT_EQ(std::optional<double>(0.0),
+            animation_controller->GetCurrentValue(
+                OrganizerPanelAnimations::kOrganizerPanel,
+                OrganizerPanelAnimations::kVisibleWidth));
+  views::test::RunScheduledLayout(browser_view());
+  EXPECT_FALSE(panel_view->IsDrawn());
+  EXPECT_FALSE(tab_search_action->GetEnabled());
+  EXPECT_FALSE(chrome::IsCommandEnabled(browser(), IDC_TAB_SEARCH));
+  UnpinWindow(/*trusted=*/true);
+  EXPECT_TRUE(tab_search_action->GetEnabled());
+  EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_TAB_SEARCH));
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         BrowserViewLockedFullscreenOrganizerPanelTestChromeOS,
                          testing::Bool());
 #endif  // BUILDFLAG(IS_CHROMEOS)

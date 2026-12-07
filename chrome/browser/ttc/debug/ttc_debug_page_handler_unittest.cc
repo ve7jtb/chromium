@@ -1,0 +1,226 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ttc/debug/ttc_debug_page_handler.h"
+
+#include <stdint.h>
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/test/task_environment.h"
+#include "chrome/browser/ttc/debug/ttc_debug.mojom.h"
+#include "chrome/browser/ttc/debug/ttc_debug_session.h"
+#include "chrome/browser/ttc/debug/ttc_debug_tools_service.h"
+#include "content/public/test/browser_task_environment.h"
+#include "mojo/public/cpp/bindings/pending_remote.h"
+#include "mojo/public/cpp/bindings/receiver.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace ttc {
+namespace {
+
+// Records what the handler sends to the page.
+class FakePage : public ttc_debug::mojom::Page {
+ public:
+  struct UpdateRecord {
+    uint64_t first_event_index = 0;
+    size_t new_events = 0;
+  };
+
+  mojo::PendingRemote<ttc_debug::mojom::Page> BindNewPipeAndPassRemote() {
+    return receiver_.BindNewPipeAndPassRemote();
+  }
+
+  // Delivers the messages sent so far.
+  void Flush() { receiver_.FlushForTesting(); }
+
+  // ttc_debug::mojom::Page:
+  void OnSessionChanged() override { ++session_changes; }
+  void OnState(ttc_debug::mojom::StatePtr state) override {
+    states.push_back(std::move(state));
+  }
+  void OnUpdate(
+      ttc_debug::mojom::SnapshotPtr snapshot,
+      uint64_t first_event_index,
+      std::vector<ttc_debug::mojom::TimelineEventPtr> new_events) override {
+    updates.push_back({first_event_index, new_events.size()});
+  }
+
+  int session_changes = 0;
+  std::vector<ttc_debug::mojom::StatePtr> states;
+  std::vector<UpdateRecord> updates;
+
+ private:
+  mojo::Receiver<ttc_debug::mojom::Page> receiver_{this};
+};
+
+class TtcDebugPageHandlerTest : public testing::Test {
+ protected:
+  TtcDebugPageHandlerTest() {
+    service_.SetTickClockForTesting(task_environment_.GetMockTickClock());
+  }
+
+  ~TtcDebugPageHandlerTest() override {
+    handler_.reset();
+    service_.Shutdown();
+  }
+
+  void CreateHandler() {
+    handler_ = std::make_unique<TtcDebugPageHandler>(
+        service_, page_.BindNewPipeAndPassRemote(),
+        handler_remote_.BindNewPipeAndPassReceiver());
+  }
+
+  // Delivers pending session updates to the page.
+  void FlushUpdates() {
+    task_environment_.FastForwardBy(TtcDebugSession::kFlushInterval);
+    page_.Flush();
+  }
+
+  // Requests the state over the PageHandler pipe and returns what the handler
+  // sends back to the page.
+  ttc_debug::mojom::StatePtr RequestState() {
+    page_.states.clear();
+    handler_remote_->RequestState();
+    handler_remote_.FlushForTesting();
+    page_.Flush();
+    EXPECT_EQ(page_.states.size(), 1u);
+    return page_.states.empty() ? nullptr : std::move(page_.states.back());
+  }
+
+  content::BrowserTaskEnvironment task_environment_{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  TtcDebugToolsService service_;
+  FakePage page_;
+  mojo::Remote<ttc_debug::mojom::PageHandler> handler_remote_;
+  std::unique_ptr<TtcDebugPageHandler> handler_;
+};
+
+TEST_F(TtcDebugPageHandlerTest, RequestStateWithoutSession) {
+  CreateHandler();
+  ttc_debug::mojom::StatePtr state = RequestState();
+  ASSERT_TRUE(state);
+  ASSERT_TRUE(state->snapshot);
+  EXPECT_FALSE(state->snapshot->has_session);
+  EXPECT_TRUE(state->events.empty());
+}
+
+TEST_F(TtcDebugPageHandlerTest, RequestStateSendsFullState) {
+  TtcDebugSession* session = service_.BeginSession(/*journal=*/nullptr);
+  session->OnTransportStateChanged(true);
+  session->OnError("boom");
+  CreateHandler();
+
+  ttc_debug::mojom::StatePtr state = RequestState();
+  ASSERT_TRUE(state);
+  ASSERT_TRUE(state->snapshot);
+  EXPECT_TRUE(state->snapshot->has_session);
+  EXPECT_TRUE(state->snapshot->transport_connected);
+  EXPECT_EQ(state->events.size(), session->events().size());
+  auto error = std::ranges::find_if(
+      state->events, [](const auto& event) { return event->kind == "error"; });
+  ASSERT_NE(error, state->events.end());
+  EXPECT_EQ((*error)->label, "boom");
+}
+
+// The handler passes the session's event index through, so that the page can
+// line updates up with the state it fetched.
+TEST_F(TtcDebugPageHandlerTest, UpdatesCarryTheirFirstEventIndex) {
+  TtcDebugSession* session = service_.BeginSession(/*journal=*/nullptr);
+  session->OnTransportStateChanged(true);
+  CreateHandler();
+  const size_t first_new_event = session->events().size();
+
+  session->OnTransportStateChanged(false);
+  session->OnError("boom");
+  FlushUpdates();
+  session->OnTransportStateChanged(true);
+  FlushUpdates();
+
+  ASSERT_FALSE(page_.updates.empty());
+  EXPECT_EQ(page_.updates[0].first_event_index, first_new_event);
+  uint64_t next = first_new_event;
+  for (const FakePage::UpdateRecord& update : page_.updates) {
+    EXPECT_EQ(update.first_event_index, next);
+    next = update.first_event_index + update.new_events;
+  }
+  EXPECT_EQ(next, session->events().size());
+}
+
+// Every field reaches the page, with the record's names for its states.
+TEST_F(TtcDebugPageHandlerTest, ConvertsEveryField) {
+  TtcDebugSession::Snapshot snapshot;
+  snapshot.now_ms = 30;
+  snapshot.ended = true;
+  snapshot.transport_connected = true;
+  snapshot.server_session_id = "srv-1";
+  ttc_debug::mojom::SnapshotPtr state = TtcDebugPageHandler::ToMojo(snapshot);
+  EXPECT_TRUE(state->has_session);
+  EXPECT_EQ(state->now_ms, 30);
+  EXPECT_TRUE(state->ended);
+  EXPECT_TRUE(state->transport_connected);
+  EXPECT_EQ(state->server_session_id, "srv-1");
+
+  TtcDebugSession::TimelineEvent event;
+  event.t_ms = 40;
+  event.kind = TtcDebugSession::EventKind::kFrameDropped;
+  event.value = 0.5f;
+  event.label = "dropped";
+  ttc_debug::mojom::TimelineEventPtr timeline_event =
+      TtcDebugPageHandler::ToMojo(event);
+  EXPECT_EQ(timeline_event->t_ms, 40);
+  EXPECT_EQ(timeline_event->kind, "frame_dropped");
+  EXPECT_EQ(timeline_event->value, 0.5f);
+  EXPECT_EQ(timeline_event->label, "dropped");
+}
+
+TEST_F(TtcDebugPageHandlerTest, RequestStateWithSession) {
+  CreateHandler();
+  service_.BeginSession(/*journal=*/nullptr);
+  ttc_debug::mojom::StatePtr state = RequestState();
+  ASSERT_TRUE(state);
+  ASSERT_TRUE(state->snapshot);
+  EXPECT_TRUE(state->snapshot->has_session);
+}
+
+TEST_F(TtcDebugPageHandlerTest, RequestStateAfterShutdown) {
+  CreateHandler();
+  service_.BeginSession(/*journal=*/nullptr);
+  service_.Shutdown();
+  ttc_debug::mojom::StatePtr state = RequestState();
+  ASSERT_TRUE(state);
+  ASSERT_TRUE(state->snapshot);
+  EXPECT_FALSE(state->snapshot->has_session);
+}
+
+TEST_F(TtcDebugPageHandlerTest, ObservesNewSessions) {
+  CreateHandler();
+  TtcDebugSession* session = service_.BeginSession(/*journal=*/nullptr);
+  page_.Flush();
+  EXPECT_EQ(page_.session_changes, 1);
+
+  session->OnError("boom");
+  FlushUpdates();
+  ASSERT_FALSE(page_.updates.empty());
+  EXPECT_GT(
+      page_.updates.back().first_event_index + page_.updates.back().new_events,
+      0u);
+
+  // Ending the session is announced too, and the record stays available.
+  service_.EndSession(session);
+  page_.Flush();
+  EXPECT_EQ(page_.session_changes, 2);
+  ttc_debug::mojom::StatePtr state = RequestState();
+  ASSERT_TRUE(state);
+  EXPECT_TRUE(state->snapshot->has_session);
+  EXPECT_TRUE(state->snapshot->ended);
+}
+
+}  // namespace
+}  // namespace ttc

@@ -5,12 +5,16 @@
 #include "chrome/browser/ui/signin/account_switching_bubble.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 
+#include "base/auto_reset.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
@@ -21,6 +25,10 @@
 #include "chrome/browser/signin/account_switching_manager.h"
 #include "chrome/browser/signin/account_switching_manager_factory.h"
 #include "chrome/browser/signin/signin_browser_test_base.h"
+#include "chrome/browser/sync/sync_service_factory.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/themes/theme_syncable_service.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/signin/signin_view_controller.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
@@ -28,7 +36,9 @@
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
 #include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
 #include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
+#include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
+#include "chrome/test/base/ui_test_utils.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/signin/core/browser/account_preview_data_service.h"
 #include "components/signin/core/browser/test_account_preview_data_service.h"
@@ -41,12 +51,16 @@
 #include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "components/signin/public/identity_manager/primary_account_mutator.h"
 #include "components/sync/base/data_type.h"
+#include "components/sync/test/test_sync_service.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/test/browser_test.h"
 #include "google_apis/gaia/google_service_auth_error.h"
+#include "services/network/test/test_url_loader_factory.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/mojom/themes.mojom.h"
 #include "ui/events/test/test_event.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/bubble/bubble_border.h"
@@ -131,8 +145,13 @@ class AccountSwitchingBubbleBrowserTest : public SigninBrowserTestBase {
     ASSERT_TRUE(avatar_button);
     AvatarToolbarButtonTestAccessor avatar_accessor(browser());
     EXPECT_EQ(avatar_button->HasExplicitButtonState(), expanded);
+    const int pill_message_id =
+        switches::kAccountPreviewSwitchingAccountDesktopArm.Get() ==
+                switches::AccountPreviewSwitchingAccountDesktopArm::kNewProfile
+            ? IDS_AVATAR_BUTTON_CREATE_PROFILE
+            : IDS_AVATAR_BUTTON_SWITCH_ACCOUNT;
     const std::u16string switch_pill_text =
-        l10n_util::GetStringUTF16(IDS_AVATAR_BUTTON_SWITCH_ACCOUNT);
+        l10n_util::GetStringUTF16(pill_message_id);
     if (expanded) {
       EXPECT_TRUE(avatar_accessor.WaitForText(switch_pill_text));
     } else if (expect_empty_when_collapsed) {
@@ -157,7 +176,8 @@ class AccountSwitchingBubbleBrowserTest : public SigninBrowserTestBase {
   views::Widget* ShowPromoViaManagerAndWaitForBubble() {
     views::NamedWidgetShownWaiter waiter(views::test::AnyWidgetTestPasskey{},
                                          kBubbleWidgetName);
-    EXPECT_TRUE(GetAccountSwitchingManager()->ShowPromo(browser()));
+    GetAccountSwitchingManager()->TriggerStartupEvaluationForTesting();
+    EXPECT_TRUE(GetAccountSwitchingManager()->IsPromoActiveForTesting());
     return waiter.WaitIfNeededAndGet();
   }
 
@@ -170,6 +190,9 @@ class AccountSwitchingBubbleBrowserTest : public SigninBrowserTestBase {
   gfx::ScopedAnimationDurationScaleMode zero_duration_mode_{
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION};
   base::test::ScopedFeatureList feature_list_;
+  base::AutoReset<std::optional<base::TimeDelta>> startup_delay_override_{
+      signin::AccountSwitchingManager::SetStartupEvaluationDelayForTesting(
+          base::Days(1))};
 };
 
 class AccountSwitchingBubbleNewProfileArmBrowserTest
@@ -201,9 +224,8 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
   views::WidgetDelegate* widget_delegate = bubble_widget->widget_delegate();
   ASSERT_TRUE(widget_delegate);
   EXPECT_TRUE(widget_delegate->ShouldShowCloseButton());
-  EXPECT_EQ(
-      widget_delegate->GetWindowTitle(),
-      l10n_util::GetStringUTF16(IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_TITLE));
+  EXPECT_EQ(widget_delegate->GetWindowTitle(),
+            l10n_util::GetStringUTF16(IDS_ACCOUNT_SWITCHING_BUBBLE_TITLE));
 
   views::BubbleDialogDelegate* bubble_delegate =
       widget_delegate->AsBubbleDialogDelegate();
@@ -231,7 +253,7 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
   ASSERT_TRUE(accept_button);
   EXPECT_EQ(accept_button->GetText(),
             l10n_util::GetStringUTF16(
-                IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_ACCEPT_BUTTON_LABEL));
+                IDS_ACCOUNT_SWITCHING_BUBBLE_ACCEPT_BUTTON_LABEL));
 
   auto* decline_button = views::AsViewClass<views::LabelButton>(
       views::ElementTrackerViews::GetInstance()->GetUniqueView(
@@ -258,8 +280,7 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleNewProfileArmBrowserTest,
   views::WidgetDelegate* widget_delegate = bubble_widget->widget_delegate();
   ASSERT_TRUE(widget_delegate);
   EXPECT_EQ(widget_delegate->GetWindowTitle(),
-            l10n_util::GetStringUTF16(
-                IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_TITLE));
+            l10n_util::GetStringUTF16(IDS_ACCOUNT_SWITCHING_BUBBLE_TITLE));
 
   ui::ElementContext context =
       views::ElementTrackerViews::GetContextForWidget(bubble_widget);
@@ -269,12 +290,43 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleNewProfileArmBrowserTest,
   ASSERT_TRUE(accept_button);
   EXPECT_EQ(accept_button->GetText(),
             l10n_util::GetStringUTF16(
-                IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_ACCEPT_BUTTON_LABEL));
+                IDS_ACCOUNT_SWITCHING_BUBBLE_ACCEPT_BUTTON_LABEL));
 
   views::test::WidgetDestroyedWaiter destroyed_waiter(bubble_widget);
   SigninViewController::From(browser())->CloseBubbleSignin();
   destroyed_waiter.Wait();
   ExpectAvatarPillExpanded(false);
+}
+
+IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleNewProfileArmBrowserTest,
+                       AcceptButtonStartsAsyncSwitchInManager) {
+  SetUpEligibleAccounts();
+  // Keep new-profile creation pending so the test only verifies the async
+  // switch transition without spawning a real profile during teardown.
+  GetAccountSwitchingManager()->SetNewProfileCreationCallbackForTesting(
+      base::DoNothing());
+
+  views::Widget* bubble_widget = ShowPromoViaManagerAndWaitForBubble();
+  ASSERT_TRUE(bubble_widget);
+  ExpectAvatarPillExpanded(true);
+
+  ui::ElementContext context =
+      views::ElementTrackerViews::GetContextForWidget(bubble_widget);
+  auto* accept_button = views::AsViewClass<views::LabelButton>(
+      views::ElementTrackerViews::GetInstance()->GetUniqueView(
+          kAccountSwitchingBubbleAcceptButtonElementId, context));
+  ASSERT_TRUE(accept_button);
+
+  views::test::WidgetDestroyedWaiter destroyed_waiter(bubble_widget);
+  views::test::ButtonTestApi(accept_button).NotifyClick(ui::test::TestEvent());
+  destroyed_waiter.Wait();
+
+  ExpectAvatarPillExpanded(false);
+  EXPECT_FALSE(GetAccountSwitchingManager()->IsPromoActiveForTesting());
+  EXPECT_TRUE(GetAccountSwitchingManager()->IsSwitchInProgressForTesting());
+  EXPECT_EQ(
+      identity_manager()->GetPrimaryAccountId(signin::ConsentLevel::kSignin),
+      primary_account_.GetAccountId());
 }
 
 IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
@@ -293,13 +345,26 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
           kAccountSwitchingBubbleAcceptButtonElementId, context));
   ASSERT_TRUE(accept_button);
 
+  base::HistogramTester histogram_tester;
   views::test::WidgetDestroyedWaiter destroyed_waiter(bubble_widget);
   views::test::ButtonTestApi(accept_button).NotifyClick(ui::test::TestEvent());
   destroyed_waiter.Wait();
 
-  ExpectAvatarPillExpanded(false);
+  ExpectAvatarPillExpanded(false, /*expect_empty_when_collapsed=*/false);
   EXPECT_FALSE(GetAccountSwitchingManager()->IsPromoActiveForTesting());
-  EXPECT_TRUE(GetAccountSwitchingManager()->IsSwitchInProgressForTesting());
+  EXPECT_FALSE(GetAccountSwitchingManager()->IsSwitchInProgressForTesting());
+  EXPECT_EQ(
+      identity_manager()->GetPrimaryAccountId(signin::ConsentLevel::kSignin),
+      target_account_.GetAccountId());
+  EXPECT_TRUE(identity_manager()->HasAccountWithRefreshToken(
+      primary_account_.GetAccountId()));
+  EXPECT_TRUE(
+      SigninPrefs(*GetProfile()->GetPrefs())
+          .IsAccountSwitchingPromoSuppressedBySwitch(
+              primary_account_.GetGaiaId(), target_account_.GetGaiaId()));
+  histogram_tester.ExpectUniqueSample(
+      "Signin.SignIn.Completed",
+      signin_metrics::AccessPoint::kAccountSwitchingPromo, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
@@ -329,7 +394,7 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
                 .GetAccountSwitchingPromoExplicitDismissalCount(
                     primary_account_.GetGaiaId(), target_account_.GetGaiaId()),
             1);
-  EXPECT_FALSE(GetAccountSwitchingManager()->CanShowPromo());
+  EXPECT_FALSE(GetAccountSwitchingManager()->CanShowPromoForTesting());
 }
 
 IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
@@ -374,7 +439,7 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
                 .GetAccountSwitchingPromoExplicitDismissalCount(
                     primary_account_.GetGaiaId(), target_account_.GetGaiaId()),
             0);
-  EXPECT_FALSE(GetAccountSwitchingManager()->CanShowPromo());
+  EXPECT_FALSE(GetAccountSwitchingManager()->CanShowPromoForTesting());
 }
 
 IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
@@ -506,20 +571,20 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
                        ClosingBrowserWindowReportsIgnoredToManager) {
   SetUpEligibleAccounts();
 
+  views::Widget* bubble_widget = ShowPromoViaManagerAndWaitForBubble();
+  ASSERT_TRUE(bubble_widget);
+  ASSERT_TRUE(GetAccountSwitchingManager()->IsPromoActiveForTesting());
+
+  // Keep a second browser window open so closing `browser()` does not start
+  // browser process shutdown.
   BrowserWindowInterface* other_browser = CreateBrowser(GetProfile());
   ASSERT_TRUE(other_browser);
 
-  views::NamedWidgetShownWaiter waiter(views::test::AnyWidgetTestPasskey{},
-                                       kBubbleWidgetName);
-  ASSERT_TRUE(GetAccountSwitchingManager()->ShowPromo(other_browser));
-  ASSERT_TRUE(waiter.WaitIfNeededAndGet());
-  ASSERT_TRUE(GetAccountSwitchingManager()->IsPromoActiveForTesting());
-
-  CloseBrowserSynchronously(other_browser);
+  CloseBrowserSynchronously(browser());
 
   EXPECT_FALSE(GetAccountSwitchingManager()->IsPromoActiveForTesting());
   EXPECT_FALSE(GetAccountSwitchingManager()->IsSwitchInProgressForTesting());
-  EXPECT_FALSE(GetAccountSwitchingManager()->CanShowPromo());
+  EXPECT_FALSE(GetAccountSwitchingManager()->CanShowPromoForTesting());
 }
 
 IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
@@ -537,7 +602,7 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
 
   ExpectAvatarPillExpanded(false);
   EXPECT_FALSE(GetAccountSwitchingManager()->IsPromoActiveForTesting());
-  EXPECT_TRUE(GetAccountSwitchingManager()->CanShowPromo());
+  EXPECT_TRUE(GetAccountSwitchingManager()->CanShowPromoForTesting());
 }
 
 IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
@@ -623,7 +688,7 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
                 .GetAccountSwitchingPromoExplicitDismissalCount(
                     primary_account_.GetGaiaId(), target_account_.GetGaiaId()),
             0);
-  EXPECT_FALSE(GetAccountSwitchingManager()->CanShowPromo());
+  EXPECT_FALSE(GetAccountSwitchingManager()->CanShowPromoForTesting());
 
   // Once the pill has collapsed, clicking the avatar button restores its
   // default action of opening the Profile Menu (which resolves promo info
@@ -631,6 +696,90 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleBrowserTest,
   avatar_accessor.Click();
   EXPECT_TRUE(base::test::RunUntil(
       [&]() { return ProfileMenuCoordinator::From(browser())->IsShowing(); }));
+}
+
+class AccountSwitchingBubbleNewProfileArmCreationBrowserTest
+    : public AccountSwitchingBubbleNewProfileArmBrowserTest {
+ public:
+  void OnWillCreateBrowserContextServices(
+      content::BrowserContext* context) override {
+    AccountSwitchingBubbleNewProfileArmBrowserTest::
+        OnWillCreateBrowserContextServices(context);
+    SyncServiceFactory::GetInstance()->SetTestingFactory(
+        context,
+        base::BindRepeating(
+            [](content::BrowserContext*) -> std::unique_ptr<KeyedService> {
+              return std::make_unique<syncer::TestSyncService>();
+            }));
+  }
+
+  void SetUpOnMainThread() override {
+    AccountSwitchingBubbleNewProfileArmBrowserTest::SetUpOnMainThread();
+    identity_test_env()->SetAutomaticIssueOfAccessTokens(true);
+    test_url_loader_factory()->SetInterceptor(base::BindLambdaForTesting(
+        [factory = test_url_loader_factory()](
+            const network::ResourceRequest& request) {
+          const std::string path = request.url.GetPath();
+          if (path == "/GetCheckConnectionInfo") {
+            factory->AddResponse(request.url.spec(), "[]");
+          } else if (path == "/ListAccounts") {
+            factory->AddResponse(request.url.spec(), std::string());
+          } else if (path == "/oauth/multilogin") {
+            factory->AddResponse(request.url.spec(),
+                                 R"()]}'{"status":"OK","cookies":[]})");
+          }
+        }));
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(AccountSwitchingBubbleNewProfileArmCreationBrowserTest,
+                       AcceptButtonExecutesProfileCreationAndCompletesSwitch) {
+  SetUpEligibleAccounts();
+
+  views::Widget* bubble_widget = ShowPromoViaManagerAndWaitForBubble();
+  ASSERT_TRUE(bubble_widget);
+
+  ui::ElementContext context =
+      views::ElementTrackerViews::GetContextForWidget(bubble_widget);
+  auto* accept_button = views::AsViewClass<views::LabelButton>(
+      views::ElementTrackerViews::GetInstance()->GetUniqueView(
+          kAccountSwitchingBubbleAcceptButtonElementId, context));
+  ASSERT_TRUE(accept_button);
+
+  ui_test_utils::BrowserCreatedObserver browser_created_observer;
+  views::test::WidgetDestroyedWaiter destroyed_waiter(bubble_widget);
+  views::test::ButtonTestApi(accept_button).NotifyClick(ui::test::TestEvent());
+  destroyed_waiter.Wait();
+
+  EXPECT_FALSE(GetAccountSwitchingManager()->IsPromoActiveForTesting());
+  EXPECT_TRUE(GetAccountSwitchingManager()->IsSwitchInProgressForTesting());
+
+  BrowserWindowInterface* new_browser = browser_created_observer.Wait();
+  ASSERT_TRUE(new_browser);
+  Profile* new_profile = new_browser->GetProfile();
+  ASSERT_NE(new_profile, GetProfile());
+
+  SigninViewController* new_controller =
+      SigninViewController::From(new_browser);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return new_controller->ShowsModalDialog(); }));
+  EXPECT_TRUE(GetAccountSwitchingManager()->IsSwitchInProgressForTesting());
+
+  ThemeService* new_theme_service =
+      ThemeServiceFactory::GetForProfile(new_profile);
+  new_theme_service->SetUserColorAndBrowserColorVariant(
+      SK_ColorGREEN, ui::mojom::BrowserColorVariant::kTonalSpot);
+  new_theme_service->GetThemeSyncableService()->NotifyOnSyncStartedForTesting(
+      ThemeSyncableService::ThemeSyncState::kApplied);
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetAccountSwitchingManager()->IsSwitchInProgressForTesting();
+  }));
+  EXPECT_TRUE(
+      SigninPrefs(*GetProfile()->GetPrefs())
+          .IsAccountSwitchingPromoSuppressedBySwitch(
+              primary_account_.GetGaiaId(), target_account_.GetGaiaId()));
+  EXPECT_FALSE(GetAccountSwitchingManager()->CanShowPromoForTesting());
 }
 
 }  // namespace

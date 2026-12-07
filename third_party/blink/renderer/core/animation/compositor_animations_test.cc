@@ -82,6 +82,7 @@
 #include "third_party/blink/renderer/core/frame/frame_test_helpers.h"
 #include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/geometry/dom_rect.h"
+#include "third_party/blink/renderer/core/html/forms/html_text_area_element.h"
 #include "third_party/blink/renderer/core/layout/layout_object.h"
 #include "third_party/blink/renderer/core/paint/object_paint_properties.h"
 #include "third_party/blink/renderer/core/paint/paint_layer.h"
@@ -6544,6 +6545,116 @@ TEST_F(CompositorAnimationTriggerTest,
   // Trigger creation while mismatched.
   GetDocument().GetDocumentAnimations().UpdateAnimations(
       DocumentLifecycle::kLayoutClean, nullptr, false);
+}
+
+TEST_P(AnimationCompositorAnimationsTest,
+       DisallowedPropertiesNotCompositedOnCapabilityElement) {
+  ScopedUserMediaElementForTest scoped_feature(true);
+  ScopedUserMediaElementLegacyForTest legacy_enabled(true);
+  SetBodyInnerHTML(R"HTML(
+    <usermedia id="target" type="camera"></usermedia>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+
+  Element* target = GetDocument().getElementById(AtomicString("target"));
+  ASSERT_TRUE(target);
+  ASSERT_FALSE(target->GetCascadeFilter().IsEmpty());
+  ASSERT_TRUE(target->GetComputedStyle());
+
+  // Compositor keyframe snapshot must respect CascadeFilter for disallowed
+  // properties (e.g. opacity).
+  const auto* opacity_zero = CSSNumericLiteralValue::Create(
+      0.0, CSSPrimitiveValue::UnitType::kNumber);
+  CompositorKeyframeValue* snapshot =
+      StyleResolver::CreateCompositorKeyframeValueSnapshot(
+          *target, *target->GetComputedStyle(),
+          target->parentElement()->GetComputedStyle(),
+          PropertyHandle(GetCSSPropertyOpacity()), opacity_zero, 1.0);
+  ASSERT_TRUE(snapshot);
+  ASSERT_TRUE(snapshot->IsDouble());
+  EXPECT_DOUBLE_EQ(1.0, To<CompositorKeyframeDouble>(snapshot)->ToDouble());
+
+  // Starting WAAPI animations for disallowed properties (opacity, transform)
+  // must neither set animation flags nor start on the compositor.
+  StringKeyframeEffectModel* opacity_model = CreateKeyframeEffectModel(
+      CreateReplaceOpKeyframe(CSSPropertyID::kOpacity, "1", 0),
+      CreateReplaceOpKeyframe(CSSPropertyID::kOpacity, "0", 1.0));
+  auto* opacity_effect =
+      MakeGarbageCollected<KeyframeEffect>(target, opacity_model, timing_);
+  Animation* opacity_anim = timeline_->Play(opacity_effect);
+
+  StringKeyframeEffectModel* transform_model = CreateKeyframeEffectModel(
+      CreateReplaceOpKeyframe(CSSPropertyID::kTransform, "translateX(0px)", 0),
+      CreateReplaceOpKeyframe(CSSPropertyID::kTransform, "translateX(100px)",
+                              1.0));
+  auto* transform_effect =
+      MakeGarbageCollected<KeyframeEffect>(target, transform_model, timing_);
+  Animation* transform_anim = timeline_->Play(transform_effect);
+
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(target->GetComputedStyle()->HasCurrentOpacityAnimation());
+  EXPECT_FALSE(target->GetComputedStyle()->HasCurrentTransformAnimation());
+  EXPECT_FALSE(opacity_anim->HasActiveAnimationsOnCompositor());
+  EXPECT_FALSE(transform_anim->HasActiveAnimationsOnCompositor());
+  EXPECT_TRUE(CheckCanStartEffectOnCompositor(timing_, *target, opacity_anim,
+                                              *opacity_model) &
+              CompositorAnimations::kUnsupportedCSSProperty);
+  EXPECT_TRUE(CheckCanStartEffectOnCompositor(timing_, *target, transform_anim,
+                                              *transform_model) &
+              CompositorAnimations::kUnsupportedCSSProperty);
+}
+
+// Regression test for crbug.com/590007257: the compositor samples the live
+// scroll offset, so it must not drive a trigger while the trigger's timeline
+// source shows an autofill preview.
+TEST_F(CompositorAnimationTriggerTest, AutofillPreviewDetachesTrigger) {
+  SimRequest request("https://example.com/test.html", "text/html");
+  LoadURL("https://example.com/test.html");
+  request.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>
+      @keyframes anim {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      #textarea {
+        width: 100px;
+        height: 50px;
+        animation: anim 1s both;
+        timeline-trigger: --trigger scroll(self);
+        animation-trigger: --trigger play;
+      }
+    </style>
+    <textarea id='textarea'>one
+two
+three
+four
+five
+six
+seven
+eight</textarea>
+  )HTML");
+
+  Compositor().BeginFrame();
+
+  auto* textarea = To<HTMLTextAreaElement>(GetElement("textarea"));
+  ASSERT_NE(textarea->NamedTriggers(), nullptr);
+  ASSERT_FALSE(textarea->NamedTriggers()->empty());
+  auto* trigger = DynamicTo<TimelineTrigger>(
+      textarea->NamedTriggers()->begin()->value.Get());
+  ASSERT_NE(trigger, nullptr);
+  EXPECT_TRUE(trigger->Timeline()->IsActive());
+  EXPECT_NE(trigger->CompositorTrigger(), nullptr);
+
+  textarea->SetSuggestedValue("a\nmuch\nlonger\nsuggested\nvalue\ngoes\nhere");
+  Compositor().BeginFrame();
+  EXPECT_EQ(trigger->CompositorTrigger(), nullptr);
+
+  // Clearing the preview lets the compositor drive the trigger again.
+  textarea->SetSuggestedValue(String());
+  Compositor().BeginFrame();
+  EXPECT_NE(trigger->CompositorTrigger(), nullptr);
 }
 
 }  // namespace blink

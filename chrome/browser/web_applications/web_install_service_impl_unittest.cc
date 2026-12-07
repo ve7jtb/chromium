@@ -6,12 +6,17 @@
 
 #include <array>
 #include <optional>
+#include <string>
+#include <tuple>
+#include <vector>
 
 #include "base/functional/callback_helpers.h"
+#include "base/memory/self_deleting.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "base/values.h"
 #include "chrome/browser/ui/web_applications/web_app_dialog_utils.h"
 #include "chrome/browser/web_applications/test/fake_web_app_provider.h"
 #include "chrome/browser/web_applications/test/fake_web_app_ui_manager.h"
@@ -19,7 +24,10 @@
 #include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
 #include "chrome/browser/web_applications/test/web_app_test.h"
 #include "chrome/browser/web_applications/web_app_command_manager.h"
+#include "chrome/browser/web_applications/web_app_filter.h"
+#include "chrome/browser/web_applications/web_app_icon_manager.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
+#include "chrome/browser/web_applications/web_app_registrar.h"
 #include "chrome/browser/web_applications/web_contents/web_app_data_retriever.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/tabs/public/tab_interface.h"
@@ -31,6 +39,7 @@
 #include "components/webapps/browser/installable/ml_installability_promoter.h"
 #include "components/webapps/common/web_app_id.h"
 #include "content/public/test/navigation_simulator.h"
+#include "content/public/test/test_devtools_protocol_client.h"
 #include "content/public/test/test_renderer_host.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/test_support/fake_message_dispatch_context.h"
@@ -41,6 +50,7 @@
 #include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "services/network/test/test_url_loader_factory.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features_generated.h"
 #include "third_party/blink/public/common/manifest/manifest.h"
@@ -219,6 +229,95 @@ class WebInstallServiceImplTest : public WebAppTest {
   mojo::Remote<blink::mojom::WebInstallService> service_remote_;
   base::test::ScopedFeatureList scoped_feature_list_;
 };
+
+struct ManifestFailureCase {
+  const char* name;
+  std::optional<blink::mojom::ManifestRequestResult> request_result;
+  const char* expected_reason;
+};
+
+class WebInstallServiceManifestFailureTest
+    : public WebInstallServiceImplTest,
+      public content::TestDevToolsProtocolClient,
+      public testing::WithParamInterface<
+          std::tuple<ManifestFailureCase, bool>> {
+ public:
+  void SetUp() override {
+    WebInstallServiceImplTest::SetUp();
+    AttachToWebContents(web_contents());
+    SendCommandAsync("Audits.enable");
+  }
+
+  void TearDown() override {
+    DetachProtocolClient();
+    WebInstallServiceImplTest::TearDown();
+  }
+};
+
+TEST_P(WebInstallServiceManifestFailureTest,
+       ReturnsDataErrorReportsIssueAndRecordsFailure) {
+  const auto& [test_case, from_element] = GetParam();
+  const GURL manifest_url = GURL(kDocumentUrl).Resolve("/app/manifest.json");
+  content::RenderFrameHostTester::For(main_rfh())
+      ->SimulateManifestURLUpdate(manifest_url);
+  auto& page =
+      fake_web_contents_manager().GetOrCreatePageState(GURL(kDocumentUrl));
+  page.manifest_url = manifest_url;
+  page.error_code =
+      webapps::InstallableStatusCode::MANIFEST_PARSING_OR_NETWORK_ERROR;
+  page.manifest_request_result = test_case.request_result;
+
+  base::HistogramTester histograms;
+  BindService();
+
+  EXPECT_EQ(from_element ? InstallFromElementCurrentDocument()
+                         : InstallFromApiCurrentDocument(),
+            blink::mojom::WebInstallServiceResult::kDataError);
+  histograms.ExpectUniqueSample(
+      from_element ? kInstallElementResultUma : kInstallApiResultUma,
+      WebInstallServiceResult::kInstallCommandFailed, 1);
+
+  base::DictValue notification =
+      WaitForNotification("Audits.issueAdded", /*allow_existing=*/true);
+  EXPECT_THAT(notification.FindStrByDottedPath("issue.code"),
+              testing::Optional(testing::Eq("WebInstallIssue")));
+  EXPECT_THAT(notification.FindStrByDottedPath(
+                  "issue.details.webInstallIssueDetails.manifestUrl"),
+              testing::Optional(testing::Eq(manifest_url.spec())));
+  EXPECT_THAT(notification.FindStrByDottedPath(
+                  "issue.details.webInstallIssueDetails.reason"),
+              testing::Optional(testing::Eq(test_case.expected_reason)));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    WebInstallServiceManifestFailureTest,
+    testing::Combine(
+        testing::Values(
+            ManifestFailureCase{
+                "Network",
+                blink::mojom::ManifestRequestResult::kManifestFailedToFetch,
+                "ManifestNetworkError"},
+            ManifestFailureCase{
+                "Parsing",
+                blink::mojom::ManifestRequestResult::kManifestFailedToParse,
+                "ManifestParsingError"},
+            ManifestFailureCase{"Unavailable", std::nullopt,
+                                "ManifestParsingOrNetworkError"},
+            ManifestFailureCase{
+                "NoManifestAllowed",
+                blink::mojom::ManifestRequestResult::kNoManifestAllowed,
+                "ManifestParsingOrNetworkError"},
+            ManifestFailureCase{
+                "UnexpectedFailure",
+                blink::mojom::ManifestRequestResult::kUnexpectedFailure,
+                "ManifestParsingOrNetworkError"}),
+        testing::Bool()),
+    [](const testing::TestParamInfo<
+        WebInstallServiceManifestFailureTest::ParamType>& info) {
+      return std::string(std::get<0>(info.param).name) +
+             (std::get<1>(info.param) ? "Element" : "Navigator");
+    });
 
 ///////////////////////////////////////////////////////////////////////////////
 // Current document manifest validation tests.
@@ -1225,4 +1324,35 @@ TEST_F(WebInstallServiceImplTest, CurrentDocument_PageNavigated_Aborts) {
 }
 
 }  // namespace
+
+TEST_F(WebInstallServiceImplTest, MissingLaunchIconAfterRead) {
+  const webapps::AppId app_id =
+      test::InstallDummyWebApp(profile(), "Test App", GURL(kDocumentUrl));
+  ASSERT_TRUE(fake_provider().registrar_unsafe().AppMatches(
+      app_id, WebAppFilter::LaunchableFromInstallApi()));
+  mojo::Remote<blink::mojom::WebInstallService> remote;
+  auto* service = base::MakeSelfDeleting<WebInstallServiceImpl>(
+      *web_contents()->GetPrimaryMainFrame(),
+      remote.BindNewPipeAndPassReceiver());
+  auto in_progress = service->ReserveInstallInProgress();
+  auto expect_abort = [&](std::u16string title) {
+    base::test::TestFuture<WebInstallServiceResult,
+                           blink::mojom::WebInstallServiceResult>
+        result;
+    service->OnManifestLaunchIconRead(result.GetCallback(), app_id,
+                                      std::move(title), nullptr,
+                                      IconMetadataFromDisk());
+    fake_provider().command_manager().AwaitAllCommandsCompleteForTesting();
+    ASSERT_TRUE(result.IsReady());
+    EXPECT_EQ(WebInstallServiceResult::kUnexpectedFailure, result.Get<0>());
+    EXPECT_EQ(blink::mojom::WebInstallServiceResult::kAbortError,
+              result.Get<1>());
+  };
+
+  expect_abort(u"  ");
+  // The disk read started with a valid title, but the app is now gone.
+  test::UninstallWebApp(profile(), app_id);
+  expect_abort(u"Test App");
+}
+
 }  // namespace web_app

@@ -538,8 +538,15 @@ The splash screen logo can be customized by editing
 
 During installation, the user is presented with a UI that displays the progress
 of the download and installation. The user may close the dialog, which cancels
-the installation. A cancelled installation still results in an event ping to
-the server indicating an installation failure.
+the installation. The UI then shows that the installation is being cancelled,
+and closes without an error once the installation stops. If the installation
+finishes before the cancellation takes effect, the UI shows its result instead.
+Closing the dialog doesn't stop an offline installation. If another client
+cancels the installation, the UI shows an error that says the installation was
+cancelled. A cancelled installation exits with `ServiceError::CANCELLED` (see
+[Exit Code](#exit-code)). If the installation is cancelled after the update
+check found an update, the updater also sends an event ping that reports an
+installation failure.
 
 The user interface is localized in the same languages as the Chromium project.
 
@@ -558,7 +565,24 @@ switch is specified on the command line.
 If the installation fails, the updater shows an error message with a "Help"
 button. Clicking the help button opens a web page in the user's default browser.
 The page is opened with a query string:
-`?product={AppId}&errorcode={ErrorCode}`.
+`?product={AppId}&error={ErrorCode}`.
+
+#### Exit Code
+On Windows, the installer exits with 0 if the installation succeeds. If the
+installation fails, the installer exits with the error code that the help page's
+query string reports (`{ErrorCode}`), even if `--silent` hides the UI. The
+metainstaller reports its own failures with codes in the 73000 range. The
+updater reports the following codes for specific failures:
+
+*   `GOOPDATE_E_NO_UPDATE_RESPONSE` (`0x80040809`): the update server has no
+    update for the app, and the app isn't installed. If the app is installed,
+    the installer exits with 0.
+*   `GOOPDATE_E_OS_NOT_SUPPORTED` (`0x80040811`): the update server reports,
+    or the offline manifest's system requirements show, that the app doesn't
+    support the OS.
+*   `kErrorNoErrorCode` (`75087`): the installation failed without an error
+    code.
+*   `ServiceError::CANCELLED` (`3`): the installation was cancelled.
 
 ### Periodic detection of over-installed apps
 

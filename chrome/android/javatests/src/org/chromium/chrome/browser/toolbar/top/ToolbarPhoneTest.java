@@ -86,7 +86,7 @@ import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.prefs.LocalStatePrefs;
-import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider;
@@ -109,7 +109,6 @@ import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.FreshCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
-import org.chromium.chrome.test.util.BottomBarTestUtils;
 import org.chromium.chrome.test.util.NewTabPageTestUtils;
 import org.chromium.chrome.test.util.OmniboxTestUtils;
 import org.chromium.components.browser_ui.styles.ChromeColors;
@@ -169,6 +168,7 @@ public class ToolbarPhoneTest {
     @Before
     public void setUp() {
         mPage = mActivityTestRule.startOnBlankPage();
+        Profile profile = mActivityTestRule.getProfile(false);
         TemplateUrlService originalService =
                 ThreadUtils.runOnUiThreadBlocking(
                         () -> {
@@ -178,8 +178,7 @@ public class ToolbarPhoneTest {
                                             new StatusIconResource(
                                                     R.drawable.ic_search_spark_24dp,
                                                     Resources.ID_NULL));
-                            return TemplateUrlServiceFactory.getForProfile(
-                                    ProfileManager.getLastUsedRegularProfile());
+                            return TemplateUrlServiceFactory.getForProfile(profile);
                         });
         mTemplateUrlService = spy(originalService);
         TemplateUrlServiceFactory.setInstanceForTesting(mTemplateUrlService);
@@ -476,14 +475,12 @@ public class ToolbarPhoneTest {
 
         CriteriaHelper.pollUiThread(
                 () -> {
-                    View button =
-                            BottomBarTestUtils.findOptionalButton(mActivityTestRule.getActivity());
+                    View button = mToolbar.getOptionalButtonViewForTesting();
                     return button != null && button.getVisibility() == View.VISIBLE;
                 });
 
         // Replace the coordinator with a mock, and set the button to visible with 0 width.
-        View optionalButtonView =
-                BottomBarTestUtils.findOptionalButton(mActivityTestRule.getActivity());
+        View optionalButtonView = mToolbar.getOptionalButtonViewForTesting();
         when(mOptionalButtonCoordinator.getViewForDrawing()).thenReturn(optionalButtonView);
         when(mOptionalButtonCoordinator.getViewWidth()).thenReturn(0);
         when(mOptionalButtonCoordinator.getViewVisibility()).thenReturn(View.VISIBLE);
@@ -521,14 +518,12 @@ public class ToolbarPhoneTest {
 
         CriteriaHelper.pollUiThread(
                 () -> {
-                    View button =
-                            BottomBarTestUtils.findOptionalButton(mActivityTestRule.getActivity());
+                    View button = mToolbar.getOptionalButtonViewForTesting();
                     return button != null && button.getVisibility() == View.VISIBLE;
                 });
 
         // Replace the coordinator with a mock, and set the button to gone with regular width.
-        View optionalButtonView =
-                BottomBarTestUtils.findOptionalButton(mActivityTestRule.getActivity());
+        View optionalButtonView = mToolbar.getOptionalButtonViewForTesting();
         when(mOptionalButtonCoordinator.getViewForDrawing()).thenReturn(optionalButtonView);
         when(mOptionalButtonCoordinator.getViewWidth()).thenReturn(optionalButtonView.getWidth());
         when(mOptionalButtonCoordinator.getViewVisibility()).thenReturn(View.GONE);
@@ -564,16 +559,11 @@ public class ToolbarPhoneTest {
         // Show a button, this will inflate the optional button view and create its coordinator.
         ThreadUtils.runOnUiThreadBlocking(() -> mToolbar.updateOptionalButton(buttonData));
 
-        CriteriaHelper.pollUiThread(
-                () ->
-                        BottomBarTestUtils.findOptionalButton(mActivityTestRule.getActivity())
-                                != null);
-        waitForView(
-                equalTo(BottomBarTestUtils.findOptionalButton(mActivityTestRule.getActivity())));
+        CriteriaHelper.pollUiThread(() -> mToolbar.getOptionalButtonViewForTesting() != null);
+        waitForView(equalTo(mToolbar.getOptionalButtonViewForTesting()));
 
         // Replace the coordinator with a mock, and set the button to visible with regular width.
-        View optionalButtonView =
-                BottomBarTestUtils.findOptionalButton(mActivityTestRule.getActivity());
+        View optionalButtonView = mToolbar.getOptionalButtonViewForTesting();
         when(mOptionalButtonCoordinator.getViewForDrawing()).thenReturn(optionalButtonView);
         when(mOptionalButtonCoordinator.getViewWidth()).thenReturn(optionalButtonView.getWidth());
         when(mOptionalButtonCoordinator.getViewVisibility()).thenReturn(View.VISIBLE);
@@ -818,6 +808,7 @@ public class ToolbarPhoneTest {
 
     @Test
     @MediumTest
+    @EnableFeatures(ChromeFeatureList.NTP_AURORA)
     public void testLocationBarNotShiftedAfterNtpUnfocus() {
         mActivityTestRule.loadUrl(getOriginalNativeNtpUrl());
         Tab tab = mActivityTestRule.getActivityTab();

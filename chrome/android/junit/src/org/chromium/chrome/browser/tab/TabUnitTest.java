@@ -108,6 +108,7 @@ import org.chromium.components.prefs.PrefService;
 import org.chromium.components.security_state.ConnectionSecurityLevel;
 import org.chromium.components.security_state.SecurityStateModel;
 import org.chromium.components.security_state.SecurityStateModelJni;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tabs.DetachReason;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.components.user_prefs.UserPrefsJni;
@@ -283,25 +284,25 @@ public class TabUnitTest {
 
         long tokenHigh = 0x1234567890L;
         long tokenLow = 0xABCDEF;
-        Token token = new Token(tokenHigh, tokenLow);
-        checkTabGroupIdChange(token);
+        TabGroupId tabGroupId = TabGroupId.fromRawToken(new Token(tokenHigh, tokenLow));
+        checkTabGroupIdChange(tabGroupId);
 
         // Reverse field order so the token is unequal.
-        token = new Token(tokenLow, tokenHigh);
-        checkTabGroupIdChange(token);
+        tabGroupId = TabGroupId.fromRawToken(new Token(tokenLow, tokenHigh));
+        checkTabGroupIdChange(tabGroupId);
 
         checkTabGroupIdChange(null);
     }
 
-    private void checkTabGroupIdChange(@Nullable Token token) {
-        mTab.setTabGroupId(token);
+    private void checkTabGroupIdChange(@Nullable TabGroupId tabGroupId) {
+        mTab.setTabGroupId(tabGroupId);
 
-        verify(mObserver).onTabGroupIdChanged(mTab, token);
+        verify(mObserver).onTabGroupIdChanged(mTab, tabGroupId);
 
         TabStateAttributes attributes =
                 TabStateAttributesRegistry.getAttributesFor(
                         mTab, TabStateAttributes.StoreKey.class);
-        assertThat(mTab.getTabGroupId(), equalTo(token));
+        assertThat(mTab.getTabGroupId(), equalTo(tabGroupId));
         assertThat(
                 attributes.getDirtinessState(), equalTo(TabStateAttributes.DirtinessState.DIRTY));
 
@@ -1370,6 +1371,38 @@ public class TabUnitTest {
     }
 
     @Test
+    public void testDidFirstVisuallyNonEmptyPaint_resyncsThemeColor() {
+        when(mSecurityStateModelNatives.getSecurityLevelForWebContents(mWebContents))
+                .thenReturn(ConnectionSecurityLevel.NONE);
+        when(mWebContents.getThemeColor()).thenReturn(Color.RED);
+        TabImpl tab = createThemeColorTestTab(/* isNativePage= */ false);
+        TabWebContentsObserver tabWebContentsObserver = TabWebContentsObserver.from(tab);
+        tabWebContentsObserver.initWebContents(mWebContents);
+
+        // Simulate a native page clearing the tab's theme color while WebContents still holds RED.
+        tab.updateThemeColor(Color.RED);
+        tab.updateThemeColor(TabState.UNSPECIFIED_THEME_COLOR);
+        clearInvocations(mObserver);
+
+        tabWebContentsObserver.getWebContentsObserverForTesting().didFirstVisuallyNonEmptyPaint();
+        verify(mObserver).onDidChangeThemeColor(tab, Color.RED);
+    }
+
+    @Test
+    public void testDidFirstVisuallyNonEmptyPaint_skipsThemeColorOnNativePage() {
+        when(mSecurityStateModelNatives.getSecurityLevelForWebContents(mWebContents))
+                .thenReturn(ConnectionSecurityLevel.NONE);
+        when(mWebContents.getThemeColor()).thenReturn(Color.RED);
+        TabImpl tab = createThemeColorTestTab(/* isNativePage= */ true);
+        TabWebContentsObserver tabWebContentsObserver = TabWebContentsObserver.from(tab);
+        tabWebContentsObserver.initWebContents(mWebContents);
+
+        tabWebContentsObserver.getWebContentsObserverForTesting().didFirstVisuallyNonEmptyPaint();
+        verify(mWebContents, never()).getThemeColor();
+        verify(mObserver, never()).onDidChangeThemeColor(any(), anyInt());
+    }
+
+    @Test
     public void testDestroy_SendsWillDetachUpdate() {
         TabImplJni.setInstanceForTesting(mNativeMock);
         mTab.setNativePtrForTesting(1);
@@ -1837,7 +1870,7 @@ public class TabUnitTest {
     public void testLoadUrl_MaybeInterceptLoadUrl_BlocksBeforeBeforeUnloadAndNavigation() {
         mTab.setNativePtrForTesting(1);
         DeviceInfo.setIsDesktopForTesting(true);
-        when(mProfile.isIncognitoBranded()).thenReturn(true);
+        when(mProfile.isOffTheRecord()).thenReturn(true);
         when(mWindowAndroid.getUnownedUserDataHost()).thenReturn(new UnownedUserDataHost());
         when(mDelegateFactory.isTabInBrowser()).thenReturn(true);
         when(mWebContents.getNavigationController()).thenReturn(mNavigationController);
@@ -2064,6 +2097,86 @@ public class TabUnitTest {
                                         httpUrl.equals(params.getUrl())
                                                 && !params.getIsRendererInitiated()
                                                 && params.getInitiatorOrigin() == null));
+    }
+
+    private void showMockNativePage(String url, String title, boolean isPdf, boolean isFrozen) {
+        doReturn(isPdf).when(mNativePage).isPdf();
+        doReturn(isFrozen).when(mNativePage).isFrozen();
+        doReturn(url).when(mNativePage).getUrl();
+        doReturn(title).when(mNativePage).getTitle();
+        if (!isFrozen) {
+            doReturn(new View(mActivity)).when(mNativePage).getView();
+        }
+        mTab.getNativePageControllerForTesting().showNativePage(mNativePage);
+    }
+
+    @Test
+    public void testHandleDidFinishNavigation_PdfRedownload_DismissesMismatchedPdfNativePage() {
+        setUpTabWithWebContents();
+
+        String previousPdfUrl = "https://other.example/first.pdf";
+        String previousEncodedUrl = PdfUtils.encodePdfPageUrl(previousPdfUrl);
+        showMockNativePage(
+                previousEncodedUrl, "first.pdf", /* isPdf= */ true, /* isFrozen= */ false);
+        clearInvocations(mObserver);
+
+        String targetPdfUrl = "https://target.example/second.pdf";
+        String targetEncodedUrl = PdfUtils.encodePdfPageUrl(targetPdfUrl);
+        handleDidFinishNavigation(mTab, new GURL(targetEncodedUrl));
+
+        assertNull(mTab.getNativePage());
+        InOrder inOrder = inOrder(mObserver, mNativePage, mNavigationController);
+        inOrder.verify(mObserver).onContentChanged(mTab);
+        inOrder.verify(mNativePage).destroy();
+        inOrder.verify(mNavigationController)
+                .loadUrl(argThat(params -> targetPdfUrl.equals(params.getUrl())));
+    }
+
+    @Test
+    public void testHandleDidFinishNavigation_PdfRedownload_DismissesNonPdfNativePage() {
+        setUpTabWithWebContents();
+
+        showMockNativePage(
+                "chrome-native://newtab/", "New tab", /* isPdf= */ false, /* isFrozen= */ false);
+
+        String targetPdfUrl = "https://target.example/second.pdf";
+        String targetEncodedUrl = PdfUtils.encodePdfPageUrl(targetPdfUrl);
+        handleDidFinishNavigation(mTab, new GURL(targetEncodedUrl));
+
+        assertNull(mTab.getNativePage());
+        verify(mNativePage).destroy();
+        verify(mNavigationController)
+                .loadUrl(argThat(params -> targetPdfUrl.equals(params.getUrl())));
+    }
+
+    @Test
+    public void testHandleDidFinishNavigation_PdfRedownload_DismissesMatchingLivePdfNativePage() {
+        setUpTabWithWebContents();
+
+        String pdfUrl = "https://example.com/test.pdf";
+        String encodedUrl = PdfUtils.encodePdfPageUrl(pdfUrl);
+        showMockNativePage(encodedUrl, "test.pdf", /* isPdf= */ true, /* isFrozen= */ false);
+
+        handleDidFinishNavigation(mTab, new GURL(encodedUrl));
+
+        assertNull(mTab.getNativePage());
+        verify(mNativePage).destroy();
+        verify(mNavigationController).loadUrl(argThat(params -> pdfUrl.equals(params.getUrl())));
+    }
+
+    @Test
+    public void testHandleDidFinishNavigation_PdfRedownload_DismissesFrozenMatchingPdfNativePage() {
+        setUpTabWithWebContents();
+
+        String pdfUrl = "https://example.com/test.pdf";
+        String encodedUrl = PdfUtils.encodePdfPageUrl(pdfUrl);
+        showMockNativePage(encodedUrl, "test.pdf", /* isPdf= */ true, /* isFrozen= */ true);
+
+        handleDidFinishNavigation(mTab, new GURL(encodedUrl));
+
+        assertNull(mTab.getNativePage());
+        verify(mNativePage).destroy();
+        verify(mNavigationController).loadUrl(argThat(params -> pdfUrl.equals(params.getUrl())));
     }
 
     @Test
@@ -2387,5 +2500,27 @@ public class TabUnitTest {
         assertTrue(mTab.isDetachedFromActivity());
 
         verify(mObserver, never()).onActivityAttachmentChanged(eq(mTab), notNull());
+    }
+
+    private TabImpl createThemeColorTestTab(boolean isNativePage) {
+        TabImpl tab =
+                new TabImpl(TAB1_ID, mProfile, TabLaunchType.FROM_CHROME_UI) {
+                    @Override
+                    public boolean isInitialized() {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean isNativePage() {
+                        return isNativePage;
+                    }
+
+                    @Override
+                    public WebContents getWebContents() {
+                        return mWebContents;
+                    }
+                };
+        tab.addObserver(mObserver);
+        return tab;
     }
 }

@@ -64,13 +64,8 @@ class SafeBrowsingBlockingPageHatsSurveyAndroidTest
     : public SafeBrowsingBlockingPageRealTimeUrlCheckTest,
       public testing::WithParamInterface<bool> {
  public:
-  SafeBrowsingBlockingPageHatsSurveyAndroidTest() = default;
-
-  void SetUp() override {
-    scoped_feature_list_.InitWithFeatures(
-        {kRedWarningSurveyAndroid, kExtendedReportingRemovePrefDependency},
-        /*disabled_features=*/{kDelayedWarnings});
-    SafeBrowsingBlockingPagePlatformBrowserTest::SetUp();
+  SafeBrowsingBlockingPageHatsSurveyAndroidTest() {
+    scoped_feature_list_.InitAndEnableFeature(kRedWarningSurveyAndroid);
   }
 
   void SetUpCommandLine(base::CommandLine* command_line) override {

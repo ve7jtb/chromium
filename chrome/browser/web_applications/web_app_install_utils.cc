@@ -56,7 +56,11 @@
 #include "components/webapps/browser/installable/installable_evaluator.h"
 #include "components/webapps/browser/installable/installable_manager.h"
 #include "components/webapps/browser/installable/installable_metrics.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/manifest_icon_downloader.h"
+#include "content/public/browser/page.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "mojo/public/cpp/bindings/struct_ptr.h"
 #include "net/http/http_util.h"
@@ -850,6 +854,35 @@ bool IsSyncEnabledForApps(Profile* profile) {
   return sync_service->GetUserSettings()->GetSelectedTypes().Has(
       syncer::UserSelectableType::kApps);
 #endif
+}
+
+bool IsCrossOriginCommittedDocument(const content::WebContents& web_contents,
+                                    const GURL& expected_url) {
+  const content::RenderFrameHost* main_frame =
+      web_contents.GetPrimaryMainFrame();
+  CHECK(main_frame);
+  // Callers invoke this after a completed load. An uncommitted WebContents
+  // returns false because FakeWebContentsManager::FakeUrlLoader does not
+  // commit navigations (unless a test explicitly commits one), whereas in
+  // production WebAppUrlLoader only emits kUrlLoaded after a non-empty
+  // committed navigation and once committed GetLastCommittedURL() never
+  // reverts to empty.
+  return !main_frame->GetLastCommittedURL().is_empty() &&
+         !main_frame->GetLastCommittedOrigin().IsSameOriginWith(expected_url);
+}
+
+content::WebContents* GetLivePrimaryWebContents(
+    const base::WeakPtr<content::Page>& page) {
+  if (!page || !page->IsPrimary()) {
+    return nullptr;
+  }
+  content::WebContents* web_contents =
+      content::WebContents::FromRenderFrameHost(&page->GetMainDocument());
+  if (!web_contents || web_contents->IsBeingDestroyed() ||
+      web_contents->GetBrowserContext()->ShutdownStarted()) {
+    return nullptr;
+  }
+  return web_contents;
 }
 
 }  // namespace web_app

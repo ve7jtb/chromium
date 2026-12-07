@@ -29,6 +29,7 @@
 #include "chromeos/ash/components/login/auth/public/user_context.h"
 #include "chromeos/ash/components/osauth/public/auth_parts.h"
 #include "components/account_id/account_id.h"
+#include "components/prefs/pref_service.h"
 #include "components/session_manager/core/session_manager.h"
 #include "components/user_manager/known_user.h"
 #include "components/user_manager/scoped_user_manager.h"
@@ -134,7 +135,9 @@ void LockScreenReauthManagerTest::SetUp() {
   FakeUserDataAuthClient::TestApi::Get()->AddExistingUser(
       std::move(account_id));
   SetCryptohomePassword(saml_login_account_id1_, kCryptohomeGaiaKeyLabel);
-  ash_test_helper_.SetUp();
+  ash_test_helper_.SetUp(
+      {.users = AshTestHelper::InitParams::DefaultUsers(),
+       .local_state = TestingBrowserProcess::GetGlobal()->local_state()});
 }
 
 void LockScreenReauthManagerTest::TearDown() {

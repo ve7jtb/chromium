@@ -11,11 +11,11 @@
 #include "base/containers/flat_map.h"
 #include "base/functional/callback_forward.h"
 #include "base/memory/weak_ptr.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/site_policy.h"
 #include "chrome/common/actor.mojom-forward.h"
 #include "chrome/common/actor_webui.mojom.h"
 #include "chrome/common/buildflags.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/public/mojom/actor_types.mojom-forward.h"
 #include "components/autofill/core/browser/integrators/actor/actor_form_filling_types.h"
 #include "components/password_manager/core/browser/actor_login/actor_login_types.h"
@@ -139,8 +139,8 @@ class ToolDelegate {
       base::WeakPtr<AutofillSelectionDialogEventHandler> event_handler,
       AutofillSuggestionSelectedCallback callback) = 0;
 
-  using GmailOtpOptInCallback = base::OnceCallback<void(
-      webui::mojom::GmailOtpOptInResultPtr)>;
+  using GmailOtpOptInCallback =
+      base::OnceCallback<void(webui::mojom::GmailOtpOptInResultPtr)>;
   virtual void RequestToShowGmailOtpOptInDialog(
       GmailOtpOptInCallback callback) = 0;
 
@@ -148,7 +148,13 @@ class ToolDelegate {
       base::OnceCallback<void(webui::mojom::GmailOtpConfirmationResultPtr)>;
   virtual void RequestToShowGmailOtpConfirmationDialog(
       const std::string& verification_code,
+      const std::string& sender_address,
       GmailOtpConfirmationCallback callback) = 0;
+
+  // Returns whether the task has a UI capable of prompting the user to focus a
+  // tab after `InterruptFromTool()`. When this returns false, tools should fail
+  // immediately instead of waiting indefinitely for focus.
+  virtual bool CanInterruptForFocus() const = 0;
 
   // During tool execution, the tool becomes blocked on the user's attention.
   // The task still has control of the tab.

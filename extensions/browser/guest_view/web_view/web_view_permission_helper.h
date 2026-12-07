@@ -8,18 +8,28 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <string>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/guest_view/common/guest_view_constants.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/media_stream_request.h"
+#include "content/public/browser/permission_controller.h"
 #include "content/public/browser/permission_result.h"
-#include "content/public/browser/web_contents.h"
 #include "extensions/browser/guest_view/web_view/web_view_permission_types.h"
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "url/origin.h"
+
+class GURL;
+
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}  // namespace content
 
 namespace extensions {
 
@@ -161,10 +171,30 @@ class WebViewPermissionHelper {
   }
 
  private:
+  struct EmbedderMediaPermissionSubscription {
+    EmbedderMediaPermissionSubscription(
+        content::GlobalRenderFrameHostId embedder_rfh_id,
+        std::unique_ptr<content::PermissionController::PermissionSubscription>
+            subscription);
+    EmbedderMediaPermissionSubscription(EmbedderMediaPermissionSubscription&&);
+    EmbedderMediaPermissionSubscription& operator=(
+        EmbedderMediaPermissionSubscription&&);
+    ~EmbedderMediaPermissionSubscription();
+
+    content::GlobalRenderFrameHostId embedder_rfh_id;
+    std::unique_ptr<content::PermissionController::PermissionSubscription>
+        subscription;
+  };
+
   void OnMediaPermissionResponse(const content::MediaStreamRequest& request,
                                  content::MediaResponseCallback callback,
                                  bool allow,
                                  const std::string& user_input);
+  content::PermissionResult GetEmbedderMediaPermissionResult(
+      ContentSettingsType type) const;
+  void EnsureEmbedderMediaPermissionSubscription(ContentSettingsType type);
+  void OnEmbedderMediaPermissionChanged(ContentSettingsType type,
+                                        content::PermissionResult result);
 
   // A counter to generate a unique request id for a permission request.
   // We only need the ids to be unique for a given WebViewGuest.
@@ -179,6 +209,8 @@ class WebViewPermissionHelper {
   std::set<url::Origin> granted_clipboard_sanitized_write_origins_;
   std::set<std::pair<url::Origin, ContentSettingsType>>
       granted_media_permissions_;
+  std::map<ContentSettingsType, EmbedderMediaPermissionSubscription>
+      embedder_media_subscriptions_;
 
   const raw_ptr<WebViewGuest> web_view_guest_;
 

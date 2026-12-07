@@ -116,10 +116,6 @@ class OmniboxAimPopupBrowserTest : public InProcessBrowserTest {
         "us");
   }
 
-  void TearDownOnMainThread() override {
-    ui::SelectFileDialog::SetFactory(nullptr);
-    InProcessBrowserTest::TearDownOnMainThread();
-  }
 
   void SetUpInProcessBrowserTestFixture() override {
     create_services_subscription_ =
@@ -152,6 +148,10 @@ class OmniboxAimPopupBrowserTest : public InProcessBrowserTest {
       return nullptr;
     }
     presenter->Show();
+    // Parallel `browser_tests` processes can take OS activation, which would
+    // close the popup. Stop observing the widget so only the test's synthetic
+    // activation changes reach the presenter.
+    presenter->ResetWidgetObservationForTesting();
     auto* content =
         static_cast<OmniboxAimPopupWebUIContent*>(presenter->GetWebUIContent());
     EXPECT_TRUE(content);
@@ -527,10 +527,9 @@ IN_PROC_BROWSER_TEST_P(OmniboxAimPopupKeepOpenBrowserTest,
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return !location_bar()->in_popup_state_transition(); }));
   // Register FakeSelectFileDialog factory so OmniboxPopupFileSelector uses it.
-  ui::FakeSelectFileDialog::Factory* factory =
-      ui::FakeSelectFileDialog::RegisterFactory();
+  ui::FakeSelectFileDialog::ScopedFactory factory;
   bool dialog_opened = false;
-  factory->SetOpenCallback(
+  factory.SetOpenCallback(
       base::BindLambdaForTesting([&]() { dialog_opened = true; }));
 
   OmniboxPopupFileSelector* file_selector =
@@ -567,7 +566,7 @@ IN_PROC_BROWSER_TEST_P(OmniboxAimPopupKeepOpenBrowserTest,
               OmniboxPopupState::kAim);
 
     // Simulate cancelling the file chooser dialog.
-    ui::FakeSelectFileDialog* dialog = factory->GetLastDialog();
+    ui::FakeSelectFileDialog* dialog = factory.GetLastDialog();
     ASSERT_TRUE(dialog);
     dialog->CallFileSelectionCanceled();
 
@@ -632,7 +631,7 @@ IN_PROC_BROWSER_TEST_P(OmniboxAimPopupKeepOpenBrowserTest,
               OmniboxPopupState::kNone);
 
     // Simulate cancelling the file chooser dialog.
-    ui::FakeSelectFileDialog* dialog = factory->GetLastDialog();
+    ui::FakeSelectFileDialog* dialog = factory.GetLastDialog();
     ASSERT_TRUE(dialog);
     dialog->CallFileSelectionCanceled();
 
@@ -656,10 +655,9 @@ IN_PROC_BROWSER_TEST_P(OmniboxAimPopupKeepOpenBrowserTest,
       [&]() { return !location_bar()->in_popup_state_transition(); }));
 
   // Register FakeSelectFileDialog factory so OmniboxPopupFileSelector uses it.
-  ui::FakeSelectFileDialog::Factory* factory =
-      ui::FakeSelectFileDialog::RegisterFactory();
+  ui::FakeSelectFileDialog::ScopedFactory factory;
   bool dialog_opened = false;
-  factory->SetOpenCallback(
+  factory.SetOpenCallback(
       base::BindLambdaForTesting([&]() { dialog_opened = true; }));
 
   OmniboxPopupFileSelector* file_selector =
@@ -714,7 +712,7 @@ IN_PROC_BROWSER_TEST_P(OmniboxAimPopupKeepOpenBrowserTest,
   // multi-file dialog with `include_all_files = true` and leaves
   // `file_types.extensions` empty when `kLensSendRawFileMediaTypes` is enabled,
   // so `CallMultiFilesSelected` works regardless of that feature state.
-  ui::FakeSelectFileDialog* dialog = factory->GetLastDialog();
+  ui::FakeSelectFileDialog* dialog = factory.GetLastDialog();
   ASSERT_TRUE(dialog);
   dialog->CallMultiFilesSelected({file_path});
 
@@ -1408,17 +1406,6 @@ class OmniboxAimPopupOnDemandCreationBrowserTest
         omnibox::kOmniboxAimPopupDeferCreation);
   }
 
- protected:
-  void SetUpOnMainThread() override {
-    OmniboxAimPopupBrowserTest::SetUpOnMainThread();
-    // No permission prompt shows here. `browser_tests` runs multiple browser
-    // processes at once, so another test window can take OS activation while
-    // the AIM page loads. Marking a prompt as showing keeps the popup open
-    // through that deactivation, as it does for a real prompt.
-    location_bar()->GetOmniboxPopupAimPresenter()->SetPermissionPromptShowing(
-        true);
-  }
-
  private:
   base::test::ScopedFeatureList defer_creation_feature_;
   // Explicit, so that these tests don't depend on the browser test default.
@@ -1590,11 +1577,6 @@ class OmniboxAimPopupAiModeButtonBrowserTest
         omnibox::ModelMode::MODEL_MODE_GEMINI_REGULAR);
     config.add_model_configs()->set_model(
         omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
-    // Closing the compose box leaves AI Mode. Keep it open if another test
-    // window takes OS activation, as
-    // `OmniboxAimPopupOnDemandCreationBrowserTest` does.
-    location_bar()->GetOmniboxPopupAimPresenter()->SetPermissionPromptShowing(
-        true);
   }
 
  protected:
@@ -1607,6 +1589,10 @@ class OmniboxAimPopupAiModeButtonBrowserTest
     if (!presenter->IsShown()) {
       presenter->Show();
     }
+    // Parallel `browser_tests` processes can take OS activation, which would
+    // close the popup. Stop observing the widget so only the test's synthetic
+    // activation changes reach the presenter.
+    presenter->ResetWidgetObservationForTesting();
     content::WebContents* contents =
         presenter->GetWebUIContent()->GetWrappedWebContents();
     ASSERT_TRUE(content::WaitForLoadStop(contents));

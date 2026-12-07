@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/check_deref.h"
 #include "base/memory/values_equivalent.h"
 #include "base/no_destructor.h"
 #include "cc/input/scroll_snap_data.h"
@@ -308,6 +309,14 @@ LayoutUnit FileUploadControlIntrinsicInlineSize(const HTMLInputElement& input,
 LayoutUnit SliderIntrinsicInlineSize(const LayoutBox& box) {
   constexpr int kDefaultTrackLength = 129;
   return LayoutUnit(kDefaultTrackLength * box.Style().EffectiveZoom());
+}
+
+LogicalSize SwitchIntrinsicSize(const LayoutBox& box) {
+  constexpr int kDefaultInlineSize = 40;
+  constexpr int kDefaultBlockSize = 20;
+  const float zoom = box.Style().EffectiveZoom();
+  return LogicalSize(LayoutUnit(kDefaultInlineSize * zoom),
+                     LayoutUnit(kDefaultBlockSize * zoom));
 }
 
 LogicalSize ThemePartIntrinsicSize(const LayoutBox& box,
@@ -1145,7 +1154,7 @@ void LayoutBox::UpdateAfterLayout() {
       using ClampScope = PaintLayerScrollableArea::DelayScrollOffsetClampScope;
       if (GetFrameView()->IsAutoSizeModeEnabled() &&
           RuntimeEnabledFeatures::AutoSizeUsesScrollWidthForOverflowEnabled() &&
-          ClampScope::ClampingIsDelayed()) {
+          ClampScope::ClampingIsDelayed(CHECK_DEREF(scrollable_area))) {
         ClampScope::SetNeedsClamp(scrollable_area);
       } else {
         scrollable_area->ClampScrollOffsetAfterOverflowChange();
@@ -1281,6 +1290,9 @@ LayoutUnit LayoutBox::DefaultIntrinsicContentInlineSize() const {
       return ThemePartIntrinsicSize(*this, WebThemeEngine::kPartCheckbox)
           .inline_size;
     }
+    if (effective_appearance == AppearanceValue::kSwitch) {
+      return SwitchIntrinsicSize(*this).inline_size;
+    }
     if (effective_appearance == AppearanceValue::kRadio) {
       return ThemePartIntrinsicSize(*this, WebThemeEngine::kPartRadio)
           .inline_size;
@@ -1305,6 +1317,9 @@ LayoutUnit LayoutBox::DefaultIntrinsicContentBlockSize(
   if (effective_appearance == AppearanceValue::kCheckbox) {
     return ThemePartIntrinsicSize(*this, WebThemeEngine::kPartCheckbox)
         .block_size;
+  }
+  if (effective_appearance == AppearanceValue::kSwitch) {
+    return SwitchIntrinsicSize(*this).block_size;
   }
   if (effective_appearance == AppearanceValue::kRadio) {
     return ThemePartIntrinsicSize(*this, WebThemeEngine::kPartRadio).block_size;

@@ -1311,7 +1311,6 @@
 <translation id="3196374699162453920">ബുക്കിംഗ് കോഡ്</translation>
 <translation id="3196902089458890316">മികച്ച പ്രതികരണങ്ങൾക്കായി പ്രസക്തമായ ടാബുകൾ എല്ലായ്‌പ്പോഴും പങ്കിടണോ?</translation>
 <translation id="3197136577151645743">നിങ്ങൾ സജീവമായി ഉപകരണം ഉപയോഗിക്കുന്നത് എപ്പോഴാണെന്ന് അറിയാൻ ആവശ്യപ്പെടാം</translation>
-<translation id="3201749168732432347">ഓഫറുകളും ലോയൽറ്റി കാർഡുകളും</translation>
 <translation id="3202497928925179914"><ph name="MANAGE_SYNC_FOCUSED_FRIENDLY_MATCH_TEXT" />, Chrome ക്രമീകരണത്തിൽ നിങ്ങൾ സമന്വയിപ്പിക്കുന്ന വിവരങ്ങൾ മാനേജ് ചെയ്യാൻ 'Tab' അമർത്തിയ ശേഷം 'Enter' അമർത്തുക</translation>
 <translation id="3203025201812691413">URL ശൂന്യമായിരിക്കരുത്</translation>
 <translation id="320323717674993345">പേയ്‌മെന്റ് റദ്ദാക്കുക</translation>
@@ -1502,6 +1501,7 @@
 <translation id="3525435918300186947">MIDI ഉപകരണങ്ങൾ റീപ്രോഗ്രാം ചെയ്യുകയും നിയന്ത്രിക്കുകയും ചെയ്യണോ?</translation>
 <translation id="3527624163937328588">അറ്റാച്ച്‌മെന്റ് നീക്കം ചെയ്യുക</translation>
 <translation id="3528171143076753409">സെർവറിന്റെ സർട്ടിഫിക്കറ്റ് വിശ്വസനീയമല്ല.</translation>
+<translation id="3530523231174451299">പ്രമോ കോഡുകളും ലോയൽറ്റി കാർഡുകളും പോലുള്ള വിവരങ്ങൾ ഉൾപ്പെടുന്നു</translation>
 <translation id="3530944546672790857">{COUNT,plural, =0{സമന്വയിപ്പിച്ച ഉപകരണങ്ങളിൽ ഒരു ഇനമെങ്കിലും}=1{ഒരു ഇനം (ഒപ്പം സമന്വയിപ്പിച്ച ഉപകരണങ്ങളിൽ അതിൽ കൂടുതലും)}other{# ഇനങ്ങൾ (ഒപ്പം സമന്വയിപ്പിച്ച ഉപകരണങ്ങളിൽ അതിൽ കൂടുതലും)}}</translation>
 <translation id="3531366304259615706">സ്ക്രീൻ ലോക്ക് ഉപയോഗിക്കുക</translation>
 <translation id="3531780078352352885">ജോബ് ഷീറ്റുകൾ</translation>
@@ -4117,7 +4117,6 @@
 <translation id="7844689747373518809">{COUNT,plural, =0{ഒന്നുമില്ല}=1{ഒരു ആപ്പ് (<ph name="EXAMPLE_APP_1" />)}=2{2 ആപ്പുകൾ (<ph name="EXAMPLE_APP_1" />, <ph name="EXAMPLE_APP_2" />)}other{# ആപ്പുകൾ (<ph name="EXAMPLE_APP_1" />, <ph name="EXAMPLE_APP_2" />, <ph name="AND_MORE" />)}}</translation>
 <translation id="7846161022626028328">ഒരു പിശകുണ്ടായി. വീണ്ടും ശ്രമിക്കുക.</translation>
 <translation id="784623644169604270">സമീപകാല ആക്റ്റിവിറ്റിയില്ല</translation>
-<translation id="7848926355794727168">ഓട്ടോ ബ്രൗസ്</translation>
 <translation id="7851768487828137624">കാനറി</translation>
 <translation id="7853222852810008596">ഈ കറൻസിയിൽ പിന്നീട് പേ ചെയ്യൽ ലഭ്യമല്ല</translation>
 <translation id="7855695075675558090"><ph name="TOTAL_LABEL" /> <ph name="CURRENCY_CODE" /> <ph name="FORMATTED_TOTAL_AMOUNT" /></translation>
@@ -4579,6 +4578,7 @@
 <translation id="8663226718884576429">ഓർഡർ സംഗ്രഹം, <ph name="TOTAL_LABEL" />, കൂടുതൽ വിശദാംശങ്ങൾ</translation>
 <translation id="8663909737634214500">ഒപ്‌റ്റിക്കൽ ഡിസ്‌ക്</translation>
 <translation id="8664326323360157684">ബ്രൗസിംഗ് ഡാറ്റ ഇല്ലാതാക്കുക...</translation>
+<translation id="8671317591140346153">എല്ലാ ബ്രൗസിംഗും</translation>
 <translation id="8671519637524426245"><ph name="SECURE_DNS_SALT" /> എന്ന മൂല്യം, വലുപ്പ സംബന്ധമായ ആവശ്യകതകൾ പാലിക്കുന്നില്ല.</translation>
 <translation id="867224526087042813">ഒപ്പ്</translation>
 <translation id="8675446170353411473">നിങ്ങളുടെ ഫയലുകൾ <ph name="CLOUD_PROVIDER" /> എന്നതിലേക്ക് അപ്‌ലോഡ് ചെയ്യുകയാണ്</translation>

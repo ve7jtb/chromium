@@ -83,6 +83,7 @@ import org.chromium.chrome.browser.app.ChromeActivity;
 import org.chromium.chrome.browser.customtabs.CustomTabActivity;
 import org.chromium.chrome.browser.customtabs.CustomTabsIntentTestUtils;
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
+import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.firstrun.FirstRunActivityTestObserver.ScopedObserverData;
 import org.chromium.chrome.browser.firstrun.FirstRunUtils.SafetyFrePromoArm;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
@@ -92,6 +93,7 @@ import org.chromium.chrome.browser.locale.LocaleManagerDelegate;
 import org.chromium.chrome.browser.partnercustomizations.BasePartnerBrowserCustomizationIntegrationTestRule;
 import org.chromium.chrome.browser.partnercustomizations.PartnerBrowserCustomizations;
 import org.chromium.chrome.browser.privacy.settings.PrivacyPreferencesManagerImpl;
+import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.safety_promo.SafetyPromoItem;
@@ -106,7 +108,9 @@ import org.chromium.chrome.test.ChromeJUnit4RunnerDelegate;
 import org.chromium.chrome.test.util.browser.signin.SigninTestRule;
 import org.chromium.chrome.test.util.browser.sync.SyncTestUtil;
 import org.chromium.components.browser_ui.styles.SemanticColorUtils;
+import org.chromium.components.browser_ui.widget.highlight.PulseDrawable;
 import org.chromium.components.externalauth.ExternalAuthUtils;
+import org.chromium.components.feature_engagement.TestTracker;
 import org.chromium.components.policy.EnterpriseInfo;
 import org.chromium.components.policy.test.FakeEnterpriseInfo;
 import org.chromium.components.policy.test.annotations.Policies;
@@ -141,7 +145,7 @@ import java.util.concurrent.TimeoutException;
 @ParameterAnnotations.UseRunnerDelegate(ChromeJUnit4RunnerDelegate.class)
 @Features.EnableFeatures({SigninFeatures.SMART_EMAIL_LINE_BREAKING})
 @DoNotBatch(reason = "This test interacts with startup, native initialization, and first run.")
-@CommandLineFlags.Add({ChromeSwitches.NO_FIRST_RUN})
+@CommandLineFlags.Add({ChromeSwitches.NO_FIRST_RUN, ChromeSwitches.DISABLE_STARTUP_PROMOS})
 public class FirstRunIntegrationTest {
     private static final String TEST_URL = "https://test.com";
     private static final String FOO_URL = "https://foo.com";
@@ -213,6 +217,11 @@ public class FirstRunIntegrationTest {
 
         // Disable animations by default.
         FullscreenSigninCoordinator.disableAnimationsForTesting();
+
+        // Disable IPH and slow down PulseDrawable animations to keep the UI MessageQueue idle,
+        // matching ChromeActivityTestRule.
+        TrackerFactory.setTrackerForTests(new TestTracker());
+        PulseDrawable.setFrameRateForTesting(2);
     }
 
     @After
@@ -408,6 +417,7 @@ public class FirstRunIntegrationTest {
 
     @Test
     @SmallTest
+    @Features.EnableFeatures({ChromeFeatureList.AVOID_TASK_TRAMPOLINES})
     public void testHelpPageSkipsFirstRun() {
         // Fire an Intent to load a generic URL.
         CustomTabActivity.showInfoPage(mContext, TEST_URL);
@@ -1101,9 +1111,20 @@ public class FirstRunIntegrationTest {
                 "FRE should be skipped for CCT.", FirstRunStatus.isFirstRunSkippedByPolicy());
     }
 
+    private void waitForDeferredStartupAndPrefRefresh(ChromeActivity activity) {
+        ChromeActivityTestRule.waitForActivityNativeInitializationComplete(activity);
+        Assert.assertTrue(
+                "Deferred startup never completed",
+                ChromeActivityTestRule.waitForDeferredStartup(activity));
+        CriteriaHelper.pollUiThread(
+                () -> !FirstRunStatus.isFirstRunSkippedByPolicy(),
+                "FirstRunSkippedByPolicy was not cleared",
+                ACTIVITY_WAIT_LONG_MS,
+                CriteriaHelper.DEFAULT_POLLING_INTERVAL);
+    }
+
     @Test
     @MediumTest
-    @DisabledTest(message = "issuetracker.google.com/360931705")
     public void testFirstRunSkippedSharedPreferenceRefresh() throws Exception {
         // Set that the first run was previous skipped by policy in shared preference, then
         // refreshing shared preference should cause its value to become false, since there's no
@@ -1115,16 +1136,10 @@ public class FirstRunIntegrationTest {
                         mContext, ContentUrlConstants.ABOUT_BLANK_DISPLAY_URL);
         mContext.startActivity(intent);
         CustomTabActivity activity = waitForActivity(CustomTabActivity.class);
-        CriteriaHelper.pollUiThreadLongTimeout(
-                "Native init never completed", activity::didFinishNativeInitialization);
-
-        Assert.assertTrue(
-                "Deferred startup never completed",
-                ChromeActivityTestRule.waitForDeferredStartup(activity));
 
         // FirstRun status should be refreshed by TosDialogBehaviorSharedPrefInvalidator in deferred
         // start up task.
-        CriteriaHelper.pollUiThread(() -> !FirstRunStatus.isFirstRunSkippedByPolicy());
+        waitForDeferredStartupAndPrefRefresh(activity);
     }
 
     @Test
@@ -1441,6 +1456,7 @@ public class FirstRunIntegrationTest {
                     @Override
                     public void showSearchEnginePromoIfNeeded(
                             final Activity activity,
+                            final Profile profile,
                             final @Nullable Callback<Boolean> onSearchEngineFinalized) {
                         // Do nothing to avoid showing {@link DefaultSearchEngineDialogCoordinator}.
                     }
@@ -1670,7 +1686,6 @@ public class FirstRunIntegrationTest {
 
     @Test
     @SmallTest
-    @Features.DisableFeatures({ChromeFeatureList.EDGE_TO_EDGE_EVERYWHERE})
     // TODO(crbug.com/437958472): Top content is blocked by system UI on B+.
     @DisabledTest(message = "crbug.com/437958472")
     public void testLargeContentLayout() {

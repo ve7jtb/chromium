@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 #include "base/test/test_future.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
+#include "build/build_config.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/tools/one_time_token/attempt_otp_filling_tool_request.h"
 #include "chrome/browser/affiliations/affiliation_service_factory.h"
@@ -17,6 +17,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/actor_webui.mojom.h"
 #include "chrome/common/chrome_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/affiliations/core/browser/fake_affiliation_service.h"
 #include "components/autofill/core/common/autofill_features.h"
@@ -250,6 +251,7 @@ class GlicActorTaskLifecycleGmailOtpEnabledBrowserTest
   GlicActorTaskLifecycleGmailOtpEnabledBrowserTest() {
     scoped_feature_list_.InitWithFeatures(
         {features::kGlicActorAutofillOneTimePassword,
+         features::kGlicActorAutofillOneTimePasswordPslMatching,
          autofill::features::kGlicActorAutofill,
          ::actor::kGlicActorSkipScreenshot},
         /*disabled_features=*/{});
@@ -309,11 +311,13 @@ class GlicActorTaskLifecycleGmailOtpEnabledBrowserTest
     return *fake_backend;
   }
 
-  void SetMockOtpResponse(const std::string& otp) {
+  void SetMockOtpResponse(
+      const std::string& otp,
+      const std::string& sender_address = "sender@example.com") {
     GetFakeGmailOtpBackend().ClearCache();
     GetFakeGmailOtpBackend().ProcessCallbacks(one_time_tokens::OneTimeToken(
         one_time_tokens::OneTimeTokenType::kGmail, otp, base::TimeTicks::Now(),
-        "sender@example.com"));
+        sender_address));
   }
 
   void SetGmailOtpConfirmationResponseMode(std::string_view mode) {
@@ -326,6 +330,16 @@ class GlicActorTaskLifecycleGmailOtpEnabledBrowserTest
         guest_contents,
         base::StrCat(
             {"window.setGmailOtpConfirmationResponseMode('", mode, "');"})));
+  }
+
+  content::EvalJsResult GetLastGmailOtpConfirmationSenderAddress() {
+    GlicInstanceImpl* instance = GetInstanceImpl();
+    CHECK(instance);
+    content::WebContents* guest_contents =
+        instance->host().web_client_contents();
+    CHECK(guest_contents);
+    return content::EvalJs(guest_contents,
+                           "window.getLastGmailOtpConfirmationSenderAddress()");
   }
 
   void WaitForTabObservation(TaskId task_id) {
@@ -796,7 +810,7 @@ IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleGmailOtpEnabledBrowserTest,
   base::test::TestFuture<::actor::webui::mojom::GmailOtpConfirmationResultPtr>
       response_future;
   delegate->RequestToShowGmailOtpConfirmationDialog(
-      task_id, "123456", response_future.GetCallback());
+      task_id, "123456", "sender@example.com", response_future.GetCallback());
 
   // Continue JS test, which awaits the dialog request promise and completes
   // it.
@@ -833,7 +847,7 @@ IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleGmailOtpEnabledBrowserTest,
   base::test::TestFuture<::actor::webui::mojom::GmailOtpConfirmationResultPtr>
       response_future;
   delegate->RequestToShowGmailOtpConfirmationDialog(
-      task_id, "123456", response_future.GetCallback());
+      task_id, "123456", "sender@example.com", response_future.GetCallback());
 
   // Verify that the callback resolves with the correct error reason (no
   // subscriber)
@@ -873,7 +887,7 @@ IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleGmailOtpDisabledBrowserTest,
   base::test::TestFuture<::actor::webui::mojom::GmailOtpConfirmationResultPtr>
       response_future;
   delegate->RequestToShowGmailOtpConfirmationDialog(
-      task_id, "123456", response_future.GetCallback());
+      task_id, "123456", "sender@example.com", response_future.GetCallback());
 
   // Verify that the callback resolves with the correct error reason (no
   // subscriber)
@@ -934,6 +948,7 @@ IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleGmailOtpEnabledBrowserTest,
   EXPECT_EQ(
       content::EvalJs(web_contents(), "document.querySelector('#otp').value"),
       kExpectedOtp);
+  EXPECT_EQ(GetLastGmailOtpConfirmationSenderAddress(), "sender@example.com");
 
   EXPECT_THAT(observer.Entries(),
               testing::Contains(testing::ContainsRegex(
@@ -948,6 +963,54 @@ IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleGmailOtpEnabledBrowserTest,
           "AttemptOtpFillingTool::OnOtpRetrieved;.*otp_received=true")));
 
   pref_scope.VerifyInvariance();
+
+  ContinueJsTest();
+
+  instance->GetActorTaskManager()->GetClientSessionForTesting()->StopActorTask(
+      task_id.value(), glic::mojom::ActorTaskStopReason::kTaskComplete);
+}
+
+IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleGmailOtpEnabledBrowserTest,
+                       testGmailOtpConfirmationPslMatchingSendsSenderAddress) {
+  GlicInstanceImpl* instance = GetInstanceImpl();
+  ASSERT_TRUE(instance);
+  ASSERT_OK_AND_ASSIGN(TaskId task_id, CreateActorTask(instance));
+  EXPECT_NE(task_id, TaskId());
+  ActorTask* task = actor_keyed_service()->GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  ExecuteJsTest();
+
+  const GURL url = embedded_https_test_server().GetURL("example.com",
+                                                       "/actor/otp_page.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
+  ASSERT_NO_FATAL_FAILURE(WaitForTabObservation(task_id));
+
+  ASSERT_OK_AND_ASSIGN(
+      ::actor::DomNode otp_field,
+      GetDomNodeOnPage(*web_contents()->GetPrimaryMainFrame(), "#otp"));
+
+  SetGmailOtpConfirmationResponseMode("accept");
+
+  const std::string kExpectedOtp = "482910";
+  const std::string kPslSender = "no-reply@mail.example.com";
+  SetMockOtpResponse(kExpectedOtp, kPslSender);
+
+  std::unique_ptr<::actor::ToolRequest> request =
+      std::make_unique<::actor::AttemptOtpFillingToolRequest>(
+          ::actor::ActorSurfaceHandle::From(active_tab()->GetHandle()),
+          std::vector<::actor::PageTarget>{otp_field},
+          /*for_signin=*/false);
+
+  ::actor::ActResultFuture result;
+  task->Act(::actor::ToRequestList(std::move(request)), result.GetCallback());
+
+  ::actor::ExpectOkResult(result);
+
+  EXPECT_EQ(
+      content::EvalJs(web_contents(), "document.querySelector('#otp').value"),
+      kExpectedOtp);
+  EXPECT_EQ(GetLastGmailOtpConfirmationSenderAddress(), kPslSender);
 
   ContinueJsTest();
 
@@ -1211,30 +1274,7 @@ bool IsProtectRecentlyVisibleTabEnabled() {
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
-class GlicActorTaskLifecyclePriorityBrowserTest
-    : public GlicActorTaskLifecycleFunctionalBrowserTest,
-      public testing::WithParamInterface<bool> {
- public:
-  GlicActorTaskLifecyclePriorityBrowserTest() {
-    if (IsNoWebview()) {
-      scoped_feature_list_.InitWithFeatures(
-          /*enabled_features=*/{features::kGlicNoWebview},
-          /*disabled_features=*/{});
-    } else {
-      scoped_feature_list_.InitWithFeatures(
-          /*enabled_features=*/{},
-          /*disabled_features=*/{features::kGlicNoWebview});
-    }
-  }
-  ~GlicActorTaskLifecyclePriorityBrowserTest() override = default;
-
-  bool IsNoWebview() const { return GetParam(); }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
-};
-
-IN_PROC_BROWSER_TEST_P(GlicActorTaskLifecyclePriorityBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleFunctionalBrowserTest,
                        testActuatingPriorityChange) {
   GlicInstanceImpl* instance = GetInstanceImpl();
   ASSERT_TRUE(instance);
@@ -1243,14 +1283,6 @@ IN_PROC_BROWSER_TEST_P(GlicActorTaskLifecyclePriorityBrowserTest,
       GlicSidePanelCoordinator::GetForTab(active_tab());
   bool supports_peek = coordinator && coordinator->SupportsPeek();
 
-  const bool is_no_webview = IsNoWebviewEnabled();
-  content::WebContents* webui_contents = nullptr;
-  content::RenderProcessHost* webui_rph = nullptr;
-  if (!is_no_webview) {
-    webui_contents = instance->host().webui_contents();
-    ASSERT_TRUE(webui_contents);
-    webui_rph = webui_contents->GetPrimaryMainFrame()->GetProcess();
-  }
   content::WebContents* guest_contents = instance->host().web_client_contents();
   ASSERT_TRUE(guest_contents);
   content::RenderProcessHost* guest_rph =
@@ -1265,28 +1297,15 @@ IN_PROC_BROWSER_TEST_P(GlicActorTaskLifecyclePriorityBrowserTest,
   EXPECT_EQ(guest_contents->GetVisibility(), content::Visibility::HIDDEN);
 
 #if !BUILDFLAG(IS_ANDROID)
-  if (!is_no_webview) {
-    EXPECT_OK(
-        RunUntilPriorityIs(webui_rph, base::Process::Priority::kBestEffort));
-  }
   EXPECT_OK(
       RunUntilPriorityIs(guest_rph, base::Process::Priority::kBestEffort));
 #else
-
   // When the feature is enabled, recently visible pages are protected.
   content::ChildProcessImportance expected_importance_when_hidden =
       IsProtectRecentlyVisibleTabEnabled()
           ? content::ChildProcessImportance::NOT_PERCEPTIBLE
           : content::ChildProcessImportance::NORMAL;
-
-  if (!is_no_webview) {
-    EXPECT_OK(RunUntilImportanceIs(webui_rph, expected_importance_when_hidden));
-    // TODO(crbug.com/525435394): Ensure the guest process is not protected.
-    EXPECT_OK(RunUntilImportanceIs(
-        guest_rph, content::ChildProcessImportance::NOT_PERCEPTIBLE));
-  } else {
-    EXPECT_OK(RunUntilImportanceIs(guest_rph, expected_importance_when_hidden));
-  }
+  EXPECT_OK(RunUntilImportanceIs(guest_rph, expected_importance_when_hidden));
 #endif
   ExecuteJsTest();
 
@@ -1303,24 +1322,13 @@ IN_PROC_BROWSER_TEST_P(GlicActorTaskLifecyclePriorityBrowserTest,
         WaitForWebUiContentsVisibility(instance, content::Visibility::HIDDEN));
     EXPECT_EQ(guest_contents->GetVisibility(), content::Visibility::HIDDEN);
   } else {
-    if (!is_no_webview) {
-      EXPECT_EQ(webui_contents->GetVisibility(), content::Visibility::HIDDEN);
-    }
     EXPECT_EQ(guest_contents->GetVisibility(), content::Visibility::HIDDEN);
   }
 
 #if !BUILDFLAG(IS_ANDROID)
-  if (!is_no_webview) {
-    EXPECT_OK(
-        RunUntilPriorityIs(webui_rph, base::Process::Priority::kUserBlocking));
-  }
   EXPECT_OK(
       RunUntilPriorityIs(guest_rph, base::Process::Priority::kUserBlocking));
 #else
-  if (!is_no_webview) {
-    EXPECT_OK(RunUntilImportanceIs(webui_rph,
-                                   content::ChildProcessImportance::IMPORTANT));
-  }
   EXPECT_OK(RunUntilImportanceIs(guest_rph,
                                  content::ChildProcessImportance::IMPORTANT));
 #endif
@@ -1334,17 +1342,9 @@ IN_PROC_BROWSER_TEST_P(GlicActorTaskLifecyclePriorityBrowserTest,
   EXPECT_EQ(active_tab(), second_tab);
 
 #if !BUILDFLAG(IS_ANDROID)
-  if (!is_no_webview) {
-    EXPECT_OK(
-        RunUntilPriorityIs(webui_rph, base::Process::Priority::kUserVisible));
-  }
   EXPECT_OK(
       RunUntilPriorityIs(guest_rph, base::Process::Priority::kUserVisible));
 #else
-  if (!is_no_webview) {
-    EXPECT_OK(RunUntilImportanceIs(webui_rph,
-                                   content::ChildProcessImportance::MODERATE));
-  }
   EXPECT_OK(RunUntilImportanceIs(guest_rph,
                                  content::ChildProcessImportance::MODERATE));
 #endif
@@ -1355,31 +1355,12 @@ IN_PROC_BROWSER_TEST_P(GlicActorTaskLifecyclePriorityBrowserTest,
 
   // Now Glic is not actuating, so the priority should drop.
 #if !BUILDFLAG(IS_ANDROID)
-  if (!is_no_webview) {
-    EXPECT_OK(
-        RunUntilPriorityIs(webui_rph, base::Process::Priority::kBestEffort));
-  }
   EXPECT_OK(
       RunUntilPriorityIs(guest_rph, base::Process::Priority::kBestEffort));
 #else
-  if (!is_no_webview) {
-    EXPECT_OK(RunUntilImportanceIs(webui_rph, expected_importance_when_hidden));
-    // TODO(crbug.com/525435394): Ensure the guest process is not protected.
-    EXPECT_OK(RunUntilImportanceIs(
-        guest_rph, content::ChildProcessImportance::NOT_PERCEPTIBLE));
-  } else {
-    EXPECT_OK(RunUntilImportanceIs(guest_rph, expected_importance_when_hidden));
-  }
+  EXPECT_OK(RunUntilImportanceIs(guest_rph, expected_importance_when_hidden));
 #endif
 }
-
-INSTANTIATE_TEST_SUITE_P(
-    /* no prefix */,
-    GlicActorTaskLifecyclePriorityBrowserTest,
-    ::testing::Bool(),
-    [](const testing::TestParamInfo<bool>& info) {
-      return info.param ? "NoWebview" : "Webview";
-    });
 
 }  // namespace
 }  // namespace glic::actor

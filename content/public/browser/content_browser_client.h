@@ -111,6 +111,12 @@
 #include "third_party/blink/public/mojom/installedapp/related_application.mojom-forward.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(IS_WIN)
+namespace app_launch_prefetch {
+enum class SubprocessType;
+}  // namespace app_launch_prefetch
+#endif
+
 namespace net {
 class SiteForCookies;
 class IsolationInfo;
@@ -886,6 +892,14 @@ class CONTENT_EXPORT ContentBrowserClient {
   // applies if it is set to a non-zero value.  Once this limit is exceeded,
   // existing processes will be reused whenever possible.
   virtual size_t GetMaxRendererProcessCountOverride();
+
+  // Allows the embedder to limit the number of renderer processes per shard in
+  // `browser_context` (see BrowserContext::SetSitesForEmbedderShard()). Only
+  // processes that are not locked to a site count towards the limit. Only
+  // applies if it is set to a non-zero value. Once a shard reaches the limit,
+  // existing processes will be reused whenever possible.
+  virtual size_t GetMaxRendererProcessCountPerShardOverride(
+      BrowserContext* browser_context);
 
   // Indicates whether a file path should be accessible via file URL given a
   // request from a browser context which lives within |profile_path|.
@@ -1720,6 +1734,14 @@ class CONTENT_EXPORT ContentBrowserClient {
   // renderer process initialization.
   virtual std::optional<RendererSandboxPolicyExtension>
   GetRendererSandboxPolicyExtension(ChildProcessId render_process_id);
+
+  // Returns the App Launch PreFetch (ALPF) subprocess type for a renderer
+  // process being launched with `command_line`. Called on the UI thread after
+  // `AppendExtraCommandLineSwitches()` has populated embedder switches on
+  // `command_line`. Returns `app_launch_prefetch::SubprocessType::kRenderer`
+  // by default.
+  virtual app_launch_prefetch::SubprocessType GetRendererSubprocessType(
+      const base::CommandLine& command_line);
 
   // This may be called on the PROCESS_LAUNCHER thread before the child process
   // is launched. It gives the embedder a chance to indicate that a process will
@@ -3102,6 +3124,28 @@ class CONTENT_EXPORT ContentBrowserClient {
   virtual bool IsSecureContextRoot(RenderFrameHost* parent_frame,
                                    FrameTreeNodeId frame_tree_node_id,
                                    const GURL& url);
+
+  // Returns the origin of the owner of the document that `navigation_handle`
+  // commits, if the embedder generates that document instead of using the
+  // response body and reports an owner for it. Returns nullopt otherwise.
+  //
+  // The owner is the origin the embedder generated the document for. It is not
+  // the document's own origin. The document still commits at the navigation's
+  // URL with the origin computed for it as usual. For example, the page that
+  // hosts a MIME handler extension's viewer has the origin of the site that
+  // served the PDF, but its owner is the extension. See
+  // `blink::WebFrame::GetGeneratedDocumentOwnerOrigin()` for how the renderer
+  // may use the owner and which documents keep it.
+  //
+  // Called when the navigation's response starts, or when a navigation that
+  // needs no URL loader begins, before a `RenderFrameHost` is picked for it, so
+  // `navigation_handle.GetRenderFrameHost()` must not be used. Not called for a
+  // same-document navigation, which keeps the current document's owner, or for
+  // a navigation that is already an error page. If the navigation ends in an
+  // error page later, the answer is dropped. Runs for every such navigation, so
+  // it must be cheap.
+  virtual std::optional<url::Origin> GetOwnerOriginForGeneratedDocument(
+      NavigationHandle& navigation_handle);
 
   // Browser-side authoritative permission check, allowing embedders to grant
   // a file picker exemption to a known-trusted cross-origin subframe.

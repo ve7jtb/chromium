@@ -5,6 +5,7 @@
 #ifndef CONTENT_BROWSER_SMART_CARD_EMULATION_SMART_CARD_EMULATION_MANAGER_H_
 #define CONTENT_BROWSER_SMART_CARD_EMULATION_SMART_CARD_EMULATION_MANAGER_H_
 
+#include "base/functional/callback.h"
 #include "services/device/public/mojom/smart_card.mojom.h"
 
 namespace content {
@@ -38,7 +39,6 @@ class SmartCardEmulationManager {
       const std::string& reader,
       device::mojom::SmartCardShareMode share_mode,
       device::mojom::SmartCardProtocolsPtr preferred_protocols,
-      mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher> watcher,
       device::mojom::SmartCardContext::ConnectCallback callback) = 0;
 
   virtual void OnDisconnect(
@@ -83,7 +83,9 @@ class SmartCardEmulationManager {
       device::mojom::SmartCardDisposition disposition,
       device::mojom::SmartCardTransaction::EndTransactionCallback callback) = 0;
 
-  virtual void OnReleaseContext(uint32_t context_id) = 0;
+  virtual void OnReleaseContext(
+      uint32_t context_id,
+      base::OnceCallback<void(device::mojom::SmartCardResultPtr)> callback) = 0;
 };
 
 }  // namespace content

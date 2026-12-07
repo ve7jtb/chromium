@@ -73,6 +73,7 @@
 #include "ui/accessibility/ax_tree_id.h"
 #include "ui/accessibility/ax_tree_manager.h"
 #include "ui/accessibility/ax_tree_update.h"
+#include "ui/base/test/mock_base_window.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "url/gurl.h"
@@ -147,8 +148,21 @@ class TestBrowserInstance {
         tab_strip_model_(&tab_strip_model_delegate_, profile) {
     ON_CALL(mock_bwi_, GetProfile())
         .WillByDefault(testing::Return(&profile_.get()));
+    ON_CALL(mock_bwi_, GetType())
+        .WillByDefault(
+            testing::Return(BrowserWindowInterface::Type::TYPE_NORMAL));
     ON_CALL(mock_bwi_, GetTabStripModel())
         .WillByDefault(testing::Return(&tab_strip_model_));
+    // Chrome-branded Windows builds register
+    // `InstallerDownloaderActiveBrowserWindowTracker` on
+    // `GlobalBrowserCollection`, which dereferences
+    // `browser->GetWindow()->IsActive()` in
+    // `GlobalBrowserCollection::GetActiveBrowser()` when another browser
+    // closes.
+    ON_CALL(mock_bwi_, GetWindow())
+        .WillByDefault(testing::Return(&mock_window_));
+    ON_CALL(std::as_const(mock_bwi_), GetWindow())
+        .WillByDefault(testing::Return(&mock_window_));
     ON_CALL(mock_bwi_, RegisterDidBecomeActive(testing::_))
         .WillByDefault(
             [this](BrowserWindowInterface::DidBecomeActiveCallback cb) {
@@ -181,6 +195,7 @@ class TestBrowserInstance {
   const raw_ref<Profile> profile_;
   TestTabStripModelDelegate tab_strip_model_delegate_;
   TabStripModel tab_strip_model_;
+  testing::NiceMock<ui::MockBaseWindow> mock_window_;
   testing::NiceMock<MockBrowserWindowInterface> mock_bwi_;
   base::RepeatingCallbackList<void(BrowserWindowInterface*)> active_callbacks_;
   base::RepeatingCallbackList<void(BrowserWindowInterface*)> close_callbacks_;
@@ -292,6 +307,23 @@ class TestSkillRecordingServiceObserver
   base::ScopedObservation<SkillRecordingService,
                           SkillRecordingService::Observer>
       observation_{this};
+};
+
+class MockObserver : public SkillRecordingService::Observer {
+ public:
+  MockObserver() = default;
+  MockObserver(const MockObserver&) = delete;
+  MockObserver& operator=(const MockObserver&) = delete;
+  ~MockObserver() override = default;
+
+  MOCK_METHOD(void, OnRecordingStarted, (), (override));
+  MOCK_METHOD(void, OnAudioLevelChanged, (float), (override));
+  MOCK_METHOD(void, OnMuteChanged, (bool), (override));
+  MOCK_METHOD(void, OnAudioAvailabilityChanged, (bool), (override));
+  MOCK_METHOD(void,
+              OnRecordingStopped,
+              (const RecordingArtifacts&),
+              (override));
 };
 
 class SkillRecordingServiceTest : public testing::Test {
@@ -1461,6 +1493,51 @@ TEST_F(SkillRecordingServiceTest,
 
   std::move(stale_mes_callback)
       .Run(CreateSkillGenerationMesResult("Stale response"), nullptr);
+}
+
+TEST_F(SkillRecordingServiceTest, ResetsMuteOnStartAndIgnoresMutedTranscripts) {
+  MockObserver observer;
+  base::ScopedObservation<SkillRecordingService,
+                          SkillRecordingService::Observer>
+      observation(&observer);
+  observation.Observe(&service_);
+
+  // Pre-muting before `StartRecording()` notifies `OnMuteChanged(false)` after
+  // `OnRecordingStarted()` when a new session starts unmuted, and updates
+  // `OnAudioAvailabilityChanged(false)` when speech recognition is disabled.
+  EXPECT_CALL(observer, OnMuteChanged(true)).Times(1);
+  service_.SetMuted(true);
+  EXPECT_TRUE(service_.is_muted());
+
+  {
+    testing::InSequence seq;
+    EXPECT_CALL(observer, OnRecordingStarted()).Times(1);
+    EXPECT_CALL(observer, OnMuteChanged(false)).Times(1);
+    EXPECT_CALL(observer, OnAudioAvailabilityChanged(false)).Times(1);
+  }
+  service_.StartRecording();
+  EXPECT_FALSE(service_.is_muted());
+  EXPECT_FALSE(service_.is_audio_available());
+
+  // `ToggleMute()` flips mute state, suppresses transcripts, and clamps
+  // `OnAudioLevelChanged` to `0.0f` while muted.
+  EXPECT_CALL(observer, OnMuteChanged(true)).Times(1);
+  service_.ToggleMute();
+  EXPECT_TRUE(service_.is_muted());
+
+  EXPECT_CALL(observer, OnAudioLevelChanged(0.0f)).Times(1);
+  service_.OnAudioLevelChangedForTesting(0.8f);
+  service_.OnTranscriptUpdateForTesting("muted transcript",
+                                        base::Milliseconds(100),
+                                        /*is_final=*/true);
+  EXPECT_TRUE(service_.artifacts().transcripts.empty());
+
+  EXPECT_CALL(observer, OnMuteChanged(false)).Times(1);
+  service_.ToggleMute();
+  EXPECT_FALSE(service_.is_muted());
+
+  EXPECT_CALL(observer, OnRecordingStopped(_)).Times(1);
+  service_.StopRecording();
 }
 }  // namespace
 }  // namespace context_hub

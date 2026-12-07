@@ -92,21 +92,6 @@ class ReadAnythingAppController
   static const int kMaxWordsConsumed = 25000;
   static const int kWordsConsumedBuckets = 100;
 
-  struct LinkData {
-    LinkData();
-    ~LinkData();
-    LinkData(const LinkData& other);
-    LinkData& operator=(const LinkData& other);
-    std::string html_id;
-    std::string name;
-    std::string target;
-    std::string text;
-    std::string textAfter;
-    std::string textBefore;
-    std::string title;
-    ui::AXNodeID id;
-  };
-
   ReadAnythingAppController(const ReadAnythingAppController&) = delete;
   ReadAnythingAppController& operator=(const ReadAnythingAppController&) =
       delete;
@@ -174,14 +159,14 @@ class ReadAnythingAppController
       read_anything::mojom::VoicePackInfoPtr voice_pack_info) override;
   void OnReadingModeHidden(bool tab_active,
                            read_anything::mojom::ReadAnythingPresentationState
-                               presentation_state) override;
+                               web_ui_owner) override;
   void OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger open_trigger,
-      read_anything::mojom::ReadAnythingPresentationState presentation_state)
+      read_anything::mojom::ReadAnythingPresentationState web_ui_owner)
       override;
   void OnPresentationTransitioned(
       read_anything::mojom::ReadAnythingOpenTrigger open_trigger,
-      read_anything::mojom::ReadAnythingPresentationState presentation_state)
+      read_anything::mojom::ReadAnythingPresentationState web_ui_owner)
       override;
   void OnTabWillDetach() override;
   void OnTabMuteStateChange(bool muted) override;
@@ -239,45 +224,14 @@ class ReadAnythingAppController
   int LastNonDisabledLineFocus() const;
   bool IsLineFocusOn() const;
   bool IsHighlightOn();
-  int StandardLineSpacing() const;
-  int LooseLineSpacing() const;
-  int VeryLooseLineSpacing() const;
-  int StandardLetterSpacing() const;
-  int WideLetterSpacing() const;
-  int VeryWideLetterSpacing() const;
-  int DefaultTheme() const;
-  int LightTheme() const;
-  int DarkTheme() const;
-  int YellowTheme() const;
-  int BlueTheme() const;
-  int HighContrastTheme() const;
-  int LowContrastLightTheme() const;
-  int LowContrastDarkTheme() const;
-  int AutoHighlighting() const;
-  int WordHighlighting() const;
-  int PhraseHighlighting() const;
-  int SentenceHighlighting() const;
-  int NoHighlighting() const;
   int PauseButtonStopSource() const;
   int KeyboardShortcutStopSource() const;
   int EngineInterruptStopSource() const;
   int EngineErrorStopSource() const;
   int ContentFinishedStopSource() const;
   int UnexpectedUpdateContentStopSource() const;
-  int LineFocusOff() const;
-  int LineFocusSmallStaticWindow() const;
-  int LineFocusMediumStaticWindow() const;
-  int LineFocusLargeStaticWindow() const;
-  int LineFocusSmallCursorWindow() const;
-  int LineFocusMediumCursorWindow() const;
-  int LineFocusLargeCursorWindow() const;
-  int LineFocusStaticLine() const;
-  int LineFocusCursorLine() const;
   int MaxLineWidth() const;
-  int ActivePresentationState() const;
-  int InHiddenPresentationState() const;
-  int InSidePanelPresentationState() const;
-  int InImmersiveOverlayPresentationState() const;
+  int WebUiOwner() const;
   int DistillationTypeScreen2x() const;
   int DistillationTypeReadability() const;
   bool IsInSelectionMode() const;
@@ -336,7 +290,6 @@ class ReadAnythingAppController
   bool IsTranslatePdfEnabled() const;
   bool IsReadAnythingReadAloudExperimentalPlaybackUiEnabled() const;
   bool IsReadabilityEnabled() const;
-  bool IsReadabilityWithLinksEnabled() const;
   bool IsPhraseHighlightingEnabled() const;
   void OnLetterSpacingChange(int value);
   void OnLineSpacingChange(int value);
@@ -358,6 +311,8 @@ class ReadAnythingAppController
   void OnIsSpeechActiveChanged(bool is_speech_active);
   void OnIsAudioCurrentlyPlayingChanged(bool is_audio_currently_playing);
   void OnAiPlaybackStateChanged(bool enabled);
+  void SendAiPlaybackFeedback(bool is_positive,
+                              const std::vector<std::string>& reasons);
   std::string GetValidatedFontName(const std::string& font) const;
   std::vector<std::string> GetAllFonts() const;
   void OnNoTextContent();
@@ -378,7 +333,7 @@ class ReadAnythingAppController
   // supported for speech.
   const std::string& GetLanguageCodeForSpeech() const;
 
-  const std::string GetDisplayNameForLocale(
+  std::u16string GetDisplayNameForLocale(
       const std::string& locale,
       const std::string& display_locale) const;
 
@@ -515,9 +470,9 @@ class ReadAnythingAppController
   // perform cleaning operations on it.
   void ReadingModeWillClose();
 
-  // Applies the presentation state that a lifecycle message carries.
-  void ApplyPresentationState(
-      read_anything::mojom::ReadAnythingPresentationState presentation_state);
+  // Applies the WebUI owner that a lifecycle message carries.
+  void ApplyWebUiOwner(
+      read_anything::mojom::ReadAnythingPresentationState web_ui_owner);
 
   // Applies what the entry point that opened Reading Mode asks for, both when
   // it's shown and when it moves to the other presentation.
@@ -583,13 +538,6 @@ class ReadAnythingAppController
   // tree ID changed.
   void MaybeLogAXTreeReady();
 
-  // Stores a screenshot of the page and triggers distillation to record protos.
-  // This function is not used in production and is behind the disabled
-  // `DataCollectionModeForScreen2x` flag.
-  // This function is expected to be called just once. There would be a mismatch
-  // between the training protos and the screenshot if it runs more than once.
-  void DistillAndScreenshot();
-
   // TODO(crbug.com/554114724): Remove `distiller_` once the
   // ReadAnythingDistiller refactoring is complete and enabled by default.
   std::unique_ptr<AXTreeDistiller> distiller_;
@@ -644,9 +592,6 @@ class ReadAnythingAppController
   // The time when the renderer constructor is first triggered.
   base::TimeTicks renderer_load_triggered_time_ms_;
 
-  // The time when the WebUI connects i.e. when onConnected is called.
-  base::TimeTicks web_ui_connected_time_ms_;
-
   // Whether the AXTree ready metric was recorded for the current active tree,
   // or won't be because the tree's readiness can't be timed (see
   // AccessibilityEventReceived() and OnActiveAXTreeIDChanged()). Initially
@@ -672,15 +617,11 @@ class ReadAnythingAppController
   // and failure occurs after kDistillationLoggingDelayMs.
   base::OneShotTimer distillation_status_logging_delay_timer_;
 
-  // The number of times distillation completes successfully after a page
-  // change. Used for logging.
-  int distillations_completed_;
-
   // The number of times distillation is attempted after a page
-  // change. distillation_attempts_ may be greater than
-  // distillations_completed_, especially on ad-heavy pages where distillation
-  // is re-triggered multiple times before completion. Used for logging.
-  int distillation_attempts_;
+  // change. distillation_attempts_ may be greater than the number of completed
+  // distillations, especially on ad-heavy pages where distillation is re-
+  // triggered multiple times before completion. Used for logging.
+  int distillation_attempts_ = 0;
 
   // Tracks whether the distillation status for the current active tree
   // navigation has already been recorded.

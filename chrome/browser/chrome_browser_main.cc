@@ -72,6 +72,7 @@
 #include "chrome/browser/sessions/chrome_serialized_navigation_driver.h"
 #include "chrome/browser/shell_integration.h"
 #include "chrome/browser/startup_data.h"
+#include "chrome/browser/task_manager/chrome_task_manager_client.h"
 #include "chrome/browser/translate/chrome_translate_client.h"
 #include "chrome/browser/translate/translate_service.h"
 #include "chrome/browser/ui/actions/chrome_actions.h"
@@ -217,6 +218,7 @@
 #include "components/headless/select_file_dialog/headless_select_file_dialog.h"
 #include "ui/base/pointer/touch_ui_controller.h"
 #include "ui/gfx/switches.h"
+#include "ui/shell_dialogs/select_file_dialog_factory.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
@@ -256,7 +258,6 @@
 #include "chrome/browser/win/browser_util.h"
 #include "chrome/browser/win/chrome_select_file_dialog_factory.h"
 #include "chrome/browser/win/parental_controls.h"
-#include "ui/shell_dialogs/select_file_dialog.h"
 
 #if BUILDFLAG(USE_BROWSER_SPELLCHECKER)
 #include "chrome/browser/spellchecker/spellcheck_factory.h"
@@ -689,6 +690,49 @@ class ChromeBrowserMainExtraPartsThreadNotifier final
   base::OnceClosure threads_ready_closure_;
 };
 
+#if BUILDFLAG(IS_WIN)
+// Returns the `ParallelPreReadFileMainDllWin` synthetic trial group name for
+// this client, or an empty view if the client should not be enrolled.
+// Also activates any field trials associated with `SeparateRendererBinary`
+// when the client is in the `kSeparateParallel` or `kSeparateSyncBrowser`
+// groups.
+std::string_view DetermineParallelPreReadExperimentGroup() {
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+  // Withhold enrollment symmetrically across all arms when
+  // `SeparateRendererBinary` is explicitly overridden on the command line.
+  if (base::FeatureList::GetInstance()->IsFeatureOverriddenFromCommandLine(
+          features::kSeparateRendererBinary.name)) {
+    return {};
+  }
+#endif
+  switch (startup_metric_utils::GetCommon().preread_group()) {
+    case startup_metric_utils::PrereadExperimentGroup::kParallel:
+      return "Enabled";
+    case startup_metric_utils::PrereadExperimentGroup::kSynchronous:
+      return "Control";
+    // Skip enrollment when `kSeparateRendererBinary` is disabled via the
+    // variations framework (kill-switch) so clients running renderers on
+    // `chrome.dll` are not reported under `Separate_*`.
+    case startup_metric_utils::PrereadExperimentGroup::kSeparateParallel:
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+      if (base::FeatureList::IsEnabled(features::kSeparateRendererBinary)) {
+        return "Separate_Parallel";
+      }
+#endif
+      return {};
+    case startup_metric_utils::PrereadExperimentGroup::kSeparateSyncBrowser:
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+      if (base::FeatureList::IsEnabled(features::kSeparateRendererBinary)) {
+        return "Separate_SyncBrowser";
+      }
+#endif
+      return {};
+    case startup_metric_utils::PrereadExperimentGroup::kUnknown:
+      return {};
+  }
+}
+#endif  // BUILDFLAG(IS_WIN)
+
 }  // namespace
 
 // ChromeBrowserMainParts::ProfileInitManager ----------------------------------
@@ -958,17 +1002,11 @@ void ChromeBrowserMainParts::StartMetricsRecording() {
 
   // Enroll the client in the ParallelPreReadFileMainDllWin synthetic trial
   // if eligible.
-  switch (startup_metric_utils::GetCommon().preread_group()) {
-    case startup_metric_utils::PrereadExperimentGroup::kParallel:
-      ChromeMetricsServiceAccessor::RegisterSyntheticFieldTrial(
-          "ParallelPreReadFileMainDllWin", "Enabled");
-      break;
-    case startup_metric_utils::PrereadExperimentGroup::kSynchronous:
-      ChromeMetricsServiceAccessor::RegisterSyntheticFieldTrial(
-          "ParallelPreReadFileMainDllWin", "Control");
-      break;
-    case startup_metric_utils::PrereadExperimentGroup::kUnknown:
-      break;
+  if (std::string_view preread_group =
+          DetermineParallelPreReadExperimentGroup();
+      !preread_group.empty()) {
+    ChromeMetricsServiceAccessor::RegisterSyntheticFieldTrial(
+        "ParallelPreReadFileMainDllWin", preread_group);
   }
 
 #endif  // BUILDFLAG(IS_WIN)
@@ -1539,6 +1577,12 @@ int ChromeBrowserMainParts::PreMainMessageLoopRun() {
 void ChromeBrowserMainParts::PreProfileInit() {
   TRACE_EVENT0("startup", "ChromeBrowserMainParts::PreProfileInit");
 
+  // This has to come before any profile is loaded: loading a profile's
+  // extensions can create the task manager, e.g. to restore a lazy
+  // chrome.processes listener.
+  task_manager_client_ =
+      std::make_unique<task_manager::ChromeTaskManagerClient>();
+
   media::AudioManager::SetGlobalAppName(
       l10n_util::GetStringUTF8(IDS_SHORT_PRODUCT_NAME));
 
@@ -1815,17 +1859,17 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
     return ChromeBrowserMainPartsWin::HandleIconsCommands(
         *base::CommandLine::ForCurrentProcess());
   }
-
-  ui::SelectFileDialog::SetFactory(
-      std::make_unique<ChromeSelectFileDialogFactory>());
 #endif
 
-  // In headless mode provide alternate SelectFileDialog factory overriding
-  // any platform specific SelectFileDialog implementation that may have been
-  // set.
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (headless::IsHeadlessMode()) {
-    headless::HeadlessSelectFileDialogFactory::SetUp();
+    select_file_dialog_factory_ =
+        std::make_unique<headless::HeadlessSelectFileDialogFactory>();
+#if BUILDFLAG(IS_WIN)
+  } else {
+    select_file_dialog_factory_ =
+        std::make_unique<ChromeSelectFileDialogFactory>();
+#endif
   }
 #endif
 
@@ -2359,6 +2403,9 @@ void ChromeBrowserMainParts::PostDestroyThreads() {
 
   // From this point, the BrowserProcess class is no longer alive.
   browser_process_.reset();
+
+  // Nothing uses the task manager once the BrowserProcess is gone.
+  task_manager_client_.reset();
 
   browser_shutdown::ShutdownPostThreadsStop(restart_mode);
 

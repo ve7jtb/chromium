@@ -12,13 +12,13 @@
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/tabs/tab_group_data.h"
+#include "chrome/browser/ui/tabs/tab_group_strings.h"
 #include "chrome/browser/ui/tabs/tab_group_theme.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/event_utils.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_style.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_utils.h"
-#include "chrome/browser/ui/views/tabs/groups/tab_group_accessibility.h"
 #include "chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_tracker.h"
 #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
@@ -47,7 +47,6 @@
 #include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
-#include "ui/views/controls/scroll_view.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/layout/layout_types.h"
 #include "ui/views/view.h"
@@ -119,18 +118,6 @@ int GetTitleVisualCenteringOffset(std::u16string_view title) {
   }
 #endif
   return 0;
-}
-
-views::ScrollView* GetScrollView(views::View* view) {
-  views::View* ancestor = view;
-  while (ancestor) {
-    if (auto* scroll_view =
-            views::ScrollView::GetScrollViewForContents(ancestor)) {
-      return scroll_view;
-    }
-    ancestor = ancestor->parent();
-  }
-  return nullptr;
 }
 
 void ConfigureEditorBubbleButton(views::LabelButton* button) {

@@ -731,27 +731,6 @@
     "expires": "May 27, 2027"
   },
   {
-    "prefix": "delay-async-when-lcp-in-html",
-    "platforms": [
-      "Linux",
-      "Mac",
-      "Win"
-    ],
-    "bases": [
-      "http/tests/delay-async-when-lcp-in-html"
-    ],
-    "exclusive_tests": "ALL",
-    "args": [
-      "--enable-features=LCPCriticalPathPredictor:lcpp_recorded_lcp_element_types/all",
-      "--enable-features=DelayAsyncScriptExecution:delay_async_exec_delay_type/till_first_lcp_candidate/delay_async_exec_when_lcp_found_in_html/true"
-    ],
-    "expires": "Sep 10, 2026",
-    "owners": [
-      "alexnj@google.com",
-      "chikamune@chromium.org"
-    ]
-  },
-  {
     "prefix": "devtools-improved-network-error",
     "platforms": [
       "Linux"
@@ -1292,7 +1271,7 @@
     ],
     "exclusive_tests": "ALL",
     "args": [
-      "--enable-features=EmailVerificationProtocol,AutofillEmailVerificationOnTyping",
+      "--enable-features=EmailVerificationProtocol",
       "--dns-txt-resolver-url-prefix=https://web-platform.test:8444/fedcm/support/delegation-dns.py?name="
     ],
     "expires": "Feb 1, 2027"
@@ -1312,10 +1291,11 @@
       "--enable-features=FedCmNavigationInterception"
     ],
     "owners": [
+      "yigu@chromium.org",
       "cbiesinger@chromium.org",
       "goto@chromium.org"
     ],
-    "expires": "Dec 1, 2026"
+    "expires": "Dec 1, 2027"
   },
   {
     "prefix": "fedcm-register",
@@ -1543,7 +1523,7 @@
     "expires": "Jul 1, 2027"
   },
   {
-    "prefix": "fractional-scroll-offsets-disabled",
+    "prefix": "fractional-scroll-offsets",
     "owners": [
       "bokan@chromium.org",
       "skobes@chromium.org"
@@ -1569,9 +1549,9 @@
       "paint/invalidation/scroll/repaint-during-scroll-with-zoom.html"
     ],
     "args": [
-      "--disable-blink-features=FractionalScrollOffsets"
+      "--enable-blink-features=FractionalScrollOffsets"
     ],
-    "expires": "Jan 1, 2027"
+    "expires": "Jun 1, 2025"
   },
   {
     "prefix": "fragmented-oof-in-cb",
@@ -2055,6 +2035,26 @@
     "expires": "Jun 1, 2027"
   },
   {
+    "prefix": "lcp-evaluate-candidates-at-paint-time-disabled",
+    "platforms": [
+      "Linux",
+      "Mac",
+      "Win"
+    ],
+    "bases": [
+      "external/wpt/largest-contentful-paint",
+      "external/wpt/soft-navigation-heuristics"
+    ],
+    "args": [
+      "--disable-blink-features=EvaluateLcpCandidatesAtPaintTime"
+    ],
+    "expires": "Apr 1, 2027",
+    "owners": [
+      "shaseley@chromium.org",
+      "mmocny@chromium.org"
+    ]
+  },
+  {
     "prefix": "lcp-script-observer",
     "platforms": [
       "Linux",
@@ -2073,26 +2073,6 @@
       "alexnj@google.com",
       "kouhei@chromium.org",
       "yoichio@chromium.org"
-    ]
-  },
-  {
-    "prefix": "lcpp",
-    "platforms": [
-      "Linux",
-      "Mac",
-      "Win"
-    ],
-    "bases": [
-      "http/tests/lcp_critical_path_predictor"
-    ],
-    "exclusive_tests": "ALL",
-    "args": [
-      "--enable-features=LCPCriticalPathPredictor:lcpp_adjust_image_load_priority/true"
-    ],
-    "expires": "Jun 5, 2026",
-    "owners": [
-      "chikamune@chromium.org",
-      "kouhei@chromium.org"
     ]
   },
   {
@@ -2428,7 +2408,8 @@
       "external/wpt/longtask-timing/longtask-in-sibling-iframe-crossorigin.html",
       "http/tests/security/drag-drop-same-unique-origin.html",
       "fast/dom/raf-throttling-out-of-view-cross-origin-page.html",
-      "external/wpt/svg/styling/svg-filter-render-swap-content-visibility.tentative.https.html"
+      "external/wpt/svg/styling/svg-filter-render-swap-content-visibility.tentative.https.html",
+      "external/wpt/svg/styling/svg-filter-render-feimage-cross-origin-frame.tentative.sub.https.html"
     ],
     "exclusive_tests": "ALL",
     "args": [
@@ -2658,11 +2639,13 @@
     "prefix": "overlay-scrollbar",
     "platforms": [
       "Linux",
+      "Mac",
       "Win"
     ],
     "bases": [
       "external/wpt/css/css-ui/pointer-events-no-scrollbars-001.html",
-      "external/wpt/css/css-ui/pointer-events-no-scrollbars-002.html"
+      "external/wpt/css/css-ui/pointer-events-no-scrollbars-002.html",
+      "inspector-protocol/emulation/set-device-metrics-override-scrollbar-type.js"
     ],
     "args": [
       "--enable-features=OverlayScrollbar:mode/overlay"
@@ -3039,26 +3022,6 @@
     "expires": "Apr 30, 2025"
   },
   {
-    "prefix": "restrict-own-audio",
-    "platforms": [
-      "Win11",
-      "Mac14",
-      "Mac15"
-    ],
-    "bases": [
-      "external/wpt/screen-capture/getdisplaymedia-restrictOwnAudio.https.html"
-    ],
-    "exclusive_tests": "ALL",
-    "args": [
-      "--enable-features=RestrictOwnAudio"
-    ],
-    "owners": [
-      "guidou@chromium.org",
-      "olka@chromium.org"
-    ],
-    "expires": "Nov 29, 2025"
-  },
-  {
     "prefix": "rust-xml",
     "platforms": ["Linux"],
     "bases": [
@@ -3207,26 +3170,6 @@
       "chlily@chromium.org",
       "chrome-secure-web-and-net@chromium.org"
     ]
-  },
-  {
-    "prefix": "script-src-hashes-v1-enabled",
-    "owners": [
-      "carlosil@chromium.org",
-      "meacer@chromium.org"
-    ],
-    "platforms": [
-      "Linux",
-      "Mac",
-      "Win"
-    ],
-    "bases": [
-      "external/wpt/content-security-policy/unsafe-eval/tentative",
-      "external/wpt/content-security-policy/script-src/tentative"
-    ],
-    "args": [
-      "--enable-features=ScriptSrcHashesV1"
-    ],
-    "expires": "Jul 1, 2026"
   },
   {
     "prefix": "select-audio-output",
@@ -3466,6 +3409,18 @@
       "--autoplay-policy=document-user-activation-required"
     ],
     "expires": "Jul 1, 2023"
+  },
+  {
+    "prefix": "spellcheck-unsupported",
+    "platforms": ["Linux"],
+    "bases": [
+      "editing/spellcheck_custom_dictionary_unsupported.html"
+    ],
+    "exclusive_tests": "ALL",
+    "args": ["--enable-blink-features=SpellCheckCustomDictionaryAPI",
+             "--disable-blink-features=SpellCheckSupported"],
+    "owners": ["zsun@igalia.com"],
+    "expires": "never"
   },
   {
     "prefix": "split-cache-by-include-credentials",
@@ -3886,6 +3841,7 @@
       "inspector-protocol/css/css-get-styles-for-view-transition.js",
       "inspector-protocol/css/css-view-transition-set-style-text.js",
       "inspector-protocol/dom/dom-breakpoint-skip-view-transition-during-recalc.js",
+      "inspector-protocol/dom/dom-breakpoint-view-transition-unbind.js",
       "inspector-protocol/dom/dom-get-dom-for-view-transition.js",
       "inspector-protocol/log/console-node-ids.js",
       "printing",
@@ -3934,6 +3890,7 @@
       "inspector-protocol/css/css-view-transition-set-style-text.js",
       "inspector-protocol/css/css-get-keyframes-for-view-transitions.js",
       "inspector-protocol/dom/dom-breakpoint-skip-view-transition-during-recalc.js",
+      "inspector-protocol/dom/dom-breakpoint-view-transition-unbind.js",
       "inspector-protocol/dom/dom-get-dom-for-view-transition.js",
       "inspector-protocol/log/console-node-ids.js",
       "external/wpt/soft-navigation-heuristics/navigation-api-view-transition.tentative.html",
@@ -4122,7 +4079,6 @@
       "http/tests/security/window-events-clear-port.html",
       "http/tests/security/window-events-pass.html",
       "http/tests/sendbeacon/beacon-detached-no-crash.html",
-      "external/wpt/battery-status/no-leak-on-detached-use.https.html",
       "external/wpt/document-picture-in-picture/clears-session-on-close.https.html",
       "external/wpt/fetch/api/basic/keepalive.any.js",
       "external/wpt/fetch/api/cors/cors-keepalive.any.js",
@@ -4398,16 +4354,6 @@
     "args": ["--disable-features=WebAudioRemoveAudioDestinationResampler"],
     "owners": ["kmaheshb@google.com"],
     "expires": "Nov 1, 2027"
-  },
-  {
-    "prefix": "webaudio-playback-stats",
-    "platforms": ["Linux", "Mac", "Win"],
-    "bases": [
-      "external/wpt/webaudio/the-audio-api/the-audiocontext-interface/audiocontext-playbackstats.html"
-    ],
-    "args": ["--enable-blink-features=AudioContextPlaybackStats"],
-    "owners": ["hongchan@chromium.org"],
-    "expires": "Jan 1, 2027"
   },
   "--webauthn-remote-desktop-support can be toggled with enterprise policies, ",
   "so we need to support this long term.",

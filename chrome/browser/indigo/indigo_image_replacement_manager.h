@@ -7,9 +7,11 @@
 
 #include <array>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "base/callback_list.h"
+#include "base/compiler_specific.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/token.h"
@@ -119,6 +121,17 @@ class IndigoImageReplacementManager
   friend class content::PageUserData<IndigoImageReplacementManager>;
   PAGE_USER_DATA_KEY_DECL();
 
+  enum class State {
+    // No active invocation.
+    kIdle,
+    // A primary registered but hasn't sent its original image yet.
+    kWaitingForPrimary,
+    // A generate request is in flight.
+    kGenerating,
+    // The generated image is available to replacements.
+    kImageReady,
+  };
+
   explicit IndigoImageReplacementManager(content::Page& page);
 
   IndigoPageActionController* GetIndigoPageActionController();
@@ -129,6 +142,10 @@ class IndigoImageReplacementManager
   void CancelActiveRequest();
   void OnReceiverDisconnected();
   void ResetState();
+  void OnReplacementDisconnected(bool is_primary);
+  // Reports a bad message from the current receiver and handles it like a
+  // disconnect, since `ReportBadMessage()` doesn't run the disconnect handler.
+  NOT_TAIL_CALLED void ReportBadMessage(std::string_view error);
   void Reset(ResetType reset_type);
   void ShowErrorToast(IndigoTransformationResult result);
 
@@ -142,7 +159,9 @@ class IndigoImageReplacementManager
   mojo::AssociatedReceiverSet<blink::mojom::ImageReplacementHost,
                               IndigoImageReplacement>
       receivers_;
+  // Only set while the primary replacement is connected.
   std::optional<mojo::ReceiverId> primary_receiver_id_;
+  State state_ = State::kIdle;
   std::optional<std::array<uint8_t, crypto::kSHA256Length>>
       cached_input_image_hash_;
   GURL generated_image_url_;

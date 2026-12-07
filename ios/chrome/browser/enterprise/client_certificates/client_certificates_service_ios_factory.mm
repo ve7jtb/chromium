@@ -7,11 +7,9 @@
 #import <utility>
 
 #import "components/enterprise/client_certificates/ios/certificate_provisioning_service_ios.h"
+#import "ios/chrome/browser/content_settings/model/host_content_settings_map_factory.h"
 #import "ios/chrome/browser/enterprise/client_certificates/certificate_provisioning_service_factory_ios.h"
 #import "ios/chrome/browser/enterprise/client_certificates/client_certificates_service_ios.h"
-#import "ios/chrome/browser/policy/model/browser_policy_connector_ios.h"
-#import "ios/chrome/browser/policy/model/chrome_browser_cloud_management_controller_ios.h"
-#import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 
 namespace client_certificates {
@@ -23,6 +21,7 @@ ClientCertificatesServiceIOSFactory::ClientCertificatesServiceIOSFactory(
           "ClientCertificatesServiceIOS",
           ProfileSelection::kOwnInstanceInIncognito) {
   DependsOn(CertificateProvisioningServiceFactoryIOS::GetInstance());
+  DependsOn(ios::HostContentSettingsMapFactory::GetInstance());
 }
 
 std::unique_ptr<KeyedService>
@@ -30,16 +29,15 @@ ClientCertificatesServiceIOSFactory::BuildServiceInstanceFor(
     ProfileIOS& profile) const {
   CertificateProvisioningServiceIOS* profile_service =
       CertificateProvisioningServiceFactoryIOS::GetForProfile(profile);
-
   CertificateProvisioningServiceIOS* browser_service =
-      static_cast<CertificateProvisioningServiceIOS*>(
-          GetApplicationContext()
-              ->GetBrowserPolicyConnector()
-              ->chrome_browser_cloud_management_controller()
-              ->GetCertificateProvisioningService());
+      ::GetBrowserCertificateProvisioningServiceForProfile(&profile);
+  if (!profile_service && !browser_service) {
+    return nullptr;
+  }
 
-  return ClientCertificatesServiceIOS::Create(&profile, profile_service,
-                                              browser_service);
+  return ClientCertificatesServiceIOS::Create(
+      ios::HostContentSettingsMapFactory::GetForProfile(profile),
+      profile_service, browser_service);
 }
 
 }  // namespace client_certificates

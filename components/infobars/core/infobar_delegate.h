@@ -16,13 +16,13 @@
 class ConfirmInfoBarDelegate;
 class ThemeInstalledInfoBarDelegate;
 
-
+#if BUILDFLAG(IS_IOS)
 namespace translate {
 class TranslateInfoBarDelegate;
 }
+#endif
 
 namespace gfx {
-class Image;
 struct VectorIcon;
 }  // namespace gfx
 
@@ -219,6 +219,7 @@ class InfoBarDelegate {
     PASSWORD_SAVED_INFOBAR_DELEGATE_IOS = 139,
     CONTEXTUAL_CUE_INFOBAR_DELEGATE_IOS = 140,
     NON_MODAL_SIGNIN_PROMO_INFOBAR_DELEGATE_IOS = 141,
+    DEFAULT_BROWSER_NON_MODAL_PROMO_INFOBAR_DELEGATE_IOS = 142,
   };
   // LINT.ThenChange(//tools/metrics/histograms/metadata/browser/enums.xml:InfoBarIdentifier)
 

@@ -9,6 +9,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
@@ -231,7 +232,6 @@ public class FuseboxViewBinderUnitTest {
                 .with(
                         FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID,
                         IconResourceIds.SEARCH_LOUPE_WITH_SPARKLE)
-                .with(FuseboxProperties.REQUEST_TYPE_BUTTON_SHOULD_TINT_ICON, false)
                 .with(FuseboxProperties.REQUEST_TYPE_BUTTON_TEXT, "test label")
                 .with(FuseboxProperties.REQUEST_TYPE_BUTTON_VISIBLE, false)
                 .build();
@@ -565,7 +565,8 @@ public class FuseboxViewBinderUnitTest {
         mModel.set(FuseboxProperties.POPUP_ATTACH_CURRENT_TAB_FAVICON, favicon);
         Drawable faviconDrawable =
                 ((ImageView) mPopup.mAddCurrentTab.findViewById(R.id.start_icon)).getDrawable();
-        assertNotNull(faviconDrawable);
+        assertTrue(faviconDrawable instanceof BitmapDrawable);
+        assertSame(favicon, ((BitmapDrawable) faviconDrawable).getBitmap());
 
         mModel.set(FuseboxProperties.POPUP_ATTACH_CURRENT_TAB_FAVICON, null);
         Drawable fallbackDrawable =
@@ -651,7 +652,10 @@ public class FuseboxViewBinderUnitTest {
         mModel.set(FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID, IconResourceIds.BANANA);
         assertStartDrawable(R.drawable.create_image_24dp);
         assertNull(mViewHolder.requestType.getCompoundDrawablesRelative()[1]);
-        assertNotNull(mViewHolder.requestType.getCompoundDrawablesRelative()[2]);
+        Drawable endDrawable = mViewHolder.requestType.getCompoundDrawablesRelative()[2];
+        assertNotNull(endDrawable);
+        assertEquals(
+                R.drawable.material_ic_close_24dp, shadowOf(endDrawable).getCreatedFromResId());
         assertNull(mViewHolder.requestType.getCompoundDrawablesRelative()[3]);
 
         mModel.set(FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID, IconResourceIds.IMAGE_CREATE);
@@ -679,18 +683,6 @@ public class FuseboxViewBinderUnitTest {
         mModel.set(FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID, IconResourceIds.PLACE_WHITE);
         assertNull(mViewHolder.requestType.getCompoundDrawablesRelative()[0]);
         assertNotNull(mViewHolder.requestType.getCompoundDrawablesRelative()[2]);
-    }
-
-    @Test
-    public void requestTypeDrawable_tintToggleKeepsStartIcon() {
-        mModel.set(FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID, IconResourceIds.BANANA);
-        assertStartDrawable(R.drawable.create_image_24dp);
-
-        mModel.set(FuseboxProperties.REQUEST_TYPE_BUTTON_SHOULD_TINT_ICON, true);
-        assertStartDrawable(R.drawable.create_image_24dp);
-
-        mModel.set(FuseboxProperties.REQUEST_TYPE_BUTTON_SHOULD_TINT_ICON, false);
-        assertStartDrawable(R.drawable.create_image_24dp);
     }
 
     @Test
@@ -928,6 +920,33 @@ public class FuseboxViewBinderUnitTest {
     }
 
     @Test
+    public void toolButtonIcon_tintsMonochromeOnly() {
+        PopupButtonData multiColorTool =
+                new PopupButtonData.Builder()
+                        .setType(PopupButtonType.TOOL)
+                        .setIconId(IconResourceIds.BANANA)
+                        .build();
+        PopupButtonData monochromeTool =
+                new PopupButtonData.Builder()
+                        .setType(PopupButtonType.TOOL)
+                        .setIconId(IconResourceIds.IMAGE_CREATE)
+                        .build();
+        mModel.set(
+                FuseboxProperties.POPUP_TOOL_BUTTON_DATA_LIST,
+                List.of(multiColorTool, monochromeTool));
+
+        View multiColorButton = getDynamicToolButton(0);
+        ImageView multiColorIcon = multiColorButton.findViewById(R.id.start_icon);
+        assertNull(multiColorIcon.getImageTintList());
+        assertFalse(mPopup.mDynamicThemedButtons.contains(multiColorButton));
+
+        View monochromeButton = getDynamicToolButton(1);
+        ImageView monochromeIcon = monochromeButton.findViewById(R.id.start_icon);
+        assertNotNull(monochromeIcon.getImageTintList());
+        assertTrue(mPopup.mDynamicThemedButtons.contains(monochromeButton));
+    }
+
+    @Test
     public void modelButtonIcon_acute_setsIcon() {
         PopupButtonData buttonData =
                 new PopupButtonData.Builder()
@@ -1074,8 +1093,7 @@ public class FuseboxViewBinderUnitTest {
                 new PopupButtonData.Builder()
                         .setType(PopupButtonType.RECENT_TAB)
                         .setText("very long tab title")
-                        .setCustomIcon(favicon)
-                        .setHasColor(true)
+                        .setFavicon(favicon)
                         .build();
 
         mModel.set(FuseboxProperties.POPUP_RECENT_TABS_BUTTON_DATA_LIST, List.of(data));
@@ -1113,8 +1131,7 @@ public class FuseboxViewBinderUnitTest {
         PopupButtonData dataWithFavicon =
                 new PopupButtonData.Builder()
                         .setType(PopupButtonType.RECENT_TAB)
-                        .setCustomIcon(favicon)
-                        .setHasColor(true)
+                        .setFavicon(favicon)
                         .build();
         PopupButtonData dataWithoutFavicon =
                 new PopupButtonData.Builder().setType(PopupButtonType.RECENT_TAB).build();
@@ -1346,14 +1363,14 @@ public class FuseboxViewBinderUnitTest {
 
     @Test
     @EnableFeatures(OmniboxFeatureList.OMNIBOX_FUSEBOX_POPUP_VARIATIONS)
-    public void currentTabFavicon_variationsEnabled_inCarousel_scaledToCarouselSize() {
+    public void currentTabFavicon_variationsEnabled_inCarousel_iconSizedToCarousel() {
         PropertyModel model = createBottomSheetModel();
         FuseboxViewHolder viewHolder = createBottomSheetViewHolder();
         assertTrue(viewHolder.popup.mCarouselTiles.contains(viewHolder.popup.mAddCurrentTab));
 
-        model.set(
-                FuseboxProperties.POPUP_ATTACH_CURRENT_TAB_FAVICON,
-                UiUtils.createBitmap(/* size= */ 1, Color.RED));
+        Bitmap favicon = UiUtils.createBitmap(/* size= */ 1, Color.RED);
+        model.set(FuseboxProperties.POPUP_ATTACH_CURRENT_TAB_FAVICON, favicon);
+        mBinder.bind(model, viewHolder, FuseboxProperties.COLOR_SCHEME);
         mBinder.bind(model, viewHolder, FuseboxProperties.POPUP_ATTACH_CURRENT_TAB_FAVICON);
 
         ImageView icon = viewHolder.popup.mAddCurrentTab.findViewById(R.id.start_icon);
@@ -1362,8 +1379,8 @@ public class FuseboxViewBinderUnitTest {
                         .get()
                         .getResources()
                         .getDimensionPixelSize(R.dimen.fusebox_carousel_item_large_icon_size);
-        assertEquals(
-                expectedTileSize, ((BitmapDrawable) icon.getDrawable()).getBitmap().getWidth());
+        assertEquals(expectedTileSize, icon.getLayoutParams().width);
+        assertSame(favicon, ((BitmapDrawable) icon.getDrawable()).getBitmap());
     }
 
     @Test

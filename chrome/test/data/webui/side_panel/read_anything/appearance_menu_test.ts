@@ -5,7 +5,7 @@
 import 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 
 import type {AppearanceMenuElement} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
-import {ToolbarEvent} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {Colors, ReadAnythingPresentationState, ToolbarEvent} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import {assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
 import {microtasksFinished} from 'chrome-untrusted://webui-test/test_util.js';
 
@@ -35,16 +35,15 @@ suite('AppearanceMenuElement', () => {
     addDocumentListener(
         ToolbarEvent.CLOSE_ALL_MENUS, () => closeAllMenusCount += 1);
 
-    appearanceMenu.$.menu.dispatchEvent(new CustomEvent(
-        ToolbarEvent.THEME,
-        {detail: {data: visualBrowserProxy.getDarkTheme()}}));
+    appearanceMenu.$.menu.dispatchEvent(
+        new CustomEvent(ToolbarEvent.THEME, {detail: {data: Colors.kDark}}));
     await microtasksFinished();
 
     assertEquals(0, closeAllMenusCount);
   });
 
   test('restores saved color option', async () => {
-    const color = visualBrowserProxy.getYellowTheme();
+    const color = Colors.kYellow;
     assertNotEquals(color, appearanceMenu.$.menu.menuGroups[1]!.selectedValue);
 
     appearanceMenu.theme = color;
@@ -55,11 +54,11 @@ suite('AppearanceMenuElement', () => {
 
   test('presentation prop update changes selected items', async () => {
     appearanceMenu.presentationState =
-        visualBrowserProxy.getInImmersiveOverlayPresentationState();
+        ReadAnythingPresentationState.kInImmersiveOverlay;
     await microtasksFinished();
 
     assertEquals(
-        visualBrowserProxy.getInImmersiveOverlayPresentationState(),
+        ReadAnythingPresentationState.kInImmersiveOverlay,
         appearanceMenu.$.menu.menuGroups[0]!.selectedValue);
   });
 
@@ -71,7 +70,7 @@ suite('AppearanceMenuElement', () => {
     appearanceMenu.$.menu.dispatchEvent(
         new CustomEvent(ToolbarEvent.PRESENTATION_CHANGE, {
           detail: {
-            data: visualBrowserProxy.getInImmersiveOverlayPresentationState(),
+            data: ReadAnythingPresentationState.kInImmersiveOverlay,
           },
         }));
     await microtasksFinished();

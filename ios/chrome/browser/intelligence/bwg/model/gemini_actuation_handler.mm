@@ -16,9 +16,12 @@
 #import "base/functional/bind.h"
 #import "base/functional/callback.h"
 #import "base/functional/callback_helpers.h"
+#import "base/location.h"
 #import "base/memory/raw_ptr.h"
+#import "base/memory/scoped_refptr.h"
 #import "base/notreached.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/task/sequenced_task_runner.h"
 #import "components/actor/core/task_source_info.h"
 #import "components/actor/public/mojom/actor_types.mojom.h"
 #import "components/optimization_guide/proto/features/actions_data.pb.h"
@@ -47,6 +50,10 @@
 @end
 
 namespace {
+
+// Completion block of a delegate request.
+template <typename ResponseType>
+using ResponseCompletionBlock = void (^)(ResponseType* response);
 
 // The MIME type for PNG screenshots.
 constexpr char kPNGMimeType[] = "image/png";
@@ -387,9 +394,7 @@ void AnswerRequest(GeminiActuationHandler* handler,
                    void (^completion_block)(GeminiActuationResponse*),
                    GeminiActuationResponse* response) {
   [handler forgetTaskIfWentAway:task_id withResponse:response];
-  if (completion_block) {
-    completion_block(response);
-  }
+  completion_block(response);
 }
 // Parses serialized origin strings from `origin_strings` into valid, non-opaque
 // `url::Origin` instances.
@@ -409,10 +414,12 @@ absl::flat_hash_set<url::Origin> ParseWritableMainframeOrigins(
   return origins;
 }
 
-// Forwards a navigation confirmation request for `navigation_origin` to
-// `confirmation_block` and resolves `callback` with the decision.
+// Forwards a navigation confirmation request for `navigation_origin` by the
+// task of `conversation_id` to `confirmation_block` and resolves `callback`
+// with the decision.
 void ForwardNavigationConfirmation(
     GeminiNavigationConfirmationBlock confirmation_block,
+    NSString* conversation_id,
     const url::Origin& navigation_origin,
     actor::NavigationConfirmationDecisionCallback callback) {
   if (navigation_origin.opaque()) {
@@ -426,12 +433,40 @@ void ForwardNavigationConfirmation(
       std::move(on_invoke);
   __block base::ScopedClosureRunner fail_closed_runner(
       base::BindOnce(std::move(on_drop), false));
-  confirmation_block(origin_string, ^(BOOL allowed) {
+  confirmation_block(conversation_id, origin_string, ^(BOOL allowed) {
     if (block_callback) {
       std::ignore = fail_closed_runner.Release();
       std::move(block_callback).Run(allowed);
     }
   });
+}
+
+// Invokes `completion_block` with a `GeminiCreateTaskResponse` if non-nil.
+void AnswerCreateTask(
+    ResponseCompletionBlock<GeminiCreateTaskResponse> completion_block,
+    BOOL success) {
+  if (!completion_block) {
+    return;
+  }
+  completion_block([[GeminiCreateTaskResponse alloc] initWithSuccess:success]);
+}
+
+// Returns a block that posts `completion_block` to the dispatching sequence, or
+// `nil` if `completion_block` is `nil`. Always dispatches asynchronously so the
+// SDK cannot reenter the handler while the delegate call is on the stack and
+// sees consistent timing across all paths.
+template <typename ResponseType>
+ResponseCompletionBlock<ResponseType> MakeAsyncCompletion(
+    ResponseCompletionBlock<ResponseType> completion_block) {
+  if (!completion_block) {
+    return nil;
+  }
+  scoped_refptr<base::SequencedTaskRunner> task_runner =
+      base::SequencedTaskRunner::GetCurrentDefault();
+  return ^(ResponseType* response) {
+    task_runner->PostTask(FROM_HERE,
+                          base::BindOnce(completion_block, response));
+  };
 }
 
 }  // namespace
@@ -450,6 +485,12 @@ void ForwardNavigationConfirmation(
 
   // Map from task IDs to WebState IDs.
   std::map<actor::ActorTaskId, web::WebStateID> _taskToWebStateIDMap;
+
+  // Map from Gemini conversation IDs to active task IDs.
+  std::map<std::string, actor::ActorTaskId> _conversationToTaskIDMap;
+
+  // Confirms the out-of-turn cross-origin navigations of conversation tasks.
+  GeminiNavigationConfirmationBlock _navigationConfirmationHandler;
 
   // Identifier of the active `WebState` when the user last sent a chat message.
   web::WebStateID _lastPromptedWebStateID;
@@ -475,14 +516,13 @@ void ForwardNavigationConfirmation(
 - (void)disconnect {
   if (_actorService) {
     _actorService->RemoveTaskLifecycleObserver(self);
-    for (const auto& [taskID, _] : _taskToWebStateIDMap) {
-      _actorService->SetNavigationConfirmationCallback(taskID, {});
-      _actorService->StopTask(taskID, actor::ActorTaskStoppedReason::kShutdown);
-    }
+    [self stopAllTasksWithReason:actor::ActorTaskStoppedReason::kShutdown];
     _actorService = nullptr;
   }
   _webStateList = nullptr;
   _taskToWebStateIDMap.clear();
+  _conversationToTaskIDMap.clear();
+  _navigationConfirmationHandler = nil;
   _lastPromptedWebStateID = web::WebStateID();
 }
 
@@ -499,8 +539,6 @@ void ForwardNavigationConfirmation(
                                      completion {
   web::WebState* activeWebState =
       _webStateList ? _webStateList->GetActiveWebState() : nullptr;
-  // TODO(crbug.com/579485200): Reset `_lastPromptedWebStateID` on new chat or
-  // conversation switch.
   _lastPromptedWebStateID = activeWebState
                                 ? activeWebState->GetUniqueIdentifier()
                                 : web::WebStateID();
@@ -509,47 +547,59 @@ void ForwardNavigationConfirmation(
   completion([[GeminiChatMessageResponse alloc] initWithShouldConsume:NO]);
 }
 
+// Tasks are scoped to the conversation that created them: the previous
+// conversation must neither keep acting on its tab nor create a task on the tab
+// it remembered once the user moved on to a new chat.
+// TODO(crbug.com/579485200): Also do this on conversation switch, e.g. if
+// returning from Gemini Live can change the conversation. This needs a
+// dedicated signal: `didFinishLoadingConversationWithID:error:` also reports
+// reloads of the conversation the tasks belong to.
+- (void)didStartNewChat {
+  [self stopAllTasksWithReason:actor::ActorTaskStoppedReason::
+                                   kUserStartedNewChat];
+  // TODO(crbug.com/579485200): This only rejects task creations from the
+  // previous conversation until the next chat message. Match the conversation
+  // ID of the task creation request to reject the ones arriving after it.
+  _lastPromptedWebStateID = web::WebStateID();
+}
+
 #pragma mark - GeminiActuationDelegate
 
-- (actor::ActorTaskId)createTaskWithTitle:(NSString*)title {
-  actor::ActorTaskId taskID = actor::ActorTaskId();
-  if (!_webStateList || !_actorService) {
-    return taskID;
+- (void)dispatchCreateTaskRequest:(GeminiCreateTaskRequest*)request
+                  completionBlock:(void (^)(GeminiCreateTaskResponse* response))
+                                      completionBlock {
+  // Wraps `completionBlock` so every path answers asynchronously on the
+  // dispatching sequence.
+  completionBlock = MakeAsyncCompletion(completionBlock);
+  if (!request || request.conversationID.length == 0 || !_webStateList ||
+      !_actorService) {
+    AnswerCreateTask(completionBlock, NO);
+    return;
   }
 
-  // TODO(crbug.com/579485200): Resolve the tab across all Browser windows on
-  // iPad in case the user drags the tab to another window before the task
-  // starts.
-  web::WebState* targetWebState = GetWebState(
-      _webStateList,
-      WebStateSearchCriteria{.identifier = _lastPromptedWebStateID});
-  if (!targetWebState) {
-    // TODO(crbug.com/579485200): Update fallback behavior based on product
-    // decision.
-    targetWebState = _webStateList->GetActiveWebState();
-  }
-  if (!targetWebState) {
-    return taskID;
+  actor::ActorTaskId priorTaskID =
+      [self taskIDForConversationID:request.conversationID];
+  if (!priorTaskID.is_null()) {
+    [self replaceTaskWithID:priorTaskID
+                 forRequest:request
+            completionBlock:completionBlock];
+    return;
   }
 
-  // TODO(crbug.com/567036810): Set the conversation ID as the source ID.
-  taskID = _actorService->CreateTask(
-      base::SysNSStringToUTF8(title),
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
-                            /*id=*/std::nullopt),
-      /*allow_incognito_web_states=*/false);
-  _actorService->AddControlledWebState(taskID, targetWebState);
-  _taskToWebStateIDMap[taskID] = targetWebState->GetUniqueIdentifier();
-  return taskID;
+  AnswerCreateTask(completionBlock, [self createTaskForRequest:request]);
 }
 
 - (void)dispatchActuationRequest:(GeminiActuationRequest*)request
-                       forTaskID:(actor::ActorTaskId)taskID
                  completionBlock:(void (^)(GeminiActuationResponse* response))
                                      completionBlock {
   CHECK(request);
   CHECK(completionBlock);
+  // Wraps `completionBlock` so every path answers asynchronously on the
+  // dispatching sequence.
+  completionBlock = MakeAsyncCompletion(completionBlock);
 
+  actor::ActorTaskId taskID =
+      [self taskIDForConversationID:request.conversationID];
   if (!_actorService ||
       _taskToWebStateIDMap.find(taskID) == _taskToWebStateIDMap.end()) {
     completionBlock([[GeminiActuationResponse alloc]
@@ -612,26 +662,13 @@ void ForwardNavigationConfirmation(
                        completionBlock:completionBlock];
 }
 
-- (void)addTaskUpdatesObserver:(id<ActorTaskUpdatesObserver>)observer
-                     forTaskID:(actor::ActorTaskId)taskID {
-  // TODO(crbug.com/496163970): Implement and test.
-}
-
-- (void)setTaskInterventionDelegate:(id<ActorTaskInterventionDelegate>)delegate
-                          forTaskID:(actor::ActorTaskId)taskID {
-  // TODO(crbug.com/496163970): Implement and test.
-}
-
 - (void)setNavigationConfirmationHandler:
-            (GeminiNavigationConfirmationBlock)handler
-                               forTaskID:(actor::ActorTaskId)taskID {
-  if (!_actorService || !_taskToWebStateIDMap.contains(taskID)) {
-    return;
+    (GeminiNavigationConfirmationBlock)handler {
+  _navigationConfirmationHandler = [handler copy];
+  for (const auto& [conversationID, taskID] : _conversationToTaskIDMap) {
+    [self applyNavigationConfirmationHandlerToTaskID:taskID
+                                      conversationID:conversationID];
   }
-  actor::NavigationConfirmationCallback callback =
-      handler ? base::BindRepeating(&ForwardNavigationConfirmation, handler)
-              : actor::NavigationConfirmationCallback();
-  _actorService->SetNavigationConfirmationCallback(taskID, std::move(callback));
 }
 
 #pragma mark - ActorTaskLifecycleObserver
@@ -646,10 +683,95 @@ void ForwardNavigationConfirmation(
 - (void)actorServiceDidStopTaskWithID:(actor::ActorTaskId)taskID
                            sourceInfo:(const actor::TaskSourceInfo&)sourceInfo
                            finalState:(actor::ActorTaskState)finalState {
-  _taskToWebStateIDMap.erase(taskID);
+  [self forgetTask:taskID];
 }
 
 #pragma mark - Private
+
+// Creates an actor task for `request`, attaching the target WebState, and
+// returns whether it succeeded.
+- (BOOL)createTaskForRequest:(GeminiCreateTaskRequest*)request {
+  if (!_webStateList || !_actorService || !_lastPromptedWebStateID.valid() ||
+      request.conversationID.length == 0) {
+    return NO;
+  }
+
+  // TODO(crbug.com/579485200): Resolve the tab across all Browser windows on
+  // iPad in case the user drags the tab to another window before the task
+  // starts.
+  web::WebState* targetWebState = GetWebState(
+      _webStateList,
+      WebStateSearchCriteria{.identifier = _lastPromptedWebStateID});
+  if (!targetWebState) {
+    // The remembered tab was closed before the server created the task: the
+    // task is not created on another tab.
+    return NO;
+  }
+
+  std::string sourceID = base::SysNSStringToUTF8(request.conversationID);
+  actor::ActorTaskId taskID = _actorService->CreateTask(
+      base::SysNSStringToUTF8(request.title),
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic, sourceID),
+      /*allow_incognito_web_states=*/false);
+  if (taskID.is_null()) {
+    return NO;
+  }
+  _actorService->AddControlledWebState(taskID, targetWebState);
+  _taskToWebStateIDMap[taskID] = targetWebState->GetUniqueIdentifier();
+  [self applyNavigationConfirmationHandlerToTaskID:taskID
+                                    conversationID:sourceID];
+  _conversationToTaskIDMap[std::move(sourceID)] = taskID;
+  return YES;
+}
+
+// Registers `_navigationConfirmationHandler` for `taskID`, or clears it if nil.
+- (void)applyNavigationConfirmationHandlerToTaskID:(actor::ActorTaskId)taskID
+                                    conversationID:
+                                        (const std::string&)conversationID {
+  actor::NavigationConfirmationCallback callback;
+  if (_navigationConfirmationHandler) {
+    callback = base::BindRepeating(&ForwardNavigationConfirmation,
+                                   _navigationConfirmationHandler,
+                                   base::SysUTF8ToNSString(conversationID));
+  }
+  _actorService->SetNavigationConfirmationCallback(taskID, std::move(callback));
+}
+
+// Stops `priorTaskID` and creates the task for `request` once the prior task
+// is destroyed, so that its teardown does not reset the new task's
+// `ActorTabHelper` control state. `completionBlock` gets NO if the handler is
+// deallocated or disconnected first.
+// TODO(crbug.com/593071081): Remove once `ActorService::CreateTask()` waits for
+// stopped tasks to be torn down.
+- (void)replaceTaskWithID:(actor::ActorTaskId)priorTaskID
+               forRequest:(GeminiCreateTaskRequest*)request
+          completionBlock:(void (^)(GeminiCreateTaskResponse*))completionBlock {
+  __weak GeminiActuationHandler* weakSelf = self;
+  [self stopTaskWithID:priorTaskID
+                reason:actor::ActorTaskStoppedReason::kModelError
+             onStopped:base::BindOnce(^{
+               AnswerCreateTask(completionBlock,
+                                [weakSelf createTaskForRequest:request]);
+             })];
+}
+
+// Returns the active task ID mapped to `conversationID`, or a null ID.
+- (actor::ActorTaskId)taskIDForConversationID:(NSString*)conversationID {
+  if (conversationID.length == 0) {
+    return actor::ActorTaskId();
+  }
+  auto it =
+      _conversationToTaskIDMap.find(base::SysNSStringToUTF8(conversationID));
+  return it != _conversationToTaskIDMap.end() ? it->second
+                                              : actor::ActorTaskId();
+}
+
+// Removes all local tracking state for `taskID`.
+- (void)forgetTask:(actor::ActorTaskId)taskID {
+  _taskToWebStateIDMap.erase(taskID);
+  std::erase_if(_conversationToTaskIDMap,
+                [taskID](const auto& entry) { return entry.second == taskID; });
+}
 
 // Executes actions on the task's controlled WebState.
 - (void)handlePerformActionsWithTaskID:(actor::ActorTaskId)taskID
@@ -661,9 +783,7 @@ void ForwardNavigationConfirmation(
       !_actorService->GetWebStateForID(webStateID, taskID)) {
     // TODO(crbug.com/510404682): Handle tab closure during task execution
     // gracefully rather than failing the request.
-    if (completionBlock) {
-      completionBlock(MakeTabWentAwayResponse());
-    }
+    completionBlock(MakeTabWentAwayResponse());
     return;
   }
 
@@ -671,11 +791,9 @@ void ForwardNavigationConfirmation(
       ParseActionsFromRequest(request, webStateID,
                               _browserId.value_or(SessionID::InvalidValue()));
   if (!actions.has_value()) {
-    if (completionBlock) {
-      completionBlock([[GeminiActuationResponse alloc]
-          initWithResultCode:actor::mojom::ActionResultCode::kArgumentsInvalid
-                errorMessage:"Failed to parse action proto"]);
-    }
+    completionBlock([[GeminiActuationResponse alloc]
+        initWithResultCode:actor::mojom::ActionResultCode::kArgumentsInvalid
+              errorMessage:"Failed to parse action proto"]);
     return;
   }
 
@@ -736,27 +854,45 @@ void ForwardNavigationConfirmation(
 - (void)forgetTaskIfWentAway:(actor::ActorTaskId)taskID
                 withResponse:(GeminiActuationResponse*)response {
   if (response.resultCode == actor::mojom::ActionResultCode::kTaskWentAway) {
-    _taskToWebStateIDMap.erase(taskID);
+    [self forgetTask:taskID];
+  }
+}
+
+// Clears navigation confirmation, forgets local tracking for `taskID` so
+// follow-up requests are rejected immediately, and enqueues a stop on
+// `ActorService`.
+- (void)stopTaskWithID:(actor::ActorTaskId)taskID
+                reason:(actor::ActorTaskStoppedReason)reason
+             onStopped:(base::OnceClosure)onStopped {
+  _actorService->SetNavigationConfirmationCallback(taskID, {});
+  [self forgetTask:taskID];
+  _actorService->StopTask(taskID, reason, std::move(onStopped));
+}
+
+// Stops every task created by this handler with `reason`. The tasks are
+// forgotten right away, so their follow-up requests are rejected; in-flight
+// requests are answered with `kTaskWentAway` once the enqueued stops run.
+- (void)stopAllTasksWithReason:(actor::ActorTaskStoppedReason)reason {
+  if (!_actorService) {
+    return;
+  }
+  // `stopTaskWithID:reason:onStopped:` erases from the map.
+  auto tasks = std::exchange(_taskToWebStateIDMap, {});
+  for (const auto& [taskID, _] : tasks) {
+    [self stopTaskWithID:taskID reason:reason onStopped:base::OnceClosure()];
   }
 }
 
 // Stops the task and invokes `completionBlock`.
-// `actorServiceDidStopTaskWithID:` is posted, so the task is forgotten here
-// directly to reject follow-up requests with `kTaskWentAway`. Any in-flight
-// request is still answered with `kTaskWentAway`.
 - (void)handleStopTaskWithID:(actor::ActorTaskId)taskID
                       reason:(actor::ActorTaskStoppedReason)reason
              completionBlock:
                  (void (^)(GeminiActuationResponse*))completionBlock {
-  _actorService->SetNavigationConfirmationCallback(taskID, {});
-  _actorService->StopTask(taskID, reason);
-  _taskToWebStateIDMap.erase(taskID);
-  if (completionBlock) {
-    completionBlock([[GeminiActuationResponse alloc]
-             initWithResultCode:actor::mojom::ActionResultCode::kOk
-                   userResponse:nil
-        serializedActionsResult:nil]);
-  }
+  [self stopTaskWithID:taskID reason:reason onStopped:base::OnceClosure()];
+  completionBlock([[GeminiActuationResponse alloc]
+           initWithResultCode:actor::mojom::ActionResultCode::kOk
+                 userResponse:nil
+      serializedActionsResult:nil]);
 }
 
 // TODO(crbug.com/559608376): Query the active WebStateID directly from

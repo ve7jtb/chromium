@@ -418,7 +418,11 @@ MouseEvent::MouseEvent(const PlatformEvent& native_event)
   latency()->AddLatencyNumberWithTimestamp(
       INPUT_EVENT_LATENCY_ORIGINAL_COMPONENT, time_stamp());
   latency()->AddLatencyNumber(INPUT_EVENT_LATENCY_UI_COMPONENT);
+#if !BUILDFLAG(IS_OZONE)
+  // On Ozone, PlatformEvent is already a ui::Event* whose click-count flags are
+  // copied via EventFlagsFromNative() and finalized by each Ozone event source.
   InitializeNative();
+#endif
 }
 
 MouseEvent::MouseEvent(EventType type,
@@ -460,9 +464,24 @@ MouseEvent::MouseEvent(const MouseEvent& other) = default;
 
 MouseEvent::~MouseEvent() = default;
 
+// For compatibility, this is enabled by default.
+// static
+bool MouseEvent::synthesize_click_count_enabled_ = true;
+
+// static
+bool MouseEvent::IsSynthesizeClickCountEnabled() {
+  return synthesize_click_count_enabled_;
+}
+
+// static
+void MouseEvent::SetSynthesizeClickCountEnabled(bool enabled) {
+  synthesize_click_count_enabled_ = enabled;
+}
+
 void MouseEvent::InitializeNative() {
-  if (type() == EventType::kMousePressed ||
-      type() == EventType::kMouseReleased) {
+  if (synthesize_click_count_enabled_ &&
+      (type() == EventType::kMousePressed ||
+       type() == EventType::kMouseReleased)) {
     SetClickCount(GetRepeatCount(*this));
   }
 }
@@ -1145,6 +1164,10 @@ void KeyEvent::NormalizeFlags() {
       break;
     case VKEY_MENU:
       mask = EF_ALT_DOWN;
+      break;
+    case VKEY_LWIN:
+    case VKEY_RWIN:
+      mask = EF_COMMAND_DOWN;
       break;
     default:
       return;

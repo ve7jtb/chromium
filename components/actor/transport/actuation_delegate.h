@@ -12,8 +12,11 @@ namespace actor {
 
 namespace proto {
 class PauseTaskRequest;
+class PauseTaskResponse;
 class PerformActionsRequest;
 class PerformActionsResponse;
+class ResolveYieldRequest;
+class ResolveYieldResponse;
 class ResumeTaskRequest;
 class ResumeTaskResponse;
 class StartTaskRequest;
@@ -42,7 +45,7 @@ class ActuationDelegate {
                         const proto::StopTaskRequest& request,
                         StopTaskCallback callback) = 0;
 
-  using PauseTaskCallback = base::OnceCallback<void(bool /*success*/)>;
+  using PauseTaskCallback = base::OnceCallback<void(proto::PauseTaskResponse)>;
   virtual void PauseTask(TaskId task_id,
                          const proto::PauseTaskRequest& request,
                          PauseTaskCallback callback) = 0;
@@ -57,6 +60,12 @@ class ActuationDelegate {
   virtual void Act(TaskId task_id,
                    const proto::PerformActionsRequest& request,
                    ActCallback callback) = 0;
+
+  using ResolveYieldCallback =
+      base::OnceCallback<void(proto::ResolveYieldResponse)>;
+  virtual void ResolveYield(TaskId task_id,
+                            const proto::ResolveYieldRequest& request,
+                            ResolveYieldCallback callback) = 0;
 };
 
 }  // namespace actor

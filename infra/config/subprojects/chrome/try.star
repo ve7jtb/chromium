@@ -159,6 +159,10 @@ chrome_internal_verifier(
 )
 
 chrome_internal_verifier(
+    builder = "webview-arm64-pinlist",
+)
+
+chrome_internal_verifier(
     builder = "android-internal-binary-size",
 )
 
@@ -182,6 +186,27 @@ chrome_internal_verifier(
 
 chrome_internal_verifier(
     builder = "android-webview-perf-trigger",
+    cq_settings = try_.cq_settings(
+        experiment_percentage = 50,
+        location_filters = [
+            cq.location_filter(path_regexp = "android_webview/.+"),
+            cq.location_filter(
+                exclude = True,
+                path_regexp = "android_webview/.*(OWNERS|README.*|\\.md)",
+            ),
+            # Pinlists are not yet enabled in production WebView builds.
+            cq.location_filter(
+                exclude = True,
+                path_regexp = "android_webview/build/.*\\.pinlist\\.txt",
+            ),
+            # The CQ bot only tests arm64 WebView builds.
+            cq.location_filter(
+                exclude = True,
+                path_regexp = "android_webview/build/android-webview-arm\\.orderfile\\.txt",
+            ),
+        ],
+    ),
+    owner_whitelist = ["googlers", "project-chromium-robot-committers"],
 )
 
 chrome_internal_verifier(
@@ -462,6 +487,12 @@ chrome_internal_verifier(
 chrome_internal_verifier(
     branch_selector = branches.selector.MAC_BRANCHES,
     builder = "mac-rel-ready",
+)
+
+# Manual-only. Runs the model validation tests on an Android arm64 device. Add
+# it to risky changes, e.g. TFLite or cpuinfo rolls.
+chrome_internal_verifier(
+    builder = "model_validation-android-arm64",
 )
 
 chrome_internal_verifier(

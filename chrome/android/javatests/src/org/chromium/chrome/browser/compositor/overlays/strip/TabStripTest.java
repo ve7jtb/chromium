@@ -28,7 +28,6 @@ import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.DisableIf;
-import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
@@ -47,12 +46,12 @@ import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeProvider;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
-import org.chromium.chrome.test.transit.ChromeTriggers;
 import org.chromium.chrome.test.transit.Journeys;
 import org.chromium.chrome.test.transit.ntp.IncognitoNewTabPageStation;
+import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
-import org.chromium.chrome.test.util.TabStripUtils;
+import org.chromium.chrome.test.transit.tab_strip.TabStripFacility;
 import org.chromium.content_public.browser.test.util.DOMUtils;
 import org.chromium.content_public.common.ContentUrlConstants;
 import org.chromium.ui.base.DeviceFormFactor;
@@ -100,12 +99,66 @@ public class TabStripTest {
     }
 
     /** Like {@link #openBlankTabs(int)}, but in one Trip that only waits for the last tab. */
-    private void openBlankTabsFast(int numTabs) {
-        Journeys.createTabsFast(
+    private WebPageStation openBlankTabsFast(int numTabs) {
+        return Journeys.createTabsFast(
                 mActivityTestRule.startOnBlankPage(),
                 blankUrls(numTabs),
                 /* isIncognito= */ false,
                 WebPageStation::newBuilder);
+    }
+
+    /**
+     * Opens enough regular blank tabs in one fast Trip so the regular tab strip overflows by at
+     * least {@code requiredOverflowDp} regardless of tablet or desktop display width.
+     */
+    private WebPageStation openBlankTabsToOverflow(
+            TabStripFacility<?> initialStrip, float requiredOverflowDp) {
+        StripLayoutHelper strip =
+                initialStrip
+                        .getStripLayoutHelperManager()
+                        .getStripLayoutHelper(/* incognito= */ false);
+        int tabsToOpen =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> {
+                            float effectiveMinTabWidth =
+                                    StripLayoutUtils.getMinTabWidthDp()
+                                            - StripLayoutUtils.TAB_OVERLAP_WIDTH_DP;
+                            return Math.max(
+                                    1,
+                                    (int)
+                                            Math.ceil(
+                                                    (strip.getWidthForTesting()
+                                                                    + requiredOverflowDp)
+                                                            / effectiveMinTabWidth));
+                        });
+        WebPageStation lastTab =
+                Journeys.createTabsFast(
+                        initialStrip.getHostStation(),
+                        blankUrls(tabsToOpen),
+                        /* isIncognito= */ false,
+                        WebPageStation::newBuilder);
+        resetTabStripsOnUiThread();
+        float scrollOffsetLimit =
+                ThreadUtils.runOnUiThreadBlocking(strip::getScrollOffsetLimitForTesting);
+        Assert.assertTrue(
+                "Tab strip should overflow by at least "
+                        + requiredOverflowDp
+                        + "dp (limit="
+                        + scrollOffsetLimit
+                        + ")",
+                scrollOffsetLimit <= -requiredOverflowDp);
+        return lastTab;
+    }
+
+    /**
+     * Opens enough regular blank tabs in one fast Trip so an edge tab (first or last) can be
+     * scrolled completely off-screen.
+     */
+    private WebPageStation openBlankTabsToHideEdgeTab(TabStripFacility<?> initialStrip) {
+        float requiredOverflowDp =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> StripLayoutUtils.getMinTabWidthDp() * 2 + 100.f);
+        return openBlankTabsToOverflow(initialStrip, requiredOverflowDp);
     }
 
     private static List<String> blankUrls(int numTabs) {
@@ -142,7 +195,7 @@ public class TabStripTest {
     @Feature({"TabStrip"})
     public void testInitialState() throws Exception {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(mActivityTestRule.startOnBlankPage().expectTabStrip());
     }
 
     /**
@@ -170,7 +223,7 @@ public class TabStripTest {
                 2,
                 getTabCountOnUiThread(
                         mActivityTestRule.getActivity().getTabModelSelector().getModel(false)));
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(page.expectTabStrip());
         Assert.assertEquals(
                 "Expected second tab to be selected",
                 1,
@@ -198,9 +251,10 @@ public class TabStripTest {
                 0,
                 getIndexOnUiThread(
                         mActivityTestRule.getActivity().getTabModelSelector().getModel(false)));
-        compareAllTabStripsWithModel();
+        var tabStrip = firstTab.expectTabStrip();
+        compareAllTabStripsWithModel(tabStrip);
 
-        firstTab = firstTab.expectTabStrip().openNewTab();
+        firstTab = tabStrip.openNewTab();
 
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertEquals(
@@ -213,7 +267,7 @@ public class TabStripTest {
                 4,
                 getIndexOnUiThread(
                         mActivityTestRule.getActivity().getTabModelSelector().getModel(false)));
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(firstTab.expectTabStrip());
     }
 
     /** Tests that creating a new tab from the menu properly updates the TabStrip. */
@@ -221,18 +275,18 @@ public class TabStripTest {
     @LargeTest
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
-    @DisabledTest(message = "crbug.com/342984901")
     public void testNewTabFromMenu() throws Exception {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        compareAllTabStripsWithModel();
-        mActivityTestRule.startOnBlankPage().openNewTabFast();
+        WebPageStation blank = mActivityTestRule.startOnBlankPage();
+        compareAllTabStripsWithModel(blank.expectTabStrip());
+        RegularNewTabPageStation ntp = blank.openNewTabFast();
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertEquals(
                 "Expected two tabs to exist",
                 2,
                 getTabCountOnUiThread(
                         mActivityTestRule.getActivity().getTabModelSelector().getModel(false)));
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(ntp.expectTabStrip());
     }
 
     /**
@@ -243,15 +297,16 @@ public class TabStripTest {
     @LargeTest
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
-    @DisabledTest(message = "crbug.com/342984901")
+    @DisableFeatures(ChromeFeatureList.ANDROID_OPEN_INCOGNITO_AS_WINDOW)
     public void testNewIncognitoTabFromMenuAtNormalStrip() throws Exception {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertFalse(
                 "Expected normal strip to be selected",
                 mActivityTestRule.getActivity().getTabModelSelector().isIncognitoSelected());
-        mActivityTestRule.startOnBlankPage().openNewIncognitoTabFast();
+        IncognitoNewTabPageStation incognitoNtp =
+                mActivityTestRule.startOnBlankPage().openNewIncognitoTabFast();
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(incognitoNtp.expectTabStrip());
         Assert.assertTrue(
                 "Expected incognito strip to be selected",
                 mActivityTestRule.getActivity().getTabModelSelector().isIncognitoSelected());
@@ -279,13 +334,13 @@ public class TabStripTest {
                 "The second tab is not selected",
                 1,
                 getIndexOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
-        page = selectTab(page, 0);
+        page = selectTab(page.expectTabStrip(), 0);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertEquals(
                 "The first tab is not selected",
                 0,
                 getIndexOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(page.expectTabStrip());
     }
 
     /**
@@ -303,16 +358,17 @@ public class TabStripTest {
                 "The last tab is not selected",
                 4,
                 getIndexOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
-        compareAllTabStripsWithModel();
+        var tabStrip = page.expectTabStrip();
+        compareAllTabStripsWithModel(tabStrip);
         // Note: if the tab is not visible, this will fail. Currently that's not a problem, because
         // the devices we test on are wide enough.
-        page = selectTab(page, 0);
+        page = selectTab(tabStrip, 0);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertEquals(
                 "The middle tab is not selected",
                 0,
                 getIndexOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(page.expectTabStrip());
     }
 
     /**
@@ -322,7 +378,6 @@ public class TabStripTest {
     @LargeTest
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
-    @DisabledTest(message = "crbug.com/40855224")
     public void testCloseTabWithTwoTabs() throws Exception {
         CtaPageStation secondTab = mActivityTestRule.startOnBlankPage().openNewTabFast();
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
@@ -335,7 +390,8 @@ public class TabStripTest {
                 1,
                 getIndexOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
         int initialSelectedId = mActivityTestRule.getActivityTab().getId();
-        closeTab(secondTab, 0);
+        var tabStrip = secondTab.expectTabStrip();
+        closeTab(tabStrip, 0);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertEquals(
                 "There is not one tab present",
@@ -349,7 +405,7 @@ public class TabStripTest {
                 "Same tab not still selected",
                 initialSelectedId,
                 mActivityTestRule.getActivityTab().getId());
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(tabStrip);
     }
 
     /**
@@ -360,36 +416,36 @@ public class TabStripTest {
     @LargeTest
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
-    @DisabledTest(message = "crbug.com/40855224")
     public void testCloseTabWithManyTabs() throws Exception {
-        WebPageStation page = openBlankTabs(4);
+        // Open 3 tabs total so inactive tabs stay at least StripLayoutTabDelegate.TAB_WIDTH_MEDIUM
+        // (156dp) wide and keep their close buttons visible on narrow tablets and foldables.
+        WebPageStation page = openBlankTabs(2);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertEquals(
-                "There are not five tabs present",
-                5,
+                "There are not three tabs present",
+                3,
                 getTabCountOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
         Assert.assertEquals(
                 "The last tab is not selected",
-                4,
+                2,
                 getIndexOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
         int initialSelectedId = mActivityTestRule.getActivityTab().getId();
-        // Note: if the tab is not visible, this will fail. Currently that's not a problem, because
-        // the devices we test on are wide enough.
-        closeTab(page, 0);
+        var tabStrip = page.expectTabStrip();
+        closeTab(tabStrip, 0);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertEquals(
-                "There are not four tabs present",
-                4,
+                "There are not two tabs present",
+                2,
                 getTabCountOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
         Assert.assertEquals(
                 "The wrong tab index is selected after close",
-                3,
+                1,
                 getIndexOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
         Assert.assertEquals(
                 "Same tab not still selected",
                 initialSelectedId,
                 mActivityTestRule.getActivityTab().getId());
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(tabStrip);
     }
 
     /**
@@ -431,7 +487,7 @@ public class TabStripTest {
                 getIndexOnUiThread(mActivityTestRule.getActivity().getCurrentTabModel()));
         Assert.assertEquals(
                 "New tab not selected", newSelectionId, mActivityTestRule.getActivityTab().getId());
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(page.expectTabStrip());
     }
 
     /** Tests that selecting "Close all tabs" from the tab menu closes all tabs. */
@@ -444,7 +500,6 @@ public class TabStripTest {
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
     @DisableFeatures(ChromeFeatureList.ANDROID_OPEN_INCOGNITO_AS_WINDOW)
-    @DisabledTest(message = "crbug.com/342984901")
     public void testToggleIncognitoMode() throws Exception {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertFalse(
@@ -456,16 +511,16 @@ public class TabStripTest {
         Assert.assertTrue(
                 "Expected incognito strip to be selected",
                 mActivityTestRule.getActivity().getTabModelSelector().isIncognitoSelected());
-        compareAllTabStripsWithModel();
-        WebPageStation regularPage =
-                incognitoNtp.expectTabStrip().switchModel(WebPageStation.newBuilder());
+        var incognitoTabStrip = incognitoNtp.expectTabStrip();
+        compareAllTabStripsWithModel(incognitoTabStrip);
+        WebPageStation regularPage = incognitoTabStrip.switchModel(WebPageStation.newBuilder());
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertFalse(
                 "Expected normal strip to be selected",
                 mActivityTestRule.getActivity().getTabModelSelector().isIncognitoSelected());
-        compareAllTabStripsWithModel();
-        incognitoNtp =
-                regularPage.expectTabStrip().switchModel(IncognitoNewTabPageStation.newBuilder());
+        var regularTabStrip = regularPage.expectTabStrip();
+        compareAllTabStripsWithModel(regularTabStrip);
+        incognitoNtp = regularTabStrip.switchModel(IncognitoNewTabPageStation.newBuilder());
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertTrue(
                 "Expected incognito strip to be selected",
@@ -634,25 +689,26 @@ public class TabStripTest {
     // TODO(crbug.com/435241931): Remove this test once desktop-like incognito window feature is
     // launched.
     @DisableFeatures(ChromeFeatureList.ANDROID_OPEN_INCOGNITO_AS_WINDOW)
-    @DisabledTest(message = "https://crbug.com/328302523")
     public void testScrollingStripStackersWithIncognito() throws Exception {
         // Open an incognito tab to switch to the incognito model.
         IncognitoNewTabPageStation incognitoNtp =
                 mActivityTestRule.startOnBlankPage().openNewIncognitoTabFast();
 
         // Open enough regular tabs to cause the tab strip to scroll.
-        WebPageStation page = Journeys.createRegularTabsWithWebPages(incognitoNtp, blankUrls(20));
+        WebPageStation page = openBlankTabsToHideEdgeTab(incognitoNtp.expectTabStrip());
+        var tabStrip = page.expectTabStrip();
 
         // Check scrolling tab strip
-        checkTabStrips();
-        StripLayoutHelper tabStrip = page.expectTabStrip().getStripLayoutHelper();
+        checkTabStrips(tabStrip);
+        StripLayoutHelper stripHelper = tabStrip.getStripLayoutHelper();
 
         // Scroll so the selected tab is not visible.
-        assertSetTabStripScrollOffset(0);
+        assertSetTabStripScrollOffset(tabStrip, 0);
         TabModel model = mActivityTestRule.getActivity().getTabModelSelector().getModel(false);
         StripLayoutTab tab =
-                tabStrip.findTabById(
-                        ThreadUtils.runOnUiThreadBlocking(() -> model.getTabAt(20).getId()));
+                stripHelper.findTabById(
+                        ThreadUtils.runOnUiThreadBlocking(
+                                () -> model.getTabAt(model.getCount() - 1).getId()));
         assertTabVisibility(false, tab);
 
         // Create visibility callback helper.
@@ -708,10 +764,10 @@ public class TabStripTest {
         resetTabStripsOnUiThread();
 
         // Open enough regular tabs to cause the strip to scroll
-        openBlankTabsFast(20);
+        WebPageStation page = openBlankTabsFast(20);
 
         // Check scrolling tab strip
-        checkTabStrips();
+        checkTabStrips(page.expectTabStrip());
     }
 
     /** Verifies that the strip scrolls correctly and the correct index is selected. */
@@ -719,47 +775,48 @@ public class TabStripTest {
     @LargeTest
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
-    @DisabledTest
-    // Disable due to flakiness in scrolling to hide the first tab.
     public void testScrollingStripStackersWithFirstTabSelected() throws Exception {
-        // Open enough regular tabs to cause the tab strip to scroll.
-        openBlankTabsFast(20);
+        // Open enough regular tabs so tab 0 can be scrolled completely off screen.
+        WebPageStation startPage = mActivityTestRule.startOnBlankPage();
+        Tab firstModelTab = startPage.getTab();
+        WebPageStation lastTab = openBlankTabsToHideEdgeTab(startPage.expectTabStrip());
 
         // Select the first tab by setting the index directly. It may not be visible, so don't
         // try to tap on it.
-        CtaPageStation page =
-                ChromeTriggers.selectTabProgrammatically(mActivityTestRule.getActivity(), 0);
+        CtaPageStation page = lastTab.selectTabFast(firstModelTab, WebPageStation::newBuilder);
 
         // Check scrolling tab strip
-        checkTabStrips();
+        var stripFacility = page.expectTabStrip();
+        checkTabStrips(stripFacility);
 
-        StripLayoutHelper tabStrip = page.expectTabStrip().getStripLayoutHelper();
-        StripLayoutTab selectedLayoutTab = tabStrip.findTabById(page.getTab().getId());
+        StripLayoutHelper tabStrip = stripFacility.getStripLayoutHelper();
+        StripLayoutTab selectedLayoutTab =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> tabStrip.findTabById(firstModelTab.getId()));
 
         // Create visibility callback helper.
         final CallbackHelper helper = new CallbackHelper();
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    selectedLayoutTab.addObserver(
-                            new StripLayoutTab.Observer() {
-                                @Override
-                                public void onVisibilityChanged(boolean visible) {
-                                    // Notify the helper when tab becomes visible.
-                                    if (!visible) helper.notifyCalled();
-                                }
-                            });
-                });
+        StripLayoutTab.Observer observer =
+                visible -> {
+                    // Notify the helper when tab becomes hidden.
+                    if (!visible) helper.notifyCalled();
+                };
+        ThreadUtils.runOnUiThreadBlocking(() -> selectedLayoutTab.addObserver(observer));
+        try {
+            // Scroll so the first tab is off screen and the selected tab may or may not be visible
+            // with the ScrollingStripStacker.
+            int scrollLimit =
+                    ThreadUtils.runOnUiThreadBlocking(
+                            () -> (int) tabStrip.getScrollOffsetLimitForTesting());
+            assertSetTabStripScrollOffset(stripFacility, scrollLimit);
 
-        // Flaky in scrolling to hide the first tab.
+            // Tab should now be hidden.
+            helper.waitForCallback(0);
 
-        // Scroll so the first tab is off screen and the selected tab may or may not be visible with
-        // the ScrollingStripStacker.
-        assertSetTabStripScrollOffset((int) tabStrip.getScrollOffsetLimitForTesting());
-
-        // Tab should now be hidden.
-        helper.waitForCallback(0);
-
-        assertTabVisibility(false, selectedLayoutTab);
+            assertTabVisibility(false, selectedLayoutTab);
+        } finally {
+            ThreadUtils.runOnUiThreadBlocking(() -> selectedLayoutTab.removeObserver(observer));
+        }
     }
 
     /**
@@ -770,17 +827,30 @@ public class TabStripTest {
     @LargeTest
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
-    @DisabledTest(message = "crbug.com/40855224")
     public void testScrollingStripStackersWithMiddleTabSelected() throws Exception {
-        // Open enough regular tabs to cause the tab strip to scroll.
-        openBlankTabsFast(10);
+        // Open enough regular tabs so the middle tab starts off-screen when scrolled to the end,
+        // ensuring selecting it actually scrolls the tab strip on wide tablets and desktop.
+        WebPageStation startPage = mActivityTestRule.startOnBlankPage();
+        var initialStrip = startPage.expectTabStrip();
+        StripLayoutHelper strip = initialStrip.getStripLayoutHelper();
+        float requiredOverflowDp =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> strip.getWidthForTesting() + StripLayoutUtils.getMinTabWidthDp() * 2);
+        WebPageStation lastTab = openBlankTabsToOverflow(initialStrip, requiredOverflowDp);
 
-        // Select the sixth tab by setting the index directly. It may not be visible, so don't
+        Tab middleModelTab =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> lastTab.getTabModel().getTabAt(lastTab.getTabModel().getCount() / 2));
+        StripLayoutTab middleStripTab =
+                ThreadUtils.runOnUiThreadBlocking(() -> strip.findTabById(middleModelTab.getId()));
+        assertTabVisibility(false, middleStripTab);
+
+        // Select a middle tab by setting the index directly. It is off-screen, so don't
         // try to tap on it.
-        ChromeTriggers.selectTabProgrammatically(mActivityTestRule.getActivity(), 5);
+        CtaPageStation page = lastTab.selectTabFast(middleModelTab, WebPageStation::newBuilder);
 
         // Check scrolling tab strip
-        checkTabStrips();
+        checkTabStrips(page.expectTabStrip());
     }
 
     /**
@@ -789,46 +859,50 @@ public class TabStripTest {
      */
     @Test
     @LargeTest
-    @DisabledTest(message = "https://crbug.com/338966108")
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
     public void testScrollingStripStackerFadeOpacity() throws Exception {
-        // Check scrolling tab strip
-        checkTabStrips();
+        WebPageStation startPage = mActivityTestRule.startOnBlankPage();
+        var initialStrip = startPage.expectTabStrip();
 
-        // Open enough regular tabs to cause the strip to scroll.
-        CtaPageStation page = mActivityTestRule.startOnBlankPage();
-        StripLayoutHelper tabStrip = page.expectTabStrip().getStripLayoutHelper();
-        while (tabStrip.getScrollOffsetLimitForTesting() >= 0) {
-            page = page.openNewTabFast();
-        }
+        // Check scrolling tab strip
+        checkTabStrips(initialStrip);
+
+        // Open enough regular tabs to cause the strip to scroll well past the fade threshold so
+        // both partial and full fade states can be verified regardless of display width.
+        WebPageStation lastTab =
+                openBlankTabsToOverflow(
+                        initialStrip, 2 * StripLayoutHelper.FADE_FULL_OPACITY_THRESHOLD_DP);
+        var stripFacility = lastTab.expectTabStrip();
+        StripLayoutHelper tabStrip = stripFacility.getStripLayoutHelper();
 
         // In RTL the expectation for left/right fade opacities is swapped.
         boolean isLeft = !LocalizationUtils.isLayoutRtl();
 
         // Initially the right fade (in LTR) should be hidden and the left fade should be visible.
-        assertTabStripFadeFullyHidden(!isLeft);
-        assertTabStripFadeFullyVisible(isLeft);
+        assertTabStripFadeFullyHidden(tabStrip, !isLeft);
+        assertTabStripFadeFullyVisible(tabStrip, isLeft);
 
         // Scroll a little below the scroll offset limit causing the right fade (in LTR) to be
         // at partial opacity.
+        float scrollLimit =
+                ThreadUtils.runOnUiThreadBlocking(tabStrip::getScrollOffsetLimitForTesting);
         assertSetTabStripScrollOffset(
-                (int)
-                        (tabStrip.getScrollOffsetLimitForTesting()
-                                + StripLayoutHelper.FADE_FULL_OPACITY_THRESHOLD_DP / 2));
-        assertTabStripFadePartiallyVisible(!isLeft);
-        assertTabStripFadeFullyVisible(isLeft);
+                stripFacility,
+                (int) (scrollLimit + StripLayoutHelper.FADE_FULL_OPACITY_THRESHOLD_DP / 2));
+        assertTabStripFadePartiallyVisible(tabStrip, !isLeft);
+        assertTabStripFadeFullyVisible(tabStrip, isLeft);
 
         // Scroll a little above 0 causing the left fade (in LTR) to be at partial opacity.
         assertSetTabStripScrollOffset(
-                (int) (0 - StripLayoutHelper.FADE_FULL_OPACITY_THRESHOLD_DP / 2));
-        assertTabStripFadeFullyVisible(!isLeft);
-        assertTabStripFadePartiallyVisible(isLeft);
+                stripFacility, (int) (0 - StripLayoutHelper.FADE_FULL_OPACITY_THRESHOLD_DP / 2));
+        assertTabStripFadeFullyVisible(tabStrip, !isLeft);
+        assertTabStripFadePartiallyVisible(tabStrip, isLeft);
 
         // Scroll to 0 causing the left fade (in LTR) to be hidden.
-        assertSetTabStripScrollOffset(0);
-        assertTabStripFadeFullyHidden(isLeft);
-        assertTabStripFadeFullyVisible(!isLeft);
+        assertSetTabStripScrollOffset(stripFacility, 0);
+        assertTabStripFadeFullyHidden(tabStrip, isLeft);
+        assertTabStripFadeFullyVisible(tabStrip, !isLeft);
     }
 
     /**
@@ -839,41 +913,38 @@ public class TabStripTest {
     @LargeTest
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
-    @DisabledTest(message = "crbug.com/342984901")
     public void testScrollingStripStackerScrollsToSelectedTab() throws Exception {
+        WebPageStation startPage = mActivityTestRule.startOnBlankPage();
+        var tabStrip = startPage.expectTabStrip();
+
         // Check scrolling tab strip
-        checkTabStrips();
+        checkTabStrips(tabStrip);
 
         // Open enough regular tabs to hide the tab at index 0.
-        CtaPageStation page = mActivityTestRule.startOnBlankPage();
-        Tab tab0 = page.getTab();
-        final StripLayoutTab tab = page.expectTabStrip().expectCurrentTab().getStripLayoutTab();
-        while (tab.isVisible()) {
-            page = page.openNewTabFast();
-        }
+        Tab tab0 = startPage.getTab();
+        final StripLayoutTab tab = tabStrip.expectCurrentTab().getStripLayoutTab();
+        WebPageStation lastTab = openBlankTabsToHideEdgeTab(tabStrip);
 
         // Assert the tab at index 0 is not visible.
         assertTabVisibility(false, tab);
 
         // Create visibility callback helper.
         final CallbackHelper helper = new CallbackHelper();
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    tab.addObserver(
-                            new StripLayoutTab.Observer() {
-                                @Override
-                                public void onVisibilityChanged(boolean visible) {
-                                    // Notify the helper when tab becomes visible.
-                                    if (visible) helper.notifyCalled();
-                                }
-                            });
-                });
+        StripLayoutTab.Observer observer =
+                visible -> {
+                    // Notify the helper when tab becomes visible.
+                    if (visible) helper.notifyCalled();
+                };
+        ThreadUtils.runOnUiThreadBlocking(() -> tab.addObserver(observer));
+        try {
+            // Select tab 0.
+            lastTab.selectTabFast(tab0, WebPageStation::newBuilder);
 
-        // Select tab 0.
-        page.selectTabFast(tab0, WebPageStation::newBuilder);
-
-        // Tab should now be visible.
-        helper.waitForCallback(0);
+            // Tab should now be visible.
+            helper.waitForCallback(0);
+        } finally {
+            ThreadUtils.runOnUiThreadBlocking(() -> tab.removeObserver(observer));
+        }
     }
 
     /**
@@ -884,91 +955,88 @@ public class TabStripTest {
     @LargeTest
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @Feature({"TabStrip"})
-    @DisabledTest(message = "crbug.com/40855224")
     public void testScrollingStripStackerTabOffsets() throws Exception {
-        // Check scrolling tab strip
-        checkTabStrips();
+        WebPageStation blank = mActivityTestRule.startOnBlankPage();
 
-        // Open enough regular tabs to cause the strip to scroll and select the first tab.
-        openBlankTabsFast(10);
+        // Open enough regular tabs so tab 0 is scrolled off screen and the strip can scroll by
+        // -500dp regardless of display width.
+        Tab firstModelTab = blank.getTab();
+        var initialStrip = blank.expectTabStrip();
+        checkTabStrips(initialStrip);
+        StripLayoutHelper strip = initialStrip.getStripLayoutHelper();
+
+        WebPageStation page = openBlankTabsToOverflow(initialStrip, 500.f);
 
         // Set up some variables.
-        StripLayoutHelper strip =
-                TabStripTestUtils.getActiveStripLayoutHelper(mActivityTestRule.getActivity());
-        StripLayoutTab[] tabs = strip.getStripLayoutTabsForTesting();
-        float tabDrawWidth = tabs[0].getWidth() - StripLayoutUtils.TAB_OVERLAP_WIDTH_DP;
+        StripLayoutTab[] tabs =
+                ThreadUtils.runOnUiThreadBlocking(strip::getStripLayoutTabsForTesting);
+        int expectedTabCount = getTabCountOnUiThread(page.getTabModel());
+        float tabWidth = ThreadUtils.runOnUiThreadBlocking(tabs[0]::getWidth);
+        float tabDrawWidth = tabWidth - StripLayoutUtils.TAB_OVERLAP_WIDTH_DP;
 
         // Disable animations. The animation that normally runs when scrolling the tab strip makes
         // this test flaky.
-        CompositorAnimationHandler.setTestingMode(true);
+        ThreadUtils.runOnUiThreadBlocking(() -> CompositorAnimationHandler.setTestingMode(true));
 
-        // Create callback helper to be notified when first tab becomes visible.
         final CallbackHelper visibleHelper = new CallbackHelper();
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    tabs[0].addObserver(
-                            new StripLayoutTab.Observer() {
-                                @Override
-                                public void onVisibilityChanged(boolean visible) {
-                                    if (visible) visibleHelper.notifyCalled();
-                                }
-                            });
-                });
-
-        // Switch to the first tab and wait until it's visible.
-        ChromeTriggers.selectTabProgrammatically(mActivityTestRule.getActivity(), 0);
-        visibleHelper.waitForCallback(0);
-
-        // Check initial model validity.
-        compareAllTabStripsWithModel();
-
-        // Assert getStripLayoutTabs() returns the expected number of tabs.
-        Assert.assertEquals("Unexpected number of StripLayoutTabs.", 11, tabs.length);
-
-        // Create callback helper to be notified when first tab is no longer visible.
         final CallbackHelper notVisibleHelper = new CallbackHelper();
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    tabs[0].addObserver(
-                            new StripLayoutTab.Observer() {
-                                @Override
-                                public void onVisibilityChanged(boolean visible) {
-                                    if (!visible) notVisibleHelper.notifyCalled();
-                                }
-                            });
-                });
+        StripLayoutTab.Observer observer =
+                visible -> {
+                    if (visible) {
+                        visibleHelper.notifyCalled();
+                    } else {
+                        notVisibleHelper.notifyCalled();
+                    }
+                };
+        try {
+            ThreadUtils.runOnUiThreadBlocking(() -> tabs[0].addObserver(observer));
 
-        // Scroll tab strip to 0 and check tab positions.
-        assertSetTabStripScrollOffset(0);
-        for (int i = 0; i < tabs.length; i++) {
-            assertTabDrawX(i * tabDrawWidth, tabs[i], i);
+            // Switch to the first tab and wait until it's visible.
+            CtaPageStation firstTab = page.selectTabFast(firstModelTab, WebPageStation::newBuilder);
+            visibleHelper.waitForCallback(0);
+
+            // Check initial model validity.
+            var tabStrip = firstTab.expectTabStrip();
+            compareAllTabStripsWithModel(tabStrip);
+
+            // Assert getStripLayoutTabs() returns the expected number of tabs.
+            Assert.assertEquals(
+                    "Unexpected number of StripLayoutTabs.", expectedTabCount, tabs.length);
+
+            // Scroll tab strip to 0 and check tab positions relative to the strip's start margin.
+            assertSetTabStripScrollOffset(tabStrip, 0);
+            float startX =
+                    ThreadUtils.runOnUiThreadBlocking(
+                            () -> strip.getLeftBound() + strip.getReservedStartMarginForTesting());
+            for (int i = 0; i < tabs.length; i++) {
+                assertTabDrawX(startX + i * tabDrawWidth, tabs[i], i);
+            }
+
+            // Scroll tab strip a little and check tab draw positions.
+            assertSetTabStripScrollOffset(tabStrip, -25);
+            for (int i = 0; i < tabs.length; i++) {
+                assertTabDrawX(startX + i * tabDrawWidth - 25.f, tabs[i], i);
+            }
+
+            // Scroll tab strip a lot and check tab draw positions.
+            assertSetTabStripScrollOffset(tabStrip, -500);
+            for (int i = 0; i < tabs.length; i++) {
+                assertTabDrawX(startX + i * tabDrawWidth - 500.f, tabs[i], i);
+            }
+
+            // Wait for the first tab in the strip to no longer be visible.
+            notVisibleHelper.waitForCallback(0);
+        } finally {
+            ThreadUtils.runOnUiThreadBlocking(() -> tabs[0].removeObserver(observer));
         }
-
-        // Scroll tab strip a little and check tab draw positions.
-        assertSetTabStripScrollOffset(-25);
-        for (int i = 0; i < tabs.length; i++) {
-            assertTabDrawX(i * tabDrawWidth - 25.f, tabs[i], i);
-        }
-
-        // Scroll tab strip a lot and check tab draw positions.
-        assertSetTabStripScrollOffset(-500);
-        for (int i = 0; i < tabs.length; i++) {
-            assertTabDrawX(i * tabDrawWidth - 500.f, tabs[i], i);
-        }
-
-        // Wait for the first tab in the strip to no longer be visible.
-        notVisibleHelper.waitForCallback(0);
-
-        // Re-enable animations.
-        CompositorAnimationHandler.setTestingMode(false);
     }
 
     /** Tests that switching tabs hides keyboard. */
     @Test
     @LargeTest
-    @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
+    // Soft keyboard is suppressed on Android Desktop (crbug.com/488115473).
+    @Restriction(DeviceFormFactor.ONLY_TABLET)
     @Feature({"TabStrip", "IME"})
-    @DisabledTest(message = "crbug.com/342984901")
     public void testSwitchingTabsHidesKeyboard() throws Throwable {
         WebPageStation page =
                 mActivityTestRule.startOnWebPage(
@@ -1158,28 +1226,41 @@ public class TabStripTest {
     @LargeTest
     @Feature({"TabStrip"})
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
-    @DisabledTest(message = "crbug.com/342984901")
+    @RequiresRestart(
+            "Inflates hover card ViewStub and invokes onPauseWithNative/onResumeWithNative")
     public void testTabHoverStateClearedOnActivityPause() throws Exception {
-        WebPageStation page = mActivityTestRule.startOnBlankPage();
+        // Hover cards are only shown for inactive tabs, so open two tabs and hover on tab 0.
+        WebPageStation page = openBlankTabs(1);
         var tabStrip = page.expectTabStrip();
-        StripLayoutTab tab = tabStrip.expectCurrentTab().getStripLayoutTab();
+        int inactiveTabId =
+                ThreadUtils.runOnUiThreadBlocking(() -> page.getTabModel().getTabAt(0).getId());
+        StripLayoutTab tab = tabStrip.expectTab(inactiveTabId).getStripLayoutTab();
 
-        // Simulate a hover into the tab.
+        // Simulate a hover into the inactive tab.
         StripLayoutHelperManager stripLayoutHelperManager = tabStrip.getStripLayoutHelperManager();
-        float xEnter = tab.getDrawX() + tab.getWidth() / 2;
-        float yEnter = tab.getDrawY() + tab.getHeight() / 2;
         ThreadUtils.runOnUiThreadBlocking(
-                () ->
-                        stripLayoutHelperManager.simulateHoverEventForTesting(
-                                MotionEvent.ACTION_HOVER_ENTER, xEnter, yEnter));
+                () -> {
+                    float xEnter = tab.getDrawX() + tab.getWidth() / 2;
+                    float yEnter = tab.getDrawY() + tab.getHeight() / 2;
+                    stripLayoutHelperManager.simulateHoverEventForTesting(
+                            MotionEvent.ACTION_HOVER_ENTER, xEnter, yEnter);
+                });
 
-        // Verify that the card is visible.
+        // Wait for the delayed hover card to become visible.
         var hoverCardView =
-                stripLayoutHelperManager
-                        .getActiveStripLayoutHelper()
-                        .getTabHoverCardViewForTesting();
-        Assert.assertEquals(
-                "Hover card should be visible.", View.VISIBLE, hoverCardView.getVisibility());
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                stripLayoutHelperManager
+                                        .getActiveStripLayoutHelper()
+                                        .getTabHoverCardViewForTesting());
+        Assert.assertNotNull("Hover card view should be inflated.", hoverCardView);
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    Criteria.checkThat(
+                            "Hover card should be visible.",
+                            hoverCardView.getVisibility(),
+                            Matchers.is(View.VISIBLE));
+                });
 
         // Simulate activity pause.
         // Note: This doesn't really pause the activity; it just triggers the code
@@ -1190,67 +1271,76 @@ public class TabStripTest {
                     mActivityTestRule.getActivity().onPauseWithNative();
                 });
 
-        // Validate that the hover card disappears when notified that the activity
-        // was paused.
-        CriteriaHelper.pollInstrumentationThread(
-                () -> {
-                    Criteria.checkThat(
-                            "Hover card should be hidden.",
-                            hoverCardView.getVisibility(),
-                            Matchers.is(View.GONE));
-                });
-
-        // Simulate activity resume.
-        // Note: This doesn't really resume the activity; it just triggers the code
-        // that *would* be called if the activity were to be resumed. The code above
-        // pretended to pause the activity. We need this simulated resume so that
-        // any book-keeping being performed by the activity balances out when the
-        // activity is paused, and ultimately destroyed, as this test shuts down.
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mActivityTestRule.getActivity().onResumeWithNative();
-                });
+        try {
+            // Validate that the hover card disappears and hovered state clears on pause.
+            CriteriaHelper.pollUiThread(
+                    () -> {
+                        Criteria.checkThat(
+                                "Hover card should be hidden.",
+                                hoverCardView.getVisibility(),
+                                Matchers.is(View.GONE));
+                        Criteria.checkThat(
+                                "The last hovered tab should be cleared on pause.",
+                                stripLayoutHelperManager
+                                        .getActiveStripLayoutHelper()
+                                        .getLastHoveredTab(),
+                                Matchers.nullValue());
+                    });
+        } finally {
+            // Simulate activity resume.
+            // Note: This doesn't really resume the activity; it just triggers the code
+            // that *would* be called if the activity were to be resumed. The code above
+            // pretended to pause the activity. We need this simulated resume so that
+            // any book-keeping being performed by the activity balances out when the
+            // activity is paused, and ultimately destroyed, as this test shuts down.
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        mActivityTestRule.getActivity().onResumeWithNative();
+                    });
+        }
     }
 
     /**
      * Clicks the strip tab at {@code index} and arrives at its web page.
      *
-     * @param page The currently active {@link CtaPageStation}.
-     * @param index The tab index to select in {@code page}'s tab model.
+     * @param tabStrip The active {@link TabStripFacility}.
+     * @param index The tab index to select in {@code tabStrip}'s tab model.
      * @return The {@link WebPageStation} for the selected tab.
      */
-    private WebPageStation selectTab(CtaPageStation page, int index) {
+    private WebPageStation selectTab(TabStripFacility<?> tabStrip, int index) {
         int id =
-                ThreadUtils.runOnUiThreadBlocking(() -> page.getTabModel().getTabAt(index).getId());
-        return page.expectTabStrip().expectTab(id).select(WebPageStation.newBuilder());
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> tabStrip.getHostStation().getTabModel().getTabAt(index).getId());
+        return tabStrip.expectTab(id).select(WebPageStation.newBuilder());
     }
 
     /**
      * Clicks the close button of the strip tab at {@code index}, which is not selected.
      *
-     * @param page The currently active {@link CtaPageStation}.
-     * @param index The tab index to close in {@code page}'s tab model.
+     * @param tabStrip The active {@link TabStripFacility}.
+     * @param index The tab index to close in {@code tabStrip}'s tab model.
      */
-    private void closeTab(CtaPageStation page, int index) {
+    private void closeTab(TabStripFacility<?> tabStrip, int index) {
         int id =
-                ThreadUtils.runOnUiThreadBlocking(() -> page.getTabModel().getTabAt(index).getId());
-        page.expectTabStrip().expectTab(id).close();
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> tabStrip.getHostStation().getTabModel().getTabAt(index).getId());
+        tabStrip.expectTab(id).close();
     }
 
     /**
      * Compares a TabView with the corresponding model Tab. This tries to compare as many features
      * as possible making sure the TabView properly mirrors the Tab it represents.
      *
+     * @param manager The StripLayoutHelperManager of the current Station's TabStripFacility.
      * @param incognito Whether or not this tab is incognito or not.
      * @param id The id of the tab to compare.
      */
-    protected void compareTabViewWithModel(boolean incognito, int id) throws ExecutionException {
+    protected void compareTabViewWithModel(
+            StripLayoutHelperManager manager, boolean incognito, int id) throws ExecutionException {
         TabModel model = mActivityTestRule.getActivity().getTabModelSelector().getModel(incognito);
         Tab tab = ThreadUtils.runOnUiThreadBlocking(() -> model.getTabById(id));
-        StripLayoutHelper tabStrip =
-                TabStripUtils.getStripLayoutHelper(mActivityTestRule.getActivity(), incognito);
-        StripLayoutTab tabView =
-                TabStripUtils.findStripLayoutTab(mActivityTestRule.getActivity(), incognito, id);
+        StripLayoutHelper tabStrip = manager.getStripLayoutHelper(incognito);
+        StripLayoutTab tabView = tabStrip.findTabById(id);
 
         Assert.assertTrue(
                 "One of Tab and TabView does not exist",
@@ -1288,14 +1378,15 @@ public class TabStripTest {
      * features as possible, including checking all of the tabs through compareTabViewWithModel. It
      * also checks that the incognito indicator is visible if the incognito tab is showing.
      *
+     * @param tabStrip The TabStripFacility of the current Station.
      * @param incognito Whether or not to check the incognito or normal TabStrip.
      */
-    protected void compareTabStripWithModel(boolean incognito) throws ExecutionException {
+    protected void compareTabStripWithModel(TabStripFacility<?> tabStrip, boolean incognito)
+            throws ExecutionException {
         TabModel model = mActivityTestRule.getActivity().getTabModelSelector().getModel(incognito);
-        StripLayoutHelper strip =
-                TabStripUtils.getStripLayoutHelper(mActivityTestRule.getActivity(), incognito);
-        StripLayoutHelper activeStrip =
-                TabStripTestUtils.getActiveStripLayoutHelper(mActivityTestRule.getActivity());
+        StripLayoutHelperManager manager = tabStrip.getStripLayoutHelperManager();
+        StripLayoutHelper strip = manager.getStripLayoutHelper(incognito);
+        StripLayoutHelper activeStrip = manager.getActiveStripLayoutHelper();
         TabModel activeModel = mActivityTestRule.getActivity().getCurrentTabModel();
 
         if (activeModel.isIncognito() == incognito) {
@@ -1304,9 +1395,7 @@ public class TabStripTest {
             Assert.assertTrue("TabStrip is not in the right visible state", model != activeModel);
         }
 
-        CompositorButton incognitoIndicator =
-                TabStripUtils.getStripLayoutHelperManager(mActivityTestRule.getActivity())
-                        .getModelSelectorButton();
+        CompositorButton incognitoIndicator = manager.getModelSelectorButton();
         if (!IncognitoUtils.shouldOpenIncognitoAsWindow()) {
             if (activeModel.isIncognitoBranded()) {
                 Assert.assertNotNull(
@@ -1328,6 +1417,7 @@ public class TabStripTest {
         for (int i = 0; i < getTabCountOnUiThread(model); ++i) {
             final int index = i;
             compareTabViewWithModel(
+                    manager,
                     incognito,
                     ThreadUtils.runOnUiThreadBlocking(() -> model.getTabAt(index).getId()));
         }
@@ -1336,14 +1426,17 @@ public class TabStripTest {
     /**
      * Compares all TabStrips with the corresponding TabModels. This also checks if the incognito
      * toggle is visible if necessary.
+     *
+     * @param tabStrip The TabStripFacility of the current Station.
      */
-    protected void compareAllTabStripsWithModel() throws ExecutionException {
-        compareTabStripWithModel(true);
-        compareTabStripWithModel(false);
+    protected void compareAllTabStripsWithModel(TabStripFacility<?> tabStrip)
+            throws ExecutionException {
+        compareTabStripWithModel(tabStrip, true);
+        compareTabStripWithModel(tabStrip, false);
     }
 
     /** Check scrolling tab strip validity and auto-scrolling. */
-    private void checkTabStrips() throws ExecutionException {
+    private void checkTabStrips(TabStripFacility<?> tabStrip) throws ExecutionException {
         TabModel model = mActivityTestRule.getActivity().getCurrentTabModel();
         int selectedTabIndex = getIndexOnUiThread(model);
 
@@ -1354,105 +1447,89 @@ public class TabStripTest {
                 "The correct tab is not selected.", selectedTabIndex, getIndexOnUiThread(model));
 
         // Compare all TabStrips with corresponding TabModels.
-        compareAllTabStripsWithModel();
+        compareAllTabStripsWithModel(tabStrip);
 
         // The scrollingStripStacker should auto-scroll to make the selected tab visible.
         StripLayoutTab selectedLayoutTab =
-                TabStripUtils.findStripLayoutTab(
-                        mActivityTestRule.getActivity(),
-                        model.isIncognito(),
-                        ThreadUtils.runOnUiThreadBlocking(
-                                () -> model.getTabAt(selectedTabIndex).getId()));
+                tabStrip.getStripLayoutHelperManager()
+                        .getStripLayoutHelper(model.isIncognito())
+                        .findTabById(
+                                ThreadUtils.runOnUiThreadBlocking(
+                                        () -> model.getTabAt(selectedTabIndex).getId()));
         assertTabVisibility(true, selectedLayoutTab);
     }
 
     /**
      * Scrolls the tab strip to the desired position and checks for validity.
      *
+     * @param tabStrip The TabStripFacility of the current Station.
      * @param scrollOffset The end scroll position for the tab strip.
      */
-    private void assertSetTabStripScrollOffset(final int scrollOffset) throws ExecutionException {
-        final StripLayoutHelper strip =
-                TabStripTestUtils.getActiveStripLayoutHelper(mActivityTestRule.getActivity());
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    strip.setScrollOffsetForTesting(scrollOffset);
-                });
+    private void assertSetTabStripScrollOffset(TabStripFacility<?> tabStrip, final int scrollOffset)
+            throws ExecutionException {
+        StripLayoutHelperManager manager = tabStrip.getStripLayoutHelperManager();
+        float actualScrollOffset =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> {
+                            StripLayoutHelper strip = manager.getActiveStripLayoutHelper();
+                            strip.setScrollOffsetForTesting(scrollOffset);
+                            return strip.getScrollOffset();
+                        });
 
-        Assert.assertEquals(
-                "Tab strip scroll incorrect.", scrollOffset, strip.getScrollOffset(), 0);
-        compareAllTabStripsWithModel();
+        Assert.assertEquals("Tab strip scroll incorrect.", scrollOffset, actualScrollOffset, 0);
+        compareAllTabStripsWithModel(tabStrip);
+    }
+
+    private float getTabStripFadeOpacityOnUiThread(StripLayoutHelper strip, boolean isLeft) {
+        return ThreadUtils.runOnUiThreadBlocking(
+                () -> isLeft ? strip.getLeftFadeOpacity() : strip.getRightFadeOpacity());
     }
 
     /**
      * Asserts that the left or right fade is fully hidden.
      *
+     * @param strip The active StripLayoutHelper.
      * @param isLeft Whether the left fade should be checked.
      */
-    private void assertTabStripFadeFullyHidden(boolean isLeft) {
-        StripLayoutHelper strip =
-                TabStripTestUtils.getActiveStripLayoutHelper(mActivityTestRule.getActivity());
-        if (isLeft) {
-            Assert.assertEquals(
-                    "Left tab strip fade visibility is incorrect.",
-                    0.f,
-                    strip.getLeftFadeOpacity(),
-                    0);
-        } else {
-            Assert.assertEquals(
-                    "Right tab strip fade visibility is incorrect.",
-                    0.f,
-                    strip.getRightFadeOpacity(),
-                    0);
-        }
+    private void assertTabStripFadeFullyHidden(StripLayoutHelper strip, boolean isLeft) {
+        String side = isLeft ? "Left" : "Right";
+        Assert.assertEquals(
+                side + " tab strip fade visibility is incorrect.",
+                0.f,
+                getTabStripFadeOpacityOnUiThread(strip, isLeft),
+                0);
     }
 
     /**
      * Asserts that the left or right fade is fully visible.
      *
+     * @param strip The active StripLayoutHelper.
      * @param isLeft Whether the left fade should be checked.
      */
-    private void assertTabStripFadeFullyVisible(boolean isLeft) {
-        StripLayoutHelper strip =
-                TabStripTestUtils.getActiveStripLayoutHelper(mActivityTestRule.getActivity());
-        if (isLeft) {
-            Assert.assertEquals(
-                    "Left tab strip fade visibility is incorrect.",
-                    1.f,
-                    strip.getLeftFadeOpacity(),
-                    0);
-        } else {
-            Assert.assertEquals(
-                    "Right tab strip fade visibility is incorrect.",
-                    1.f,
-                    strip.getRightFadeOpacity(),
-                    0);
-        }
+    private void assertTabStripFadeFullyVisible(StripLayoutHelper strip, boolean isLeft) {
+        String side = isLeft ? "Left" : "Right";
+        Assert.assertEquals(
+                side + " tab strip fade visibility is incorrect.",
+                1.f,
+                getTabStripFadeOpacityOnUiThread(strip, isLeft),
+                0);
     }
 
     /**
      * Asserts that the left or right fade is partially visible.
      *
+     * @param strip The active StripLayoutHelper.
      * @param isLeft Whether the left fade should be checked.
      */
-    private void assertTabStripFadePartiallyVisible(boolean isLeft) {
-        StripLayoutHelper strip =
-                TabStripTestUtils.getActiveStripLayoutHelper(mActivityTestRule.getActivity());
-        if (isLeft) {
-            boolean isPartiallyVisible =
-                    strip.getLeftFadeOpacity() > 0.f && strip.getLeftFadeOpacity() < 1.f;
-            Assert.assertEquals(
-                    "Left tab strip fade expected to be partially visible.",
-                    true,
-                    isPartiallyVisible);
-        } else {
-            boolean isPartiallyVisible =
-                    strip.getRightFadeOpacity() > 0.f && strip.getRightFadeOpacity() < 1.f;
-            Assert.assertEquals(
-                    "Right tab strip fade expected to be partially visible.",
-                    true,
-                    isPartiallyVisible);
-        }
+    private void assertTabStripFadePartiallyVisible(StripLayoutHelper strip, boolean isLeft) {
+        String side = isLeft ? "Left" : "Right";
+        float opacity = getTabStripFadeOpacityOnUiThread(strip, isLeft);
+        Assert.assertTrue(
+                side
+                        + " tab strip fade expected to be partially visible (opacity="
+                        + opacity
+                        + ").",
+                opacity > 0.f && opacity < 1.f);
     }
 
     /**
@@ -1520,7 +1597,7 @@ public class TabStripTest {
                         });
 
         Assert.assertEquals(
-                "Incorrect draw position for tab at " + index, expectedDrawX, tabDrawX, 0);
+                "Incorrect draw position for tab at " + index, expectedDrawX, tabDrawX, 0.05f);
     }
 
     /**
@@ -1529,7 +1606,7 @@ public class TabStripTest {
      * @param expectsShown Whether shown status is expected.
      */
     private void assertWaitForKeyboardStatus(final boolean expectsShown) {
-        CriteriaHelper.pollInstrumentationThread(
+        CriteriaHelper.pollUiThread(
                 () -> {
                     Criteria.checkThat(
                             mActivityTestRule

@@ -38,6 +38,9 @@
 #import "components/search_engines/template_url_service.h"
 #import "components/security_interstitials/core/unsafe_resource.h"
 #import "components/strings/grit/components_strings.h"
+#import "components/supervised_user/core/browser/supervised_user_url_filtering_service.h"
+#import "components/supervised_user/core/browser/supervised_user_utils.h"
+#import "components/supervised_user/core/common/features.h"
 #import "components/sync/base/features.h"
 #import "components/universal_optout/features.h"
 #import "components/universal_optout/prefs.h"
@@ -47,17 +50,21 @@
 #import "ios/chrome/browser/enterprise/proxy/model/enterprise_proxy_error.h"
 #import "ios/chrome/browser/enterprise/proxy/model/enterprise_proxy_error_service_factory_ios.h"
 #import "ios/chrome/browser/enterprise/proxy/model/enterprise_proxy_service_factory_ios.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
+#import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
 #import "ios/chrome/browser/reading_list/model/reading_list_model_factory.h"
 #import "ios/chrome/browser/reading_list/model/reading_list_test_utils.h"
-#import "ios/chrome/browser/safe_browsing/model/client_side_detection/client_side_detection_java_script_feature.h"
 #import "ios/chrome/browser/safe_browsing/model/safe_browsing_blocking_page.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
+#import "ios/chrome/browser/shared/public/commands/parent_access_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
 #import "ios/chrome/browser/ssl/model/captive_portal_tab_helper.h"
+#import "ios/chrome/browser/supervised_user/model/supervised_user_error.h"
+#import "ios/chrome/browser/supervised_user/model/supervised_user_error_container.h"
 #import "ios/chrome/browser/sync/model/tab_context_decryption_token_java_script_feature.h"
 #import "ios/chrome/browser/web/model/error_page_util.h"
 #import "ios/chrome/browser/web_extension/model/extension_service.h"
@@ -94,6 +101,7 @@
 #import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
+#import "third_party/ocmock/gtest_support.h"
 #import "ui/base/l10n/l10n_util.h"
 #import "url/gurl.h"
 
@@ -134,6 +142,47 @@ constexpr char kEnterpriseProxyUrl[] = "https://proxy.example.com/";
 // Any code works, as `PrepareErrorPage()` only looks at the domain of the
 // enterprise proxy error.
 constexpr NSInteger kEnterpriseProxyErrorCode = 1;
+
+// Prepares a supervised user interstitial error page for `profile` with an
+// optional `parent_access_handler`, returning the generated HTML after tearing
+// down the temporary `WebState` so teardown calls on `parent_access_handler`
+// complete before `EXPECT_OCMOCK_VERIFY`.
+NSString* PrepareSupervisedUserErrorPage(
+    ProfileIOS* profile,
+    id<ParentAccessCommands> parent_access_handler) {
+  ChromeWebClient web_client;
+  NSError* error =
+      [NSError errorWithDomain:kSupervisedUserInterstitialErrorDomain
+                          code:kSupervisedUserInterstitialErrorCode
+                      userInfo:nil];
+
+  supervised_user::WebFilteringResult filtering_result;
+  filtering_result.url = GURL(kTestUrl);
+  filtering_result.behavior = supervised_user::FilteringBehavior::kBlock;
+  filtering_result.reason = supervised_user::FilteringBehaviorReason::DEFAULT;
+
+  web::FakeWebState web_state;
+  web_state.SetBrowserState(profile);
+  SupervisedUserErrorContainer::CreateForWebState(&web_state);
+  security_interstitials::IOSBlockingPageTabHelper::CreateForWebState(
+      &web_state);
+
+  SupervisedUserErrorContainer* container =
+      SupervisedUserErrorContainer::FromWebState(&web_state);
+  if (parent_access_handler) {
+    container->SetParentAccessBottomSheetHandler(parent_access_handler);
+  }
+  container->SetSupervisedUserErrorInfo(
+      std::make_unique<SupervisedUserErrorContainer::SupervisedUserErrorInfo>(
+          filtering_result, /*is_main_frame=*/true));
+
+  base::test::TestFuture<NSString*> future;
+  web_client.PrepareErrorPage(
+      &web_state, GURL(kTestUrl), error, /*is_post=*/false,
+      /*is_off_the_record=*/false, /*info=*/std::nullopt,
+      /*navigation_id=*/0, future.GetCallback());
+  return future.Get();
+}
 
 }  // namespace
 
@@ -692,6 +741,35 @@ TEST_F(ChromeWebClientTest, PrepareErrorPageForHttpsOnlyModeError) {
       << base::SysNSStringToUTF8(page);
 }
 
+// Tests `PrepareErrorPage()` for a supervised user error without a
+// `ParentAccessCommands` handler disables local web approvals.
+TEST_F(ChromeWebClientTest,
+       PrepareErrorPageForSupervisedUserErrorWithoutHandler) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(supervised_user::kLocalWebApprovals);
+
+  NSString* page = PrepareSupervisedUserErrorPage(profile(), nil);
+  ASSERT_TRUE(page);
+  EXPECT_TRUE([page containsString:@"\"isLocalWebApprovalsEnabled\":false"]);
+}
+
+// Tests `PrepareErrorPage()` for a supervised user error with a
+// `ParentAccessCommands` handler enables local web approvals.
+TEST_F(ChromeWebClientTest, PrepareErrorPageForSupervisedUserErrorWithHandler) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(supervised_user::kLocalWebApprovals);
+
+  id mock_parent_access_handler =
+      OCMStrictProtocolMock(@protocol(ParentAccessCommands));
+  OCMExpect([mock_parent_access_handler hideParentAccessBottomSheet]);
+
+  NSString* page =
+      PrepareSupervisedUserErrorPage(profile(), mock_parent_access_handler);
+  ASSERT_TRUE(page);
+  EXPECT_TRUE([page containsString:@"\"isLocalWebApprovalsEnabled\":true"]);
+  EXPECT_OCMOCK_VERIFY(mock_parent_access_handler);
+}
+
 // Fixture with the enterprise proxy services that the enterprise proxy error
 // page needs.
 class ChromeWebClientEnterpriseProxyTest : public PlatformTest {
@@ -831,28 +909,6 @@ TEST_F(ChromeWebClientTest, IsPointingToSameDocumentEmpty) {
   GURL online_url = GURL("http://chromium.org/foo");
 
   EXPECT_FALSE(web_client.IsPointingToSameDocument(GURL(), online_url));
-}
-
-// Tests that GetJavaScriptFeatures includes or excludes
-// ClientSideDetectionJavaScriptFeature based on the feature flag.
-TEST_F(ChromeWebClientTest, GetJavaScriptFeatures_ClientSideDetection) {
-  ChromeWebClient web_client;
-  {
-    base::test::ScopedFeatureList scoped_feature_list;
-    scoped_feature_list.InitAndEnableFeature(
-        safe_browsing::kClientSideDetectionEnabledIos);
-    auto features = web_client.GetJavaScriptFeatures(profile());
-    EXPECT_TRUE(std::ranges::contains(
-        features, ClientSideDetectionJavaScriptFeature::GetInstance()));
-  }
-  {
-    base::test::ScopedFeatureList scoped_feature_list;
-    scoped_feature_list.InitAndDisableFeature(
-        safe_browsing::kClientSideDetectionEnabledIos);
-    auto features = web_client.GetJavaScriptFeatures(profile());
-    EXPECT_FALSE(std::ranges::contains(
-        features, ClientSideDetectionJavaScriptFeature::GetInstance()));
-  }
 }
 
 // Tests that GetJavaScriptFeatures includes AimCobrowseJavaScriptFeature when
@@ -1004,14 +1060,19 @@ TEST_F(ChromeWebClientTest, GetExtensionController) API_AVAILABLE(ios(18.4)) {
             web_client.GetExtensionController(profile_with_service.get()));
 }
 
-// Test that `ShouldBlockUniversalLinksForURL` returns true for URLs matching
+// Tests that `ShouldBlockUniversalLinksForURL` returns true for URLs matching
 // the Default Search Engine's domain or host and false otherwise.
 TEST_F(ChromeWebClientTest, ShouldBlockUniversalLinksForURL) {
   ChromeWebClient web_client;
+  web::FakeWebState web_state;
 
   EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(
       nullptr, GURL(kGoogleSearchURL)));
-  EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(profile(), GURL()));
+  EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(
+      &web_state, GURL(kGoogleSearchURL)));
+
+  web_state.SetBrowserState(profile());
+  EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(&web_state, GURL()));
 
   TemplateURLService* template_url_service =
       ios::TemplateURLServiceFactory::GetForProfile(profile());
@@ -1028,21 +1089,21 @@ TEST_F(ChromeWebClientTest, ShouldBlockUniversalLinksForURL) {
   template_url_service->SetUserSelectedDefaultSearchProvider(google_url);
 
   EXPECT_TRUE(web_client.ShouldBlockUniversalLinksForURL(
-      profile(), GURL(kGoogleSearchURL)));
-  EXPECT_TRUE(web_client.ShouldBlockUniversalLinksForURL(profile(),
+      &web_state, GURL(kGoogleSearchURL)));
+  EXPECT_TRUE(web_client.ShouldBlockUniversalLinksForURL(&web_state,
                                                          GURL(kGoogleRootURL)));
   EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(
-      profile(), GURL(kGoogleMapsSubdomainURL)));
+      &web_state, GURL(kGoogleMapsSubdomainURL)));
   EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(
-      profile(), GURL(kGoogleMapsPathURL)));
+      &web_state, GURL(kGoogleMapsPathURL)));
   EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(
-      profile(), GURL(kGoogleDriveURL)));
+      &web_state, GURL(kGoogleDriveURL)));
   EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(
-      profile(), GURL(kGoogleDocsURL)));
+      &web_state, GURL(kGoogleDocsURL)));
   EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(
-      profile(), GURL(kExampleSearchEngineSearchURL)));
+      &web_state, GURL(kExampleSearchEngineSearchURL)));
   EXPECT_FALSE(
-      web_client.ShouldBlockUniversalLinksForURL(profile(), GURL(kNonDSEURL)));
+      web_client.ShouldBlockUniversalLinksForURL(&web_state, GURL(kNonDSEURL)));
 
   TemplateURLData example_search_engine_data;
   example_search_engine_data.SetShortName(u"ExampleSearchEngine");
@@ -1055,11 +1116,61 @@ TEST_F(ChromeWebClientTest, ShouldBlockUniversalLinksForURL) {
       example_search_engine_url);
 
   EXPECT_TRUE(web_client.ShouldBlockUniversalLinksForURL(
-      profile(), GURL(kExampleSearchEngineSearchURL)));
+      &web_state, GURL(kExampleSearchEngineSearchURL)));
   EXPECT_TRUE(web_client.ShouldBlockUniversalLinksForURL(
-      profile(), GURL(kExampleSearchEngineRootURL)));
+      &web_state, GURL(kExampleSearchEngineRootURL)));
   EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(
-      profile(), GURL(kGoogleSearchURL)));
+      &web_state, GURL(kGoogleSearchURL)));
+}
+
+// Tests that `ShouldBlockUniversalLinksForURL` blocks Universal Links for
+// HTTP(S) URLs only on tabs actively controlled by the actor.
+TEST_F(ChromeWebClientTest,
+       ShouldBlockUniversalLinksForURLWhenActorControlled) {
+  ChromeWebClient web_client;
+  web::FakeWebState actor_web_state;
+  actor_web_state.SetBrowserState(profile());
+  ActorTabHelper::CreateForWebState(&actor_web_state);
+  ActorTabHelper* actor_tab_helper =
+      ActorTabHelper::FromWebState(&actor_web_state);
+  ASSERT_NE(nullptr, actor_tab_helper);
+
+  web::FakeWebState other_web_state;
+  other_web_state.SetBrowserState(profile());
+  ActorTabHelper::CreateForWebState(&other_web_state);
+
+  const GURL target_url("https://www.linkedin.com/in/example");
+
+  EXPECT_FALSE(
+      web_client.ShouldBlockUniversalLinksForURL(&actor_web_state, target_url));
+  EXPECT_FALSE(
+      web_client.ShouldBlockUniversalLinksForURL(&other_web_state, target_url));
+
+  actor_tab_helper->SetControlState(actor::ActorControlState::kActorControlled);
+  EXPECT_TRUE(
+      web_client.ShouldBlockUniversalLinksForURL(&actor_web_state, target_url));
+  // Non-HTTP(S) schemes are handled outside Universal Links.
+  EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(
+      &actor_web_state, GURL("linkedin://profile/example")));
+  // Unrelated tabs are unaffected.
+  EXPECT_FALSE(
+      web_client.ShouldBlockUniversalLinksForURL(&other_web_state, target_url));
+
+  // Pausing (user takeover) and stopping restore normal Universal Links.
+  actor_tab_helper->SetControlState(actor::ActorControlState::kUserControlled);
+  EXPECT_FALSE(
+      web_client.ShouldBlockUniversalLinksForURL(&actor_web_state, target_url));
+
+  actor_tab_helper->SetControlState(actor::ActorControlState::kInactive);
+  EXPECT_FALSE(
+      web_client.ShouldBlockUniversalLinksForURL(&actor_web_state, target_url));
+
+  // Unrealized WebStates safely fall through without crashing or blocking.
+  web::FakeWebState unrealized_web_state;
+  unrealized_web_state.SetBrowserState(profile());
+  unrealized_web_state.SetIsRealized(false);
+  EXPECT_FALSE(web_client.ShouldBlockUniversalLinksForURL(&unrealized_web_state,
+                                                          target_url));
 }
 
 // Tests that GetExtensionController returns the controller from

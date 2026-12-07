@@ -7,7 +7,6 @@ package org.chromium.chrome.browser.autofill.email_verification;
 import static org.chromium.chrome.browser.autofill.email_verification.EmailVerificationBottomSheetProperties.CANCEL_BUTTON_LABEL;
 import static org.chromium.chrome.browser.autofill.email_verification.EmailVerificationBottomSheetProperties.CONFIRM_BUTTON_LABEL;
 import static org.chromium.chrome.browser.autofill.email_verification.EmailVerificationBottomSheetProperties.DESCRIPTION;
-import static org.chromium.chrome.browser.autofill.email_verification.EmailVerificationBottomSheetProperties.DRAG_HANDLE_VISIBLE;
 import static org.chromium.chrome.browser.autofill.email_verification.EmailVerificationBottomSheetProperties.ON_CANCEL_CLICKED;
 import static org.chromium.chrome.browser.autofill.email_verification.EmailVerificationBottomSheetProperties.ON_CONFIRM_CLICKED;
 import static org.chromium.chrome.browser.autofill.email_verification.EmailVerificationBottomSheetProperties.SHOW_LOADING_STATE;
@@ -17,6 +16,7 @@ import android.view.View;
 
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.R;
+import org.chromium.ui.UiUtils;
 import org.chromium.ui.modelutil.PropertyKey;
 import org.chromium.ui.modelutil.PropertyModel;
 
@@ -29,13 +29,14 @@ import org.chromium.ui.modelutil.PropertyModel;
             view.mTitle.setText(model.get(TITLE));
         } else if (propertyKey == DESCRIPTION) {
             view.mDescription.setText(model.get(DESCRIPTION));
+            // TextViewWithClickableSpans enables long-clickable in init(); clear it so TalkBack
+            // does not expose plain descriptions without links as long-clickable.
+            view.mDescription.setLongClickable(false);
+            UiUtils.maybeSetLinkMovementMethod(view.mDescription);
         } else if (propertyKey == CONFIRM_BUTTON_LABEL) {
             view.mConfirmButton.setText(model.get(CONFIRM_BUTTON_LABEL));
         } else if (propertyKey == CANCEL_BUTTON_LABEL) {
             view.mCancelButton.setText(model.get(CANCEL_BUTTON_LABEL));
-        } else if (propertyKey == DRAG_HANDLE_VISIBLE) {
-            view.mDragHandler.setVisibility(
-                    model.get(DRAG_HANDLE_VISIBLE) ? View.VISIBLE : View.GONE);
         } else if (propertyKey == ON_CONFIRM_CLICKED) {
             view.mConfirmButton.setOnClickListener(_ -> model.get(ON_CONFIRM_CLICKED).run());
         } else if (propertyKey == ON_CANCEL_CLICKED) {

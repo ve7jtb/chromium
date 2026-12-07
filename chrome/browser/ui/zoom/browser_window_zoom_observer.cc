@@ -9,6 +9,7 @@
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "components/tabs/public/tab_interface.h"
 #include "components/zoom/zoom_controller.h"
 
 DEFINE_USER_DATA(BrowserWindowZoomObserver);
@@ -104,7 +105,8 @@ void BrowserWindowZoomObserver::OnTabStripModelChanged(
   }
 
   // Refresh zoom UI when the active tab changes.
-  if (selection.active_tab_changed() && selection.new_contents) {
+  tabs::TabInterface* const new_tab = selection.new_state.active_tab();
+  if (selection.active_tab_changed() && new_tab && new_tab->GetContents()) {
     NotifyZoomChanged(/*can_show_bubble=*/false);
   }
 }

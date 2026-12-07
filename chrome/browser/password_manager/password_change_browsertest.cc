@@ -5,6 +5,7 @@
 #include <optional>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/stringprintf.h"
@@ -14,6 +15,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/with_feature_override.h"
+#include "base/time/time.h"
 #include "chrome/browser/affiliations/affiliation_service_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/optimization_guide/mock_optimization_guide_keyed_service.h"
@@ -26,10 +28,12 @@
 #include "chrome/browser/password_manager/password_change/features.h"
 #include "chrome/browser/password_manager/password_change/login_state_checker.h"
 #include "chrome/browser/password_manager/password_change/model_quality_logs_uploader.h"
+#include "chrome/browser/password_manager/password_change/password_change_actuator.h"
 #include "chrome/browser/password_manager/password_change/password_change_submission_verifier.h"
 #include "chrome/browser/password_manager/password_change_delegate.h"
 #include "chrome/browser/password_manager/password_change_delegate_impl.h"
 #include "chrome/browser/password_manager/password_change_service_factory.h"
+#include "chrome/browser/password_manager/password_field_classification_model_handler_factory.h"
 #include "chrome/browser/password_manager/password_manager_test_base.h"
 #include "chrome/browser/password_manager/password_manager_test_util.h"
 #include "chrome/browser/password_manager/passwords_navigation_observer.h"
@@ -46,16 +50,23 @@
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/affiliations/core/browser/affiliation_service.h"
 #include "components/affiliations/core/browser/mock_affiliation_service.h"
+#include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/content/browser/content_autofill_driver.h"
 #include "components/autofill/content/browser/test_autofill_manager_injector.h"
 #include "components/autofill/core/browser/form_structure_test_api.h"
 #include "components/autofill/core/browser/foundations/autofill_manager_test_api.h"
 #include "components/autofill/core/browser/foundations/browser_autofill_manager.h"
 #include "components/autofill/core/browser/foundations/test_autofill_manager_waiter.h"
+#include "components/autofill/core/browser/integrators/one_time_tokens/form_cache_query_util.h"
+#include "components/autofill/core/browser/integrators/one_time_tokens/otp_field_detector.h"
 #include "components/autofill/core/common/autofill_debug_features.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_test_util.h"
+#include "components/autofill/core/common/form_data.h"
+#include "components/autofill/core/common/form_field_data.h"
+#include "components/autofill/core/common/mojom/autofill_types.mojom-shared.h"
 #include "components/keyed_service/content/browser_context_dependency_manager.h"
+#include "components/keyed_service/content/browser_context_keyed_service_factory.h"
 #include "components/optimization_guide/core/feature_registry/feature_keys.h"
 #include "components/optimization_guide/core/model_execution/optimization_guide_model_execution_error.h"
 #include "components/optimization_guide/core/model_execution/test/mock_remote_model_executor.h"
@@ -74,7 +85,10 @@
 #include "components/password_manager/core/common/password_manager_ui.h"
 #include "components/prefs/pref_service.h"
 #include "components/url_formatter/elide_url.h"
+#include "content/public/browser/back_forward_cache.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_browser_test_utils.h"
 #include "net/dns/mock_host_resolver.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
@@ -240,6 +254,10 @@ class PasswordChangeBrowserTest : public base::test::WithFeatureOverride,
                       ->SetTestingFactory(
                           context,
                           base::BindRepeating(&CreateOptimizationService));
+                  PasswordFieldClassificationModelHandlerFactory::GetInstance()
+                      ->SetTestingFactory(
+                          context,
+                          BrowserContextKeyedServiceFactory::TestingFactory());
                 }));
   }
 
@@ -315,6 +333,10 @@ class PasswordChangeBrowserTest : public base::test::WithFeatureOverride,
 
   TestAutofillManager* GetAutofillManager() {
     return autofill_manager_injector_[WebContents()->GetPrimaryMainFrame()];
+  }
+
+  TestAutofillManager* GetAutofillManager(content::RenderFrameHost* rfh) {
+    return autofill_manager_injector_[rfh];
   }
 
   int GetDomNodeId(const std::string& element_id) {
@@ -719,6 +741,8 @@ IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
 
 // Verify that clicking cancel on the toast, stops the flow
 IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest, CancelFromToast) {
+  const base::AutoReset<base::TimeDelta> auto_dismiss_delay =
+      PasswordChangeToast::SetAutoDismissDelayForTesting(base::TimeDelta());
   SetPrivacyNoticeAcceptedPref();
   PasswordChangeDelegateImpl* delegate = OfferUiAndStartFlow(
       CreatePasswordForm(WebContents()->GetLastCommittedURL(), u"test",
@@ -764,6 +788,51 @@ IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest, CancelFromToast) {
           PasswordChangeQuality_StepQuality_SubmissionStatus_UNKNOWN_STATUS,
       /*final_status=*/
       FinalModelStatus::FINAL_MODEL_STATUS_UNSPECIFIED);
+}
+
+IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest, OpenTabFromCanceledToast) {
+  SetPrivacyNoticeAcceptedPref();
+  PasswordChangeDelegateImpl* delegate = OfferUiAndStartFlow(
+      CreatePasswordForm(WebContents()->GetLastCommittedURL(), u"test",
+                         u"pa$$word", "/password/done.html"));
+  ASSERT_TRUE(delegate);
+
+  content::WebContents* executor_contents =
+      delegate->actuator()->GetExecutorWebContents();
+  ASSERT_TRUE(executor_contents);
+
+  PasswordChangeUIController* ui_controller = delegate->ui_controller();
+  ASSERT_TRUE(ui_controller->toast_view());
+  ASSERT_TRUE(ui_controller->toast_view()->close_button());
+  ASSERT_TRUE(ui_controller->toast_view()->close_button()->GetVisible());
+
+  // Click the close button to cancel the flow.
+  views::test::ButtonTestApi(ui_controller->toast_view()->close_button())
+      .NotifyClick(ui::test::TestEvent());
+
+  EXPECT_EQ(PasswordChangeUIDelegate::State::kCanceled,
+            delegate->GetCurrentState());
+  ASSERT_TRUE(ui_controller->toast_view());
+  ASSERT_TRUE(ui_controller->toast_view()->action_button());
+  ASSERT_TRUE(ui_controller->toast_view()->action_button()->GetVisible());
+
+  TabStripModel* tab_strip = browser()->tab_strip_model();
+  ASSERT_EQ(tab_strip->count(), 1);
+  EXPECT_EQ(tab_strip->active_index(), 0);
+
+  base::WeakPtr<PasswordChangeDelegate> delegate_weak_ptr =
+      delegate->AsWeakPtr();
+  delegate = nullptr;
+  // Click the canceled toast action button to open the actuation tab.
+  views::test::ButtonTestApi(
+      std::exchange(ui_controller, nullptr)->toast_view()->action_button())
+      .NotifyClick(ui::test::TestEvent());
+
+  EXPECT_EQ(tab_strip->count(), 2);
+  EXPECT_EQ(tab_strip->active_index(), 1);
+  EXPECT_EQ(tab_strip->GetActiveWebContents(), executor_contents);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&delegate_weak_ptr]() { return !delegate_weak_ptr; }));
 }
 
 IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
@@ -930,6 +999,77 @@ IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
+                       BackForwardCachedPageOtpDoesNotSuppressOffer) {
+  if (!content::BackForwardCache::IsBackForwardCacheFeatureEnabled()) {
+    GTEST_SKIP() << "Test requires BackForwardCache.";
+  }
+  if (IsPrivateInferenceLoginCheckEnabled()) {
+    GTEST_SKIP() << "OtpFieldDetector is only consulted when "
+                    "PasswordChangeWithPrivateInferenceLoginCheck is disabled.";
+  }
+  SetPrivacyNoticeAcceptedPref();
+
+  const GURL previous_url =
+      embedded_test_server()->GetURL(kDifferentHost, "/password/done.html");
+  ASSERT_TRUE(content::NavigateToURL(WebContents(), previous_url));
+  content::RenderFrameHostWrapper previous_rfh(
+      WebContents()->GetPrimaryMainFrame());
+  TestAutofillManager* previous_manager =
+      GetAutofillManager(previous_rfh.get());
+  ASSERT_TRUE(previous_manager);
+
+  // Navigate cross-site so `previous_rfh` enters the back-forward cache.
+  const GURL current_url = embedded_test_server()->GetURL(
+      kMainHost, "/password/simple_password.html");
+  ASSERT_TRUE(content::NavigateToURL(WebContents(), current_url));
+  ASSERT_FALSE(previous_rfh.IsDestroyed());
+  ASSERT_EQ(previous_rfh->GetLifecycleState(),
+            content::RenderFrameHost::LifecycleState::kInBackForwardCache);
+  autofill::ContentAutofillDriver* previous_driver =
+      autofill::ContentAutofillDriver::GetForRenderFrameHost(
+          previous_rfh.get());
+  ASSERT_TRUE(previous_driver);
+  EXPECT_FALSE(previous_driver->IsActive());
+  EXPECT_FALSE(previous_driver->IsEmbedded());
+
+  // Simulate a late `FormsSeen` signal arriving for an OTP form on the
+  // back-forward-cached frame while it is inactive.
+  autofill::FormData otp_form;
+  otp_form.set_renderer_id(autofill::test::MakeFormRendererId());
+  otp_form.set_fields({autofill::test::CreateTestFormField(
+      /*label=*/"", "otp", "", autofill::FormControlType::kInputText,
+      "one-time-code")});
+  previous_driver->renderer_events().FormsSeen({otp_form}, {});
+  ASSERT_TRUE(previous_manager->WaitForFormsSeen(1));
+  ASSERT_TRUE(autofill::HasOtpForm(*previous_manager));
+
+  autofill::OtpFieldDetector* otp_detector =
+      autofill::ContentAutofillClient::FromWebContents(WebContents())
+          ->GetOtpFieldDetector();
+  ASSERT_TRUE(otp_detector);
+  EXPECT_FALSE(otp_detector->IsOtpFieldPresent());
+
+  auto* ui_controller =
+      ManagePasswordsUIController::FromWebContents(WebContents());
+  ASSERT_TRUE(ui_controller);
+  ui_controller->OnCredentialLeak(CreateLeakedPasswordDetails(
+      CreatePasswordForm(current_url, u"test_user", u"pa$$word",
+                         "/password/update_form_empty_fields.html")));
+  PasswordChangeDelegateImpl* delegate = GetDelegateImpl();
+  ASSERT_TRUE(delegate);
+  EXPECT_EQ(delegate->GetCurrentState(),
+            PasswordChangeUIDelegate::State::kOfferingPasswordChange);
+
+  // Stopping the flow and navigating back restores `previous_rfh` from the
+  // back-forward cache, re-registering its cached OTP form on the active page.
+  delegate->Stop();
+  ASSERT_TRUE(content::HistoryGoBack(WebContents()));
+  ASSERT_EQ(WebContents()->GetPrimaryMainFrame(), previous_rfh.get());
+  EXPECT_TRUE(previous_driver->IsActive());
+  EXPECT_TRUE(otp_detector->IsOtpFieldPresent());
+}
+
+IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
                        OnTabCloseLogsUnexpectedFailure) {
   SetPrivacyNoticeAcceptedPref();
 
@@ -982,6 +1122,8 @@ IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
 
 IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
                        FlowInterruptedDuringOpenFormStep) {
+  const base::AutoReset<base::TimeDelta> auto_dismiss_delay =
+      PasswordChangeToast::SetAutoDismissDelayForTesting(base::TimeDelta());
   SetPrivacyNoticeAcceptedPref();
 
   PasswordChangeDelegateImpl* delegate = OfferUiAndStartFlow(
@@ -1021,6 +1163,8 @@ IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
 
 IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
                        FlowInterruptedAfterOpenFormStep) {
+  const base::AutoReset<base::TimeDelta> auto_dismiss_delay =
+      PasswordChangeToast::SetAutoDismissDelayForTesting(base::TimeDelta());
   SetPrivacyNoticeAcceptedPref();
   PasswordChangeDelegateImpl* delegate = OfferUiAndStartFlow(CreatePasswordForm(
       WebContents()->GetLastCommittedURL(), u"test", u"pa$$word",
@@ -1064,6 +1208,8 @@ IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
 
 IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
                        FlowInterruptedAfterSubmitFormStep) {
+  const base::AutoReset<base::TimeDelta> auto_dismiss_delay =
+      PasswordChangeToast::SetAutoDismissDelayForTesting(base::TimeDelta());
   SetPrivacyNoticeAcceptedPref();
   PasswordChangeDelegateImpl* delegate = OfferUiAndStartFlow(CreatePasswordForm(
       WebContents()->GetLastCommittedURL(), u"test", u"pa$$word",
@@ -1271,6 +1417,8 @@ IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
     GTEST_SKIP() << "Login check is performed before flow starts when "
                     "PasswordChangeWithPrivateInferenceLoginCheck is enabled.";
   }
+  const base::AutoReset<base::TimeDelta> auto_dismiss_delay =
+      PasswordChangeToast::SetAutoDismissDelayForTesting(base::TimeDelta());
   SetPrivacyNoticeAcceptedPref();
   password_change_service()->OfferPasswordChangeUi(
       CreateLeakedPasswordDetails(

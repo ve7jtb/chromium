@@ -24,7 +24,6 @@
 #import "ios/chrome/browser/shared/model/browser/browser_list.h"
 #import "ios/chrome/browser/shared/model/browser/browser_list_factory.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
-#import "ios/chrome/browser/shared/model/prefs/browser_prefs.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
@@ -46,9 +45,7 @@
 class ReminderNotificationClientTest : public PlatformTest {
  protected:
   ReminderNotificationClientTest() {
-    TestProfileIOS::Builder builder;
-    builder.SetPrefService(CreatePrefService());
-    profile_ = std::move(builder).Build();
+    profile_ = TestProfileIOS::Builder().Build();
 
     scene_state_ = [[SceneState alloc] init];
     scene_state_.activationLevel = SceneActivationLevelForegroundActive;
@@ -57,16 +54,6 @@ class ReminderNotificationClientTest : public PlatformTest {
         ->AddBrowser(browser_.get());
 
     client_ = std::make_unique<ReminderNotificationClient>(profile_.get());
-  }
-
-  std::unique_ptr<sync_preferences::PrefServiceSyncable> CreatePrefService() {
-    sync_preferences::PrefServiceMockFactory factory;
-    scoped_refptr<user_prefs::PrefRegistrySyncable> registry(
-        new user_prefs::PrefRegistrySyncable);
-    std::unique_ptr<sync_preferences::PrefServiceSyncable> prefs =
-        factory.CreateSyncable(registry.get());
-    RegisterProfilePrefs(registry.get());
-    return prefs;
   }
 
   // Creates a mock command handler for a given protocol and starts dispatching.
@@ -138,6 +125,23 @@ class ReminderNotificationClientTest : public PlatformTest {
     ScopedDictPrefUpdate update(profile_->GetPrefs(),
                                 prefs::kFeaturePushNotificationPermissions);
     update->Set(kReminderNotificationKey, enabled);
+  }
+
+  // Creates a mock `UNNotificationResponse` for a reminder notification with
+  // the given `url_string`.
+  id CreateMockNotificationResponse(NSString* url_string) {
+    id mock_response = OCMClassMock([UNNotificationResponse class]);
+    id mock_notification = OCMClassMock([UNNotification class]);
+    id mock_request = OCMClassMock([UNNotificationRequest class]);
+    id mock_content = OCMClassMock([UNNotificationContent class]);
+
+    OCMStub([mock_response notification]).andReturn(mock_notification);
+    OCMStub([mock_notification request]).andReturn(mock_request);
+    OCMStub([mock_request content]).andReturn(mock_content);
+    OCMStub([mock_request identifier])
+        .andReturn(kReminderNotificationsIdentifierPrefix);
+    OCMStub([mock_content userInfo]).andReturn(@{@"url" : url_string});
+    return mock_response;
   }
 
   web::WebTaskEnvironment task_environment_{
@@ -256,19 +260,8 @@ TEST_F(ReminderNotificationClientTest, HandleInteractionOpensUrlInNewTab) {
         return YES;
       }]]);
 
-  id mock_response = OCMClassMock([UNNotificationResponse class]);
-  id mock_notification = OCMClassMock([UNNotification class]);
-  id mock_request = OCMClassMock([UNNotificationRequest class]);
-  id mock_content = OCMClassMock([UNNotificationContent class]);
-
-  OCMStub([mock_response notification]).andReturn(mock_notification);
-  OCMStub([mock_notification request]).andReturn(mock_request);
-  OCMStub([mock_request content]).andReturn(mock_content);
-  OCMStub([mock_request identifier])
-      .andReturn(kReminderNotificationsIdentifierPrefix);
-  OCMStub([mock_content userInfo]).andReturn(@{
-    @"url" : base::SysUTF8ToNSString(url_to_open.spec())
-  });
+  id mock_response = CreateMockNotificationResponse(
+      base::SysUTF8ToNSString(url_to_open.spec()));
 
   ASSERT_TRUE(client_->HandleNotificationInteraction(mock_response));
 
@@ -277,6 +270,21 @@ TEST_F(ReminderNotificationClientTest, HandleInteractionOpensUrlInNewTab) {
   task_environment_.RunUntilIdle();
 
   EXPECT_OCMOCK_VERIFY(mock_application_handler);
+}
+
+// Tests that handling a notification interaction with a non-HTTP(S) URL is
+// rejected and does not open a new tab.
+TEST_F(ReminderNotificationClientTest, HandleInteractionRejectsNonHttpUrl) {
+  id mock_scene_handler = MockHandler(@protocol(SceneCommands));
+  OCMReject([mock_scene_handler openURLInNewTab:[OCMArg any]]);
+
+  id mock_response = CreateMockNotificationResponse(@"javascript:alert(1)");
+
+  EXPECT_FALSE(client_->HandleNotificationInteraction(mock_response));
+
+  client_->OnSceneActiveForegroundBrowserReady();
+
+  EXPECT_OCMOCK_VERIFY(mock_scene_handler);
 }
 
 // Test scheduling a single notification from Prefs and verifies Prefs removal.

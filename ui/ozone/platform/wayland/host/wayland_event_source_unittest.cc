@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "base/memory/raw_ptr.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/ozone/common/features.h"
 #include "ui/ozone/platform/wayland/host/wayland_seat.h"
@@ -369,7 +370,8 @@ TEST_P(WaylandEventSourceTest, NoSyntheticReleaseOnIntraClientFocusChange) {
 }
 
 // Verify that pressed buttons are NOT synthetically released when pointer focus
-// leaves but a window is still capturing the pointer (e.g., a menu popup).
+// leaves while a popup (e.g., a menu) is capturing the pointer, including when
+// leaving the popup itself (e.g., moving into a submenu or back to the parent).
 // Regression test for https://crbug.com/500653052.
 TEST_P(WaylandEventSourceTest, NoSyntheticReleaseWhileMenuHasCapture) {
   PostToServerAndWait([](wl::TestWaylandServerThread* server) {
@@ -396,11 +398,90 @@ TEST_P(WaylandEventSourceTest, NoSyntheticReleaseWhileMenuHasCapture) {
 
   EXPECT_TRUE(pointer_delegate_->IsPointerButtonPressed(EF_RIGHT_MOUSE_BUTTON));
 
-  // A menu opens and takes capture.
+  // A menu popup opens and takes capture.
+  MockWaylandPlatformWindowDelegate menu_delegate(connection_.get());
+  auto menu_window = CreateWaylandWindowWithParams(
+      PlatformWindowType::kMenu, gfx::Rect(10, 10, 100, 100), &menu_delegate,
+      window_->GetWidget());
+  ASSERT_TRUE(menu_window);
+  ASSERT_TRUE(menu_window->AsWaylandPopup());
+  menu_window->SetCapture();
+  ASSERT_TRUE(menu_window->HasCapture());
+
+  EXPECT_CALL(delegate_, DispatchEvent(_)).Times(testing::AnyNumber());
+  EXPECT_CALL(menu_delegate, DispatchEvent(_)).Times(testing::AnyNumber());
+  PostToServerAndWait(
+      [window_surface_id = window_->root_surface()->get_surface_id(),
+       menu_surface_id = menu_window->root_surface()->get_surface_id()](
+          wl::TestWaylandServerThread* server) {
+        auto* const window_surface =
+            server->GetObject<wl::MockSurface>(window_surface_id)->resource();
+        auto* const menu_surface =
+            server->GetObject<wl::MockSurface>(menu_surface_id)->resource();
+        auto* const pointer = server->seat()->pointer()->resource();
+
+        // Leaving the parent window in a separate frame from entering the menu
+        // must keep the button pressed.
+        wl_pointer_send_leave(pointer, server->GetNextSerial(), window_surface);
+        wl_pointer_send_frame(pointer);
+        wl_pointer_send_enter(pointer, server->GetNextSerial(), menu_surface, 0,
+                              0);
+        wl_pointer_send_frame(pointer);
+        // Leaving the capturing menu popup itself (e.g. moving into a submenu
+        // or back to the parent) must also keep the button pressed.
+        wl_pointer_send_leave(pointer, server->GetNextSerial(), menu_surface);
+        wl_pointer_send_frame(pointer);
+      });
+
+  EXPECT_TRUE(pointer_delegate_->IsPointerButtonPressed(EF_RIGHT_MOUSE_BUTTON));
+
+  menu_window->ReleaseCapture();
+  menu_window->Hide();
+  SyncDisplay();
+}
+
+// Verify that pressed buttons ARE synthetically released when pointer focus
+// leaves a toplevel window that holds press capture (e.g., entering GNOME
+// Overview while holding a mouse button over web contents or Views controls).
+// Regression test for https://crbug.com/474583525.
+TEST_P(WaylandEventSourceTest,
+       SyntheticReleaseOnFocusLossWhileToplevelHasCapture) {
+  PostToServerAndWait([](wl::TestWaylandServerThread* server) {
+    wl_seat_send_capabilities(server->seat()->resource(),
+                              WL_SEAT_CAPABILITY_POINTER);
+  });
+  ASSERT_TRUE(connection_->seat()->pointer());
+
+  EXPECT_CALL(delegate_, DispatchEvent(_)).Times(2);
+  PostToServerAndWait([surface_id = window_->root_surface()->get_surface_id()](
+                          wl::TestWaylandServerThread* server) {
+    auto* const surface =
+        server->GetObject<wl::MockSurface>(surface_id)->resource();
+    auto* const pointer = server->seat()->pointer()->resource();
+
+    wl_pointer_send_enter(pointer, server->GetNextSerial(), surface, 0, 0);
+    wl_pointer_send_frame(pointer);
+    wl_pointer_send_button(pointer, server->GetNextSerial(),
+                           server->GetNextTime(), BTN_LEFT,
+                           WL_POINTER_BUTTON_STATE_PRESSED);
+    wl_pointer_send_frame(pointer);
+  });
+
+  EXPECT_TRUE(pointer_delegate_->IsPointerButtonPressed(EF_LEFT_MOUSE_BUTTON));
+
+  // Web contents and Views controls set capture on the toplevel on press.
   window_->SetCapture();
   ASSERT_TRUE(window_->HasCapture());
 
-  EXPECT_CALL(delegate_, DispatchEvent(_)).Times(testing::AnyNumber());
+  bool saw_synthesized_release = false;
+  EXPECT_CALL(delegate_, DispatchEvent(_)).WillRepeatedly([&](Event* event) {
+    if (event->type() == EventType::kMouseReleased &&
+        (event->flags() & EF_IS_SYNTHESIZED) &&
+        (event->AsMouseEvent()->changed_button_flags() &
+         EF_LEFT_MOUSE_BUTTON)) {
+      saw_synthesized_release = true;
+    }
+  });
   PostToServerAndWait([surface_id = window_->root_surface()->get_surface_id()](
                           wl::TestWaylandServerThread* server) {
     auto* const surface =
@@ -411,7 +492,10 @@ TEST_P(WaylandEventSourceTest, NoSyntheticReleaseWhileMenuHasCapture) {
     wl_pointer_send_frame(pointer);
   });
 
-  EXPECT_TRUE(pointer_delegate_->IsPointerButtonPressed(EF_RIGHT_MOUSE_BUTTON));
+  EXPECT_TRUE(saw_synthesized_release);
+  EXPECT_FALSE(pointer_delegate_->IsPointerButtonPressed(EF_LEFT_MOUSE_BUTTON));
+  EXPECT_EQ(nullptr,
+            connection_->window_manager()->GetCurrentPointerFocusedWindow());
 
   window_->ReleaseCapture();
 }
@@ -749,6 +833,111 @@ TEST_P(WaylandEventSourceTest, TouchCancelDestroyWindowMidDispatch) {
     auto* const touch = server->seat()->touch()->resource();
     wl_touch_send_cancel(touch);
   });
+}
+
+// Verifies that clicking at identical surface-local coordinates on two
+// different WaylandWindows within the double-click interval does not synthesize
+// EF_IS_DOUBLE_CLICK across windows, while repeated clicks on the same window
+// still produce click counts 2 and 3 (and wrap back to 1 on the 4th click).
+TEST_P(WaylandEventSourceTest, ClicksAcrossWindowsDoNotSynthesizeDoubleClick) {
+  PostToServerAndWait([](wl::TestWaylandServerThread* server) {
+    wl_seat_send_capabilities(server->seat()->resource(),
+                              WL_SEAT_CAPABILITY_POINTER);
+  });
+  ASSERT_TRUE(connection_->seat()->pointer());
+
+  MockWaylandPlatformWindowDelegate other_delegate(connection_.get());
+  auto other_window = CreateWaylandWindowWithParams(
+      PlatformWindowType::kWindow, kDefaultBounds, &other_delegate);
+  ASSERT_TRUE(other_window);
+
+  std::vector<int> first_window_press_counts;
+  std::vector<int> first_window_release_counts;
+  std::vector<int> second_window_press_counts;
+  std::vector<int> second_window_release_counts;
+  EXPECT_CALL(delegate_, DispatchEvent(_)).WillRepeatedly([&](Event* event) {
+    if (event->type() == EventType::kMousePressed) {
+      first_window_press_counts.push_back(
+          event->AsMouseEvent()->GetClickCount());
+    } else if (event->type() == EventType::kMouseReleased) {
+      first_window_release_counts.push_back(
+          event->AsMouseEvent()->GetClickCount());
+    }
+  });
+  EXPECT_CALL(other_delegate, DispatchEvent(_))
+      .WillRepeatedly([&](Event* event) {
+        if (event->type() == EventType::kMousePressed) {
+          second_window_press_counts.push_back(
+              event->AsMouseEvent()->GetClickCount());
+        } else if (event->type() == EventType::kMouseReleased) {
+          second_window_release_counts.push_back(
+              event->AsMouseEvent()->GetClickCount());
+        }
+      });
+
+  PostToServerAndWait([first_id = window_->root_surface()->get_surface_id()](
+                          wl::TestWaylandServerThread* server) {
+    auto* const first_surface =
+        server->GetObject<wl::MockSurface>(first_id)->resource();
+    auto* const pointer = server->seat()->pointer()->resource();
+    wl_pointer_send_enter(pointer, server->GetNextSerial(), first_surface,
+                          wl_fixed_from_int(10), wl_fixed_from_int(10));
+    wl_pointer_send_frame(pointer);
+    wl_pointer_send_button(pointer, server->GetNextSerial(),
+                           server->GetNextTime(), BTN_LEFT,
+                           WL_POINTER_BUTTON_STATE_PRESSED);
+    wl_pointer_send_frame(pointer);
+    wl_pointer_send_button(pointer, server->GetNextSerial(),
+                           server->GetNextTime(), BTN_LEFT,
+                           WL_POINTER_BUTTON_STATE_RELEASED);
+    wl_pointer_send_frame(pointer);
+    wl_pointer_send_leave(pointer, server->GetNextSerial(), first_surface);
+    wl_pointer_send_frame(pointer);
+  });
+
+  // Advance mock time so EventTimeForNow() is distinct and within the 500ms
+  // double-click interval.
+  task_environment_.FastForwardBy(base::Milliseconds(50));
+
+  PostToServerAndWait(
+      [second_id = other_window->root_surface()->get_surface_id()](
+          wl::TestWaylandServerThread* server) {
+        auto* const second_surface =
+            server->GetObject<wl::MockSurface>(second_id)->resource();
+        auto* const pointer = server->seat()->pointer()->resource();
+        wl_pointer_send_enter(pointer, server->GetNextSerial(), second_surface,
+                              wl_fixed_from_int(10), wl_fixed_from_int(10));
+        wl_pointer_send_frame(pointer);
+        wl_pointer_send_button(pointer, server->GetNextSerial(),
+                               server->GetNextTime(), BTN_LEFT,
+                               WL_POINTER_BUTTON_STATE_PRESSED);
+        wl_pointer_send_frame(pointer);
+        wl_pointer_send_button(pointer, server->GetNextSerial(),
+                               server->GetNextTime(), BTN_LEFT,
+                               WL_POINTER_BUTTON_STATE_RELEASED);
+        wl_pointer_send_frame(pointer);
+      });
+
+  for (int i = 0; i < 3; ++i) {
+    task_environment_.FastForwardBy(base::Milliseconds(50));
+
+    PostToServerAndWait([](wl::TestWaylandServerThread* server) {
+      auto* const pointer = server->seat()->pointer()->resource();
+      wl_pointer_send_button(pointer, server->GetNextSerial(),
+                             server->GetNextTime(), BTN_LEFT,
+                             WL_POINTER_BUTTON_STATE_PRESSED);
+      wl_pointer_send_frame(pointer);
+      wl_pointer_send_button(pointer, server->GetNextSerial(),
+                             server->GetNextTime(), BTN_LEFT,
+                             WL_POINTER_BUTTON_STATE_RELEASED);
+      wl_pointer_send_frame(pointer);
+    });
+  }
+
+  EXPECT_THAT(first_window_press_counts, ::testing::ElementsAre(1));
+  EXPECT_THAT(first_window_release_counts, ::testing::ElementsAre(1));
+  EXPECT_THAT(second_window_press_counts, ::testing::ElementsAre(1, 2, 3, 1));
+  EXPECT_THAT(second_window_release_counts, ::testing::ElementsAre(1, 2, 3, 1));
 }
 
 INSTANTIATE_TEST_SUITE_P(

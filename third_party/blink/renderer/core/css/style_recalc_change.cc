@@ -71,7 +71,7 @@ bool StyleRecalcChange::ShouldRecalcStyleFor(const Node& node) const {
 
 bool StyleRecalcChange::ShouldUpdatePseudoElement(
     const PseudoElement& pseudo_element) const {
-  if (UpdatePseudoElements()) {
+  if (UpdatePseudoElements() || MarkReattachLayoutTree()) {
     return true;
   }
   if (pseudo_element.NeedsStyleRecalc()) {
@@ -150,7 +150,7 @@ String StyleRecalcChange::ToString() const {
     }
   }
   builder.Append("}");
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 StyleRecalcChange::Flags StyleRecalcChange::FlagsForChildren(

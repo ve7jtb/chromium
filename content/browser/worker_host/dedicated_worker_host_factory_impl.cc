@@ -23,10 +23,13 @@
 #include "content/public/common/content_client.h"
 #include "mojo/public/cpp/bindings/message.h"
 #include "net/storage_access_api/status.h"
+#include "services/network/public/cpp/permissions_policy/permissions_policy.h"
 #include "services/network/public/mojom/client_security_state.mojom.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
+#include "third_party/blink/public/common/web_preferences/web_preferences.h"
+#include "url/url_constants.h"
 
 namespace content {
 
@@ -107,8 +110,8 @@ void DedicatedWorkerHostFactoryImpl::CreateWorkerHostAndStartScriptLoad(
     blink::mojom::FetchClientSettingsObjectPtr
         outside_fetch_client_settings_object,
     mojo::PendingRemote<blink::mojom::BlobURLToken> blob_url_token,
-    mojo::PendingRemote<blink::mojom::DedicatedWorkerHostFactoryClient>
-        client) {
+    mojo::PendingRemote<blink::mojom::DedicatedWorkerHostFactoryClient> client,
+    const network::ParsedPermissionsPolicy& allow_parameter) {
   TRACE_EVENT(
       "loading",
       "DedicatedWorkerHostFactoryImpl::CreateWorkerHostAndStartScriptLoad",
@@ -134,8 +137,9 @@ void DedicatedWorkerHostFactoryImpl::CreateWorkerHostAndStartScriptLoad(
   auto* worker_process_host = RenderProcessHost::FromID(worker_process_id_);
   auto* service =
       GetDedicatedWorkerServiceImplForRenderProcessHost(worker_process_host);
-  if (!service)
+  if (!service) {
     return;
+  }
 
   if (service->HasToken(token)) {
     mojo::ReportBadMessage("DWH_INVALID_WORKER_TOKEN");
@@ -185,7 +189,56 @@ void DedicatedWorkerHostFactoryImpl::CreateWorkerHostAndStartScriptLoad(
     }
   }
 
-  mojo::PendingRemote<blink::mojom::DedicatedWorkerHost> pending_remote_host;
+  const blink::DedicatedWorkerToken* const create_worker_token =
+      std::get_if<blink::DedicatedWorkerToken>(&creator_);
+  const DedicatedWorkerHost* const creator_worker =
+      create_worker_token
+          ? service->GetDedicatedWorkerHostFromToken(*create_worker_token)
+          : nullptr;
+
+  RenderFrameHostImpl* creator_rfh = nullptr;
+  if (const GlobalRenderFrameHostId* render_frame_host_id =
+          std::get_if<GlobalRenderFrameHostId>(&creator_)) {
+    creator_rfh = RenderFrameHostImpl::FromID(*render_frame_host_id);
+    CHECK(creator_rfh);
+  }
+  if (!creator_rfh && !creator_worker) {
+    mojo::Remote<blink::mojom::DedicatedWorkerHostFactoryClient>(
+        std::move(client))
+        ->OnScriptLoadStartFailed();
+    return;
+  }
+  const bool creator_renderer_origin_is_opaque =
+      creator_worker && creator_worker->renderer_origin().opaque();
+
+  if (creator_storage_key_.origin().opaque() ||
+      !creator_storage_key_.origin().IsSameOriginWith(script_url)) {
+    const blink::web_pref::WebPreferences& prefs =
+        static_cast<RenderFrameHostImpl&>(render_frame_host())
+            .GetOrCreateWebPreferences();
+    const bool file_url_support = DoesCreatorAllowFileUrlSupport(
+        creator_storage_key_.origin(), creator_worker ? nullptr : &prefs,
+        creator_worker ? creator_worker->file_url_support() : false);
+    const bool allows_cross_origin_by_web_prefs =
+        DoesWebPreferencesAllowCrossOriginWorkerScript(
+            creator_storage_key_.origin(), prefs);
+    if (!IsDedicatedWorkerScriptRequestAllowed(
+            creator_storage_key_.origin(), creator_renderer_origin_is_opaque,
+            script_url, file_url_support, allows_cross_origin_by_web_prefs,
+            worker_process_host->GetBrowserContext())) {
+      mojo::Remote<blink::mojom::DedicatedWorkerHostFactoryClient>(
+          std::move(client))
+          ->OnScriptLoadStartFailed();
+      return;
+    }
+  }
+
+  const network::PermissionsPolicy* creator_permissions_policy =
+      creator_rfh ? creator_rfh->GetPermissionsPolicy()
+                  : creator_worker->GetPermissionsPolicy();
+  if (creator_rfh) {
+    CHECK(creator_permissions_policy);
+  }
 
   bool is_opaque_origin_enabled =
       GetContentClient()->browser()->IsDataUrlInWebWorkerOpaqueOriginEnabled(
@@ -196,10 +249,30 @@ void DedicatedWorkerHostFactoryImpl::CreateWorkerHostAndStartScriptLoad(
 
   // The origin used by this dedicated worker on the renderer side. This will
   // be the same as the storage key's origin, except in the case of data: URL
-  // workers, as described in the linked bug.
+  // workers (or nested blob:null/ workers created by them) when
+  // kDataUrlWorkerOpaqueOrigin is disabled, as described in the linked bug.
   // TODO(crbug.com/40051700): Make the storage key's origin always match this.
   url::Origin renderer_origin = CalculateWorkerRendererOrigin(
-      script_url, worker_storage_key, is_opaque_origin_enabled);
+      script_url, worker_storage_key, is_opaque_origin_enabled,
+      creator_renderer_origin_is_opaque);
+
+  if (base::FeatureList::IsEnabled(
+          blink::features::kPermissionsPolicyForDedicatedWorkers)) {
+    if (!creator_permissions_policy) {
+      mojo::ReportBadMessage("DWH_CREATOR_PERMISSIONS_POLICY_NOT_SET");
+      return;
+    }
+    for (const auto& decl : allow_parameter) {
+      if (decl.Contains(renderer_origin) &&
+          !creator_permissions_policy->CanDelegateFeatureToOrigin(
+              decl.feature, renderer_origin)) {
+        mojo::ReportBadMessage("DWH_INVALID_PERMISSIONS_POLICY");
+        return;
+      }
+    }
+  }
+
+  mojo::PendingRemote<blink::mojom::DedicatedWorkerHost> pending_remote_host;
 
   auto* host = new DedicatedWorkerHost(
       service, token, worker_process_host, creator_, ancestor_document_,
@@ -208,7 +281,7 @@ void DedicatedWorkerHostFactoryImpl::CreateWorkerHostAndStartScriptLoad(
       creator_policies_, std::move(creator_coep_reporter_),
       creator_network_restrictions_id_,
       pending_remote_host.InitWithNewPipeAndPassReceiver(),
-      storage_access_api_status);
+      storage_access_api_status, creator_permissions_policy, allow_parameter);
   mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker> broker;
   host->BindBrowserInterfaceBrokerReceiver(
       broker.InitWithNewPipeAndPassReceiver());
@@ -227,13 +300,6 @@ void DedicatedWorkerHostFactoryImpl::CreateWorkerHostAndStartScriptLoad(
           credentials_mode, std::move(outside_fetch_client_settings_object),
           std::move(blob_url_token), std::move(remote_client),
           storage_access_api_status));
-
-  const blink::DedicatedWorkerToken* const create_worker_token =
-      std::get_if<blink::DedicatedWorkerToken>(&creator_);
-  const DedicatedWorkerHost* creator_worker =
-      create_worker_token
-          ? service->GetDedicatedWorkerHostFromToken(*create_worker_token)
-          : nullptr;
 
   // We are about to start fetching from the browser process and we want
   // devtools to be able to instrument the URLLoaderFactory. This call will

@@ -64,9 +64,7 @@ Scheduler::Scheduler(
       begin_impl_frame_tracker_(FROM_HERE) {
   if (settings.wait_for_all_pipeline_stages_before_draw) {
     state_machine_ = std::make_unique<HeadlessSchedulerStateMachine>(settings);
-  } else if (settings.using_synchronous_renderer_compositor &&
-             base::FeatureList::IsEnabled(
-                 features::kWebviewSchedulerStateMachine)) {
+  } else if (settings.using_synchronous_renderer_compositor) {
     state_machine_ = std::make_unique<WebviewSchedulerStateMachine>(settings);
   } else {
     state_machine_ = std::make_unique<SchedulerStateMachine>(settings);
@@ -247,6 +245,11 @@ void Scheduler::SendEarlyFinalBeginMainFrame() {
     }
     TRACE_EVENT_INSTANT("cc", "Scheduler::BeginFrameDropped");
     SendDidNotProduceFrame(pending_args, FrameSkippedReason::kRecoverLatency);
+  }
+
+  if (!state_machine_->BeginFrameNeeded()) {
+    ProcessScheduledActions();
+    return;
   }
 
   // Calculate intervals after potentially finishing the current frame.
@@ -624,8 +627,13 @@ void Scheduler::OnDrawForLayerTreeFrameSink(bool resourceless_software_draw,
   state_machine_->SetSkipDraw(skip_draw);
   OnBeginImplFrameDeadline();
 
-  state_machine_->OnBeginImplFrameIdle();
-  ProcessScheduledActions();
+  // If `OnBeginImplFrameDeadline()` did not finish an active impl frame (i.e.
+  // we entered while `IDLE`), transition back to `IDLE` and process actions.
+  if (state_machine_->begin_impl_frame_state() !=
+      SchedulerStateMachine::BeginImplFrameState::IDLE) {
+    state_machine_->OnBeginImplFrameIdle();
+    ProcessScheduledActions();
+  }
   state_machine_->SetResourcelessSoftwareDraw(false);
 }
 
@@ -663,6 +671,10 @@ void Scheduler::BeginImplFrameWithDeadline(const viz::BeginFrameArgs& args) {
     TRACE_EVENT_INSTANT("cc", "Scheduler::MissedBeginFrameDropped");
     skipped_last_frame_missed_exceeded_deadline_ = true;
     SendDidNotProduceFrame(args, FrameSkippedReason::kRecoverLatency);
+    // Re-run `ProcessScheduledActions()` in case this dropped a pending
+    // BeginFrame that was suppressing a manual BeginFrame (e.g. for a
+    // ViewTransition snapshot `kSave` frame).
+    ProcessScheduledActions();
     return;
   }
   skipped_last_frame_missed_exceeded_deadline_ = false;
@@ -1240,6 +1252,15 @@ void Scheduler::ClearHistory() {
 void Scheduler::SetRequestHighFramerate(bool flag) {
   TRACE_EVENT("blink", __PRETTY_FUNCTION__);
   state_machine_->SetRequestHighFramerate(flag);
+}
+
+void Scheduler::SetViewTransitionSnapshotCapturing(bool capturing) {
+  if (state_machine_->view_transition_snapshot_state().IsCapturing() ==
+      capturing) {
+    return;
+  }
+  state_machine_->SetViewTransitionSnapshotCapturing(capturing);
+  ProcessScheduledActions();
 }
 
 }  // namespace cc

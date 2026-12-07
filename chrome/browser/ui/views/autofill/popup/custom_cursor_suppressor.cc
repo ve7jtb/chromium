@@ -14,6 +14,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_frame_host.h"
@@ -142,9 +143,10 @@ void CustomCursorSuppressor::OnTabStripModelChanged(
     TabStripModel* tab_strip_model,
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
-  if (selection.active_tab_changed() && selection.new_contents) {
-    MaybeObserveNavigationsInWebContents(*selection.new_contents);
-    SuppressForWebContents(*selection.new_contents);
+  tabs::TabInterface* const new_tab = selection.new_state.active_tab();
+  if (selection.active_tab_changed() && new_tab && new_tab->GetContents()) {
+    MaybeObserveNavigationsInWebContents(*new_tab->GetContents());
+    SuppressForWebContents(*new_tab->GetContents());
   }
 }
 

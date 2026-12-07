@@ -19,6 +19,7 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
+#include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
 #include "chrome/browser/signin/signin_util.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
@@ -32,8 +33,7 @@
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/primary_account_mutator.h"
-#include "components/supervised_user/core/common/pref_names.h"
-#include "components/sync_preferences/pref_service_syncable.h"
+#include "components/supervised_user/core/browser/supervised_user_test_environment.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/test_web_contents_factory.h"
 #include "content/public/test/test_web_ui.h"
@@ -73,15 +73,15 @@ void VerifyProfileEntry(const base::DictValue& dict,
 
 class ProfilePickerHandlerTest : public testing::Test {
  public:
-  explicit ProfilePickerHandlerTest(bool is_glic_version = false)
-      : is_glic_version_(is_glic_version),
-        profile_manager_(TestingBrowserProcess::GetGlobal()) {
-  }
+  explicit ProfilePickerHandlerTest(ProfilePickerHandler::Version version =
+                                        ProfilePickerHandler::Version::kRegular)
+      : version_(version),
+        profile_manager_(TestingBrowserProcess::GetGlobal()) {}
 
   void SetUp() override {
     ASSERT_TRUE(profile_manager_.SetUp());
 
-    handler_ = std::make_unique<ProfilePickerHandler>(is_glic_version_);
+    handler_ = std::make_unique<ProfilePickerHandler>(version_);
     web_ui_profile_ = GetWebUIProfile();
     web_ui_.set_web_contents(
         web_contents_factory_.CreateWebContents(web_ui_profile_));
@@ -138,16 +138,12 @@ class ProfilePickerHandlerTest : public testing::Test {
     VerifyProfileListWasPushed(ordered_profile_entries);
   }
 
-  // Creates a new testing profile, sets its supervision status
-  // and returns its `ProfileAttributesEntry`.
+  // Creates a new testing profile and returns its `ProfileAttributesEntry`.
   ProfileAttributesEntry* CreateTestingProfile(
-      const std::string& profile_name,
-      const bool is_supervised = false) {
+      const std::string& profile_name) {
     auto* profile = profile_manager()->CreateTestingProfile(
-        profile_name, std::unique_ptr<sync_preferences::PrefServiceSyncable>(),
-        base::UTF8ToUTF16(profile_name), /*avatar_id=*/0,
-        /*testing_factories=*/{},
-        /*is_supervised_profile=*/is_supervised);
+        profile_name, IdentityTestEnvironmentProfileAdaptor::
+                          GetIdentityTestEnvironmentFactories());
     ProfileAttributesEntry* entry =
         profile_manager()
             ->profile_attributes_storage()
@@ -167,7 +163,7 @@ class ProfilePickerHandlerTest : public testing::Test {
   }
 
  private:
-  const bool is_glic_version_;
+  const ProfilePickerHandler::Version version_;
 
   content::BrowserTaskEnvironment task_environment_;
   TestingProfileManager profile_manager_;
@@ -358,16 +354,38 @@ TEST_F(ProfilePickerHandlerTest, OmittedProfileOnInit) {
 // Tests the behavior of the profile picker handler in presence of supervised
 // profiles.
 class SupervisedProfilePickerHandlerTest : public ProfilePickerHandlerTest {
+ protected:
+  signin::IdentityManager* GetIdentityManagerForProfile(
+      const ProfileAttributesEntry* entry) {
+    Profile* profile = profile_manager()->profile_manager()->GetProfileByPath(
+        entry->GetPath());
+    CHECK(profile);
+    return IdentityManagerFactory::GetForProfile(profile);
+  }
 };
 
 TEST_F(SupervisedProfilePickerHandlerTest,
        AddSupervisedProfileDisablesGuestMode) {
   ProfileAttributesEntry* profile_a = CreateTestingProfile("A");
+  // During Profile Picker sign-in, a new profile is omitted from the picker
+  // until sign-in completes.
+  ProfileAttributesEntry* profile_b = CreateTestingProfile("B");
+  profile_b->SetIsEphemeral(true);
+  profile_b->SetIsOmitted(true);
+
   InitializeMainViewAndVerifyProfileList({profile_a});
   web_ui()->ClearTrackedCalls();
 
-  // Adding a new supervised profile should disable the guest mode.
-  CreateTestingProfile("B", /*is_supervised=*/true);
+  // Signing into a supervised account while the profile is still omitted keeps
+  // guest mode enabled until the profile is revealed.
+  supervised_user::SupervisedUserTestEnvironment::EnableSupervisedAccount(
+      GetIdentityManagerForProfile(profile_b));
+  VerifyIfGuestModeUpdateWasCalled(/*expected_guest_mode=*/true);
+  web_ui()->ClearTrackedCalls();
+
+  // Revealing the newly signed-in supervised profile should disable guest mode.
+  profile_b->SetIsOmitted(false);
+  VerifyProfileListWasPushed({profile_a, profile_b});
   VerifyIfGuestModeUpdateWasCalled(/*expected_guest_mode=*/false);
   web_ui()->ClearTrackedCalls();
 }
@@ -375,10 +393,12 @@ TEST_F(SupervisedProfilePickerHandlerTest,
 TEST_F(SupervisedProfilePickerHandlerTest,
        RemoveLastSupervisedProfileEnablesGuestMode) {
   ProfileAttributesEntry* profile_a = CreateTestingProfile("A");
-  ProfileAttributesEntry* profile_b =
-      CreateTestingProfile("B", /*is_supervised=*/true);
-  ProfileAttributesEntry* profile_c =
-      CreateTestingProfile("C", /*is_supervised=*/true);
+  ProfileAttributesEntry* profile_b = CreateTestingProfile("B");
+  ProfileAttributesEntry* profile_c = CreateTestingProfile("C");
+  supervised_user::SupervisedUserTestEnvironment::EnableSupervisedAccount(
+      GetIdentityManagerForProfile(profile_b));
+  supervised_user::SupervisedUserTestEnvironment::EnableSupervisedAccount(
+      GetIdentityManagerForProfile(profile_c));
 
   InitializeMainViewAndVerifyProfileList({profile_a, profile_b, profile_c});
   web_ui()->ClearTrackedCalls();
@@ -402,18 +422,13 @@ TEST_F(SupervisedProfilePickerHandlerTest,
        SettingSupervisedProfileRemovesGuestMode) {
   ProfileAttributesEntry* profile_a = CreateTestingProfile("A");
   ProfileAttributesEntry* profile_b = CreateTestingProfile("B");
-  Profile* profile_b_ptr =
-      profile_manager()->profile_manager()->GetProfileByPath(
-          profile_b->GetPath());
-  CHECK(profile_b_ptr);
 
   InitializeMainViewAndVerifyProfileList({profile_a, profile_b});
   web_ui()->ClearTrackedCalls();
 
   // Make Profile B supervised.
-  profile_b_ptr->AsTestingProfile()->SetIsSupervisedProfile();
-  profile_b->SetSupervisedUserId(
-      profile_b_ptr->GetPrefs()->GetString(prefs::kSupervisedUserId));
+  supervised_user::SupervisedUserTestEnvironment::EnableSupervisedAccount(
+      GetIdentityManagerForProfile(profile_b));
 
   // Guest mode should be set to disabled.
   VerifyIfGuestModeUpdateWasCalled(/*expected_guest_mode=*/false);
@@ -423,18 +438,20 @@ TEST_F(SupervisedProfilePickerHandlerTest,
 // Regression test for crbug.com/378067760.
 TEST_F(SupervisedProfilePickerHandlerTest,
        RemovingSupervisionFromProfileTriggersProfileUpdate) {
-  ProfileAttributesEntry* profile =
-      CreateTestingProfile("A", /*is_supervised=*/true);
-  Profile* profile_ptr = profile_manager()->profile_manager()->GetProfileByPath(
-      profile->GetPath());
-  CHECK(profile_ptr);
+  ProfileAttributesEntry* profile = CreateTestingProfile("A");
+  signin::IdentityManager* identity_manager =
+      GetIdentityManagerForProfile(profile);
+
+  // Make the profile supervised.
+  supervised_user::SupervisedUserTestEnvironment::EnableSupervisedAccount(
+      identity_manager);
 
   InitializeMainViewAndVerifyProfileList({profile});
   web_ui()->ClearTrackedCalls();
 
   // Remove supervision from the profile.
-  profile_ptr->AsTestingProfile()->SetIsSupervisedProfile(false);
-  profile->SetSupervisedUserId("");
+  supervised_user::SupervisedUserTestEnvironment::EnableRegularAccount(
+      identity_manager);
 
   // An update of of the profile was triggered.
   // The method contains checks for the avatar badge.
@@ -577,7 +594,7 @@ TEST_F(ProfilePickerHandlerTest, ProfilesOrderChangedExternally) {
 class ProfilePickerHandlerGlicVersionTest : public ProfilePickerHandlerTest {
  public:
   ProfilePickerHandlerGlicVersionTest()
-      : ProfilePickerHandlerTest(/*is_glic_version=*/true) {}
+      : ProfilePickerHandlerTest(ProfilePickerHandler::Version::kGlic) {}
 };
 
 TEST_F(ProfilePickerHandlerGlicVersionTest, FilteringProfileEntries) {
@@ -770,8 +787,8 @@ TEST_F(ProfilePickerHandlerTest,
   web_ui()->HandleReceivedMessage("confirmProfileSwitch", omitted_args);
   EXPECT_TRUE(web_ui()->call_data().empty());
 
-  // When `ProfilePicker` is not open (e.g. `chrome://profile-picker` loaded in
-  // a regular tab), confirming a switch to a locked profile is a safe no-op.
+  // When `ProfilePicker` is not open, confirming a switch to a locked profile
+  // is a safe no-op.
   ASSERT_FALSE(ProfilePicker::IsOpen());
   base::ListValue args;
   args.Append(base::FilePathToValue(entry->GetPath()));
@@ -862,5 +879,90 @@ TEST_F(ProfilePickerHandlerTest, ResetPickerButtons) {
   web_ui()->ClearTrackedCalls();
   handler()->ResetPickerButtons();
   EXPECT_FALSE(handler()->IsJavascriptAllowed());
+  EXPECT_TRUE(web_ui()->call_data().empty());
+}
+
+class ProfilePickerHandlerOmniboxEverywhereVersionTest
+    : public ProfilePickerHandlerTest {
+ public:
+  ProfilePickerHandlerOmniboxEverywhereVersionTest()
+      : ProfilePickerHandlerTest(
+            ProfilePickerHandler::Version::kOmniboxEverywhere) {}
+};
+
+TEST_F(ProfilePickerHandlerOmniboxEverywhereVersionTest, AllProfilesDisplayed) {
+  ProfileAttributesEntry* profile_a = CreateTestingProfile("A");
+  ProfileAttributesEntry* profile_b = CreateTestingProfile("B");
+
+  InitializeMainViewAndVerifyProfileList({profile_a, profile_b});
+}
+
+TEST_F(ProfilePickerHandlerOmniboxEverywhereVersionTest,
+       LockedProfileReauthShowsNotSupportedError) {
+  signin_util::ScopedForceSigninSetterForTesting force_signin_setter{true};
+  ProfileAttributesEntry* entry = CreateTestingProfile("LockedProfile");
+  InitializeMainViewAndVerifyProfileList({entry});
+
+  entry->SetActiveTimeToNow();
+  entry->LockForceSigninProfile(true);
+  entry->SetAuthInfo(GaiaId("gaia_id"), u"user@gmail.com",
+                     /*is_consented_primary_account=*/false);
+  web_ui()->ClearTrackedCalls();
+
+  base::ListValue args;
+  args.Append(base::FilePathToValue(entry->GetPath()));
+  web_ui()->HandleReceivedMessage("launchSelectedProfile", args);
+
+  ForceSigninUIError::UiTexts expected_error =
+      ForceSigninUIError::ReauthNotSupportedByOmniboxEverywhereFlow()
+          .GetErrorTexts();
+  ASSERT_EQ(web_ui()->call_data().size(), 2u);
+  EXPECT_EQ("display-signin-error-dialog",
+            web_ui()->call_data()[0]->arg1()->GetString());
+  EXPECT_EQ(base::UTF16ToUTF8(expected_error.first),
+            web_ui()->call_data()[0]->arg2()->GetString());
+  EXPECT_EQ("reset-picker-buttons",
+            web_ui()->call_data()[1]->arg1()->GetString());
+  EXPECT_FALSE(web_ui()->call_data()[1]->arg2()->GetBool());
+}
+
+TEST_F(ProfilePickerHandlerOmniboxEverywhereVersionTest,
+       UnusedLockedDefaultProfileShowsNotSupportedError) {
+  signin_util::ScopedForceSigninSetterForTesting force_signin_setter{true};
+  ProfileAttributesEntry* entry = CreateTestingProfile("UnusedDefaultProfile");
+  InitializeMainViewAndVerifyProfileList({entry});
+
+  entry->LockForceSigninProfile(true);
+  ASSERT_TRUE(entry->GetActiveTime().is_null());
+  web_ui()->ClearTrackedCalls();
+
+  base::ListValue args;
+  args.Append(base::FilePathToValue(entry->GetPath()));
+  web_ui()->HandleReceivedMessage("launchSelectedProfile", args);
+
+  ForceSigninUIError::UiTexts expected_error =
+      ForceSigninUIError::ReauthNotSupportedByOmniboxEverywhereFlow()
+          .GetErrorTexts();
+  ASSERT_EQ(web_ui()->call_data().size(), 2u);
+  EXPECT_EQ("display-signin-error-dialog",
+            web_ui()->call_data()[0]->arg1()->GetString());
+  EXPECT_EQ(base::UTF16ToUTF8(expected_error.first),
+            web_ui()->call_data()[0]->arg2()->GetString());
+  EXPECT_EQ("reset-picker-buttons",
+            web_ui()->call_data()[1]->arg1()->GetString());
+  EXPECT_FALSE(web_ui()->call_data()[1]->arg2()->GetBool());
+}
+
+TEST_F(ProfilePickerHandlerOmniboxEverywhereVersionTest,
+       DisabledActionsAreNoOps) {
+  ProfileAttributesEntry* profile_a = CreateTestingProfile("A");
+  InitializeMainViewAndVerifyProfileList({profile_a});
+  web_ui()->ClearTrackedCalls();
+
+  web_ui()->HandleReceivedMessage("selectNewAccount", base::ListValue());
+  web_ui()->HandleReceivedMessage("continueWithoutAccount", base::ListValue());
+  web_ui()->HandleReceivedMessage("launchGuestProfile", base::ListValue());
+  web_ui()->HandleReceivedMessage("cancelProfileSwitch", base::ListValue());
+
   EXPECT_TRUE(web_ui()->call_data().empty());
 }

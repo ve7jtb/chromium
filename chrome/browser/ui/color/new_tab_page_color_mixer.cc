@@ -170,15 +170,20 @@ void AddCustomThemeThreadsRailColors(
       ui::PickGoogleColor(gfx::kGoogleGrey500,
                           kColorNewTabPageThreadsRailBackground,
                           color_utils::kMinimumReadableContrastRatio));
-  const ui::ColorTransform elevated_surface =
-      ui::SelectBasedOnDarkInput(kColorNewTabPageThreadsRailBackground,
-                                 gfx::kGoogleGrey900, SK_ColorWHITE);
+  const ui::ColorTransform elevated_surface = ui::SelectBasedOnDarkInput(
+      kColorNewTabPageThreadsRailBackground,
+      ui::AlphaBlend(SK_ColorWHITE, kColorNewTabPageThreadsRailBackground,
+                     0.08f * SK_AlphaOPAQUE),
+      SK_ColorWHITE);
   mixer[kColorNewTabPageThreadsRailFlyoutMenuBackground] = elevated_surface;
   mixer[kColorNewTabPageThreadsRailTooltipContainer] = elevated_surface;
   mixer[kColorNewTabPageThreadsRailSurfaceContainer] = elevated_surface;
   mixer[kColorNewTabPageThreadsRailSurfaceContainerHigh] =
-      ui::SelectBasedOnDarkInput(kColorNewTabPageThreadsRailBackground,
-                                 gfx::kGoogleGrey800, gfx::kGoogleGrey100);
+      ui::SelectBasedOnDarkInput(
+          kColorNewTabPageThreadsRailBackground,
+          ui::AlphaBlend(SK_ColorWHITE, kColorNewTabPageThreadsRailBackground,
+                         0.04f * SK_AlphaOPAQUE),
+          gfx::kGoogleGrey050);
   mixer[kColorNewTabPageThreadsRailPrimary] =
       ui::PickGoogleColor(ui::kColorButtonBackgroundProminent,
                           kColorNewTabPageThreadsRailBackground,
@@ -467,6 +472,11 @@ void AddSearchboxColors(ui::ColorMixer& mixer,
   mixer[kColorSearchboxResultsUrl] = {gfx::kGoogleBlue700};
   mixer[kColorSearchboxResultsUrlSelected] = {gfx::kGoogleBlue700};
   mixer[kColorSearchboxSearchIconBackground] = {gfx::kGoogleGrey700};
+  mixer[kColorSearchboxLensVoiceIconBackground] = {gfx::kGoogleBlue600};
+  mixer[kColorSearchboxSelectionBackground] = {
+      kColorOmniboxSelectionBackground};
+  mixer[kColorSearchboxSelectionForeground] = {
+      kColorOmniboxSelectionForeground};
   mixer[kColorSearchboxResultsIcon] = {gfx::kGoogleGrey700};
   mixer[kColorSearchboxResultsIconFocusedOutline] = {gfx::kGoogleBlue600};
   mixer[kColorSearchboxShadow] =
@@ -646,6 +656,18 @@ void AddWebThemeNewTabPageColors(ui::ColorMixer& mixer, bool dark_mode) {
       {dark_mode ? gfx::kGoogleBlue900 : gfx::kGoogleBlue100}};
   mixer[kColorNewTabPageModuleCalendarDividerColor] = {
       {dark_mode ? gfx::kGoogleBlue900 : gfx::kGoogleBlue100}};
+  mixer[kColorNewTabPageModuleLaunchpadSuccessBackground] =
+      ui::SelectBasedOnDarkInput(
+          kColorNewTabPageModuleItemBackground,
+          ui::AlphaBlend(gfx::kGoogleGreen300,
+                         kColorNewTabPageModuleItemBackground,
+                         /* 16% opacity */ 0.16f * SK_AlphaOPAQUE),
+          gfx::kGoogleGreen050);
+  mixer[kColorNewTabPageModuleLaunchpadSuccessForeground] =
+      ui::PickGoogleColorTwoBackgrounds(
+          gfx::kGoogleGreen700, kColorNewTabPageModuleBackground,
+          kColorNewTabPageModuleLaunchpadSuccessBackground,
+          color_utils::kMinimumReadableContrastRatio);
   if (dark_mode) {
     mixer[kColorNewTabPageHistoryClustersModuleItemBackground] = {
         kColorNewTabPageBackground};
@@ -732,12 +754,18 @@ void AddWebThemeNewTabPageColors(ui::ColorMixer& mixer, bool dark_mode) {
       dark_mode ? gfx::kGoogleGrey800 : gfx::kGoogleGrey100};
   mixer[kColorNewTabPageThreadsRailFlyoutMenuBackground] = {
       ui::kColorMenuBackground};
-  mixer[kColorNewTabPageThreadsRailContainerBackground] = ui::AlphaBlend(
-      kColorNewTabPageThreadsRailPrimaryFont,
-      kColorNewTabPageThreadsRailBackground, 0.08f * SK_AlphaOPAQUE);
-  mixer[kColorNewTabPageThreadsRailSurfaceContainer] = {
-      kColorNewTabPageBackgroundOverride};
-  mixer[kColorNewTabPageThreadsRailSurfaceContainerHigh] = {kColorToolbar};
+  mixer[kColorNewTabPageThreadsRailContainerBackground] = {
+      kColorNewTabPageThreadsRailSurfaceContainer};
+  mixer[kColorNewTabPageThreadsRailSurfaceContainer] =
+      dark_mode
+          ? ui::AlphaBlend(SK_ColorWHITE, kColorNewTabPageThreadsRailBackground,
+                           0.08f * SK_AlphaOPAQUE)
+          : ui::ColorTransform(SK_ColorWHITE);
+  mixer[kColorNewTabPageThreadsRailSurfaceContainerHigh] =
+      dark_mode
+          ? ui::AlphaBlend(SK_ColorWHITE, kColorNewTabPageThreadsRailBackground,
+                           0.04f * SK_AlphaOPAQUE)
+          : ui::ColorTransform(gfx::kGoogleGrey050);
   mixer[kColorNewTabPageThreadsRailSurfaceContainerHighest] = {
       kColorNewTabPageControlBackgroundHovered};
   mixer[kColorNewTabPageThreadsRailPrimary] = {

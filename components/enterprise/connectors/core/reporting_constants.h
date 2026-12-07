@@ -141,8 +141,18 @@ inline constexpr char kSaasUsageUmaMetricName[] =
     "Enterprise.ReportingEvent.SaasUsage.";
 inline constexpr char kBrowserLaunchUmaMetricName[] =
     "Enterprise.ReportingEvent.BrowserLaunch.";
+inline constexpr char kBrowserHistogramUmaMetricName[] =
+    "Enterprise.ReportingEvent.BrowserHistogram.";
 inline constexpr char kUnknownUmaMetricName[] =
     "Enterprise.ReportingEvent.Unknown.";
+
+// Pref that maps to the "EnterpriseRealTimeUrlCheckMode" policy.
+// The "safebrowsing" prefix is kept for backward compatibility as this constant
+// used to be in a SB file.
+inline constexpr char kEnterpriseRealTimeUrlCheckMode[] =
+    "safebrowsing.enterprise_real_time_url_check_mode";
+inline constexpr char kEnterpriseRealTimeUrlCheckScope[] =
+    "safebrowsing.enterprise_real_time_url_check_scope";
 
 enum EnterpriseRealTimeUrlCheckMode : int {
   REAL_TIME_CHECK_DISABLED = 0,

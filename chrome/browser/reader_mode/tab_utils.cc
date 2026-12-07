@@ -39,9 +39,10 @@
 #include "chrome/browser/android/tab_android.h"
 #endif
 
+namespace reader_mode {
+
 namespace {
 
-using reader_mode::ReaderModeServiceFactory;
 using web_distiller::DistilledArticleProto;
 using web_distiller::DistillerPage;
 using web_distiller::SourcePageHandle;
@@ -103,6 +104,7 @@ void SelfDeletingRequestDelegate::DeleteSelf() {
     return;
   }
   deleting_ = true;
+  Observe(nullptr);
 
   // Ensure the callback is executed if the delegate is deleted before the
   // article distillation finishes (e.g. the user navigates away). The callback
@@ -110,6 +112,7 @@ void SelfDeletingRequestDelegate::DeleteSelf() {
   if (callback_ && !callback_->is_null()) {
     std::move(callback_.value()).Run(false);
   }
+  viewer_handle_.reset();
   base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE,
                                                                 this);
 }
@@ -264,3 +267,5 @@ void RunHeuristicsOnWebContents(content::WebContents* web_contents,
                          std::move(callback), false)),
       ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
+
+}  // namespace reader_mode

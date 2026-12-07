@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 
+#include "base/check.h"
 #include "base/numerics/clamped_math.h"
 #include "base/time/time.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-blink.h"
@@ -222,7 +223,7 @@ String StringifyMargin(const Vector<Length>& margin) {
     append_length(margin[3]);
   }
 
-  return string_builder.ToString();
+  return string_builder.ReleaseString();
 }
 
 }  // anonymous namespace
@@ -408,6 +409,13 @@ void IntersectionObserver::unobserve(Element* target,
       target->IntersectionObserverData()->GetObservationFor(*this);
   if (!observation)
     return;
+
+  if (root()) {
+    if (auto* controller =
+            root()->GetDocument().GetIntersectionObserverController()) {
+      CHECK(!controller->IsComputingIntersections());
+    }
+  }
 
   observation->Disconnect();
   observations_.erase(observation);

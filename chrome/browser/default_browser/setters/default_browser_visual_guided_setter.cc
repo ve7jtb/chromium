@@ -9,8 +9,10 @@
 #include "base/callback_list.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/notreached.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/types/to_address.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -40,7 +42,26 @@ class DefaultBrowserVisualGuidedSetter::ExecutionRunner
       : profile_(profile), on_complete_(std::move(on_complete)) {}
 
   // Destroying the runner ends the run without reporting.
-  ~ExecutionRunner() override = default;
+  ~ExecutionRunner() override {
+    // Nothing drives the guide tab once this runner is gone (e.g. a newer
+    // setter run replaced it), so close the tab if it's still open.
+    if (content::WebContents* contents = web_contents()) {
+      Observe(nullptr);
+      tab_detach_subscription_ = {};
+      // Close it after the caller returns, since the accept that replaced this
+      // run may come from UI inside the tab.
+      if (auto* tab = tabs::TabInterface::MaybeGetFromContents(contents)) {
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce(
+                           [](base::WeakPtr<tabs::TabInterface> tab) {
+                             if (tab && tab->GetBrowserWindowInterface()) {
+                               tab->Close();
+                             }
+                           },
+                           tab->GetWeakPtr()));
+      }
+    }
+  }
 
   void Run(const ExecuteParams& params) {
     GURL url = GetDefaultBrowserVisualGuideURL();
@@ -64,6 +85,9 @@ class DefaultBrowserVisualGuidedSetter::ExecutionRunner
     Observe(navigation_params.navigated_or_inserted_contents);
 
     if (auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents())) {
+      tab_discard_subscription_ = tab->RegisterWillDiscardContents(
+          base::BindRepeating(&ExecutionRunner::OnTabWillDiscardContents,
+                              weak_ptr_factory_.GetWeakPtr()));
       tab_detach_subscription_ = tab->RegisterWillDetach(base::BindRepeating(
           &ExecutionRunner::OnTabWillDetach, weak_ptr_factory_.GetWeakPtr()));
     }
@@ -79,6 +103,8 @@ class DefaultBrowserVisualGuidedSetter::ExecutionRunner
   }
 
   // content::WebContentsObserver:
+  void WasDiscarded() override { Finish(DefaultBrowserState::NOT_DEFAULT); }
+
   void PrimaryPageChanged(content::Page& page) override {
     if (web_contents() && (!web_contents()->GetLastCommittedURL().SchemeIs(
                                content::kChromeUIScheme) ||
@@ -89,6 +115,12 @@ class DefaultBrowserVisualGuidedSetter::ExecutionRunner
   }
 
  private:
+  void OnTabWillDiscardContents(tabs::TabInterface* tab,
+                                content::WebContents* old_contents,
+                                content::WebContents* new_contents) {
+    Finish(DefaultBrowserState::NOT_DEFAULT);
+  }
+
   void OnTabWillDetach(tabs::TabInterface* tab,
                        tabs::TabInterface::DetachReason reason) {
     if (reason == tabs::TabInterface::DetachReason::kDelete) {
@@ -110,24 +142,31 @@ class DefaultBrowserVisualGuidedSetter::ExecutionRunner
     if (state != DefaultBrowserState::IS_DEFAULT) {
       return;
     }
+    Finish(state);
+  }
+
+  void Finish(DefaultBrowserState state) {
+    // Navigation can notify observers synchronously. End the run first.
+    weak_ptr_factory_.InvalidateWeakPtrs();
     content::WebContents* contents = web_contents();
     Observe(nullptr);
+    tab_discard_subscription_ = {};
     tab_detach_subscription_ = {};
-    if (contents) {
+    manager_subscription_ = {};
+    if (state == DefaultBrowserState::IS_DEFAULT && contents) {
       NavigateParams params(base::to_address(profile_),
                             GURL(chrome::kChromeUINewTabURL),
                             ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
       params.source_contents = contents;
       params.disposition = ui::mojom::WindowOpenDisposition::kCurrentTab;
+      // An observer can destroy the setter or replace this run during
+      // navigation.
+      auto weak_this = weak_ptr_factory_.GetWeakPtr();
       Navigate(&params);
+      if (!weak_this) {
+        return;
+      }
     }
-    Finish(DefaultBrowserState::IS_DEFAULT);
-  }
-
-  void Finish(DefaultBrowserState state) {
-    Observe(nullptr);
-    tab_detach_subscription_ = {};
-    manager_subscription_ = {};
     if (on_complete_) {
       std::move(on_complete_).Run(state);
     }
@@ -135,6 +174,7 @@ class DefaultBrowserVisualGuidedSetter::ExecutionRunner
 
   const raw_ref<Profile> profile_;
   DefaultBrowserSetterCompletionCallback on_complete_;
+  base::CallbackListSubscription tab_discard_subscription_;
   base::CallbackListSubscription tab_detach_subscription_;
   base::CallbackListSubscription manager_subscription_;
   base::WeakPtrFactory<ExecutionRunner> weak_ptr_factory_{this};

@@ -1129,6 +1129,38 @@ TEST_F(FFmpegDemuxerTest, Read_EndOfStream_NoDuration_UnsupportedStream) {
   ReadUntilEndOfStream(GetStream(DemuxerStream::AUDIO));
 }
 
+// The Matroska track has a DefaultDuration larger than INT64_MAX and uses
+// lacing, which makes FFmpeg emit packets with an AVPacket duration of
+// INT64_MAX. Such durations must be ignored instead of being set on the
+// DecoderBuffer as kInfiniteDuration. See https://crbug.com/588533912.
+TEST_F(FFmpegDemuxerTest, Read_InfinitePacketDuration) {
+  CreateDemuxer("infinite-packet-duration.mka");
+  InitializeDemuxer();
+  DemuxerStream* audio = GetStream(DemuxerStream::AUDIO);
+  ASSERT_TRUE(audio);
+
+  constexpr size_t kMaxReads = 170;
+  size_t non_eos_buffers = 0;
+  bool saw_unknown_duration = false;
+  bool got_eos = false;
+  for (size_t i = 0; i < kMaxReads; ++i) {
+    scoped_refptr<DecoderBuffer> buffer = ReadBuffer(audio);
+    ASSERT_TRUE(buffer);
+    if (buffer->end_of_stream()) {
+      got_eos = true;
+      break;
+    }
+    ++non_eos_buffers;
+    EXPECT_NE(buffer->duration(), kInfiniteDuration);
+    if (buffer->duration() == kNoTimestamp) {
+      saw_unknown_duration = true;
+    }
+  }
+  EXPECT_TRUE(got_eos);
+  EXPECT_GT(non_eos_buffers, 0u);
+  EXPECT_TRUE(saw_unknown_duration);
+}
+
 TEST_F(FFmpegDemuxerTest, Seek) {
   // We're testing that the demuxer frees all queued packets when it receives
   // a Seek().
@@ -1792,7 +1824,20 @@ TEST_F(FFmpegDemuxerTest, Read_Flac) {
   EXPECT_EQ(nullptr, GetStream(DemuxerStream::VIDEO));
 
   VerifyFlacStream(GetStream(DemuxerStream::AUDIO), 4, CHANNEL_LAYOUT_MONO,
-                   44100, kSampleFormatS32);
+                   44100, kSampleFormatPlanarF32);
+}
+
+// Ogg FLAC streams carry their channel count only in STREAMINFO, which FFmpeg
+// no longer decodes while probing.
+TEST_F(FFmpegDemuxerTest, Read_Flac_Ogg) {
+  CreateDemuxer("bear-flac.ogg");
+  InitializeDemuxer();
+
+  // Video stream should not be present.
+  EXPECT_EQ(nullptr, GetStream(DemuxerStream::VIDEO));
+
+  VerifyFlacStream(GetStream(DemuxerStream::AUDIO), 4, CHANNEL_LAYOUT_MONO,
+                   8000, kSampleFormatPlanarF32);
 }
 
 TEST_F(FFmpegDemuxerTest, Read_Flac_Mp4) {
@@ -1803,7 +1848,7 @@ TEST_F(FFmpegDemuxerTest, Read_Flac_Mp4) {
   EXPECT_EQ(nullptr, GetStream(DemuxerStream::VIDEO));
 
   VerifyFlacStream(GetStream(DemuxerStream::AUDIO), 4, CHANNEL_LAYOUT_STEREO,
-                   44100, kSampleFormatS32);
+                   44100, kSampleFormatPlanarF32);
 }
 
 TEST_F(FFmpegDemuxerTest, Read_Flac_192kHz_Mp4) {
@@ -1814,7 +1859,7 @@ TEST_F(FFmpegDemuxerTest, Read_Flac_192kHz_Mp4) {
   EXPECT_EQ(nullptr, GetStream(DemuxerStream::VIDEO));
 
   VerifyFlacStream(GetStream(DemuxerStream::AUDIO), 4, CHANNEL_LAYOUT_STEREO,
-                   192000, kSampleFormatS32);
+                   192000, kSampleFormatPlanarF32);
 }
 
 #if BUILDFLAG(USE_PROPRIETARY_CODECS)

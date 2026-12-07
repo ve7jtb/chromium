@@ -139,6 +139,7 @@ BASE_DECLARE_FEATURE(kDevToolsGeminiRebranding);
 BASE_DECLARE_FEATURE(kDevToolsAiOriginTrialsApis);
 
 BASE_DECLARE_FEATURE(kDevToolsUseGcaApi);
+extern const base::FeatureParam<bool> kDevToolsUseGcaApiStaging;
 
 BASE_DECLARE_FEATURE(kDevToolsPlusButton);
 
@@ -149,8 +150,6 @@ BASE_DECLARE_FEATURE(kDevToolsSourceMapScopesInSourcesPanel);
 BASE_DECLARE_FEATURE(kDevToolsAriaLiveRecording);
 
 BASE_DECLARE_FEATURE(kDevToolsMobileSafeAreaEmulation);
-
-BASE_DECLARE_FEATURE(kDevToolsTargetLevelEvaluation);
 
 BASE_DECLARE_FEATURE(kDevToolsNetworkBackendLinking);
 

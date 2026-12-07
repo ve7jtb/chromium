@@ -10,12 +10,14 @@
 #include "base/functional/bind.h"
 #include "base/notimplemented.h"
 #include "base/strings/strcat.h"
-#include "chrome/browser/actor/actor_surface.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/tab_annotation_manager.h"
+#include "chrome/browser/actor/tool_result_data.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
+#include "chrome/browser/actor/tools/tool_result.h"
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
+#include "components/actor/core/actor_surface.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -45,11 +47,12 @@ void FindAndHighlightTool::Validate(DeprecatedToolCallback callback) {
   PostResponseTask(std::move(callback), MakeOkResult());
 }
 
-void FindAndHighlightTool::Invoke(DeprecatedToolCallback callback) {
+void FindAndHighlightTool::Invoke(ToolResultCallback callback) {
   ActorSurface* actor_surface = actor_surface_handle_.Get();
   if (!actor_surface || !actor_surface->GetWebContents()) {
-    PostResponseTask(std::move(callback),
-                     MakeResult(mojom::ActionResultCode::kTabWentAway));
+    PostResponseTask(
+        std::move(callback),
+        ToolResult(ToolError(mojom::ActionResultCode::kTabWentAway)));
     return;
   }
 
@@ -64,18 +67,17 @@ void FindAndHighlightTool::Invoke(DeprecatedToolCallback callback) {
                      weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
 }
 
-void FindAndHighlightTool::OnHighlightFinished(DeprecatedToolCallback callback,
+void FindAndHighlightTool::OnHighlightFinished(ToolResultCallback callback,
                                                bool success) {
   if (success) {
-    PostResponseTask(std::move(callback), MakeOkResult());
+    PostResponseTask(std::move(callback), ToolResult::Success());
     return;
   }
 
-  PostResponseTask(
-      std::move(callback),
-      MakeResult(mojom::ActionResultCode::kFindAndHighlightTextNotFound,
-                 /*requires_page_stabilization=*/false,
-                 "Failed to find or highlight matching text."));
+  PostResponseTask(std::move(callback),
+                   ToolResult(ToolError(
+                       mojom::ActionResultCode::kFindAndHighlightTextNotFound,
+                       "Failed to find or highlight matching text.")));
 }
 
 std::string FindAndHighlightTool::DebugString() const {

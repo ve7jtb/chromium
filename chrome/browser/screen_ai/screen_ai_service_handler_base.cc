@@ -78,9 +78,8 @@ bool IsModelFileContentReadable(base::File& file) {
   return file.ReadAndCheck(0, base::span(buffer));
 }
 
-ComponentFiles::ComponentFiles(
-    const base::FilePath& library_binary_path,
-    const base::FilePath::CharType* files_list_file_name)
+ComponentFiles::ComponentFiles(const base::FilePath& library_binary_path,
+                               const base::FilePath& files_list_file_name)
     : library_binary_path_(library_binary_path) {
   base::FilePath component_folder = library_binary_path.DirName();
 
@@ -142,7 +141,7 @@ ComponentFiles::~ComponentFiles() {
 
 std::unique_ptr<ComponentFiles> ComponentFiles::Load(
     const base::FilePath& library_binary_path,
-    const base::FilePath::CharType* files_list_file_name) {
+    const base::FilePath& files_list_file_name) {
   return std::make_unique<ComponentFiles>(library_binary_path,
                                           files_list_file_name);
 }
@@ -349,7 +348,7 @@ void ScreenAIServiceHandlerBase::LaunchIfNotRunning() {
 #endif  // BUILDFLAG(IS_WIN)
           .WithProcessCallback(
               base::BindOnce(&ScreenAIServiceHandlerBase::OnServiceLaunched,
-                             weak_ptr_factory_.GetWeakPtr(), process_name))
+                             weak_ptr_factory_.GetWeakPtr()))
           .Pass());
 
   shutdown_handler_data_.shutdown_message_received = false;
@@ -362,19 +361,17 @@ void ScreenAIServiceHandlerBase::LaunchIfNotRunning() {
 }
 
 void ScreenAIServiceHandlerBase::OnServiceLaunched(
-    const std::string& process_name,
     const base::Process& process) {
   // Post task to ensure that `resource_monitor_` is created after the service
   // process host is registered.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&ScreenAIServiceHandlerBase::CreateResourceMonitor,
-                     weak_ptr_factory_.GetWeakPtr(), process_name));
+                     weak_ptr_factory_.GetWeakPtr(), process.Pid()));
   service_start_time_ = base::TimeTicks::Now();
 }
 
-void ScreenAIServiceHandlerBase::CreateResourceMonitor(
-    const std::string& process_name) {
+void ScreenAIServiceHandlerBase::CreateResourceMonitor(base::ProcessId pid) {
   CHECK(!resource_monitor_);
 
   // Resource monitor is created with a delay after service is launched. Do not
@@ -382,10 +379,10 @@ void ScreenAIServiceHandlerBase::CreateResourceMonitor(
   if (!screen_ai_service_factory_.is_bound()) {
     return;
   }
-  // Resource monitor creation may [rarely] fail if the process name is not
-  // found in process registry. It is only used for metrics and does not affect
-  // user experience.
-  resource_monitor_ = ResourceMonitor::CreateForProcess(process_name);
+  // Resource monitor creation may [rarely] fail if the process is not found in
+  // process registry. It is only used for metrics and does not affect user
+  // experience.
+  resource_monitor_ = ResourceMonitor::CreateForProcess(pid);
 }
 
 void ScreenAIServiceHandlerBase::InitializeServiceIfNeeded() {
@@ -404,8 +401,33 @@ void ScreenAIServiceHandlerBase::InitializeServiceIfNeeded() {
     return;
   }
 
-  LoadModelFilesAndInitialize(library_provider_->GetBinaryPath(),
-                              request_start_time);
+  // The model files are loaded on a thread that may block. The connection to
+  // the service is bound now, so that its users can already send requests.
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&ComponentFiles::Load, library_provider_->GetBinaryPath(),
+                     GetFilesListFileName()),
+      base::BindOnce(&ScreenAIServiceHandlerBase::OnModelFilesLoaded,
+                     weak_ptr_factory_.GetWeakPtr(), request_start_time,
+                     BindConnection()));
+}
+
+void ScreenAIServiceHandlerBase::OnModelFilesLoaded(
+    base::TimeTicks request_start_time,
+    mojo::GenericPendingReceiver service_receiver,
+    std::unique_ptr<ComponentFiles> component_files) {
+  if (component_files->model_files_.empty() ||
+      !screen_ai_service_factory_.is_bound()) {
+    SetLibraryLoadState(request_start_time, false);
+    return;
+  }
+
+  InitializeService(
+      component_files->library_binary_path_,
+      std::move(component_files->model_files_), std::move(service_receiver),
+      base::BindOnce(&ScreenAIServiceHandlerBase::SetLibraryLoadState,
+                     weak_ptr_factory_.GetWeakPtr(), request_start_time));
 }
 
 void ScreenAIServiceHandlerBase::SetLibraryLoadState(

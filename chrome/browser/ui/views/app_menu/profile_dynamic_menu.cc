@@ -25,7 +25,6 @@
 #include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/signin/account_preview_data_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
-#include "chrome/browser/signin/signin_ui_util.h"
 #include "chrome/browser/signin/signin_util.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/sync/sync_ui_util.h"
@@ -41,10 +40,12 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/signin/core/browser/account_list_utils.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
+#include "components/signin/public/identity_manager/identity_utils.h"
 #include "components/subscription_eligibility/ai_subscription_tier_names.h"
 #include "components/sync/base/features.h"
 #include "components/sync/service/sync_service.h"
@@ -67,6 +68,7 @@
 #if !BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ui/webui/signin/signin_ui_error.h"
 #include "chrome/browser/ui/webui/signin/signin_utils_desktop.h"
+#include "chrome/browser/webauthn/passkey_unlock_error_strings.h"
 #include "google_apis/gaia/gaia_id.h"
 #endif
 
@@ -238,6 +240,7 @@ bool ProfileDynamicMenu::BuildSyncSectionImpl(actions::BaseAction* parent_item,
       const gfx::VectorIcon* icon = nullptr;
       int button_string_id =
           GetSyncErrorButtonStringId(error, /*support_title_case=*/true);
+      std::u16string button_text;
       switch (error) {
         case syncer::SyncService::UserActionableError::kNone:
           NOTREACHED();
@@ -297,18 +300,24 @@ bool ProfileDynamicMenu::BuildSyncSectionImpl(actions::BaseAction* parent_item,
         case syncer::SyncService::UserActionableError::kBookmarksLimitExceeded:
           return true;
         case syncer::SyncService::UserActionableError::kPasskeysLocked:
-          // TODO(crbug.com/470338958): Show passkey unlock error UI in the app
-          // menu.
-          return true;
+          action_id = kActionShowPasskeyUnlock;
+          button_text = webauthn::GetPasskeyErrorProfileMenuButtonLabel();
+          icon = &(features::IsRoundedIconsEnabled()
+                       ? vector_icons::kAccountCircleOffIcon
+                       : vector_icons::kAccountCircleOffChromeRefreshOldIcon);
+          break;
       }
       CHECK_NE(action_id, 0);
       CHECK(icon);
+      if (button_text.empty()) {
+        button_text = l10n_util::GetStringUTF16(button_string_id);
+      }
       parent_item->AddChild(AppMenuActionItem::CreateIndirect(
           action_id,
           BrowserActions::From(browser_window_interface_)->root_action_item(),
           {
               .container_color = ui::kColorMenuBackground,
-              .text_override = l10n_util::GetStringUTF16(button_string_id),
+              .text_override = std::move(button_text),
               .icon_override = ui::ImageModel::FromVectorIcon(
                   *icon, ui::kColorMenuIcon,
                   ui::SimpleMenuModel::kDefaultIconSize),
@@ -319,8 +328,8 @@ bool ProfileDynamicMenu::BuildSyncSectionImpl(actions::BaseAction* parent_item,
 
   // If there is no sync error, show either "Sync is on", a Sign-in promo, or
   // "Turn on sync".
-  if (signin_util::GetSignedInState(identity_manager) ==
-      signin_util::SignedInState::kSyncing) {
+  if (signin::GetSignedInState(identity_manager) ==
+      signin::SignedInState::kSyncing) {
     // Sync is enabled and operating normally.
     parent_item->AddChild(AppMenuActionItem::CreateIndirect(
         kActionShowSyncSettings,
@@ -351,9 +360,10 @@ bool ProfileDynamicMenu::BuildSyncSectionImpl(actions::BaseAction* parent_item,
         }));
     signin_metrics::LogSignInOffered(
         signin_metrics::AccessPoint::kMenu,
-        signin_ui_util::GetSingleAccountForPromos(
+        signin::GetSingleAccountForPromos(
             identity_manager,
-            AccountPreviewDataServiceFactory::GetForProfile(profile))
+            AccountPreviewDataServiceFactory::GetForProfile(profile),
+            g_browser_process->local_state())
                 .IsEmpty()
             ? signin_metrics::PromoAction::
                   PROMO_ACTION_NEW_ACCOUNT_NO_EXISTING_ACCOUNT

@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_GLIC_SERVICE_GLIC_INSTANCE_IMPL_H_
 
 #include <memory>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/containers/flat_map.h"
@@ -37,11 +38,13 @@
 #include "chrome/browser/glic/service/glic_offscreen_rendering_controller.h"
 #include "chrome/browser/glic/service/glic_ui_embedder.h"
 #include "chrome/browser/glic/service/glic_ui_types.h"
+#include "chrome/browser/glic/service/glic_web_host.h"
 #include "chrome/browser/glic/service/metrics/glic_instance_metrics.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "components/autofill/core/browser/integrators/actor/actor_form_filling_types.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/visibility.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -83,6 +86,7 @@ struct TabGroupBinding {
 // different GlicUiEmbedders during its lifetime.
 class GlicInstanceImpl : public GlicInstance,
                          public GlicInstanceHelper::Instance,
+                         public GlicWebHost::InstanceDelegate,
                          public BrowserCollectionObserver,
                          public Host::InstanceDelegate,
                          public Host::Observer,
@@ -124,7 +128,8 @@ class GlicInstanceImpl : public GlicInstance,
         bool enabled) = 0;
 
     virtual bool IsInvoking(const GlicInstanceImpl* instance) const = 0;
-    virtual void CancelInvoke(GlicInstanceImpl* instance) = 0;
+    virtual void CancelInvoke(GlicInstanceImpl* instance,
+                              GlicInvokeError error) = 0;
     // Ends the in-flight invocations on `instance` that cannot proceed once
     // the panel is closed (show-only invocations while the client is still
     // loading, or any invocation still waiting on FRE completion in the panel)
@@ -133,13 +138,7 @@ class GlicInstanceImpl : public GlicInstance,
     virtual void CancelInvokesOnPanelClose(GlicInstanceImpl* instance,
                                            GlicInvokeError error) = 0;
 
-    // TODO(crbug.com/545714879): Remove OnInvoked, OnUserInputSubmitted,
-    // and OnFreOptInShown from InstanceCoordinatorDelegate when onboarding
-    // tracking is refactored into direct profile helpers.
-    virtual void OnInvoked(mojom::InvocationSource source,
-                           ukm::SourceId source_id) = 0;
-    virtual void OnUserInputSubmitted(ukm::SourceId source_id) = 0;
-    virtual void OnFreOptInShown(ukm::SourceId source_id) = 0;
+    virtual void OnInvoked(mojom::InvocationSource source) = 0;
     // Called when the user left one of this instance's panels. See
     // `GlicUiEmbedder::Delegate::OnUserLeftPanel()`.
     virtual void OnUserLeftPanel(BrowserWindowInterface& window) = 0;
@@ -147,6 +146,31 @@ class GlicInstanceImpl : public GlicInstance,
     // Called to create a new web contents for the glic instance.
     virtual std::unique_ptr<GlicWebContentsManager>
     CreateWebContentsManager() = 0;
+
+    // Switches `web_host` to `conversation_id` (or rotates to a new blank
+    // zero-state instance if nullopt/empty), calling `web_host.SetInstance()`
+    // before any detached blank source cleanup. Returns true on success.
+    virtual bool SwitchWebTabConversation(
+        GlicInstanceImpl& source_instance,
+        GlicWebHost& web_host,
+        std::optional<std::string> conversation_id,
+        std::optional<std::string> title,
+        std::optional<std::string> turn_id) = 0;
+
+    // Registers `conversation_id` on `source_instance` (if blank), or rebinds
+    // `web_host` onto an existing owner of `conversation_id`. Returns true on
+    // success.
+    virtual bool RegisterWebTabConversation(
+        GlicInstanceImpl& source_instance,
+        GlicWebHost& web_host,
+        std::string conversation_id,
+        std::optional<std::string> title,
+        std::optional<std::string> turn_id) = 0;
+
+    // Returns true if `tab`'s side panel is currently the active embedder of
+    // whichever `GlicInstanceImpl` is bound to `tab`.
+    virtual bool IsActiveSidePanelShowingForTab(
+        const tabs::TabInterface& tab) const = 0;
   };
 
   GlicInstanceImpl(
@@ -177,6 +201,7 @@ class GlicInstanceImpl : public GlicInstance,
   base::Time GetLastActivationTimestamp() const override;
   base::TimeDelta GetTimeSinceLastActive() const override;
   base::TimeDelta GetTimeSinceLastPromptSubmission() const override;
+  bool IsEligibleForHibernation() const;
   void Hibernate();
   void Shutdown();
   void CloseInstanceAndShutdown();
@@ -224,6 +249,16 @@ class GlicInstanceImpl : public GlicInstance,
                             tabs::TabInterface* target_tab,
                             DaisyChainSource source);
 
+  // Updates daisy-chaining suppression state for `invocation_source` when
+  // showing or explicitly re-invoking this instance.
+  void UpdateDaisyChainingSuppressionState(
+      mojom::InvocationSource invocation_source);
+
+  // Returns true if this instance was opened by a daisy-chaining-suppressed
+  // invocation source and should suppress daisy chaining until the user
+  // interacts with the panel, submits a prompt, or explicitly invokes Glic.
+  bool ShouldSuppressDaisyChaining() const;
+
   // Closes the embedder identified by `key`.
   // NOTE: This method may result in the deletion of `this`.
   void Close(EmbedderKey key, const CloseOptions& options = {});
@@ -241,6 +276,35 @@ class GlicInstanceImpl : public GlicInstance,
   bool ContextAccessIndicatorEnabled();
   void CloseAllEmbedders(const CloseOptions& options);
   Host& host() override;
+
+  size_t web_tabs_count() const { return web_tabs_.size(); }
+  bool HasEmbedders() const { return !embedders_.empty(); }
+  bool IsBlankAndUncommitted() const;
+  void CleanupDetachedBlankWebInstance();
+  std::vector<raw_ptr<tabs::TabInterface>> GetEmbedderBoundTabs() const;
+
+  // GlicWebHost::InstanceDelegate:
+  base::CallbackListSubscription RegisterInstanceWillBeDestroyed(
+      base::OnceClosure callback) override;
+  void AttachWebTab(WebHostId web_host_id,
+                    tabs::TabInterface* tab,
+                    bool is_active) override;
+  void DetachWebTab(WebHostId web_host_id,
+                    GlicWebHost::DetachReason reason) override;
+  void SetWebTabActive(WebHostId web_host_id, bool is_active) override;
+  bool HasAttachedWebTabs() const override;
+  bool HasActiveWebTab() const override;
+  std::vector<tabs::TabHandle> GetWebTabHandles() const override;
+  bool SwitchWebTabConversation(GlicWebHost& web_host,
+                                std::optional<std::string> conversation_id,
+                                std::optional<std::string> title,
+                                std::optional<std::string> turn_id) override;
+  bool RegisterWebTabConversation(GlicWebHost& web_host,
+                                  std::string conversation_id,
+                                  std::optional<std::string> title,
+                                  std::optional<std::string> turn_id) override;
+  bool IsActiveSidePanelShowingForTab(
+      const tabs::TabInterface& tab) const override;
 
   // GlicInstance:
   void SendAdditionalContext(mojom::AdditionalContextPtr context) override;
@@ -298,6 +362,8 @@ class GlicInstanceImpl : public GlicInstance,
   void RegisterConversation(
       glic::mojom::ConversationInfoPtr info,
       mojom::WebClientHandler::RegisterConversationCallback callback) override;
+  void OnConversationStatusChanged(
+      mojom::ConversationStatusPtr status) override;
 
   void OnWebClientCleared() override;
   void PrepareForOpen() override;
@@ -318,6 +384,7 @@ class GlicInstanceImpl : public GlicInstance,
   void CreateGeminiEnterpriseHandler(
       mojo::PendingReceiver<mojom::GeminiEnterpriseHandler> receiver) override;
   GlicActuationLocalityTracker& actuation_locality_tracker() override;
+  bool HibernateIfEligible() override;
   // GlicUiEmbedder::Delegate:
 
   void OnEmbedderWindowActivationChanged(bool has_focus) override;
@@ -347,6 +414,7 @@ class GlicInstanceImpl : public GlicInstance,
   void WebUiStateChanged(mojom::WebUiState state) override;
   void ClientLoadErrorOccurred(ClientLoadErrorReason reason) override;
   void ContextAccessIndicatorChanged(bool enabled) override;
+  void PanelUserInteraction() override;
 
   // Returns true if `url` is a tutorial or marketing URL eligible to bypass
   // onboarding suppression and auto-peek during daisy chaining.
@@ -363,6 +431,9 @@ class GlicInstanceImpl : public GlicInstance,
   std::string DescribeForTesting();
   bool is_offscreen_rendering_active_for_testing() const {
     return offscreen_rendering_controller_.is_active();
+  }
+  bool is_foreground_embedder_timer_running_for_testing() const {
+    return maybe_activate_foreground_embedder_timer_.IsRunning();
   }
 
   base::WeakPtr<GlicInstanceImpl> GetWeakPtr() {
@@ -403,6 +474,8 @@ class GlicInstanceImpl : public GlicInstance,
   EmbedderEntry* GetEmbedderEntry(EmbedderKey key);
   void DeactivateCurrentEmbedder();
   void OnAllEmbeddersInactive();
+  void UpdateActivationState();
+  void NotifyWebTabVisibilityChanged();
   GlicUiEmbedder* CreateActiveEmbedder(ShowOptions& options);
   GlicUiEmbedder* CreateActiveEmbedderForSidePanel(
       const SidePanelShowOptions& options);
@@ -436,9 +509,8 @@ class GlicInstanceImpl : public GlicInstance,
   void UpdateLastActiveTime(EmbedderKey key);
   bool ShouldShowInactiveSidePanel(const SidePanelShowOptions& options) const;
 
-  // Idempotency helper: if the instance is hibernated
-  // (!host_.webui_contents()), creates the WebUI container. No-op if contents
-  // already exist.
+  // Idempotency helper: if the instance is hibernated (!host_.IsAwake()),
+  // creates the WebContents manager. No-op if contents already exist.
   void EnsureHostAwake();
 
   tabs::TabInterface* FindForegroundTabToActivate() const;
@@ -476,11 +548,9 @@ class GlicInstanceImpl : public GlicInstance,
 
   void OnActuatingChanged(bool actuating);
   void OnExperimentalTriggeringSessionChanged(bool active);
-  // Returns the WebContents to attach for offscreen rendering: the WebUI
-  // contents in webview mode, or the guest contents in NoWebview mode.
-  // TODO(b/534807813): Remove once webview is deleted; callers should use
-  // host_.web_client_contents() directly.
+  // GlicOffscreenRenderingController::Delegate:
   content::WebContents* GetOffscreenRenderingContents() const override;
+  content::Visibility GetExpectedVisibility() const override;
 
   using ConversationInfoChangedCallbackList =
       base::RepeatingCallbackList<void(const mojom::ConversationInfo&)>;
@@ -508,6 +578,9 @@ class GlicInstanceImpl : public GlicInstance,
   glic::EmptyEmbedderDelegate empty_embedder_delegate_;
   // `IsActive` can be called by `host_`, so the member needs to outlive it.
   bool is_active_ = false;
+  // True when an active embedder window has focus (or floaty mic is listening).
+  // Combined with `HasActiveWebTab()` to compute `is_active_`.
+  bool embedder_has_focus_ = false;
   // Declared before `host_` so `host_` (and its `GlicWebClientHandler`
   // callback subscription) is destroyed before the tracker, and after
   // `observers_` so the tracker's `ScopedObservation` unregisters first.
@@ -529,6 +602,14 @@ class GlicInstanceImpl : public GlicInstance,
       browser_collection_observation_{this};
   base::ScopedObservation<Host, Host::Observer> host_observation_{this};
   bool zss_warming_enabled_ = true;
+  enum class DaisyChainingSuppressionState {
+    kDefault,
+    kSuppressed,
+    kUnlocked,
+  };
+
+  DaisyChainingSuppressionState daisy_chaining_suppression_state_ =
+      DaisyChainingSuppressionState::kDefault;
 
   std::unique_ptr<GlicZeroStateSuggestionsManager>
       zero_state_suggestions_manager_;
@@ -563,6 +644,12 @@ class GlicInstanceImpl : public GlicInstance,
   bool suppress_show_on_tab_added_to_task_ = false;
 
   std::optional<TabGroupBinding> tab_group_binding_;
+
+  struct WebTabEntry {
+    tabs::TabHandle tab_handle;
+    bool is_active = false;
+  };
+  base::flat_map<WebHostId, WebTabEntry> web_tabs_;
 
   GlicOffscreenRenderingController offscreen_rendering_controller_{*this};
 

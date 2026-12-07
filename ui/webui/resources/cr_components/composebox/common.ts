@@ -132,7 +132,6 @@ export class ComposeboxFile {
   isDeletable: boolean;
   iconName: string|null;
   supportsUnimodal: boolean;
-  thumbnailUrl?: string|null;
   iconUrl?: Url|null;
   origin?: TabAttachmentSource;
   delayUpload?: boolean;
@@ -153,7 +152,6 @@ export class ComposeboxFile {
     this.isDeletable = options?.isDeletable ?? true;
     this.iconName = options?.iconName ?? null;
     this.supportsUnimodal = options?.supportsUnimodal ?? false;
-    this.thumbnailUrl = options?.thumbnailUrl ?? null;
     this.iconUrl = options?.iconUrl ?? null;
     this.origin = options?.origin;
     this.delayUpload = options?.delayUpload ?? false;
@@ -219,7 +217,6 @@ export interface DriveUpload {
   token: UnguessableToken;
   mimeType: string;
   fileName: string;
-  thumbnailUrl: string|null;
   iconUrl: Url|null;
 }
 
@@ -534,7 +531,7 @@ function getContextTypeString(type: ContextType): string {
     case ContextType.UNKNOWN:
       return 'Unknown';
     default:
-      return 'Unknown';
+      assertNotReachedCase(type);
   }
 }
 // LINT.ThenChange(//components/omnibox/common/omnibox_metrics_utils.cc:GetContextTypeString)
@@ -554,8 +551,10 @@ export function recordContextualElementShownMetric(
   recordEnumerationValue(metricName, contextType, ContextType.MAX_VALUE + 1);
 }
 
+// Tools and models are server-defined keys, so these helpers accept values
+// outside the Mojom enums.
 export function recordToolModeSelection(
-    mode: ToolMode, composeboxSource: string, popupType: string) {
+    mode: number, composeboxSource: string, popupType: string) {
   let contextType = ContextType.UNKNOWN;
   switch (mode) {
     case ToolMode.kImageGen:
@@ -575,7 +574,7 @@ export function recordToolModeSelection(
 }
 
 export function recordToolModeShown(
-    mode: ToolMode, composeboxSource: string, popupType: string) {
+    mode: number, composeboxSource: string, popupType: string) {
   let contextType = ContextType.UNKNOWN;
   switch (mode) {
     case ToolMode.kImageGen:
@@ -594,7 +593,7 @@ export function recordToolModeShown(
 }
 
 export function recordModelModeSelection(
-    model: ModelMode, composeboxSource: string, popupType: string) {
+    model: number, composeboxSource: string, popupType: string) {
   let contextType = ContextType.UNKNOWN;
   switch (model) {
     case ModelMode.kGeminiRegular:
@@ -617,7 +616,7 @@ export function recordModelModeSelection(
 }
 
 export function recordModelModeShown(
-    model: ModelMode, composeboxSource: string, popupType: string) {
+    model: number, composeboxSource: string, popupType: string) {
   let contextType = ContextType.UNKNOWN;
   switch (model) {
     case ModelMode.kGeminiRegular:
@@ -654,17 +653,15 @@ export function recordInputTypeShown(
     case InputType.kDrive:
       contextType = ContextType.DRIVE;
       break;
-    default:
+    case InputType.kUnspecified:
       break;
+    default:
+      assertNotReachedCase(type);
   }
   recordContextualElementShownMetric(composeboxSource, popupType, contextType);
 }
 
-export function hasAllowedInputs(
-    inputState: InputState|null, usePecApi: boolean): boolean {
-  if (!usePecApi) {
-    return true;
-  }
+export function hasAllowedInputs(inputState: InputState|null): boolean {
   return !!inputState &&
       (inputState.allowedModels.length > 0 ||
        inputState.allowedTools.length > 0 ||
@@ -759,8 +756,16 @@ export function mapUploadErrorToProcessFilesError(errorType: ContextUploadErrorT
       return ProcessFilesError.MAX_IMAGES_EXCEEDED;
     case ContextUploadErrorType.kBrowserProcessingMaxPdfsExceededError:
       return ProcessFilesError.MAX_PDFS_EXCEEDED;
-    default:
+    case ContextUploadErrorType.kUnknown:
+    case ContextUploadErrorType.kBrowserProcessingError:
+    case ContextUploadErrorType.kNetworkError:
+    case ContextUploadErrorType.kServerError:
+    case ContextUploadErrorType.kServerSizeLimitExceeded:
+    case ContextUploadErrorType.kAborted:
+    case ContextUploadErrorType.kImageProcessingError:
       return ProcessFilesError.NONE;
+    default:
+      assertNotReachedCase(errorType);
   }
 }
 

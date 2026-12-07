@@ -4,6 +4,7 @@
 
 #include "components/contextual_tasks/public/features.h"
 
+#include "base/containers/flat_map.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "components/contextual_tasks/public/host_override.h"
@@ -106,6 +107,39 @@ TEST(FeaturesTest, ForcedEmbeddedPageHost_SetOverrideRuntime) {
 
   SetForcedEmbeddedPageHostOverride(std::nullopt);
   EXPECT_EQ(std::nullopt, GetForcedEmbeddedPageHost());
+}
+
+TEST(FeaturesTest, ForcedEmbeddedPageParams_DefaultEmpty) {
+  EXPECT_TRUE(GetForcedEmbeddedPageParams().empty());
+}
+
+TEST(FeaturesTest, ForcedEmbeddedPageParams_FromFeatureParam) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      kContextualTasks,
+      {{"contextual-tasks-forced-embedded-page-params",
+        "?=ignored&a%27b=bad&hl=en&deb=0&flag&empty_val=&hl=ja&note=a%27b+c"}});
+
+  const base::flat_map<std::string, std::string> expected = {{"deb", "0"},
+                                                             {"empty_val", ""},
+                                                             {"flag", ""},
+                                                             {"hl", "ja"},
+                                                             {"note", "a'b c"}};
+  EXPECT_EQ(expected, GetForcedEmbeddedPageParams());
+}
+
+TEST(FeaturesTest, IsValidForcedEmbeddedPageParam) {
+  EXPECT_TRUE(IsValidForcedEmbeddedPageParam("deb", "0"));
+  EXPECT_TRUE(IsValidForcedEmbeddedPageParam("flag", ""));
+  EXPECT_TRUE(IsValidForcedEmbeddedPageParam("my param", "a'b c"));
+  EXPECT_TRUE(IsValidForcedEmbeddedPageParam("k", "\xC2\xA0"));
+
+  EXPECT_FALSE(IsValidForcedEmbeddedPageParam("", "val"));
+  EXPECT_FALSE(IsValidForcedEmbeddedPageParam("a'b", "1"));
+  EXPECT_FALSE(IsValidForcedEmbeddedPageParam("k\t", "1"));
+  EXPECT_FALSE(IsValidForcedEmbeddedPageParam("k", "v\n"));
+  EXPECT_FALSE(IsValidForcedEmbeddedPageParam("k", std::string("\x00", 1)));
+  EXPECT_FALSE(IsValidForcedEmbeddedPageParam("k", "\x7F"));
 }
 
 TEST(FeaturesTest, IsContextualTasksUnboundedMenuEnabled_DefaultDisabled) {

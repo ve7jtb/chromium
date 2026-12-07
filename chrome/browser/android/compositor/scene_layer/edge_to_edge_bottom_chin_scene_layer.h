@@ -31,18 +31,15 @@ class EdgeToEdgeBottomChinSceneLayer : public SceneLayer {
   ~EdgeToEdgeBottomChinSceneLayer() override;
 
   // Update the compositor version of the view.
-  void UpdateEdgeToEdgeBottomChinLayer(
-      JNIEnv* env,
-      int32_t container_width,
-      int32_t container_height,
-      int32_t color_argb,
-      int32_t divider_color,
-      float y_offset,
-      bool hasConstraint,
-      const base::android::JavaRef<jobject>& joffset_tag);
+  void UpdateEdgeToEdgeBottomChinLayer(int32_t container_width,
+                                       int32_t container_height,
+                                       int32_t color_argb,
+                                       int32_t divider_color,
+                                       float y_offset,
+                                       bool hasConstraint,
+                                       const viz::OffsetTag& offset_tag);
 
-  void SetContentTree(JNIEnv* env,
-                      const base::android::JavaRef<jobject>& jcontent_tree);
+  void SetContentTree(SceneLayer* content_tree);
 
   SkColor GetBackgroundColor() override;
 

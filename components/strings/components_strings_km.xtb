@@ -1315,7 +1315,6 @@
 <translation id="3196374699162453920">កូដកក់</translation>
 <translation id="3196902089458890316">ចែករំលែក​ផ្ទាំង​ដែលពាក់ព័ន្ធជានិច្ច ដើម្បី​ទទួលបាន​ការឆ្លើយតប​កាន់តែ​ប្រសើរឬ?</translation>
 <translation id="3197136577151645743">អាចសួរដើម្បីដឹងថា នៅពេលណាដែល​អ្នកកំពុងប្រើ​ឧបករណ៍នេះ​យ៉ាងសកម្ម</translation>
-<translation id="3201749168732432347">ការផ្ដល់ជូន និង​កាតសមាជិក</translation>
 <translation id="3202497928925179914"><ph name="MANAGE_SYNC_FOCUSED_FRIENDLY_MATCH_TEXT" />, ចុច "Tab" រួចចុច "Enter" ដើម្បីគ្រប់គ្រងថាព័ត៌មានអ្វីដែលអ្នកធ្វើសមកាលកម្មនៅក្នុងការកំណត់ Chrome</translation>
 <translation id="3203025201812691413">URL មិន​អាច​ទទេ​បានទេ</translation>
 <translation id="320323717674993345">បោះបង់ការ​បង់ប្រាក់</translation>
@@ -1506,6 +1505,7 @@
 <translation id="3525435918300186947">គ្រប់គ្រង និង​សរសេរ​កម្មវិធី​ឧបករណ៍ MIDI ឡើងវិញ​ឬ?</translation>
 <translation id="3527624163937328588">ដក​ឯកសារ​ភ្ជាប់​ចេញ</translation>
 <translation id="3528171143076753409">វិញ្ញាបនប័ត្រម៉ាស៊ីនមេមិនត្រូវបានជឿជាក់ទេ។</translation>
+<translation id="3530523231174451299">រួមបញ្ចូល​ព័ត៌មាន ដូចជា​កូដ​ផ្ដល់ជូនពិសេស និង​កាតសមាជិក​ជាដើម</translation>
 <translation id="3530944546672790857">{COUNT,plural, =0{មានធាតុយ៉ាងហោចណាស់ 1 នៅលើឧបករណ៍ដែលបានធ្វើសមកាលកម្ម}=1{ធាតុ 1 (និងច្រើនជាងនេះនៅលើឧបករណ៍ដែលបានធ្វើសមកាលកម្ម)}other{ធាតុ # (និងច្រើនជាងនេះនៅលើឧបករណ៍ដែលបានធ្វើសមកាលកម្ម)}}</translation>
 <translation id="3531366304259615706">ប្រើ​ការ​ចាក់​សោ​អេក្រង់</translation>
 <translation id="3531780078352352885">សន្លឹក​កិច្ចការ</translation>
@@ -4124,7 +4124,6 @@
 <translation id="7844689747373518809">{COUNT,plural, =0{គ្មាន}=1{កម្មវិធី 1 (<ph name="EXAMPLE_APP_1" />)}=2{កម្មវិធី 2 (<ph name="EXAMPLE_APP_1" />, <ph name="EXAMPLE_APP_2" />)}other{កម្មវិធី # (<ph name="EXAMPLE_APP_1" />, <ph name="EXAMPLE_APP_2" />, <ph name="AND_MORE" />)}}</translation>
 <translation id="7846161022626028328">មាន​បញ្ហា​បានកើតឡើង។ សូមព្យាយាមម្ដងទៀត។</translation>
 <translation id="784623644169604270">គ្មាន​សកម្មភាព​ថ្មីៗ</translation>
-<translation id="7848926355794727168">រុករកស្វ័យប្រវត្តិ</translation>
 <translation id="7851768487828137624">Canary</translation>
 <translation id="7853222852810008596">មិនអាចប្រើ "ទូទាត់​ពេលក្រោយ" ជារូបិយប័ណ្ណ​នេះបានទេ</translation>
 <translation id="7855695075675558090"><ph name="TOTAL_LABEL" /> <ph name="CURRENCY_CODE" /> <ph name="FORMATTED_TOTAL_AMOUNT" /></translation>
@@ -4587,6 +4586,7 @@
 <translation id="8663226718884576429">ការ​សង្ខេប​អំពី​ការបញ្ជាទិញ, <ph name="TOTAL_LABEL" />, ព័ត៌មាន​លម្អិត​បន្ថែម</translation>
 <translation id="8663909737634214500">ឌីសអុបទិក</translation>
 <translation id="8664326323360157684">លុប​ទិន្នន័យរុករក...</translation>
+<translation id="8671317591140346153">ការរុករក​ទាំងអស់</translation>
 <translation id="8671519637524426245">តម្លៃ <ph name="SECURE_DNS_SALT" /> មិន​បំពេញ​តាម​លក្ខខណ្ឌ​តម្រូវទំហំ​ទេ។</translation>
 <translation id="867224526087042813">ហត្ថលេខា</translation>
 <translation id="8675446170353411473">ឯកសាររបស់​អ្នក​កំពុងត្រូវបាន​បង្ហោះ​ទៅ <ph name="CLOUD_PROVIDER" /></translation>

@@ -33,6 +33,10 @@ class InitialWebUIPageLoad;
 // different from the normal WebUI which is shown in the content area, e.g.
 // New Tab Page.
 //
+// Callers must only register this observer for initial WebUI navigations (i.e.
+// `NavigationHandle::IsInitialWebUINavigation()` is true), which is enforced
+// via a `CHECK` in `OnStart()`.
+//
 // See
 // https://docs.google.com/document/d/13nVm0v4hKFfTjbsE0n7loh3seBdRmqyLXByZqjlpc8Q/edit?tab=t.0
 class InitialWebUIPageLoadMetricsObserver
@@ -60,9 +64,6 @@ class InitialWebUIPageLoadMetricsObserver
   void OnFirstContentfulPaintInPage(
       const page_load_metrics::mojom::PageLoadTiming& timing) override;
 
-  ObservePolicy OnFencedFramesStart(
-      content::NavigationHandle* navigation_handle,
-      const GURL& currently_committed_url) override;
   ObservePolicy OnPrerenderStart(content::NavigationHandle* navigation_handle,
                                  const GURL& currently_committed_url) override;
   ObservePolicy OnCommit(content::NavigationHandle* navigation_handle) override;

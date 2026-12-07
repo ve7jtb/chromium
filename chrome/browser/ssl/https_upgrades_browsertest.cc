@@ -3,9 +3,12 @@
 // found in the LICENSE file.
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
+#include <string_view>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -27,6 +30,7 @@
 #include "chrome/browser/ssl/chrome_security_state_util.h"
 #include "chrome/browser/ssl/generated_https_first_mode_pref.h"
 #include "chrome/browser/ssl/https_first_mode_settings_tracker.h"
+#include "chrome/browser/ssl/https_only_mode_tab_helper.h"
 #include "chrome/browser/ssl/https_upgrades_interceptor.h"
 #include "chrome/browser/ssl/https_upgrades_navigation_throttle.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -58,11 +62,14 @@
 #include "components/variations/active_field_trials.h"
 #include "components/variations/hashing.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/common/page_type.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_browser_test_utils.h"
 #include "content/public/test/content_mock_cert_verifier.h"
+#include "content/public/test/prerender_test_util.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/url_loader_interceptor.h"
 #include "net/dns/mock_host_resolver.h"
@@ -70,12 +77,14 @@
 #include "net/test/cert_test_util.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
+#include "net/test/embedded_test_server/http_response.h"
 #include "net/test/embedded_test_server/request_handler_util.h"
 #include "net/test/test_data_directory.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_source.h"
 #include "services/network/public/cpp/ip_address_space_overrides_test_utils.h"
 #include "services/network/public/cpp/network_switches.h"
+#include "services/network/public/cpp/resource_request_body.h"
 #include "services/network/public/cpp/url_loader_completion_status.h"
 #include "services/network/public/mojom/ip_address_space.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
@@ -2378,6 +2387,67 @@ IN_PROC_BROWSER_TEST_P(HttpsUpgradesBrowserTest, HttpPageHttpPost_NotUpgraded) {
   histograms()->ExpectTotalCount(kEventHistogram, 3);
 }
 
+// Tests that a failing primary main-frame POST navigation does not fall back or
+// redirect to an HTTP fallback URL set on the tab helper.
+IN_PROC_BROWSER_TEST_P(HttpsUpgradesBrowserTest,
+                       FailedPostNavigation_DoesNotFallBack) {
+  std::atomic<int> fallback_request_count{0};
+  net::EmbeddedTestServer fallback_server{net::EmbeddedTestServer::TYPE_HTTP};
+  fallback_server.RegisterRequestHandler(base::BindLambdaForTesting(
+      [&](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        ++fallback_request_count;
+        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+        response->set_code(net::HTTP_OK);
+        response->set_content_type("text/html");
+        response->set_content("<html>Fallback</html>");
+        return response;
+      }));
+  ASSERT_TRUE(fallback_server.Start());
+
+  const GURL post_url = http_server()->GetURL("foo.com", "/post-target");
+  const GURL fallback_url = fallback_server.GetURL("bar.com", "/fallback.html");
+
+  auto failure_interceptor = std::make_unique<content::URLLoaderInterceptor>(
+      base::BindLambdaForTesting(
+          [&](content::URLLoaderInterceptor::RequestParams* params) {
+            if (params->url_request.url == post_url) {
+              params->client->OnComplete(network::URLLoaderCompletionStatus(
+                  net::ERR_CONNECTION_RESET));
+              return true;
+            }
+            return false;
+          }));
+
+  auto* contents = GetBrowser()->GetTabStripModel()->GetActiveWebContents();
+  content::TestNavigationManager nav_manager(contents, post_url);
+
+  content::NavigationController::LoadURLParams params(post_url);
+  params.load_type = content::NavigationController::LOAD_TYPE_HTTP_POST;
+  params.post_data = network::ResourceRequestBody::CreateFromCopyOfBytes(
+      base::as_byte_span(std::string_view("key=value")));
+  params.extra_headers = "Content-Type: application/x-www-form-urlencoded";
+  contents->GetController().LoadURLWithParams(params);
+
+  ASSERT_TRUE(nav_manager.WaitForRequestStart());
+
+  auto* tab_helper = HttpsOnlyModeTabHelper::FromWebContents(contents);
+  ASSERT_TRUE(tab_helper);
+  tab_helper->set_is_navigation_upgraded(true);
+  tab_helper->set_fallback_url(fallback_url);
+
+  nav_manager.ResumeNavigation();
+  ASSERT_TRUE(nav_manager.WaitForNavigationFinished());
+
+  EXPECT_TRUE(nav_manager.was_committed());
+  EXPECT_FALSE(nav_manager.was_successful());
+  EXPECT_EQ(content::PAGE_TYPE_ERROR,
+            contents->GetController().GetLastCommittedEntry()->GetPageType());
+  EXPECT_EQ(post_url, contents->GetLastCommittedURL());
+  EXPECT_NE(fallback_url, contents->GetLastCommittedURL());
+  EXPECT_EQ(0, fallback_request_count.load());
+}
+
 // Tests that if an HTTPS navigation redirects to HTTP on a different host, it
 // should upgrade to HTTPS on that new host. (A downgrade redirect on the same
 // host would imply a redirect loop.)
@@ -2420,11 +2490,11 @@ IN_PROC_BROWSER_TEST_P(HttpsUpgradesBrowserTest,
   http_server.RegisterRequestHandler(base::BindRepeating(
       [](const net::test_server::HttpRequest& request)
           -> std::unique_ptr<net::test_server::HttpResponse> {
-        // The HTTP load needs to be slower than the 1 second timeout configured
-        // by the the test.
+        // The HTTP load needs to be slower than the 5 second timeout configured
+        // by the test.
         auto slow_http_response =
             std::make_unique<net::test_server::DelayedHttpResponse>(
-                base::Seconds(2));
+                base::Seconds(6));
         slow_http_response->set_content_type("text/html");
         slow_http_response->set_content("hello from http");
         return std::move(slow_http_response);
@@ -2432,9 +2502,11 @@ IN_PROC_BROWSER_TEST_P(HttpsUpgradesBrowserTest,
   ASSERT_TRUE(http_server.Start());
   ASSERT_TRUE(https_server.Start());
 
-  // Set the timeout short enough, but not zero. We can't set it to zero
-  // because it'll cancel the HTTPS load with timeout instead of an error.
-  HttpsUpgradesNavigationThrottle::set_timeout_for_testing(base::Seconds(1));
+  // Set the timeout long enough that the initial HTTPS load does not time out
+  // on slow bots, while still shorter than the slow HTTP fallback response.
+  // We can't set it to zero because it'll cancel the HTTPS load with timeout
+  // instead of an error.
+  HttpsUpgradesNavigationThrottle::set_timeout_for_testing(base::Seconds(5));
 
   HttpsUpgradesInterceptor::SetHttpPortForTesting(http_server.port());
   HttpsUpgradesInterceptor::SetHttpsPortForTesting(https_server.port());
@@ -2485,10 +2557,10 @@ std::unique_ptr<net::test_server::HttpResponse> RedirectLoopResponse(
       return RedirectResponseHandler(url, request);
     }
     // Over http, it prints a slow hello. This should delay longer than the
-    // HTTPS upgrade timeout which is set to 1 second.
+    // HTTPS upgrade timeout which is set to 5 seconds.
     auto slow_http_response =
         std::make_unique<net::test_server::DelayedHttpResponse>(
-            base::Seconds(2));
+            base::Seconds(6));
     slow_http_response->set_content_type("text/html");
     slow_http_response->set_content("hello from http");
     return std::move(slow_http_response);
@@ -2521,11 +2593,11 @@ IN_PROC_BROWSER_TEST_P(HttpsUpgradesBrowserTest,
   net::EmbeddedTestServer redirect_server_https{
       net::EmbeddedTestServer::TYPE_HTTPS};
 
-  // Set the timeout short enough, but not zero. We can't set it to zero
-  // because it'll cancel the HTTPS load with timeout instead of an error.
-  // The HTTP load in this test needs to be slower than this timeout for the
-  // test to be meaningful.
-  HttpsUpgradesNavigationThrottle::set_timeout_for_testing(base::Seconds(1));
+  // Set the timeout long enough that the initial HTTPS redirect does not time
+  // out on slow bots, while still shorter than the slow HTTP fallback response.
+  // We can't set it to zero because it'll cancel the HTTPS load with timeout
+  // instead of an error.
+  HttpsUpgradesNavigationThrottle::set_timeout_for_testing(base::Seconds(5));
 
   // We don't know the ports without starting the servers and we can't start
   // the servers without registering request handlers. Pass them as refs so
@@ -2615,6 +2687,218 @@ IN_PROC_BROWSER_TEST_P(HttpsUpgradesBrowserTest,
   histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeFailed, 1);
   histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeRedirectLoop,
                                   1);
+}
+
+namespace {
+
+// Registers a handler on `server` that redirects `/simple.html` to
+// `redirect_target` and marks `redirect_served` when invoked. `redirect_served`
+// must outlive `server`.
+void RegisterRedirectHandlerForSimplePage(net::EmbeddedTestServer* server,
+                                          const GURL& redirect_target,
+                                          std::atomic<bool>* redirect_served) {
+  server->RegisterRequestHandler(base::BindLambdaForTesting(
+      [redirect_target,
+       redirect_served](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        if (request.GetURL().GetPath() == "/simple.html") {
+          redirect_served->store(true);
+          return RedirectResponseHandler(redirect_target, request);
+        }
+        return nullptr;
+      }));
+}
+
+}  // namespace
+
+// Tests that when an upgraded navigation redirects to a cross-origin HTTPS URL
+// with a fragment and subsequently fails, the fallback redirect to the original
+// HTTP URL does not copy the redirected URL's fragment.
+IN_PROC_BROWSER_TEST_P(
+    HttpsUpgradesBrowserTest,
+    FallbackAfterCrossOriginRedirectWithFragment_DoesNotCopyFragment) {
+  const GURL cross_origin_target_url =
+      https_server()->GetURL("bad-https.com", "/simple.html#sample_fragment");
+  ASSERT_TRUE(cross_origin_target_url.has_ref());
+
+  std::atomic<bool> redirect_served{false};
+  net::EmbeddedTestServer redirect_https_server{
+      net::EmbeddedTestServer::TYPE_HTTPS};
+  RegisterRedirectHandlerForSimplePage(
+      &redirect_https_server, cross_origin_target_url, &redirect_served);
+  ASSERT_TRUE(redirect_https_server.Start());
+  HttpsUpgradesInterceptor::SetHttpsPortForTesting(
+      redirect_https_server.port());
+
+  const GURL http_url = http_server()->GetURL("foo.com", "/simple.html");
+  ASSERT_FALSE(http_url.has_ref());
+  auto* contents = GetBrowser()->GetTabStripModel()->GetActiveWebContents();
+  NavigateAndWaitForFallback(contents, http_url);
+
+  EXPECT_TRUE(redirect_served.load());
+  EXPECT_EQ(http_url, contents->GetLastCommittedURL());
+  EXPECT_FALSE(contents->GetLastCommittedURL().has_ref());
+
+  if (IsHttpsFirstModeInterstitialEnabledAcrossSites()) {
+    EXPECT_TRUE(IsShowingHttpsFirstModeInterstitial(contents));
+    ProceedThroughHttpsFirstModeInterstitial(contents);
+    EXPECT_EQ(http_url, contents->GetLastCommittedURL());
+    EXPECT_FALSE(contents->GetLastCommittedURL().has_ref());
+  } else {
+    EXPECT_FALSE(IsShowingHttpsFirstModeInterstitial(contents));
+  }
+
+  EXPECT_EQ("", content::EvalJs(contents, "window.location.hash"));
+
+  histograms()->ExpectTotalCount(kEventHistogram, 3);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeAttempted, 1);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeFailed, 1);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeCertError, 1);
+}
+
+// Tests that when an upgraded navigation redirects to a same-host HTTPS URL
+// with a fragment and subsequently fails with a network error, the fallback
+// redirect to the original HTTP URL does not copy the redirected URL's
+// fragment.
+IN_PROC_BROWSER_TEST_P(
+    HttpsUpgradesBrowserTest,
+    FallbackAfterSameHostRedirectWithFragment_DoesNotCopyFragment) {
+  const GURL same_host_target_url =
+      https_server()->GetURL("foo.com", "/close-socket#sample_fragment");
+  ASSERT_TRUE(same_host_target_url.has_ref());
+
+  std::atomic<bool> redirect_served{false};
+  net::EmbeddedTestServer redirect_https_server{
+      net::EmbeddedTestServer::TYPE_HTTPS};
+  RegisterRedirectHandlerForSimplePage(&redirect_https_server,
+                                       same_host_target_url, &redirect_served);
+  ASSERT_TRUE(redirect_https_server.Start());
+  HttpsUpgradesInterceptor::SetHttpsPortForTesting(
+      redirect_https_server.port());
+
+  const GURL http_url = http_server()->GetURL("foo.com", "/simple.html");
+  ASSERT_FALSE(http_url.has_ref());
+  auto* contents = GetBrowser()->GetTabStripModel()->GetActiveWebContents();
+  NavigateAndWaitForFallback(contents, http_url);
+
+  EXPECT_TRUE(redirect_served.load());
+  EXPECT_EQ(http_url, contents->GetLastCommittedURL());
+  EXPECT_FALSE(contents->GetLastCommittedURL().has_ref());
+
+  if (IsHttpsFirstModeInterstitialEnabledAcrossSites()) {
+    EXPECT_TRUE(IsShowingHttpsFirstModeInterstitial(contents));
+    ProceedThroughHttpsFirstModeInterstitial(contents);
+    EXPECT_EQ(http_url, contents->GetLastCommittedURL());
+    EXPECT_FALSE(contents->GetLastCommittedURL().has_ref());
+  } else {
+    EXPECT_FALSE(IsShowingHttpsFirstModeInterstitial(contents));
+  }
+
+  EXPECT_EQ("", content::EvalJs(contents, "window.location.hash"));
+
+  histograms()->ExpectTotalCount(kEventHistogram, 3);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeAttempted, 1);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeFailed, 1);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeNetError, 1);
+}
+
+// Tests that a fragment present on the original HTTP URL (including an empty
+// `#` fragment) is preserved on successful HTTPS upgrades, direct HTTP
+// fallbacks, and HTTP fallbacks after cross-origin redirects carrying a
+// different fragment.
+IN_PROC_BROWSER_TEST_P(HttpsUpgradesBrowserTest,
+                       OriginalFragmentPreservedOnUpgradeAndFallback) {
+  auto* contents = GetBrowser()->GetTabStripModel()->GetActiveWebContents();
+
+  // 1. Successful HTTPS upgrade preserves the original fragment.
+  const GURL good_http_url =
+      http_server()->GetURL("foo.com", "/simple.html#original_fragment");
+  const GURL good_https_url =
+      https_server()->GetURL("foo.com", "/simple.html#original_fragment");
+  ASSERT_TRUE(
+      NavigateToURLWithLinkTransition(contents, good_http_url, good_https_url));
+  EXPECT_EQ("original_fragment", contents->GetLastCommittedURL().ref());
+  EXPECT_EQ("#original_fragment",
+            content::EvalJs(contents, "window.location.hash"));
+
+  // 2. Direct fallback to HTTP preserves the original fragment.
+  const GURL bad_http_url =
+      http_server()->GetURL("bad-https.com", "/simple.html#original_fragment");
+  NavigateAndWaitForFallback(contents, bad_http_url);
+  EXPECT_EQ(bad_http_url, contents->GetLastCommittedURL());
+  EXPECT_EQ("original_fragment", contents->GetLastCommittedURL().ref());
+  if (IsHttpsFirstModeInterstitialEnabledAcrossSites()) {
+    EXPECT_TRUE(IsShowingHttpsFirstModeInterstitial(contents));
+    ProceedThroughHttpsFirstModeInterstitial(contents);
+    EXPECT_EQ(bad_http_url, contents->GetLastCommittedURL());
+    EXPECT_EQ("original_fragment", contents->GetLastCommittedURL().ref());
+  } else {
+    EXPECT_FALSE(IsShowingHttpsFirstModeInterstitial(contents));
+  }
+  EXPECT_EQ("#original_fragment",
+            content::EvalJs(contents, "window.location.hash"));
+
+  // 3. Fallback after a cross-origin redirect with a different fragment
+  // preserves the original fragment.
+  const GURL cross_origin_target_url =
+      https_server()->GetURL("bad-https2.com", "/simple.html#other_fragment");
+  ASSERT_TRUE(cross_origin_target_url.has_ref());
+  std::atomic<bool> redirect_served{false};
+  net::EmbeddedTestServer redirect_https_server{
+      net::EmbeddedTestServer::TYPE_HTTPS};
+  RegisterRedirectHandlerForSimplePage(
+      &redirect_https_server, cross_origin_target_url, &redirect_served);
+  ASSERT_TRUE(redirect_https_server.Start());
+  HttpsUpgradesInterceptor::SetHttpsPortForTesting(
+      redirect_https_server.port());
+
+  const GURL redirect_http_url =
+      http_server()->GetURL("bar.com", "/simple.html#original_fragment");
+  NavigateAndWaitForFallback(contents, redirect_http_url);
+  EXPECT_TRUE(redirect_served.load());
+  EXPECT_EQ(redirect_http_url, contents->GetLastCommittedURL());
+  EXPECT_EQ("original_fragment", contents->GetLastCommittedURL().ref());
+  if (IsHttpsFirstModeInterstitialEnabledAcrossSites()) {
+    EXPECT_TRUE(IsShowingHttpsFirstModeInterstitial(contents));
+    ProceedThroughHttpsFirstModeInterstitial(contents);
+    EXPECT_EQ(redirect_http_url, contents->GetLastCommittedURL());
+    EXPECT_EQ("original_fragment", contents->GetLastCommittedURL().ref());
+  } else {
+    EXPECT_FALSE(IsShowingHttpsFirstModeInterstitial(contents));
+  }
+  EXPECT_EQ("#original_fragment",
+            content::EvalJs(contents, "window.location.hash"));
+
+  // 4. Fallback when the original URL has an empty `#` fragment preserves the
+  // empty fragment and does not adopt the redirected URL's fragment.
+  redirect_served.store(false);
+  const GURL empty_ref_http_url =
+      http_server()->GetURL("baz.com", "/simple.html#");
+  ASSERT_TRUE(empty_ref_http_url.has_ref());
+  ASSERT_TRUE(empty_ref_http_url.ref().empty());
+  NavigateAndWaitForFallback(contents, empty_ref_http_url);
+  EXPECT_TRUE(redirect_served.load());
+  EXPECT_EQ(empty_ref_http_url, contents->GetLastCommittedURL());
+  EXPECT_TRUE(contents->GetLastCommittedURL().has_ref());
+  EXPECT_EQ("", contents->GetLastCommittedURL().ref());
+  if (IsHttpsFirstModeInterstitialEnabledAcrossSites()) {
+    EXPECT_TRUE(IsShowingHttpsFirstModeInterstitial(contents));
+    ProceedThroughHttpsFirstModeInterstitial(contents);
+    EXPECT_EQ(empty_ref_http_url, contents->GetLastCommittedURL());
+    EXPECT_TRUE(contents->GetLastCommittedURL().has_ref());
+    EXPECT_EQ("", contents->GetLastCommittedURL().ref());
+  } else {
+    EXPECT_FALSE(IsShowingHttpsFirstModeInterstitial(contents));
+  }
+  EXPECT_EQ("", content::EvalJs(contents, "window.location.hash"));
+  EXPECT_EQ(true,
+            content::EvalJs(contents, "window.location.href.endsWith('#')"));
+
+  histograms()->ExpectTotalCount(kEventHistogram, 11);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeAttempted, 4);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeSucceeded, 1);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeFailed, 3);
+  histograms()->ExpectBucketCount(kEventHistogram, Event::kUpgradeCertError, 3);
 }
 
 // Tests that the security level is WARNING when the HTTPS-Only Mode
@@ -5221,3 +5505,97 @@ IN_PROC_BROWSER_TEST_F(HttpsUpgradesSafeBrowsingTest,
   EXPECT_EQ(https_url, contents->GetVisibleURL());
 }
 #endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+
+class HttpsUpgradesPrerenderBrowserTest : public InProcessBrowserTest {
+ public:
+  HttpsUpgradesPrerenderBrowserTest()
+      : prerender_helper_(base::BindRepeating(
+            &HttpsUpgradesPrerenderBrowserTest::web_contents,
+            base::Unretained(this))) {
+    feature_list_.InitAndEnableFeature(features::kHttpsUpgrades);
+  }
+  ~HttpsUpgradesPrerenderBrowserTest() override = default;
+
+  void SetUpOnMainThread() override {
+    mock_cert_verifier_.mock_cert_verifier()->set_default_result(net::OK);
+    host_resolver()->AddRule("*", "127.0.0.1");
+
+    http_server_.AddDefaultHandlers(GetChromeTestDataDir());
+    https_server_.AddDefaultHandlers(GetChromeTestDataDir());
+    ASSERT_TRUE(http_server_.Start());
+    ASSERT_TRUE(https_server_.Start());
+
+    HttpsUpgradesInterceptor::SetHttpsPortForTesting(https_server_.port());
+    HttpsUpgradesInterceptor::SetHttpPortForTesting(http_server_.port());
+  }
+
+  void TearDownOnMainThread() override {
+    HttpsUpgradesInterceptor::SetHttpsPortForTesting(0);
+    HttpsUpgradesInterceptor::SetHttpPortForTesting(0);
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    mock_cert_verifier_.SetUpCommandLine(command_line);
+  }
+
+  void SetUpInProcessBrowserTestFixture() override {
+    mock_cert_verifier_.SetUpInProcessBrowserTestFixture();
+  }
+
+  void TearDownInProcessBrowserTestFixture() override {
+    mock_cert_verifier_.TearDownInProcessBrowserTestFixture();
+  }
+
+ protected:
+  content::WebContents* web_contents() {
+    return browser()->GetTabStripModel()->GetActiveWebContents();
+  }
+
+  content::test::PrerenderTestHelper prerender_helper_;
+  base::test::ScopedFeatureList feature_list_;
+  net::EmbeddedTestServer http_server_{net::EmbeddedTestServer::TYPE_HTTP};
+  net::EmbeddedTestServer https_server_{net::EmbeddedTestServer::TYPE_HTTPS};
+  content::ContentMockCertVerifier mock_cert_verifier_;
+};
+
+// Tests that upgrading a prerender navigation does not write upgrade state to
+// the per-tab HttpsOnlyModeTabHelper.
+IN_PROC_BROWSER_TEST_F(HttpsUpgradesPrerenderBrowserTest,
+                       Prerender_DoesNotSetTabUpgradeState) {
+  const GURL initial_url = http_server_.GetURL("foo.com", "/empty.html");
+  const GURL prerender_url = http_server_.GetURL("foo.com", "/simple.html");
+
+  // Temporarily allow HTTP for "foo.com" so the initial navigation commits
+  // over HTTP, then clear the allowlist so the same-origin HTTP prerender
+  // triggers an upgrade attempt.
+  auto* state = static_cast<StatefulSSLHostStateDelegate*>(
+      browser()->GetProfile()->GetSSLHostStateDelegate());
+  ASSERT_TRUE(state);
+  state->AllowHttpForHost(
+      initial_url.GetHost(),
+      web_contents()->GetPrimaryMainFrame()->GetStoragePartition());
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), initial_url));
+  ASSERT_EQ(initial_url, web_contents()->GetLastCommittedURL());
+
+  state->ClearHttpsOnlyModeAllowlist();
+  ASSERT_FALSE(state->IsHttpAllowedForHost(
+      prerender_url.GetHost(),
+      web_contents()->GetPrimaryMainFrame()->GetStoragePartition()));
+
+  base::HistogramTester histograms;
+  content::TestNavigationManager nav_manager(web_contents(), prerender_url);
+  prerender_helper_.AddPrerenderAsync(prerender_url);
+  // The prerender may be cancelled after the upgrade (http -> https is
+  // cross-site/cross-origin without Supports-Loading-Mode) and that's fine;
+  // verify the upgrade actually occurred before checking tab helper state.
+  ASSERT_TRUE(nav_manager.WaitForNavigationFinished());
+
+  histograms.ExpectBucketCount(kNavigationRequestSecurityLevelHistogram,
+                               NavigationRequestSecurityLevel::kUpgraded, 1);
+
+  auto* tab_helper = HttpsOnlyModeTabHelper::FromWebContents(web_contents());
+  ASSERT_TRUE(tab_helper);
+  EXPECT_FALSE(tab_helper->is_navigation_upgraded());
+  EXPECT_TRUE(tab_helper->fallback_url().is_empty());
+}

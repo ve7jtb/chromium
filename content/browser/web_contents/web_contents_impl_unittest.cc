@@ -100,6 +100,7 @@
 #include "third_party/blink/public/mojom/frame/fullscreen.mojom.h"
 #include "third_party/blink/public/mojom/image_downloader/image_downloader.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "third_party/blink/public/mojom/messaging/delegated_capability.mojom.h"
 #include "third_party/blink/public/mojom/page/page_visibility_state.mojom.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
@@ -1909,6 +1910,123 @@ TEST_F(WebContentsImplTest,
   EXPECT_FALSE(fake_delegate.IsFullscreenForTabOrPending(contents()));
 
   contents()->SetDelegate(nullptr);
+}
+
+namespace {
+
+// A view that reports that it doesn't have focus and runs a callback when
+// asked to focus.
+class FocusCallbackTestRenderWidgetHostView : public TestRenderWidgetHostView {
+ public:
+  FocusCallbackTestRenderWidgetHostView(RenderWidgetHost* rwh,
+                                        base::OnceClosure on_focus)
+      : TestRenderWidgetHostView(rwh), on_focus_(std::move(on_focus)) {}
+
+  bool HasFocus() override { return false; }
+
+  void Focus() override {
+    if (on_focus_) {
+      // Running the callback may destroy `this`.
+      std::move(on_focus_).Run();
+    }
+  }
+
+ private:
+  base::OnceClosure on_focus_;
+};
+
+// A fullscreen delegate that runs a callback when asked to activate the
+// WebContents.
+class ActivateCallbackFullscreenDelegate : public FakeFullscreenDelegate {
+ public:
+  void set_on_activate(base::OnceClosure on_activate) {
+    on_activate_ = std::move(on_activate);
+  }
+
+  bool activate_called() const { return activate_called_; }
+  bool enter_fullscreen_called() const { return enter_fullscreen_called_; }
+
+  void ActivateContents(WebContents* contents) override {
+    activate_called_ = true;
+    if (on_activate_) {
+      std::move(on_activate_).Run();
+    }
+  }
+
+  void EnterFullscreenModeForTab(
+      RenderFrameHost* requesting_frame,
+      const blink::mojom::FullscreenOptions& options) override {
+    enter_fullscreen_called_ = true;
+    FakeFullscreenDelegate::EnterFullscreenModeForTab(requesting_frame,
+                                                      options);
+  }
+
+ private:
+  base::OnceClosure on_activate_;
+  bool activate_called_ = false;
+  bool enter_fullscreen_called_ = false;
+};
+
+}  // namespace
+
+// Regression test for https://crbug.com/591405838: destroying the WebContents
+// while RenderFrameHostImpl::EnterFullscreen() focuses the view (for a
+// delegated fullscreen request) must not cause a use-after-free.
+TEST_F(WebContentsImplTest, EnterFullscreenDestroyedDuringFocus) {
+  ActivateCallbackFullscreenDelegate fake_delegate;
+  contents()->SetDelegate(&fake_delegate);
+
+  NavigationSimulator::NavigateAndCommitFromBrowser(
+      contents(), GURL("http://www.google.com"));
+
+  // Replace the view with one that isn't focused and destroys the WebContents
+  // when asked to focus.
+  RenderWidgetHostImpl* rwh = main_test_rfh()->GetRenderWidgetHost();
+  if (RenderWidgetHostViewBase* old_view = rwh->GetView()) {
+    rwh->SetView(nullptr);
+    old_view->DestroyOrDefer();
+  }
+  bool focus_called = false;
+  // Self-owned: registers itself with `rwh` and is deleted when `rwh` is
+  // destroyed.
+  new FocusCallbackTestRenderWidgetHostView(rwh,
+                                            base::BindLambdaForTesting([&]() {
+                                              focus_called = true;
+                                              DeleteContents();
+                                            }));
+
+  // Simulate another frame delegating the fullscreen capability to this frame.
+  main_test_rfh()->ReceivedDelegatedCapability(
+      blink::mojom::DelegatedCapability::kFullscreenRequest);
+  main_test_rfh()->EnterFullscreen(blink::mojom::FullscreenOptions::New(),
+                                   base::BindOnce(&ExpectTrue));
+
+  EXPECT_TRUE(focus_called);
+  EXPECT_EQ(nullptr, contents());
+  EXPECT_FALSE(fake_delegate.enter_fullscreen_called());
+}
+
+// Regression test for https://crbug.com/591405838: destroying the WebContents
+// while WebContentsImpl::EnterFullscreenMode() activates it must not cause a
+// use-after-free.
+TEST_F(WebContentsImplTest, EnterFullscreenDestroyedDuringActivate) {
+  ActivateCallbackFullscreenDelegate fake_delegate;
+  fake_delegate.set_on_activate(
+      base::BindLambdaForTesting([&]() { DeleteContents(); }));
+  contents()->SetDelegate(&fake_delegate);
+
+  NavigationSimulator::NavigateAndCommitFromBrowser(
+      contents(), GURL("http://www.google.com"));
+
+  EXPECT_TRUE(main_test_rfh()->frame_tree_node()->UpdateUserActivationState(
+      blink::mojom::UserActivationUpdateType::kNotifyActivation,
+      blink::mojom::UserActivationNotificationType::kTest));
+  main_test_rfh()->EnterFullscreen(blink::mojom::FullscreenOptions::New(),
+                                   base::BindOnce(&ExpectTrue));
+
+  EXPECT_TRUE(fake_delegate.activate_called());
+  EXPECT_EQ(nullptr, contents());
+  EXPECT_FALSE(fake_delegate.enter_fullscreen_called());
 }
 
 // Regression test for http://crbug.com/168611 - the URLs passed by the
@@ -4786,6 +4904,52 @@ TEST_F(WebContentsImplTest, ConstrainPopupBounds) {
       blink::features::kLimitPopupWidgetHostPosition);
   EXPECT_EQ(contents()->ConstrainPopupBounds(above_line_of_death),
             above_line_of_death);
+}
+
+TEST_F(WebContentsImplTest, ConstrainPopupBoundsWithAnchor) {
+  TestRenderWidgetHostView* view = static_cast<TestRenderWidgetHostView*>(
+      contents()->GetRenderWidgetHostView());
+  const int kLineOfDeath = 150;
+  view->SetBounds(gfx::Rect(50, kLineOfDeath, 800, 600));
+
+  const gfx::Rect work_area =
+      display::Screen::Get()->GetPrimaryDisplay().work_area();
+  ASSERT_GT(work_area.bottom(), kLineOfDeath + 200);
+
+  // A popup placed above an anchor near the bottom of the work area has its
+  // top clipped to the line of death while keeping its bottom at the anchor.
+  const gfx::Rect bottom_anchor(100, work_area.bottom() - 40, 200, 20);
+  const gfx::Rect above_bottom_anchor(100, 50, 200, bottom_anchor.y() - 50);
+  EXPECT_EQ(
+      contents()->ConstrainPopupBoundsInternal(above_bottom_anchor,
+                                               bottom_anchor),
+      gfx::Rect(100, kLineOfDeath, 200, bottom_anchor.y() - kLineOfDeath));
+
+  // A popup that extends past its anchor (e.g. placed beside the anchor when
+  // space is tight) is not clipped to the gap between the line of death and
+  // the anchor.
+  const gfx::Rect top_anchor(15, kLineOfDeath + 8, 50, 27);
+  const gfx::Rect beside_anchor(65, kLineOfDeath, 234, 252);
+  EXPECT_EQ(contents()->ConstrainPopupBoundsInternal(beside_anchor, top_anchor),
+            beside_anchor);
+  const gfx::Rect beside_anchor_above_lod(65, kLineOfDeath - 20, 234, 252);
+  EXPECT_EQ(contents()->ConstrainPopupBoundsInternal(beside_anchor_above_lod,
+                                                     top_anchor),
+            gfx::Rect(65, kLineOfDeath, 234, 252));
+
+  // When more space is available below the anchor than above it, an
+  // above-anchor popup is shifted down rather than clipped to the small gap.
+  const gfx::Rect above_top_anchor(100, 50, 200, top_anchor.y() - 50);
+  EXPECT_EQ(
+      contents()->ConstrainPopupBoundsInternal(above_top_anchor, top_anchor),
+      gfx::Rect(100, kLineOfDeath, 200, top_anchor.y() - 50));
+
+  // A popup whose bottom is at or above the line of death is shifted down
+  // instead of being clipped to empty.
+  const gfx::Rect completely_above(100, 20, 200, 50);
+  EXPECT_EQ(
+      contents()->ConstrainPopupBoundsInternal(completely_above, bottom_anchor),
+      gfx::Rect(100, kLineOfDeath, 200, 50));
 }
 
 TEST_F(WebContentsImplTest, DestroyWebContentsWithFrameSinkIdOwnerView) {

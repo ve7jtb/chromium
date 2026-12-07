@@ -978,7 +978,7 @@ void XMLHttpRequest::ThrowForLoadFailureIfNeeded(
     message.Append(reason);
   }
 
-  exception_state.ThrowDOMException(exception_code_, message.ToString());
+  exception_state.ThrowDOMException(exception_code_, message.ReleaseString());
 }
 
 void XMLHttpRequest::CreateRequest(scoped_refptr<EncodedFormData> http_body,
@@ -1064,10 +1064,8 @@ void XMLHttpRequest::CreateRequest(scoped_refptr<EncodedFormData> http_body,
     request.SetTrustTokenParams(*trust_token_params_);
   // Sync requests from workers are not allowed to bypass limits as this enables
   // probing of the socket pool capacity. See https://crbug.com/563817431.
-  request.SetRequiresLoadIgnoreLimits(
-      !async_ && (!base::FeatureList::IsEnabled(
-                      features::kRequiresLoadIgnoreLimitsForDomWindowsOnly) ||
-                  GetExecutionContext()->IsWindow()));
+  request.SetRequiresLoadIgnoreLimits(!async_ &&
+                                      GetExecutionContext()->IsWindow());
 
   probe::WillLoadXHR(&execution_context, method_, url_, async_,
                      request_headers_, with_credentials_);
@@ -1160,9 +1158,9 @@ void XMLHttpRequest::CreateRequest(scoped_refptr<EncodedFormData> http_body,
   loader_->Start(std::move(request));
 
   if (!async_) {
-    base::TimeDelta blocking_time = base::TimeTicks::Now() - start_time;
+    base::TimeTicks end_time = base::TimeTicks::Now();
 
-    probe::DidFinishSyncXHR(&execution_context, blocking_time);
+    probe::DidFinishSyncXHR(&execution_context, start_time, end_time);
 
     ThrowForLoadFailureIfNeeded(exception_state, String());
   }
@@ -1504,15 +1502,11 @@ String XMLHttpRequest::getAllResponseHeaders() const {
               return CodeUnitCompareLessThan(x.first, y.first);
             });
   for (const auto& header : headers) {
-    string_builder.Append(header.first.ToAsciiLower());
-    string_builder.Append(':');
-    string_builder.Append(' ');
-    string_builder.Append(header.second);
-    string_builder.Append('\r');
-    string_builder.Append('\n');
+    FormatTo(string_builder, "{}: {}\r\n", header.first.ToAsciiLower(),
+             header.second);
   }
 
-  return string_builder.ToString();
+  return string_builder.ReleaseString();
 }
 
 const AtomicString& XMLHttpRequest::getResponseHeader(

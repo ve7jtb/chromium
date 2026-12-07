@@ -22,6 +22,10 @@ enum class ActuationWorklogItemStyle {
   // Freeform text-only style (e.g. a question or clarification) spanning the
   // full width, without any timeline decoration (no dot, icon or connector).
   kFreeform,
+  // Labeled timeline row (icon and title) followed by the subtitle as
+  // `kFreeform` text, e.g. a clarification question. Links connectors above
+  // but not below, as they would cross the text.
+  kLabeledFreeform,
 };
 
 // View data object describing a nested accessory card inside an actuation
@@ -114,6 +118,12 @@ enum class ActuationWorklogItemStyle {
 // exposed through `title`.
 + (instancetype)freeformItemWithText:(NSString*)text;
 
+// Creates a labeled timeline row with `title` and `icon`, followed by freeform
+// `text`. `text` is exposed through `subtitle` and must be non-empty.
++ (instancetype)labeledFreeformItemWithTitle:(NSString*)title
+                                        text:(NSString*)text
+                                        icon:(UIImage*)icon;
+
 @end
 
 // View data object describing an actor tool chip in the actuation worklog.
@@ -152,6 +162,8 @@ enum class ActuationInterventionType {
   kRow,
   // Column of one to three action buttons, without `title` or `subtitle`.
   kColumn,
+  // Text input for the user's answer, without `title`, `subtitle` or `actions`.
+  kInput,
 };
 
 // Identifiers of the actions of an `ActuationInterventionData`.
@@ -197,7 +209,8 @@ enum class InterventionActionIdentifier : NSInteger {
 // Optional subtitle text (used if `type == kCard`).
 @property(nonatomic, copy, readonly) NSString* subtitle;
 
-// Actions of the intervention, in display order. Never empty.
+// Actions of the intervention, in display order. Empty only if
+// `type == kInput`.
 @property(nonatomic, copy, readonly)
     NSArray<ActuationInterventionAction*>* actions;
 
@@ -219,6 +232,9 @@ enum class InterventionActionIdentifier : NSInteger {
 + (instancetype)columnItemWithActions:
     (NSArray<ActuationInterventionAction*>*)actions;
 
+// Creates an intervention with a text input for the user's answer.
++ (instancetype)inputItem;
+
 @end
 
 // View data object describing the content and primary button displayed in the
@@ -234,11 +250,21 @@ enum class InterventionActionIdentifier : NSInteger {
 // Primary button of the header, if any.
 @property(nonatomic, strong, readonly) IntelligenceHeaderItem* primaryItem;
 
+// Buttons displayed before `primaryItem`, in display order, if any.
+@property(nonatomic, copy, readonly)
+    NSArray<IntelligenceHeaderItem*>* secondaryItems;
+
 // Designated initializer.
 - (instancetype)initWithTitle:(NSString*)title
                      subtitle:(NSString*)subtitle
                   primaryItem:(IntelligenceHeaderItem*)primaryItem
+               secondaryItems:(NSArray<IntelligenceHeaderItem*>*)secondaryItems
     NS_DESIGNATED_INITIALIZER;
+
+// Convenience initializer without `secondaryItems`.
+- (instancetype)initWithTitle:(NSString*)title
+                     subtitle:(NSString*)subtitle
+                  primaryItem:(IntelligenceHeaderItem*)primaryItem;
 
 - (instancetype)init NS_UNAVAILABLE;
 

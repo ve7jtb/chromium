@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
@@ -234,6 +235,8 @@ class ReadAnythingUntrustedPageHandler :
   void OnLanguagePrefChange(const std::string& lang, bool enabled) override;
   void OnReadAloudAudioStateChange(bool playing) override;
   void OnAiPlaybackStateChanged(bool enabled) override;
+  void OnAiPlaybackFeedback(
+      read_anything::mojom::AiPlaybackFeedbackPtr feedback) override;
   void OnSpeechRateChange(double rate) override;
   void OnImageDataRequested(const ui::AXTreeID& target_tree_id,
                             ui::AXNodeID target_node_id) override;
@@ -429,8 +432,6 @@ class ReadAnythingUntrustedPageHandler :
   void SetUpPdfObserver();
   void CheckIfActiveAXTreeChangedToPdf();
 
-  ReadAnythingController* GetReadAnythingController();
-
   // Called when reading_mode_hidden_ack_timer_ times out without hearing back
   // from the page_.
   void OnReadingModeHiddenAckTimeout();
@@ -461,6 +462,10 @@ class ReadAnythingUntrustedPageHandler :
   content::WebContents* GetWebContents() const;
 
   bool HasTransientUserActivation() const;
+
+  // Consumes transient user activation on the WebUI frame, returning whether
+  // activation was active (prevents replaying silent actions on one click).
+  [[nodiscard]] bool ConsumeTransientUserActivation();
 
   void OnScreenAIServiceInitialized(bool successful);
 

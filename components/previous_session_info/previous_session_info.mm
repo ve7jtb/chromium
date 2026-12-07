@@ -4,13 +4,13 @@
 
 #import "components/previous_session_info/previous_session_info.h"
 
-#include <mach/mach.h>
-
 #import <UIKit/UIKit.h>
+#import <mach/mach.h>
 
+#import "base/feature_list.h"
 #import "base/ios/ios_util.h"
 #import "base/metrics/field_trial.h"
-#include "base/strings/string_number_conversions.h"
+#import "base/strings/string_number_conversions.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/system/sys_info.h"
 #import "base/time/time.h"
@@ -130,6 +130,11 @@ class FieldTrialListObserverBridge : public base::FieldTrialList::Observer {
     });
   }
 };
+
+// Kill switch for pausing `PreviousSessionInfo` recording when protected data
+// becomes unavailable.
+BASE_FEATURE(kPausePreviousSessionInfoWhenProtectedDataUnavailable,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace
 
@@ -345,7 +350,7 @@ static PreviousSessionInfo* gSharedInstance = nil;
            object:nil];
   [[NSNotificationCenter defaultCenter]
       addObserver:self
-         selector:@selector(updateApplicationState)
+         selector:@selector(applicationWillEnterForegroundOrDidBecomeActive)
              name:UIApplicationWillEnterForegroundNotification
            object:nil];
   [[NSNotificationCenter defaultCenter]
@@ -356,11 +361,11 @@ static PreviousSessionInfo* gSharedInstance = nil;
   [[NSNotificationCenter defaultCenter]
       addObserver:self
          selector:@selector(protectedDataDidBecomeAvailable)
-             name:UIApplicationProtectedDataWillBecomeUnavailable
+             name:UIApplicationProtectedDataDidBecomeAvailable
            object:nil];
   [[NSNotificationCenter defaultCenter]
       addObserver:self
-         selector:@selector(updateApplicationState)
+         selector:@selector(applicationWillEnterForegroundOrDidBecomeActive)
              name:UIApplicationDidBecomeActiveNotification
            object:nil];
   [[NSNotificationCenter defaultCenter]
@@ -396,6 +401,9 @@ static PreviousSessionInfo* gSharedInstance = nil;
            object:nil];
 
   [self resumeRecordingCurrentSession];
+
+  // Save critical state information for crash detection.
+  [defaults synchronize];
 }
 
 - (void)beginRecordingFieldTrials {
@@ -414,23 +422,42 @@ static PreviousSessionInfo* gSharedInstance = nil;
 - (void)stopRecordingMemoryFootprint {
   _memoryFootprintUpdateTimer.Stop();
 }
+
 - (void)resumeRecordingCurrentSession {
-  if (self.recordingCurrentSession)
+  if (self.recordingCurrentSession) {
     return;
+  }
   self.recordingCurrentSession = YES;
   [self updateApplicationState];
   [self updateStoredBatteryLevel];
   [self updateStoredBatteryState];
   [self updateStoredThermalState];
-  // Save critical state information for crash detection.
-  [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 - (void)pauseRecordingCurrentSession {
   self.recordingCurrentSession = NO;
 }
 
+- (void)applicationWillEnterForegroundOrDidBecomeActive {
+  if (!self.recordingCurrentSession &&
+      UIApplication.sharedApplication.protectedDataAvailable) {
+    [self resumeRecordingCurrentSession];
+  } else {
+    [self updateApplicationState];
+  }
+}
+
 - (void)protectedDataWillBecomeUnavailable {
+  if (!self.recordingCurrentSession) {
+    return;
+  }
+  // `PreviousSessionInfo` is instantiated and starts observing notifications
+  // before `base::FeatureList` is available.
+  if (base::FeatureList::GetInstance() &&
+      !base::FeatureList::IsEnabled(
+          kPausePreviousSessionInfoWhenProtectedDataUnavailable)) {
+    return;
+  }
   [self pauseRecordingCurrentSession];
 }
 
@@ -628,6 +655,11 @@ static PreviousSessionInfo* gSharedInstance = nil;
   gSharedInstance.breadcrumbs = breadcrumbs;
 }
 
+- (NSString*)reportParameterValueForKey:(NSString*)key {
+  DCHECK([NSThread isMainThread]);
+  return [NSUserDefaults.standardUserDefaults stringForKey:ReportParamKey(key)];
+}
+
 - (void)setReportParameterValue:(NSString*)value forKey:(NSString*)key {
   if (![NSThread isMainThread]) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -644,14 +676,6 @@ static PreviousSessionInfo* gSharedInstance = nil;
   [NSUserDefaults.standardUserDefaults synchronize];
 }
 
-- (void)setReportParameterURL:(const GURL&)URL forKey:(NSString*)key {
-  // Store only URL origin (not whole URL spec) as requested by Privacy Team.
-  [self
-      setReportParameterValue:base::SysUTF8ToNSString(
-                                  URL.DeprecatedGetOriginAsURL().spec().c_str())
-                       forKey:key];
-}
-
 - (void)removeReportParameterForKey:(NSString*)key {
   if (![NSThread isMainThread]) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -660,8 +684,35 @@ static PreviousSessionInfo* gSharedInstance = nil;
     return;
   }
   DCHECK([NSThread isMainThread]);
-  [NSUserDefaults.standardUserDefaults removeObjectForKey:ReportParamKey(key)];
-  [NSUserDefaults.standardUserDefaults synchronize];
+  NSString* paramKey = ReportParamKey(key);
+  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+  if (![defaults objectForKey:paramKey]) {
+    return;
+  }
+  [defaults removeObjectForKey:paramKey];
+  [defaults synchronize];
+}
+
+- (void)clearReportParameterForKey:(NSString*)key {
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self clearReportParameterForKey:key];
+    });
+    return;
+  }
+  DCHECK([NSThread isMainThread]);
+  [self removeReportParameterForKey:key];
+
+  // `reportParameters` was loaded at startup and may be read later in the
+  // session, so it must be updated as well.
+  NSDictionary<NSString*, NSString*>* reportParameters = self.reportParameters;
+  if (!reportParameters[key]) {
+    return;
+  }
+  NSMutableDictionary<NSString*, NSString*>* updatedParameters =
+      [reportParameters mutableCopy];
+  [updatedParameters removeObjectForKey:key];
+  self.reportParameters = updatedParameters;
 }
 
 @end

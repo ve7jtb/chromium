@@ -32,6 +32,7 @@
 #include "components/prefs/pref_member.h"
 #include "components/search_engines/util.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/tabs/public/tab_interface.h"
 #include "components/url_formatter/url_formatter.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/web_contents.h"
@@ -233,7 +234,8 @@ class TouchBarNotificationBridge : public CommandObserver,
       TabStripModel* tab_strip_model,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override {
-    UpdateWebContents(selection.new_contents);
+    tabs::TabInterface* const new_tab = selection.new_state.active_tab();
+    UpdateWebContents(new_tab ? new_tab->GetContents() : nullptr);
   }
 
   // WebContentsObserver:

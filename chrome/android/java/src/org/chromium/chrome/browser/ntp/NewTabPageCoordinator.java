@@ -933,6 +933,9 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
 
         // Load the logo after everything else is finished, since it's lower priority.
         if (mLogoCoordinator != null) mLogoCoordinator.loadSearchProviderLogoWithAnimation();
+        if (mNtpSearchBox != null) {
+            mNtpSearchBox.maybeStartHintAnimation();
+        }
     }
 
     /**
@@ -1661,15 +1664,13 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
                                         mNewTabPageLayout.findViewById(
                                                 R.id.home_modules_recycler_view_stub))
                                 .inflate();
-        MonotonicObservableSupplier<Profile> profileSupplier =
-                ObservableSuppliers.createMonotonic(mProfile);
         mHomeModulesCoordinator =
                 new HomeModulesCoordinator(
                         mActivity,
                         this,
                         mNewTabPageLayout,
-                        HomeModulesConfigManager.getInstance(),
-                        profileSupplier,
+                        HomeModulesConfigManager.getForProfile(mProfile),
+                        mProfile,
                         assumeNonNull(mModuleRegistrySupplier.get()));
 
         if (SetupListManager.getInstance().isSetupListActive()) {

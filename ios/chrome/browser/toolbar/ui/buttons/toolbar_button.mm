@@ -153,12 +153,7 @@ UIColor* NormalTintColor() {
     return;
   }
   [super setEnabled:enabled];
-  if (enabled) {
-    self.tintColor = NormalTintColor();
-  } else {
-    self.tintColor =
-        [NormalTintColor() colorWithAlphaComponent:kDisabledOpacity];
-  }
+  [self updateTintColor];
   [self updateAppearance];
 }
 
@@ -189,7 +184,16 @@ UIColor* NormalTintColor() {
 }
 
 - (void)setForceHidden:(BOOL)forceHidden {
+  if (_forceHidden == forceHidden) {
+    return;
+  }
   _forceHidden = forceHidden;
+  if (!forceHidden && self.visibilityMask == ToolbarButtonVisibility::kAlways) {
+    // Lifting the force doesn't show a `kAlways` button by itself: for that
+    // mask, `-updateVisibility` leaves `hidden` to the button's owner (it sets
+    // it for every other mask). So show it here, as the force hid it.
+    self.hidden = NO;
+  }
   [self updateAppearance];
 }
 
@@ -246,8 +250,15 @@ UIColor* NormalTintColor() {
   } else {
     _gradientView.hidden = YES;
     RemoveIPHImageStyleFromImageView(self.imageView);
-    self.tintColor = NormalTintColor();
+    [self updateTintColor];
   }
+}
+
+// Updates the tint color based on the enabled state.
+- (void)updateTintColor {
+  self.tintColor = self.enabled ? NormalTintColor()
+                                : [NormalTintColor()
+                                      colorWithAlphaComponent:kDisabledOpacity];
 }
 
 // Updates the mask on the background for the blue dot.

@@ -86,6 +86,7 @@
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/search/ntp_features.h"
 #include "components/search_engines/template_url_service.h"
+#include "components/search_provider_logos/google_logo_api.h"
 #include "components/search_provider_logos/logo_service.h"
 #include "components/search_provider_logos/switches.h"
 #include "components/segmentation_platform/public/constants.h"
@@ -522,10 +523,6 @@ NewTabPageHandler::NewTabPageHandler(
       prefs::kNtpHiddenModules,
       base::BindRepeating(&NewTabPageHandler::UpdateDisabledModules,
                           base::Unretained(this)));
-  pref_change_registrar_.Add(
-      prefs::kNtpToolChipsVisible,
-      base::BindRepeating(&NewTabPageHandler::UpdateActionChipsVisibility,
-                          base::Unretained(this)));
 
 #if !BUILDFLAG(IS_ANDROID)
   // `kSeedColorChangeCount` is registered by ThemeColorPickerHandler, which is
@@ -587,7 +584,6 @@ void NewTabPageHandler::RegisterProfilePrefs(PrefRegistrySimple* registry) {
   registry->RegisterListPref(prefs::kNtpHiddenModules);
   registry->RegisterListPref(prefs::kNtpModulesOrder);
   registry->RegisterBooleanPref(prefs::kNtpModulesVisible, true);
-  registry->RegisterBooleanPref(prefs::kNtpToolChipsVisible, true);
   registry->RegisterIntegerPref(prefs::kNtpCustomizeChromeButtonOpenCount, 0);
   registry->RegisterDictionaryPref(prefs::kNtpModulesInteractedCountDict);
   registry->RegisterDictionaryPref(prefs::kNtpModulesLoadedCountDict);
@@ -869,10 +865,6 @@ void NewTabPageHandler::UpdateModulesLoadable() {
   if (!microsoft_auth_service_ || SyncMicrosoftModulesWithAuth()) {
     page_->SetModulesLoadable();
   }
-}
-
-void NewTabPageHandler::UpdateActionChipsVisibility() {
-  page_->SetActionChipsVisibility(IsActionChipsVisible());
 }
 
 void NewTabPageHandler::UpdateFooterVisibility() {
@@ -1203,7 +1195,9 @@ void NewTabPageHandler::OnLogoAvailable(
     if (logo->metadata.on_click_url.is_valid()) {
       image_doodle->on_click_url = logo->metadata.on_click_url;
     }
-    image_doodle->share_url = logo->metadata.short_link;
+    if (logo->metadata.short_link.is_valid()) {
+      image_doodle->share_url = logo->metadata.short_link;
+    }
     doodle->image = std::move(image_doodle);
   } else {
     std::move(callback).Run(nullptr);
@@ -1273,6 +1267,7 @@ void NewTabPageHandler::Fetch(const GURL& url,
             "String identifiying todays doodle or promo and token identifying "
             "a single interaction session. Data does not contain PII."
           destination: GOOGLE_OWNED_SERVICE
+          legacy_api_url: "https://www.google.com/"
         }
         policy {
           cookies_allowed: NO
@@ -1317,35 +1312,24 @@ void NewTabPageHandler::OnLogFetchResult(OnDoodleImageRenderedCallback callback,
                                          bool success,
                                          std::optional<std::string> body) {
   CHECK(!success || body);
-  if (!success || body->size() < 4 || body->substr(0, 4) != ")]}'") {
-    std::move(callback).Run("", std::nullopt, "");
-    return;
-  }
-  auto value = base::JSONReader::Read(body->substr(4),
-                                      base::JSON_PARSE_CHROMIUM_EXTENSIONS);
-  if (!value.has_value()) {
+  if (!success) {
     std::move(callback).Run("", std::nullopt, "");
     return;
   }
 
-  base::DictValue& dict = value->GetDict();
-  auto* target_url_params_value =
-      dict.FindStringByDottedPath("ddllog.target_url_params");
-  auto target_url_params =
-      target_url_params_value ? *target_url_params_value : "";
-  auto* interaction_log_url_value =
-      dict.FindStringByDottedPath("ddllog.interaction_log_url");
-  auto interaction_log_url =
-      interaction_log_url_value
-          ? std::optional<GURL>(
-                GURL(TemplateURLServiceFactory::GetForProfile(profile_)
-                         ->search_terms_data()
-                         .GoogleBaseURLValue())
-                    .Resolve(*interaction_log_url_value))
-          : std::nullopt;
-  auto* encoded_ei_value = dict.FindStringByDottedPath("ddllog.encoded_ei");
-  auto encoded_ei = encoded_ei_value ? *encoded_ei_value : "";
-  std::move(callback).Run(target_url_params, interaction_log_url, encoded_ei);
+  const GURL base_url(TemplateURLServiceFactory::GetForProfile(profile_)
+                          ->search_terms_data()
+                          .GoogleBaseURLValue());
+  std::optional<search_provider_logos::DoodleLogResponse> parsed =
+      search_provider_logos::ParseDoodleLogResponse(base_url, *body);
+  if (!parsed) {
+    std::move(callback).Run("", std::nullopt, "");
+    return;
+  }
+
+  std::move(callback).Run(parsed->target_url_params.value_or(""),
+                          parsed->interaction_log_url,
+                          parsed->encoded_ei.value_or(""));
 }
 
 ntp_tiles::TileType NewTabPageHandler::GetTileType() const {
@@ -1358,10 +1342,6 @@ ntp_tiles::TileType NewTabPageHandler::GetTileType() const {
   return profile_->GetPrefs()->GetBoolean(ntp_prefs::kNtpCustomLinksVisible)
              ? ntp_tiles::TileType::kCustomLinks
              : ntp_tiles::TileType::kTopSites;
-}
-
-bool NewTabPageHandler::IsActionChipsVisible() const {
-  return profile_->GetPrefs()->GetBoolean(prefs::kNtpToolChipsVisible);
 }
 
 bool NewTabPageHandler::IsShortcutsVisible() const {

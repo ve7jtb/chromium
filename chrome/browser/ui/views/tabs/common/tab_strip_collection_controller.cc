@@ -30,6 +30,7 @@
 #include "chrome/browser/ui/tabs/split_tab_util.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
+#include "chrome/browser/ui/tabs/tab_group_strings.h"
 #include "chrome/browser/ui/tabs/tab_group_theme.h"
 #include "chrome/browser/ui/tabs/tab_menu_model.h"
 #include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
@@ -47,7 +48,6 @@
 #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
-#include "chrome/browser/ui/views/tabs/groups/tab_group_accessibility.h"
 #include "chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h"
 #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.h"
@@ -1112,6 +1112,7 @@ void TabStripCollectionController::EndFocusTransition() {
   // animating a second time.
   ephemeral_group_removal_lock_.RunAndReset();
   focus_transition_.reset();
+  InvalidateHoverState();
 }
 
 std::optional<TabStripCollectionController::FocusTransition>
@@ -1140,6 +1141,10 @@ bool TabStripCollectionController::CanPaintThrobberToLayer() const {
 
 base::AutoReset<bool> TabStripCollectionController::ScopedAnimateLayout() {
   return base::AutoReset<bool>(&is_animating_layout_change_, true);
+}
+
+void TabStripCollectionController::OnHoverStateRefreshed() {
+  hover_state_needs_refresh_ = false;
 }
 
 bool TabStripCollectionController::IsDragging() const {
@@ -1173,4 +1178,13 @@ bool TabStripCollectionController::ShouldAnimateLayout() const {
     return false;
   }
   return is_animating_layout_change_ || drag_handler_->IsDragging();
+}
+
+void TabStripCollectionController::InvalidateHoverState() {
+  // While dragging, the mouse is always over an active tab, so hover state
+  // does not need to be refreshed.
+  if (IsDragging()) {
+    return;
+  }
+  hover_state_needs_refresh_ = true;
 }

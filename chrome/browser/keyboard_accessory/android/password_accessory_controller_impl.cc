@@ -198,6 +198,9 @@ base::span<const UiCredential>::iterator GetUiCredentialForSelection(
 }  // namespace
 
 PasswordAccessoryControllerImpl::~PasswordAccessoryControllerImpl() {
+  // Invalidate weak pointers before canceling because `Cancel()` may
+  // synchronously invoke the authentication callback.
+  weak_ptr_factory_.InvalidateWeakPtrs();
   if (authenticator_) {
     authenticator_->Cancel();
   }
@@ -712,21 +715,18 @@ void PasswordAccessoryControllerImpl::ShowAllPasswords() {
   // RenderFrame so that it can use the password manager driver.
   // TODO(crbug.com/40815830): Investigate if focused frame really needs
   // to return RenderFrameHosts with non-live RenderFrames.
-  if (!GetWebContents().GetFocusedFrame()->IsRenderFrameLive()) {
+  content::RenderFrameHost* focused_frame = GetWebContents().GetFocusedFrame();
+  if (!focused_frame || !focused_frame->IsRenderFrameLive()) {
     return;
   }
 
-  // We can use |base::Unretained| safely because at the time of calling
-  // |AllPasswordsSheetDismissed| we are sure that this controller is alive as
-  // it owns |AllPasswordsBottomSheetController| from which the method is
-  // called.
   all_passords_bottom_sheet_controller_ =
       std::make_unique<AllPasswordsBottomSheetController>(
           &GetWebContents(), password_client_->GetProfilePasswordStore(),
           password_client_->GetAccountPasswordStore(),
           base::BindOnce(
               &PasswordAccessoryControllerImpl::AllPasswordsSheetDismissed,
-              base::Unretained(this)),
+              weak_ptr_factory_.GetWeakPtr()),
           last_focus_info_->focused_field_type);
 
   all_passords_bottom_sheet_controller_->Show();
@@ -905,12 +905,10 @@ void PasswordAccessoryControllerImpl::ReauthenticateAndFill(
   }
 
   CHECK(authenticator_);
-  // |this| cancels the authentication when it is destroyed if one is ongoing,
-  // which resets the callback, so it's safe to use base::Unretained(this) here.
   authenticator_->AuthenticateWithMessage(
-      u"",
-      base::BindOnce(&PasswordAccessoryControllerImpl::OnReauthCompleted,
-                     base::Unretained(this), selection, origin_to_fill_on));
+      u"", base::BindOnce(&PasswordAccessoryControllerImpl::OnReauthCompleted,
+                          weak_ptr_factory_.GetWeakPtr(), selection,
+                          origin_to_fill_on));
 }
 
 bool PasswordAccessoryControllerImpl::IsSecureSite() const {

@@ -27,6 +27,7 @@ ts_library("build_ts") {
     "//chrome/browser/resources/about_sys:build_ts",
     "//chrome/browser/resources/access_code_cast:build_ts",
     "//chrome/browser/resources/actor_overlay:build_ts",
+    "//chrome/browser/resources/agents_flyout:build_ts",
     "//chrome/browser/resources/app_home:build_ts",
     "//chrome/browser/resources/app_service_internals:build_ts",
     "//chrome/browser/resources/app_settings:build_ts",
@@ -63,6 +64,7 @@ ts_library("build_ts") {
     "//chrome/browser/resources/feedback/report_unsafe_site:build_ts",
     "//chrome/browser/resources/glic:build_ts",
     "//chrome/browser/resources/glic/selection_overlay:build_ts",
+    "//chrome/browser/resources/glic/tab_picker:build_ts",
     "//chrome/browser/resources/guest_view_shared:build_ts",
     "//chrome/browser/resources/history:build_ts",
     "//chrome/browser/resources/indigo:build_ts",
@@ -100,6 +102,7 @@ ts_library("build_ts") {
     "//chrome/browser/resources/search_engine_choice:build_ts",
     "//chrome/browser/resources/settings:build_ts",
     "//chrome/browser/resources/settings_shared:build_ts",
+    "//chrome/browser/resources/side_panel/actor_task:build_ts",
     "//chrome/browser/resources/side_panel/bookmarks:build_ts",
     "//chrome/browser/resources/side_panel/comments:build_ts",
     "//chrome/browser/resources/side_panel/commerce:build_ts",
@@ -119,7 +122,6 @@ ts_library("build_ts") {
     "//chrome/browser/resources/subresource_filter:build_ts",
     "//chrome/browser/resources/suggest_internals:build_ts",
     "//chrome/browser/resources/support_tool:build_ts",
-    "//chrome/browser/resources/tab_group_home:build_ts",
     "//chrome/browser/resources/tab_group_shared:build_ts",
     "//chrome/browser/resources/tab_search:build_ts",
     "//chrome/browser/resources/tabstrip_ntb:build_ts",
@@ -138,6 +140,7 @@ ts_library("build_ts") {
     "//chrome/browser/ttc/resources:build_ts",
     "//chrome/test/data/pdf:build_ts",
     "//chrome/test/data/webui/actor_overlay:build_ts",
+    "//chrome/test/data/webui/agents_flyout:build_ts",
     "//chrome/test/data/webui/app_home:build_ts",
     "//chrome/test/data/webui/app_settings:build_ts",
     "//chrome/test/data/webui/bookmarks:build_ts",
@@ -342,7 +345,7 @@ if (enable_webui_generate_code_cache) {
     grd_prefix = "lit_v3_0_code_cache"
     out_grd = "$target_gen_dir/code_cache_resources.grdp"
     resource_path_prefix = "lit/v3_0"
-    manifest_files = [ "${target_gen_dir}/build_code_cache_manifest.json" ]
-    deps = [ ":build_code_cache" ]
+    manifest_files = [ "$target_gen_dir/build_code_cache_manifest.json" ]
+    deps = [ ":build_code_cache_manifest" ]
   }
 }

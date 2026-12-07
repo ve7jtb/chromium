@@ -53,8 +53,10 @@
 #include "extensions/common/constants.h"
 #include "extensions/common/extension_api.h"
 #include "extensions/common/extension_features.h"
+#include "extensions/common/mojom/extra_response_data.mojom.h"
 #include "extensions/common/mojom/renderer.mojom.h"
 #include "extensions/common/mojom/response_wrapper.mojom.h"
+#include "third_party/blink/public/mojom/blob/serialized_blob.mojom.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom.h"
 #include "third_party/blink/public/mojom/service_worker/service_worker_object.mojom-forward.h"
 
@@ -436,12 +438,6 @@ ExtensionFunction::~ExtensionFunction() {
 #endif  // DCHECK_IS_ON()
 }
 
-void ExtensionFunction::AddResponseTarget() {
-  if (dispatcher()) {
-    dispatcher()->AddResponseTarget(this);
-  }
-}
-
 std::unique_ptr<extensions::ContextData> ExtensionFunction::GetContextData()
     const {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -639,12 +635,6 @@ const base::ListValue& ExtensionFunction::GetOriginalArgs() const {
   CHECK(!args_modified_);
   CHECK(args_.has_value());
   return *args_;
-}
-
-void ExtensionFunction::OnResponseAck() {
-  // Derived classes must override this if they require and implement an
-  // ACK from the renderer.
-  NOTREACHED();
 }
 
 ExtensionFunction::ResponseValue ExtensionFunction::NoArguments() {

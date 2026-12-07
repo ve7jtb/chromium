@@ -169,7 +169,12 @@
 #endif
 
 #if BUILDFLAG(IS_LINUX)
+#include <errno.h>
+#include <stdio.h>
+#include <unistd.h>
+
 #include "base/nix/scoped_xdg_activation_token_injector.h"
+#include "base/posix/safe_strerror.h"
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID) || \
@@ -495,14 +500,36 @@ bool HandleCreditsSwitch(const base::CommandLine& command_line) {
 }
 
 #if BUILDFLAG(IS_LINUX)
-// Show the man page if --help or -h is on the command line.
-void HandleHelpSwitches(const base::CommandLine& command_line) {
-  if (command_line.HasSwitch(switches::kHelp) ||
-      command_line.HasSwitch(switches::kHelpShort)) {
-    base::FilePath binary(command_line.argv()[0]);
-    execlp("man", "man", binary.BaseName().value().c_str(), NULL);
-    PLOG(FATAL) << "execlp failed";
+// Show the man page if --help or -h is on the command line. Returns true if a
+// help switch was handled, in which case the process should exit.
+bool HandleHelpSwitches(const base::CommandLine& command_line) {
+  if (!command_line.HasSwitch(switches::kHelp) &&
+      !command_line.HasSwitch(switches::kHelpShort)) {
+    return false;
   }
+
+  // The installed wrapper script sets CHROME_WRAPPER to its own path, whose
+  // basename (e.g. google-chrome) matches the installed manual page.
+  base::FilePath binary = command_line.GetProgram();
+  if (std::optional<std::string> wrapper =
+          base::Environment::Create()->GetVar("CHROME_WRAPPER");
+      wrapper && !wrapper->empty()) {
+    binary = base::FilePath(*wrapper);
+  }
+  const std::string name = binary.BaseName().value();
+  execlp("man", "man", name.c_str(), nullptr);
+  const int exec_errno = errno;
+
+  // execlp() only returns on failure, e.g. when man is not installed. Print a
+  // short usage message instead of crashing.
+  printf(
+      "Usage: %s [OPTION]... [FILE|URL]...\n\n"
+      "The manual page could not be shown because \"man\" failed to run:\n"
+      "%s\n"
+      "Install man and run \"man %s\" for the full list of options.\n",
+      name.c_str(), base::safe_strerror(exec_errno).c_str(), name.c_str());
+  fflush(stdout);
+  return true;
 }
 #endif  // BUILDFLAG(IS_LINUX)
 
@@ -885,15 +912,18 @@ ChromeMainDelegate::ChromeMainDelegate()
 ChromeMainDelegate::ChromeMainDelegate() = default;
 #endif
 
-ChromeMainDelegate::ChromeMainDelegate(const StartupTimestamps& timestamps)
 #if BUILDFLAG(IS_WIN) && !defined(BUILDING_CHROME_RENDERER)
+ChromeMainDelegate::ChromeMainDelegate(const StartupTimestamps& timestamps,
+                                       bool launched_from_main_dll_loader)
     : exe_entry_point_qpc_delta_(
           std::holds_alternative<base::TimeDelta>(
               timestamps.exe_entry_point_ticks)
               ? std::get<base::TimeDelta>(timestamps.exe_entry_point_ticks)
-              : base::TimeDelta())
+              : base::TimeDelta()),
+      launched_from_main_dll_loader_(launched_from_main_dll_loader) {
+#else
+ChromeMainDelegate::ChromeMainDelegate(const StartupTimestamps& timestamps) {
 #endif
-{
   // Record startup metrics in the browser process. For component builds, there
   // is no way to know the type of process (process command line is not yet
   // initialized), so the function below will also be called in renderers.
@@ -1331,8 +1361,9 @@ std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
   }
 
 #if BUILDFLAG(IS_LINUX)
-  // This will directly exit if the user asked for help.
-  HandleHelpSwitches(command_line);
+  if (HandleHelpSwitches(command_line)) {
+    return 0;  // Got a --help switch; exit with a success error code.
+  }
 #endif
 #endif  // BUILDFLAG(IS_POSIX)
 
@@ -1960,8 +1991,13 @@ content::ContentClient* ChromeMainDelegate::CreateContentClient() {
 content::ContentBrowserClient*
 ChromeMainDelegate::CreateContentBrowserClient() {
 #if !defined(BUILDING_CHROME_RENDERER)
+#if BUILDFLAG(IS_WIN)
+  chrome_content_browser_client_ = std::make_unique<ChromeContentBrowserClient>(
+      launched_from_main_dll_loader_);
+#else
   chrome_content_browser_client_ =
       std::make_unique<ChromeContentBrowserClient>();
+#endif
 #if !BUILDFLAG(IS_ANDROID)
   // Android does this in `ChromeMainDelegateAndroid::PreSandboxStartup`.
   CHECK(sampling_profiler_);

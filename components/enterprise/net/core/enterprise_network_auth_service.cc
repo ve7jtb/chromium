@@ -13,16 +13,22 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/notreached.h"
 #include "base/time/time.h"
 #include "components/enterprise/browser/identifiers/profile_id_service.h"
 #include "components/enterprise/net/core/auth_scope_metadata.h"
+#include "components/enterprise/net/core/features.h"
+#include "components/enterprise/net/core/proxy_bypass_url_loader_factory.h"
 #include "components/enterprise/net/core/utils.h"
 #include "components/prefs/pref_service.h"
+#include "components/signin/public/identity_manager/access_token_fetcher.h"
 #include "components/signin/public/identity_manager/access_token_info.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/account_managed_status_finder.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
-#include "components/signin/public/identity_manager/primary_account_access_token_fetcher.h"
+#include "components/signin/public/identity_manager/tribool.h"
+#include "google_apis/gaia/core_account_id.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "url/gurl.h"
 
 namespace enterprise_net {
@@ -64,6 +70,25 @@ void RecordResultAndRunCallback(
                          : "Enterprise.NetworkAuth.TokenFetchLatency.Failure",
       base::TimeTicks::Now() - start_time);
   std::move(callback).Run(std::move(result));
+}
+
+// Creates an immediate-mode `AccessTokenFetcher` for `account_id`, using
+// `url_loader_factory` when supplied or `IdentityManager`'s default factory
+// when null (platforms without a custom `GetURLLoaderFactoryCallback`).
+std::unique_ptr<signin::AccessTokenFetcher> CreateAccessTokenFetcher(
+    signin::IdentityManager* identity_manager,
+    const CoreAccountId& account_id,
+    signin::OAuthConsumerId consumer_id,
+    scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
+    signin::AccessTokenFetcher::TokenCallback callback) {
+  if (url_loader_factory) {
+    return identity_manager->CreateAccessTokenFetcherForAccount(
+        account_id, consumer_id, std::move(url_loader_factory),
+        std::move(callback), signin::AccessTokenFetcher::Mode::kImmediate);
+  }
+  return identity_manager->CreateAccessTokenFetcherForAccount(
+      account_id, consumer_id, std::move(callback),
+      signin::AccessTokenFetcher::Mode::kImmediate);
 }
 
 }  // namespace
@@ -111,7 +136,7 @@ EnterpriseNetworkAuthService::PendingManagedStatusCheck::
 
 EnterpriseNetworkAuthService::PendingTokenFetch::PendingTokenFetch() = default;
 EnterpriseNetworkAuthService::PendingTokenFetch::PendingTokenFetch(
-    std::unique_ptr<signin::PrimaryAccountAccessTokenFetcher> fetcher,
+    std::unique_ptr<signin::AccessTokenFetcher> fetcher,
     AccessTokenCallback callback,
     base::TimeTicks start_time)
     : fetcher(std::move(fetcher)),
@@ -131,11 +156,13 @@ EnterpriseNetworkAuthService::EnterpriseNetworkAuthService(
     signin::IdentityManager* identity_manager,
     PrefService* pref_service,
     enterprise::ProfileIdService* profile_id_service,
-    version_info::Channel channel)
+    version_info::Channel channel,
+    GetURLLoaderFactoryCallback url_loader_factory_callback)
     : identity_manager_(identity_manager),
       pref_service_(pref_service),
       profile_id_service_(profile_id_service),
-      channel_(channel) {
+      channel_(channel),
+      url_loader_factory_callback_(std::move(url_loader_factory_callback)) {
   CHECK(identity_manager_);
   CHECK(pref_service_);
   CHECK(profile_id_service_);
@@ -154,6 +181,7 @@ void EnterpriseNetworkAuthService::RemoveObserver(Observer* observer) {
 
 void EnterpriseNetworkAuthService::OnPrimaryAccountChanged(
     const signin::PrimaryAccountChangeEvent& event_details) {
+  managed_status_timed_out_account_id_.reset();
   ClearPendingTokenFetches();
   for (auto& observer : observers_) {
     observer.OnAccountStateChanged();
@@ -191,13 +219,60 @@ void EnterpriseNetworkAuthService::OnRefreshTokensLoaded() {
   }
 }
 
+void EnterpriseNetworkAuthService::OnExtendedAccountInfoUpdated(
+    const AccountInfo& info) {
+  if (!managed_status_timed_out_account_id_.has_value() ||
+      info.GetAccountId() != *managed_status_timed_out_account_id_ ||
+      info.IsManaged() == signin::Tribool::kUnknown) {
+    return;
+  }
+
+  if (!identity_manager_ || !identity_manager_->AreRefreshTokensLoaded()) {
+    return;
+  }
+
+  // `EnterpriseNetworkAuthService` registers with `IdentityManager` before
+  // `AccountManagedStatusFinder`. If a check for this account is already in
+  // flight, let that finder handle the update instead of triggering a parallel
+  // refresh and duplicate token fetch.
+  for (base::IDMap<std::unique_ptr<PendingManagedStatusCheck>>::iterator it(
+           &pending_status_checks_);
+       !it.IsAtEnd(); it.Advance()) {
+    if (it.GetCurrentValue()->finder &&
+        it.GetCurrentValue()->finder->GetAccountInfo().account_id ==
+            info.GetAccountId()) {
+      return;
+    }
+  }
+
+  managed_status_timed_out_account_id_.reset();
+  if (info.GetAccountId() ==
+      identity_manager_->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin)
+          .account_id) {
+    for (auto& observer : observers_) {
+      observer.OnAccountStateChanged();
+    }
+  }
+}
+
 void EnterpriseNetworkAuthService::OnIdentityManagerShutdown(
     signin::IdentityManager* identity_manager) {
   identity_manager_observation_.Reset();
+  ClearPendingTokenFetches();
 }
 
 void EnterpriseNetworkAuthService::Shutdown() {
   identity_manager_observation_.Reset();
+  if (url_loader_factory_callback_) {
+    // Release any bound state (e.g., `Profile` `base::WeakPtr`) while keeping
+    // the callback non-null so late post-shutdown calls cancel instead of
+    // falling back to `IdentityManager`'s default factory.
+    url_loader_factory_callback_ = base::BindRepeating(
+        []() -> scoped_refptr<network::SharedURLLoaderFactory> {
+          return nullptr;
+        });
+  }
+  managed_status_timed_out_account_id_.reset();
   ClearPendingTokenFetches();
   observers_.Clear();
 }
@@ -247,15 +322,18 @@ void EnterpriseNetworkAuthService::FetchAccessToken(
 
   int check_id = pending_status_checks_.Add(std::move(pending_check));
 
+  const base::TimeDelta status_timeout = GetAccountManagedStatusTimeout();
   auto finder = std::make_unique<signin::AccountManagedStatusFinder>(
       identity_manager_, primary_account,
       base::BindOnce(&EnterpriseNetworkAuthService::OnManagedStatusChecked,
-                     weak_factory_.GetWeakPtr(), check_id));
+                     weak_factory_.GetWeakPtr(), check_id),
+      status_timeout);
 
-  pending_status_checks_.Lookup(check_id)->finder = std::move(finder);
+  PendingManagedStatusCheck* check = pending_status_checks_.Lookup(check_id);
+  check->finder = std::move(finder);
 
   // Synchronous case.
-  if (pending_status_checks_.Lookup(check_id)->finder->GetOutcome() !=
+  if (check->finder->GetOutcome() !=
       signin::AccountManagedStatusFinderOutcome::kPending) {
     OnManagedStatusChecked(check_id);
   }
@@ -306,25 +384,54 @@ void EnterpriseNetworkAuthService::StartAccessTokenFetch(
     signin::OAuthConsumerId consumer_id,
     AccessTokenCallback callback,
     base::TimeTicks start_time) {
-  auto token_fetcher =
-      std::make_unique<signin::PrimaryAccountAccessTokenFetcher>(
-          consumer_id, identity_manager_,
-          signin::PrimaryAccountAccessTokenFetcher::Mode::kImmediate,
-          signin::ConsentLevel::kSignin);
+  const CoreAccountId primary_account_id =
+      identity_manager_->GetPrimaryAccountId(signin::ConsentLevel::kSignin);
+  if (primary_account_id.empty()) {
+    RecordResultAndRunCallback(
+        std::move(callback),
+        base::unexpected(TokenFetchError::kNoPrimaryAccount), start_time);
+    return;
+  }
+
+  scoped_refptr<network::SharedURLLoaderFactory> proxy_bypass_factory;
+  if (url_loader_factory_callback_) {
+    scoped_refptr<network::SharedURLLoaderFactory> base_factory =
+        url_loader_factory_callback_.Run();
+    if (!base_factory) {
+      RecordResultAndRunCallback(std::move(callback),
+                                 base::unexpected(TokenFetchError::kCanceled),
+                                 start_time);
+      return;
+    }
+    proxy_bypass_factory = base::MakeRefCounted<ProxyBypassURLLoaderFactory>(
+        std::move(base_factory));
+  }
 
   auto pending_fetch = std::make_unique<PendingTokenFetch>(
-      std::move(token_fetcher), std::move(callback), start_time);
-  auto* token_fetcher_ptr = pending_fetch->fetcher.get();
-
+      /*fetcher=*/nullptr, std::move(callback), start_time);
+  PendingTokenFetch* pending_fetch_ptr = pending_fetch.get();
   int fetch_id = access_token_fetchers_.Add(std::move(pending_fetch));
 
-  token_fetcher_ptr->Start(
-      base::BindOnce(&EnterpriseNetworkAuthService::OnAccessTokenFetched,
-                     weak_factory_.GetWeakPtr(), fetch_id));
+  base::WeakPtr<EnterpriseNetworkAuthService> weak_this =
+      weak_factory_.GetWeakPtr();
+  std::unique_ptr<signin::AccessTokenFetcher> token_fetcher =
+      CreateAccessTokenFetcher(
+          identity_manager_, primary_account_id, consumer_id,
+          std::move(proxy_bypass_factory),
+          base::BindOnce(&EnterpriseNetworkAuthService::OnAccessTokenFetched,
+                         weak_this, fetch_id));
+
+  // `CreateAccessTokenFetcher()` starts the fetch immediately and may invoke
+  // the callback synchronously, removing `fetch_id` or destroying `this`.
+  if (weak_this &&
+      access_token_fetchers_.Lookup(fetch_id) == pending_fetch_ptr) {
+    pending_fetch_ptr->fetcher = std::move(token_fetcher);
+  }
 }
 
 void EnterpriseNetworkAuthService::OnManagedStatusChecked(int check_id) {
-  auto* pending_check = pending_status_checks_.Lookup(check_id);
+  PendingManagedStatusCheck* pending_check =
+      pending_status_checks_.Lookup(check_id);
   if (!pending_check) {
     return;
   }
@@ -332,21 +439,59 @@ void EnterpriseNetworkAuthService::OnManagedStatusChecked(int check_id) {
   signin::OAuthConsumerId consumer_id = pending_check->consumer_id;
   AccessTokenCallback callback = std::move(pending_check->callback);
   base::TimeTicks start_time = pending_check->start_time;
+  CoreAccountId account_id = pending_check->finder->GetAccountInfo().account_id;
   signin::AccountManagedStatusFinderOutcome outcome =
       pending_check->finder->GetOutcome();
 
   pending_status_checks_.Remove(check_id);
 
-  if (outcome != signin::AccountManagedStatusFinderOutcome::kEnterprise &&
-      outcome !=
-          signin::AccountManagedStatusFinderOutcome::kEnterpriseGoogleDotCom) {
-    RecordResultAndRunCallback(
-        std::move(callback), base::unexpected(TokenFetchError::kUnmanagedUser),
-        start_time);
-    return;
+  if (outcome != signin::AccountManagedStatusFinderOutcome::kTimeout &&
+      managed_status_timed_out_account_id_ == account_id) {
+    managed_status_timed_out_account_id_.reset();
   }
 
-  StartAccessTokenFetch(consumer_id, std::move(callback), start_time);
+  switch (outcome) {
+    case signin::AccountManagedStatusFinderOutcome::kEnterprise:
+    case signin::AccountManagedStatusFinderOutcome::kEnterpriseGoogleDotCom:
+      StartAccessTokenFetch(consumer_id, std::move(callback), start_time);
+      return;
+    case signin::AccountManagedStatusFinderOutcome::kConsumerGmail:
+    case signin::AccountManagedStatusFinderOutcome::kConsumerWellKnown:
+    case signin::AccountManagedStatusFinderOutcome::kConsumerNotWellKnown:
+      RecordResultAndRunCallback(
+          std::move(callback),
+          base::unexpected(TokenFetchError::kUnmanagedUser), start_time);
+      return;
+    case signin::AccountManagedStatusFinderOutcome::kTimeout:
+      // `AccountManagedStatusFinder` also reports `kTimeout` when a finite
+      // timeout is configured and the account enters a persistent auth error.
+      if (identity_manager_ &&
+          identity_manager_->HasAccountWithRefreshTokenInPersistentErrorState(
+              account_id)) {
+        if (managed_status_timed_out_account_id_ == account_id) {
+          managed_status_timed_out_account_id_.reset();
+        }
+        RecordResultAndRunCallback(
+            std::move(callback),
+            base::unexpected(TokenFetchError::kInvalidCredentials), start_time);
+        return;
+      }
+      managed_status_timed_out_account_id_ = account_id;
+      RecordResultAndRunCallback(
+          std::move(callback),
+          base::unexpected(TokenFetchError::kTransientError), start_time);
+      return;
+    case signin::AccountManagedStatusFinderOutcome::kError:
+      RecordResultAndRunCallback(std::move(callback),
+                                 base::unexpected(TokenFetchError::kAuthError),
+                                 start_time);
+      return;
+    case signin::AccountManagedStatusFinderOutcome::kPending:
+      // `FetchAccessToken()` checks for `kPending` before invoking this
+      // synchronously, and `AccountManagedStatusFinder` only invokes its async
+      // callback once a non-pending outcome is determined.
+      NOTREACHED();
+  }
 }
 
 void EnterpriseNetworkAuthService::OnAccessTokenFetched(

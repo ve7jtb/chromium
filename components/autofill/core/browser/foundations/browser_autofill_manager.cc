@@ -518,10 +518,6 @@ bool IsTriggerSourceOnlyRelevantForCompose(
     case AutofillSuggestionTriggerSource::kProactivePasswordRecovery:
     case AutofillSuggestionTriggerSource::kGmailOneTimePasswordAvailable:
     case AutofillSuggestionTriggerSource::kGlic:
-    case AutofillSuggestionTriggerSource::kAtMemoryContextMenu:
-    case AutofillSuggestionTriggerSource::kAtMemoryDoubleCtrl:
-    case AutofillSuggestionTriggerSource::kAtMemoryInactivityNudge:
-    case AutofillSuggestionTriggerSource::kAtMemoryKeyboardShortcut:
       return false;
   }
   NOTREACHED();
@@ -529,7 +525,7 @@ bool IsTriggerSourceOnlyRelevantForCompose(
 
 // Returns `true` if this suggestion trigger source should replace the currently
 // showing suggestions. `true` for everything but IPH-like nudges to start using
-// a product (Compose, AtMemory).
+// a product (Compose).
 bool CanReplaceCurrentSuggestions(AutofillSuggestionTriggerSource source) {
   switch (source) {
     case mojom::AutofillSuggestionTriggerSource::kUnspecified:
@@ -548,12 +544,8 @@ bool CanReplaceCurrentSuggestions(AutofillSuggestionTriggerSource source) {
     case mojom::AutofillSuggestionTriggerSource::kProactivePasswordRecovery:
     case mojom::AutofillSuggestionTriggerSource::kGmailOneTimePasswordAvailable:
     case mojom::AutofillSuggestionTriggerSource::kGlic:
-    case mojom::AutofillSuggestionTriggerSource::kAtMemoryContextMenu:
-    case mojom::AutofillSuggestionTriggerSource::kAtMemoryDoubleCtrl:
-    case mojom::AutofillSuggestionTriggerSource::kAtMemoryKeyboardShortcut:
       return true;
     case mojom::AutofillSuggestionTriggerSource::kComposeDelayedProactiveNudge:
-    case mojom::AutofillSuggestionTriggerSource::kAtMemoryInactivityNudge:
       return false;
   }
   NOTREACHED();
@@ -606,12 +598,6 @@ FillingProductSet GetFillingProductsToSuggest(
     case kGlic:
       return {FillingProduct::kAddress, FillingProduct::kCreditCard,
               FillingProduct::kPassword};
-    case kAtMemoryContextMenu:
-    case kAtMemoryDoubleCtrl:
-    case kAtMemoryKeyboardShortcut:
-      return {FillingProduct::kAtMemory};
-    case kAtMemoryInactivityNudge:
-      return {};
     case kGmailOneTimePasswordAvailable:
       return {FillingProduct::kOneTimePassword};
   }
@@ -1336,8 +1322,7 @@ void BrowserAutofillManager::OnAskForValuesToFillImpl(
   auto [form_structure, autofill_field] =
       FindMutableFormAndField(form.global_id(), field_id);
 
-  if (password_request.has_value() &&
-      !IsAtMemoryTriggerSource(trigger_source)) {
+  if (password_request.has_value()) {
     if (PasswordManagerDelegate* password_delegate =
             client().GetPasswordManagerDelegate(field_id)) {
       // This block implements the following behavior: For an <input
@@ -3271,16 +3256,11 @@ std::vector<Suggestion> BrowserAutofillManager::GetLoyaltyCardSuggestions(
   if (!valuables_manager) {
     return {};
   }
-  const PasswordFormClassification password_form_classification =
-      base::FeatureList::IsEnabled(
-          features::kAutofillEnableNonAffiliatedLoyaltyCardsFilling)
-          ? client().ClassifyAsPasswordForm(*this, form_structure->global_id(),
-                                            autofill_field->global_id())
-          : PasswordFormClassification();
-
-  return GetSuggestionsForLoyaltyCards(form, form_structure, field,
-                                       autofill_field,
-                                       password_form_classification, client());
+  return GetSuggestionsForLoyaltyCards(
+      form, form_structure, field, autofill_field,
+      client().ClassifyAsPasswordForm(*this, form_structure->global_id(),
+                                      autofill_field->global_id()),
+      client());
 }
 
 // TODO(crbug.com/40219607) Eliminate and replace with a listener?
@@ -3651,15 +3631,10 @@ void BrowserAutofillManager::InitializeSuggestionGenerators(
   }
   if (relevant_filling_products.contains(FillingProduct::kLoyaltyCard) &&
       client().GetValuablesDataManager()) {
-    const PasswordFormClassification password_form_classification =
-        base::FeatureList::IsEnabled(
-            features::kAutofillEnableNonAffiliatedLoyaltyCardsFilling)
-            ? client().ClassifyAsPasswordForm(*this, form_id, field.global_id())
-            : PasswordFormClassification();
-
     generators.emplace_back(FillingProduct::kLoyaltyCard,
                             std::make_unique<LoyaltyCardSuggestionGenerator>(
-                                password_form_classification));
+                                client().ClassifyAsPasswordForm(
+                                    *this, form_id, field.global_id())));
   }
   if (relevant_filling_products.contains(FillingProduct::kCompose) &&
       client().GetComposeDelegate()) {

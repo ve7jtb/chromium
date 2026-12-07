@@ -68,6 +68,7 @@
 #include "chrome/browser/ui/views/location_bar/omnibox_popup_file_selector.h"
 #include "chrome/browser/ui/views/location_bar/selected_keyword_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_context_menu.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_latency_tracker.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_aim_presenter.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_closer.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_full_presenter.h"
@@ -168,11 +169,6 @@
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
-
-#if BUILDFLAG(IS_MAC)
-#include "chrome/browser/web_applications/os_integration/mac/app_shim_registry.h"
-#include "chrome/browser/web_applications/web_app_tab_helper.h"
-#endif
 
 namespace {
 
@@ -280,11 +276,6 @@ LocationBarView::LocationBarView(BrowserWindowInterface* browser,
     }
 #endif  // BUILDFLAG(OS_LEVEL_GEOLOCATION_PERMISSION_SUPPORTED)
   }
-#if BUILDFLAG(IS_MAC)
-  app_shim_observation_ =
-      AppShimRegistry::Get()->RegisterAppChangedCallback(base::BindRepeating(
-          &LocationBarView::OnAppShimChanged, base::Unretained(this)));
-#endif
   GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
   SetProperty(views::kElementIdentifierKey, kLocationBarElementId);
 }
@@ -815,9 +806,7 @@ gfx::Size LocationBarView::CalculatePreferredSize(
   if (trailing_width > 0) {
     preferred_width += trailing_width + padding;
   }
-  if (base::FeatureList::IsEnabled(features::kOmniboxResizingPrioritization)) {
-    preferred_width = std::max(preferred_width, min_width + omnibox_min_width);
-  }
+  preferred_width = std::max(preferred_width, min_width + omnibox_min_width);
 
   return gfx::Size(preferred_width, height);
 }
@@ -1848,9 +1837,14 @@ void LocationBarView::VisibilityChanged(views::View* starting_from,
       OmniboxPopupState::kNone) {
     return;
   }
+  // `OmniboxPopupViewFullWebUI::ReshowPopup()` only restores the edit model's
+  // user text, which doesn't include an inline autocompletion yet. Accept it
+  // into the user text now so the reopened popup still shows it.
+  OmniboxPopupViewFullWebUI::AcceptDraftForBlur(
+      *GetOmniboxController()->edit_model());
   // Close the popup, which also blurs the omnibox (see `OnPopupStateChanged()`)
-  // but keeps any draft in the edit model. `ReshowPopup()` reopens it for that
-  // draft.
+  // but keeps any draft in the edit model.
+  // `OmniboxPopupViewFullWebUI::ReshowPopup()` reopens it for that draft.
   const bool had_focus = GetOmniboxController()->edit_model()->has_focus();
   GetOmniboxController()->popup_state_manager()->SetPopupState(
       OmniboxPopupState::kNone);
@@ -2075,6 +2069,11 @@ void LocationBarView::OnFullWebUiOmniboxReady() {
   // `omnibox_view_` no longer has active focus, so setting its behavior to
   // `FocusBehavior::NEVER` will not trigger ` View::AdvanceFocusIfNecessary()`.
   UpdateFocusBehavior(is_toolbar_visible_);
+
+  // After any handoff above, which ends the omnibox latency journey if it shows
+  // the Full WebUI omnibox focused. A journey still held for the handoff is
+  // dropped.
+  OmniboxLatencyTracker::OnFullWebUIOmniboxReady(browser_);
 }
 
 void LocationBarView::OnPopupStateChanged(OmniboxPopupState old_state,
@@ -2680,23 +2679,6 @@ page_actions::PageActionController* LocationBarView::GetPageActionController() {
 
   return page_actions::PageActionController::From(active_tab);
 }
-
-#if BUILDFLAG(IS_MAC)
-void LocationBarView::OnAppShimChanged(const webapps::AppId& app_id) {
-  WebContents* web_contents = GetWebContents();
-  // During window creation and teardown it is possible for web_contents to be
-  // null.
-  if (!web_contents) {
-    return;
-  }
-  if (const webapps::AppId* id =
-          web_app::WebAppTabHelper::GetAppId(web_contents);
-      id && *id == app_id) {
-    UpdateContentSettingsIcons();
-  }
-}
-#endif
-
 
 BEGIN_METADATA(LocationBarView)
 ADD_READONLY_PROPERTY_METADATA(int, BorderRadius)

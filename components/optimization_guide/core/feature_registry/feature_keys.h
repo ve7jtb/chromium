@@ -8,7 +8,7 @@
 #include <array>
 #include <optional>
 #include <ostream>
-#include <string>
+#include <string_view>
 
 #include "base/component_export.h"
 #include "base/notreached.h"
@@ -70,6 +70,8 @@ enum class ModelBasedCapabilityKey {
   kTtc = proto::ModelExecutionFeature::MODEL_EXECUTION_FEATURE_TTC,
   kQuickAnswers =
       proto::ModelExecutionFeature::MODEL_EXECUTION_FEATURE_QUICK_ANSWERS,
+  kRecordReplay =
+      proto::ModelExecutionFeature::MODEL_EXECUTION_FEATURE_RECORD_REPLAY,
 };
 
 inline std::ostream& operator<<(std::ostream& out,
@@ -129,6 +131,8 @@ inline std::ostream& operator<<(std::ostream& out,
       return out << "Ttc";
     case ModelBasedCapabilityKey::kQuickAnswers:
       return out << "QuickAnswers";
+    case ModelBasedCapabilityKey::kRecordReplay:
+      return out << "RecordReplay";
   }
   return out;
 }
@@ -249,6 +253,9 @@ inline proto::ModelExecutionFeature ToModelExecutionFeatureProto(
     case ModelBasedCapabilityKey::kQuickAnswers:
       return proto::ModelExecutionFeature::
           MODEL_EXECUTION_FEATURE_QUICK_ANSWERS;
+    case ModelBasedCapabilityKey::kRecordReplay:
+      return proto::ModelExecutionFeature::
+          MODEL_EXECUTION_FEATURE_RECORD_REPLAY;
   }
   NOTREACHED();
 }
@@ -273,9 +280,9 @@ enum class FeatureOptInState {
 };
 
 // Returns the name of the pref that stores the user's setting opt-in state for
-// the given `feature`.
+// the given `feature`. The returned view refers to a string literal.
 COMPONENT_EXPORT(OPTIMIZATION_GUIDE_FEATURES)
-std::string GetSettingEnabledPrefName(UserVisibleFeatureKey feature);
+std::string_view GetSettingEnabledPrefName(UserVisibleFeatureKey feature);
 
 // Registers the setting opt-in state prefs.
 COMPONENT_EXPORT(OPTIMIZATION_GUIDE_FEATURES)

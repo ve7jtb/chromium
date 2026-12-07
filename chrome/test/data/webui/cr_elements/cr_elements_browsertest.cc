@@ -26,6 +26,10 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrDialog) {
   RunTest("cr_elements/cr_dialog_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrLazyList) {
+  RunTest("cr_elements/cr_lazy_list_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrLazyRenderLit) {
   RunTest("cr_elements/cr_lazy_render_lit_test.js", "mocha.run()");
 }
@@ -52,6 +56,10 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSlider) {
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSplitter) {
   RunTest("cr_elements/cr_splitter_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrToast) {
+  RunTest("cr_elements/cr_toast_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrTooltip) {
@@ -111,10 +119,6 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, FindShortcutMixinLit) {
   RunTest("cr_elements/find_shortcut_mixin_lit_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(CrElementsTest, I18nMixin) {
-  RunTest("cr_elements/i18n_mixin_test.js", "mocha.run()");
-}
-
 IN_PROC_BROWSER_TEST_F(CrElementsTest, I18nMixinLit) {
   RunTest("cr_elements/i18n_mixin_lit_test.js", "mocha.run()");
 }
@@ -126,10 +130,6 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrIconButton) {
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrInfiniteList) {
   RunTest("cr_elements/cr_infinite_list_test.js",
           "runMochaSuite('InfiniteListTest')");
-}
-
-IN_PROC_BROWSER_TEST_F(CrElementsTest, CrLazyList) {
-  RunTest("cr_elements/cr_lazy_list_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrLinkRow) {
@@ -154,10 +154,6 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSearchField) {
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSelectableMixin) {
   RunTest("cr_elements/cr_selectable_mixin_test.js", "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(CrElementsTest, CrToast) {
-  RunTest("cr_elements/cr_toast_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrToastManager) {

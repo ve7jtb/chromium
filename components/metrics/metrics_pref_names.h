@@ -140,6 +140,19 @@ inline constexpr char kMetricsReportingEnabledTimestamp[] =
 // The metrics client session ID.
 inline constexpr char kMetricsSessionID[] =
     "user_experience_metrics.session_id";
+
+// Stores a local random offset in [-2, 2] added to the synced user's birth year
+// before attaching demographics to UMA/UKM reports. This value must never be
+// logged directly and must remain stable for the lifetime of a client ID. Two
+// out-of-range sentinel values are also used: `kBirthYearOffsetUnsetValue`
+// (100) when unset, and `kBirthYearOffsetUnavailableValue` (10000) when the
+// offset cannot be safely determined for the current client ID (for example,
+// after external client ID recovery or a cloned-install reset before an offset
+// was persisted), suppressing demographics until a brand-new, unlinked client
+// ID is minted.
+inline constexpr char kMetricsUserDemographicsBirthYearOffset[] =
+    "demographics_birth_year_offset";
+
 // The prefix of the last-seen timestamp for persistent histogram files.
 // Values are named for the files themselves.
 inline constexpr char kMetricsLastSeenPrefix[] =
@@ -250,17 +263,6 @@ inline constexpr char kStabilityStatsVersion[] =
 // Windows only.
 inline constexpr char kStabilitySystemCrashCount[] =
     "user_experience_metrics.stability.system_crash_count";
-
-// For measuring data use for throttling UMA log uploads on cellular.
-
-// Dictionary for measuring cellular data used by UMA service during last 7
-// days.
-inline constexpr char kUmaCellDataUse[] =
-    "user_experience_metrics.uma_cell_datause";
-// Dictionary for measuring cellular data used by user including chrome services
-// per day.
-inline constexpr char kUserCellDataUse[] =
-    "user_experience_metrics.user_call_datause";
 
 // For supporting per-user collection on Chrome OS.
 

@@ -156,13 +156,7 @@ class BrowserView : public BrowserWindow,
   BrowserView& operator=(const BrowserView&) = delete;
   ~BrowserView() override;
 
-  void set_browser_widget(std::unique_ptr<BrowserWidget> widget) {
-    browser_widget_ = std::move(widget);
-    paint_as_active_subscription_ =
-        browser_widget_->RegisterPaintAsActiveChangedCallback(
-            base::BindRepeating(&BrowserView::PaintAsActiveChanged,
-                                base::Unretained(this)));
-  }
+  void SetBrowserWidget(std::unique_ptr<BrowserWidget> widget);
   BrowserWidget* browser_widget() const { return browser_widget_.get(); }
 
   // Returns a pointer to the BrowserView* interface implementation (an
@@ -1060,6 +1054,10 @@ class BrowserView : public BrowserWindow,
   // is shown or not.
   void UpdateWindowManagementPermission(content::PermissionResult result);
 
+  // Notifies the native widget that the frame insets changed if
+  // `IsUnframedModeEnabled()` no longer equals `was_unframed_mode_enabled`.
+  void MaybeNotifyUnframedModeChanged(bool was_unframed_mode_enabled);
+
   // Sets the callback which is called when the status of the Window Management
   // permission changes.
   void SetWindowManagementPermissionSubscriptionForUnframedMode(
@@ -1069,6 +1067,7 @@ class BrowserView : public BrowserWindow,
   const WebAppFrameToolbarView* web_app_frame_toolbar() const;
 
   void PaintAsActiveChanged();
+  void TreeActiveChanged();
   void FrameColorsChanged();
 
   // Called by BrowserWindowThemeObserver when the theme changes.
@@ -1392,6 +1391,8 @@ class BrowserView : public BrowserWindow,
   // True if the browser window has been shown at least once.
   bool window_has_shown_ = false;
 
+  bool document_pip_create_result_recorded_ = false;
+
 #if BUILDFLAG(IS_WIN)
   class PipExclusionObserverImpl;
   std::unique_ptr<PipExclusionObserverImpl> pip_exclusion_observer_;
@@ -1402,6 +1403,7 @@ class BrowserView : public BrowserWindow,
   std::optional<bool> resizable_from_web_api_;
 
   base::CallbackListSubscription paint_as_active_subscription_;
+  base::CallbackListSubscription tree_active_subscription_;
 
   PrefChangeRegistrar registrar_;
 

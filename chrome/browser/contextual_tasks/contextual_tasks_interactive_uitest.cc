@@ -12,6 +12,7 @@
 #include "base/callback_list.h"
 #include "base/check_deref.h"
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_forward.h"
@@ -137,6 +138,7 @@
 #include "content/public/test/url_loader_interceptor.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/extension_features.h"
+#include "google_apis/gaia/gaia_urls.h"
 #include "net/base/net_errors.h"
 #include "net/base/url_util.h"
 #include "net/dns/mock_host_resolver.h"
@@ -267,7 +269,7 @@ class ContextualTasksInteractiveUiTestBase
   }
 
   void TearDownOnMainThread() override {
-    ui::SelectFileDialog::SetFactory(nullptr);
+    dialog_factory_.reset();
     ContextualTasksInteractiveTestBase::TearDownOnMainThread();
   }
 
@@ -1059,6 +1061,9 @@ class ContextualTasksInteractiveUiTestBase
  private:
   gfx::ScopedAnimationDurationScaleMode disable_animations_{
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION};
+
+ protected:
+  std::optional<content::ScopedSelectFileDialogFactory> dialog_factory_;
 };
 
 // TestLensSearchController that can use the real LensQueryFlowRouter (and real
@@ -1849,9 +1854,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("download.pdf");
 
-  ui::SelectFileDialog::SetFactory(
-      std::make_unique<content::FakeSelectFileDialogFactory>(
-          std::vector<base::FilePath>{file_path}));
+  content::ScopedSelectFileDialogFactory dialog_factory(
+      std::vector<base::FilePath>{file_path});
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
@@ -1905,9 +1909,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("handbag.png");
 
-  ui::SelectFileDialog::SetFactory(
-      std::make_unique<content::FakeSelectFileDialogFactory>(
-          std::vector<base::FilePath>{file_path}));
+  content::ScopedSelectFileDialogFactory dialog_factory(
+      std::vector<base::FilePath>{file_path});
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
@@ -2029,9 +2032,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("download.pdf");
 
-  ui::SelectFileDialog::SetFactory(
-      std::make_unique<content::FakeSelectFileDialogFactory>(
-          std::vector<base::FilePath>{file_path}));
+  content::ScopedSelectFileDialogFactory dialog_factory(
+      std::vector<base::FilePath>{file_path});
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
@@ -2072,9 +2074,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("handbag.png");
 
-  ui::SelectFileDialog::SetFactory(
-      std::make_unique<content::FakeSelectFileDialogFactory>(
-          std::vector<base::FilePath>{file_path}));
+  content::ScopedSelectFileDialogFactory dialog_factory(
+      std::vector<base::FilePath>{file_path});
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
@@ -2147,9 +2148,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
 
       // 3. Set factory for PDF and upload PDF
       Do(base::BindLambdaForTesting([&]() {
-        ui::SelectFileDialog::SetFactory(
-            std::make_unique<content::FakeSelectFileDialogFactory>(
-                std::vector<base::FilePath>{pdf_path}));
+        dialog_factory_.emplace(std::vector<base::FilePath>{pdf_path});
       })),
       ForceClickAddContextEntrypoint(kSidePanelId),
       ForceClickMenuButton(kSidePanelId, "fileUpload"),
@@ -2158,9 +2157,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
 
       // 4. Set factory for Image 1 and upload Image 1
       Do(base::BindLambdaForTesting([&]() {
-        ui::SelectFileDialog::SetFactory(
-            std::make_unique<content::FakeSelectFileDialogFactory>(
-                std::vector<base::FilePath>{image_path}));
+        dialog_factory_.emplace(std::vector<base::FilePath>{image_path});
       })),
       ForceClickAddContextEntrypoint(kSidePanelId),
       ForceClickMenuButton(kSidePanelId, "imageUpload"),
@@ -2168,9 +2165,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
 
       // 5. Set factory for Image 2 and upload Image 2
       Do(base::BindLambdaForTesting([&]() {
-        ui::SelectFileDialog::SetFactory(
-            std::make_unique<content::FakeSelectFileDialogFactory>(
-                std::vector<base::FilePath>{image_path}));
+        dialog_factory_.emplace(std::vector<base::FilePath>{image_path});
       })),
       ForceClickAddContextEntrypoint(kSidePanelId),
       ForceClickMenuButton(kSidePanelId, "imageUpload"),
@@ -2279,9 +2274,7 @@ IN_PROC_BROWSER_TEST_P(
 
       // 3. Set factory for PDF and upload PDF
       Do(base::BindLambdaForTesting([&]() {
-        ui::SelectFileDialog::SetFactory(
-            std::make_unique<content::FakeSelectFileDialogFactory>(
-                std::vector<base::FilePath>{pdf_path}));
+        dialog_factory_.emplace(std::vector<base::FilePath>{pdf_path});
       })),
       ForceClickAddContextEntrypoint(kSidePanelId),
       ForceClickMenuButton(kSidePanelId, "fileUpload"),
@@ -2290,9 +2283,7 @@ IN_PROC_BROWSER_TEST_P(
 
       // 4. Set factory for Image 1 and upload Image 1
       Do(base::BindLambdaForTesting([&]() {
-        ui::SelectFileDialog::SetFactory(
-            std::make_unique<content::FakeSelectFileDialogFactory>(
-                std::vector<base::FilePath>{image_path}));
+        dialog_factory_.emplace(std::vector<base::FilePath>{image_path});
       })),
       ForceClickAddContextEntrypoint(kSidePanelId),
       ForceClickMenuButton(kSidePanelId, "imageUpload"),
@@ -2300,9 +2291,7 @@ IN_PROC_BROWSER_TEST_P(
 
       // 5. Set factory for Image 2 and upload Image 2
       Do(base::BindLambdaForTesting([&]() {
-        ui::SelectFileDialog::SetFactory(
-            std::make_unique<content::FakeSelectFileDialogFactory>(
-                std::vector<base::FilePath>{image_path}));
+        dialog_factory_.emplace(std::vector<base::FilePath>{image_path});
       })),
       ForceClickAddContextEntrypoint(kSidePanelId),
       ForceClickMenuButton(kSidePanelId, "imageUpload"),
@@ -3353,9 +3342,8 @@ IN_PROC_BROWSER_TEST_P(
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("download.pdf");
 
-  ui::SelectFileDialog::SetFactory(
-      std::make_unique<content::FakeSelectFileDialogFactory>(
-          std::vector<base::FilePath>{file_path}));
+  content::ScopedSelectFileDialogFactory dialog_factory(
+      std::vector<base::FilePath>{file_path});
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
@@ -6498,6 +6486,110 @@ IN_PROC_BROWSER_TEST_P(
       WaitForHide(kContextualTasksSidePanelWebViewElementId),
 
       // Step 10: Switch back to the original tab, where the side panel shows
+      // again.
+      SelectTab(kTabStripElementId, 0),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId));
+}
+
+// This tests the following CUJ:
+//  (1) User opens Lens Overlay from the 3-dot App Menu on a web page.
+//  (2) User types a query into the Lens Overlay Contextual Searchbox and
+//      presses Enter to submit.
+//  (3) The Contextual Tasks side panel opens on an AI Mode page, and its
+//      toolbar shows the Google Account profile indicator.
+//  (4) User clicks the profile indicator.
+//  (5) The account menu opens with the account email and a Sign out item for
+//      the single signed-in account.
+//  (6) User clicks the Sign out item in the account menu.
+//  (7) The Google sign-out page opens in a new foreground tab, which does not
+//      show the side panel.
+//  (8) User switches back to the original tab, and the side panel shows
+//      again.
+IN_PROC_BROWSER_TEST_P(
+    ContextualTasksSidePanelRearchToolbarProfileIndicatorInteractiveUiTest,
+    ToolbarProfileIndicatorAccountMenuSignOut) {
+  SkipIfSignedIn(
+      "The profile indicator only shows when the user is signed in to Google "
+      "on the web but not to Chrome.");
+  SkipIfIncognito(
+      "The Incognito profile indicator reads Gaia cookies from the "
+      "off-the-record network context and needs a separate fake "
+      "ListAccounts setup, which this test does not cover.");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOverlayId);
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelToolbarWebContentsId);
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSignOutTab);
+
+  const DeepQuery kProfileIndicator{
+      "contextual-tasks-toolbar-app",
+      "#toolbar",
+      "#profileIndicator",
+  };
+  const DeepQuery kAccountMenu{
+      "contextual-tasks-toolbar-app",
+      "#toolbar",
+      "contextual-tasks-account-menu",
+  };
+  const DeepQuery kSignOutButton{
+      "contextual-tasks-toolbar-app",
+      "#toolbar",
+      "contextual-tasks-account-menu",
+      "#signOutButton",
+  };
+  const GURL kAimUrl("https://www.google.com/search?q=hello+world&udm=50");
+  const GURL kSignOutUrl(GaiaUrls::GetInstance()->service_logout_url());
+  // With one account in the cookie jar, the menu offers to sign out of that
+  // account only.
+  const std::string sign_out_label = l10n_util::GetStringUTF8(
+      base::FeatureList::IsEnabled(
+          kContextualTasksAccountMenuGoogleComSignOutLabel)
+          ? IDS_CONTEXTUAL_TASKS_ACCOUNT_MENU_SIGN_OUT_OF_GOOGLE_COM
+          : IDS_CONTEXTUAL_TASKS_ACCOUNT_MENU_SIGN_OUT);
+
+  RunTestSequence(
+      // Steps 1-3: Open the Contextual Tasks side panel on an AI page from a
+      // Contextual Searchbox query, then wait for the profile indicator in the
+      // rearchitecture toolbar.
+      SubmitContextualSearchboxQueryToOpenSidePanel(kOverlayId, "hello world",
+                                                    kAimUrl),
+      InstrumentSidePanelToolbar(kSidePanelToolbarWebContentsId),
+      CheckResult([this]() { return browser()->tab_strip_model()->count(); },
+                  1),
+      WaitForElementVisible(kSidePanelToolbarWebContentsId, kProfileIndicator),
+
+      // Steps 4-5: Click the profile indicator and wait for the account menu to
+      // open with the web account email and the single-account Sign out item.
+      ClickButton(kSidePanelToolbarWebContentsId, kProfileIndicator),
+      WaitForElementExists(kSidePanelToolbarWebContentsId, kAccountMenu),
+      WaitForJsResultAt(
+          kSidePanelToolbarWebContentsId, kAccountMenu,
+          content::JsReplace(
+              "el => Boolean(el.shadowRoot.querySelector('#menu')?.open && "
+              "el.shadowRoot.querySelector('#accountInfo')?.textContent"
+              ".trim() === $1 && "
+              "el.shadowRoot.querySelector('#signOutButton')?.textContent"
+              ".trim() === $2)",
+              kWebAccountEmail, sign_out_label),
+          true),
+
+      // Step 6: Click the Sign out item. Instrument the next tab first so the
+      // new tab is tracked as soon as it is added. The click is
+      // fire-and-forget because the new foreground tab hides the side panel
+      // toolbar before the script result returns.
+      InstrumentNextTab(kSignOutTab),
+      ExecuteJsAt(kSidePanelToolbarWebContentsId, kSignOutButton,
+                  "el => el.click()", ExecuteJsMode::kFireAndForget),
+
+      // Step 7: The Google sign-out page opens in a new foreground tab, which
+      // does not show the side panel.
+      WaitForWebContentsNavigation(kSignOutTab, kSignOutUrl),
+      CheckResult([this]() { return browser()->tab_strip_model()->count(); },
+                  2),
+      CheckResult(
+          [this]() { return browser()->tab_strip_model()->active_index(); }, 1),
+      WaitForHide(kContextualTasksSidePanelWebViewElementId),
+
+      // Step 8: Switch back to the original tab, where the side panel shows
       // again.
       SelectTab(kTabStripElementId, 0),
       WaitForShow(kContextualTasksSidePanelWebViewElementId));

@@ -370,16 +370,6 @@ class CONTENT_EXPORT MediaStreamManager
   void NotifyDevicesChanged(blink::mojom::MediaDeviceType stream_type,
                             const blink::WebMediaDeviceInfoArray& devices);
 
-  // Updates the audio or video input devices cached by MediaCaptureDevicesImpl.
-  // NotifyDevicesChanged() calls this before notifying observers of a
-  // device-list change.
-  // MediaDevicesManager also invokes it through a callback when a
-  // `kDevicesWithCapabilities` enumeration changes only camera control
-  // support for the existing devices.
-  void UpdateMediaCaptureDevicesCache(
-      blink::mojom::MediaDeviceType device_type,
-      const blink::WebMediaDeviceInfoArray& devices);
-
   // This method is called when an audio or video device is removed. It makes
   // sure all MediaStreams that use a removed device are stopped and that the
   // render process is notified. Must be called on the IO thread.
@@ -395,6 +385,16 @@ class CONTENT_EXPORT MediaStreamManager
 
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
   void SetConditionalFocusWindowForTesting(base::TimeDelta window);
+
+  // Registers `callback` to be invoked on the IO thread the next time a
+  // renderer-originated focus decision (explicit or microtask) is forwarded to
+  // the UI thread, or clears the callback if `callback` is null. CHECKs that
+  // no callback is already registered when setting a non-null callback.
+  void SetRendererFocusDecisionCallbackForTesting(base::OnceClosure callback);
+
+  // Immediately fires all running conditional-focus timers on the IO thread.
+  // CHECKs that at least one timer was running.
+  void FireConditionalFocusTimersForTesting();
 
   void SetCapturedSurfaceControllerFactoryForTesting(
       CapturedSurfaceControllerFactoryCallback factory);
@@ -548,6 +548,16 @@ class CONTENT_EXPORT MediaStreamManager
 
   void InitializeMaybeAsync(
       std::unique_ptr<VideoCaptureProvider> video_capture_provider);
+
+  // Updates the audio or video input devices cached by MediaCaptureDevicesImpl.
+  // NotifyDevicesChanged() calls this before notifying observers of a
+  // device-list change.
+  // MediaDevicesManager also invokes it through a callback when a
+  // `kDevicesWithCapabilities` enumeration changes only camera control
+  // support for the existing devices.
+  void UpdateMediaCaptureDevicesCache(
+      blink::mojom::MediaDeviceType device_type,
+      const blink::WebMediaDeviceInfoArray& devices);
 
   // |output_parameters| contains real values only if the request requires it.
   void HandleAccessRequestResponse(
@@ -851,6 +861,10 @@ class CONTENT_EXPORT MediaStreamManager
   // from Web-applications, thereby preventing applications from changing
   // focus at an arbitrary time.
   base::TimeDelta conditional_focus_window_ = base::Seconds(1);
+
+  // Invoked on the IO thread when a renderer-originated conditional-focus
+  // decision is forwarded to the UI thread.
+  base::OnceClosure renderer_focus_decision_callback_for_testing_;
 
   CapturedSurfaceControllerFactoryCallback captured_surface_controller_factory_;
 #endif

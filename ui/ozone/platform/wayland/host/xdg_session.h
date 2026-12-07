@@ -7,6 +7,7 @@
 
 #include <vector>
 
+#include "base/containers/flat_set.h"
 #include "base/memory/raw_ref.h"
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
@@ -42,6 +43,9 @@ class XdgSession final : public WaylandWindowObserver {
     ~Observer() override = default;
   };
 
+  XdgSession(struct xdg_session_v1* session,
+             XdgSessionManager* manager,
+             const std::string& requested_id = {});
   XdgSession(struct xx_session_v1* session,
              XdgSessionManager* manager,
              const std::string& requested_id = {});
@@ -52,11 +56,24 @@ class XdgSession final : public WaylandWindowObserver {
   State state() const { return state_; }
   std::string id() const { return id_; }
 
+  // Associates a restored previous session with this fresh session. Restore
+  // requests (Action::kRestore) are routed to `restore_session`, while new
+  // toplevels (Action::kAdd) are added to this fresh session. On clean
+  // shutdown, `restore_session` is removed from compositor storage.
+  void SetRestoreSession(std::unique_ptr<XdgSession> restore_session);
+  XdgSession* restore_session() const { return restore_session_.get(); }
+  void ClearRestoreSession();
+
+  // Removes this session from compositor persistent storage.
+  void Remove();
+
   std::unique_ptr<XdgToplevelSession> TrackToplevel(
       WaylandToplevelWindow* toplevel,
       int32_t toplevel_id,
       Action action);
   void RemoveToplevel(int32_t toplevel_id);
+  void RemoveToplevel(std::unique_ptr<XdgToplevelSession> toplevel_session,
+                      int32_t toplevel_id);
 
   void AddObserver(Observer* observer);
   void RemoveObserver(Observer* observer);
@@ -65,16 +82,29 @@ class XdgSession final : public WaylandWindowObserver {
   // WaylandWindowObserver:
   void OnWindowRemovedFromSession(WaylandWindow* window) final;
 
-  // xx_session_v1_listener callbacks:
-  static void OnCreated(void* data,
-                        struct xx_session_v1* xx_session_v1,
-                        const char* id);
-  static void OnRestored(void* data, struct xx_session_v1* xx_session_v1);
-  static void OnReplaced(void* data, struct xx_session_v1* xx_session_v1);
+  XdgSession(XdgSessionManager* manager, const std::string& requested_id);
 
-  wl::Object<xx_session_v1> session_;
+  // xdg_session_v1_listener and xx_session_v1_listener callbacks:
+  template <typename T>
+  static void OnCreated(void* data, T* session, const char* id);
+  template <typename T>
+  static void OnRestored(void* data, T* session);
+  template <typename T>
+  static void OnReplaced(void* data, T* session);
+
+  // Exactly one of these is set.
+  wl::Object<xdg_session_v1> session_;
+  wl::Object<xx_session_v1> xx_session_;
   State state_ = State::kPending;
   std::string id_;
+
+  // Toplevel names added or restored in this session and not removed since.
+  // The compositor rejects adding or restoring such a name again.
+  base::flat_set<int32_t> names_in_use_;
+
+  // Previous session restored at startup, used only for Action::kRestore and
+  // removed on clean shutdown.
+  std::unique_ptr<XdgSession> restore_session_;
 
   std::vector<std::unique_ptr<WaylandWindow>> pending_removals_;
   base::ScopedObservation<WaylandWindowManager, WaylandWindowObserver>
@@ -90,20 +120,23 @@ class XdgSession final : public WaylandWindowObserver {
 
 class XdgToplevelSession {
  public:
+  XdgToplevelSession(wl::Object<xdg_toplevel_session_v1> session,
+                     bool is_restored);
   XdgToplevelSession(wl::Object<xx_toplevel_session_v1> session,
-                     XdgSession::Action action);
+                     bool is_restored);
   ~XdgToplevelSession();
 
   XdgToplevelSession(const XdgToplevelSession&) = delete;
   XdgToplevelSession& operator=(const XdgToplevelSession&) = delete;
 
-  XdgSession::Action action() const { return action_; }
-
+  bool is_restored() const { return is_restored_; }
   void Remove();
 
  private:
-  wl::Object<xx_toplevel_session_v1> toplevel_session_;
-  const XdgSession::Action action_;
+  // Exactly one of these is set.
+  wl::Object<xdg_toplevel_session_v1> toplevel_session_;
+  wl::Object<xx_toplevel_session_v1> xx_toplevel_session_;
+  const bool is_restored_;
 };
 
 }  // namespace ui

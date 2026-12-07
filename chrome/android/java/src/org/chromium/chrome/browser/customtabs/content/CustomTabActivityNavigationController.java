@@ -24,6 +24,7 @@ import androidx.annotation.ChecksSdkIntAtLeast;
 import androidx.annotation.IntDef;
 import androidx.core.app.ActivityOptionsCompat;
 
+import org.chromium.base.Callback;
 import org.chromium.base.CallbackUtils;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.IntentUtils;
@@ -53,10 +54,13 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.init.ChromeBrowserInitializer;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.lifecycle.StartStopWithNativeObserver;
+import org.chromium.chrome.browser.media.MediaCaptureDevicesDispatcherAndroid;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.preloading.PreloadingDataBridge;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tabmodel.TabModel;
+import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.util.DefaultBrowserInfo;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
 import org.chromium.components.browser_ui.widget.gesture.OnSystemNavigationObserver;
@@ -290,7 +294,7 @@ public class CustomTabActivityNavigationController
         RecordUserAction.record("CustomTabs.SystemBack");
         if (mTabProvider.getTab() == null) return false;
 
-        if (mTabController.onlyOneTabRemaining()) {
+        if (mTabController.onlyOneTabRemaining() || mIntentDataProvider.isTabbedCctEnabled()) {
             MinimizeAppAndCloseTabBackPressHandler.record(
                     MinimizeAppAndCloseTabType.MINIMIZE_APP_AND_CLOSE_TAB);
             MinimizeAppAndCloseTabBackPressHandler.recordForCustomTab(
@@ -478,6 +482,10 @@ public class CustomTabActivityNavigationController
         mIsFinishing = true;
         mFinishReason = reason;
 
+        if (reason != REPARENTING) {
+            blockAndStopMediaCapture();
+        }
+
         if (ChromeFeatureList.sCctCloseLogging.isEnabled()) {
             Log.i(
                     TAG,
@@ -498,6 +506,31 @@ public class CustomTabActivityNavigationController
 
         if (mFinishHandler != null) {
             mFinishHandler.onFinish(reason, warmupOnFinish);
+        }
+    }
+
+    private void blockAndStopMediaCapture() {
+        forEachTab(
+                tab -> {
+                    WebContents webContents = tab.getWebContents();
+                    MediaCaptureDevicesDispatcherAndroid.setMediaCaptureBlocked(webContents, true);
+                    MediaCaptureDevicesDispatcherAndroid.notifyStopped(webContents);
+                });
+    }
+
+    private void forEachTab(Callback<Tab> action) {
+        Tab currentTab = mTabProvider.getTab();
+        if (currentTab != null) {
+            action.onResult(currentTab);
+        }
+        TabModelSelector selector = mTabController.getTabModelSelectorIfInitialized();
+        if (selector == null) return;
+        for (TabModel model : selector.getModels()) {
+            for (Tab tab : model) {
+                if (tab != currentTab) {
+                    action.onResult(tab);
+                }
+            }
         }
     }
 
@@ -524,6 +557,10 @@ public class CustomTabActivityNavigationController
     @Override
     public void onStartWithNative() {
         mIsFinishing = false;
+        forEachTab(
+                tab ->
+                        MediaCaptureDevicesDispatcherAndroid.setMediaCaptureBlocked(
+                                tab.getWebContents(), false));
     }
 
     @Override
@@ -542,6 +579,9 @@ public class CustomTabActivityNavigationController
                 mTabController.closeAndForgetTab();
             }
         } else {
+            if (mActivity.isFinishing()) {
+                blockAndStopMediaCapture();
+            }
             mTabController.saveState();
         }
     }
@@ -586,7 +626,8 @@ public class CustomTabActivityNavigationController
     }
 
     private boolean shouldDeferToOs() {
-        // If this is the first tab created or when all other tabs are closed, we want
+        // If this is the first tab created, when all other tabs are closed, or in Tabbed CCT
+        // (where back at a tab's root exits to the host app while retaining all tabs), we want
         // the OS to handle the back event. This allows the predictive back gesture to
         // show the "back to home" animation. The registered observer will be notified
         // that the back event has been handled by the OS.
@@ -596,7 +637,8 @@ public class CustomTabActivityNavigationController
         return supportsPredictiveBackGesture()
                 && (mTabProvider.getInitialTabCreationMode() != TabCreationMode.NONE
                         && (mTabController.onlyOneTabRemaining()
-                                || mTabController.getTabCount() == 0))
+                                || mTabController.getTabCount() == 0
+                                || mIntentDataProvider.isTabbedCctEnabled()))
                 && !mIntentDataProvider.isPartialCustomTab();
     }
 

@@ -1400,73 +1400,15 @@ Chromium is unable to recover your settings.
         <message name="IDS_ACCOUNT_PREVIEW_PROFILE_SEPARATION_SUBTITLE_EXTENSIONS" desc="Body of the web signin interception bubble with account preview, informing the user they can keep accounts separate and access extensions on all their devices.">
           <ph name="EXISTING_USER">$1<ex>Elisa</ex></ph> is already signed in. To keep your browsing separate, sign in to Chromium in your own profile as <ph name="USER_EMAIL_ADDRESS">$2<ex>bob.beckett@gmail.com</ex></ph>. You’ll also get your extensions and more on all your devices.
         </message>
-        <!-- Smart Account Switching Startup Prompt Bubble Subtitles -->
-        <!-- TODO(crbug.com/590057691): Finalize copy with UXW, remove translateable="false", and add translation screenshots. -->
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC" translateable="false" desc="Fallback body of the Smart Account Switching startup prompt bubble (in-profile switch) when no specific preview data type is highlighted.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> for passwords, bookmarks, and tabs from your Google Account. Your current tabs will stay open.
+        <!-- Smart Account Switching Startup Prompt & Confirmation Bubble Branded Strings -->
+        <message name="IDS_ACCOUNT_SWITCHING_BUBBLE_TITLE" desc="Title of the Smart Account Switching startup prompt bubble inviting the user to use their recommended Google Account.">
+          Get more of your saved Chromium info
         </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_PASSWORDS_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access passwords from their other device.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your passwords and more from <ph name="DEVICE">$2<ex>your phone</ex></ph>. Your current tabs will stay open.
+        <message name="IDS_ACCOUNT_SWITCHING_BUBBLE_INTRO_DESC" desc="Introductory body paragraph of the Smart Account Switching startup prompt bubble explaining the benefit of using the same account across devices.">
+          When you use the same account in Chromium on all your devices, you can get more of your data and pick up where you left off.
         </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_BOOKMARKS_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access bookmarks from their other device.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your bookmarks and more from <ph name="DEVICE">$2<ex>your phone</ex></ph>. Your current tabs will stay open.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_SAVED_INFO_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access saved info (such as autofill data, addresses, and payment methods) from their other device.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your saved info and more from <ph name="DEVICE">$2<ex>your phone</ex></ph>. Your current tabs will stay open.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_READING_LIST_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access their reading list from their other device.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your reading list and more from <ph name="DEVICE">$2<ex>your phone</ex></ph>. Your current tabs will stay open.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_EXTENSIONS_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access extensions from their computer. Only desktop/computer DEVICE are supported for extensions.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your extensions and more from <ph name="DEVICE">$2<ex>your computer</ex></ph>. Your current tabs will stay open.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_PASSWORDS" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access passwords on all their devices.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your passwords and more on all your devices. Your current tabs will stay open.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_BOOKMARKS" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access bookmarks on all their devices.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your bookmarks and more on all your devices. Your current tabs will stay open.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_SAVED_INFO" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access saved info (such as autofill data, addresses, and payment methods) on all their devices.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your saved info and more on all your devices. Your current tabs will stay open.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_READING_LIST" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access their reading list on all their devices.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your reading list and more on all your devices. Your current tabs will stay open.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_BUBBLE_DESC_EXTENSIONS" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (in-profile switch) informing the user they can switch accounts in the current profile and access extensions on all their devices.">
-          Sign in to Chromium with <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your extensions and more on all your devices. Your current tabs will stay open.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC" translateable="false" desc="Fallback body of the Smart Account Switching startup prompt bubble (new profile) when no specific preview data type is highlighted.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to access saved passwords, bookmarks, and tabs. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_PASSWORDS_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access passwords from their other device.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your passwords and more from <ph name="DEVICE">$2<ex>your phone</ex></ph>. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_BOOKMARKS_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access bookmarks from their other device.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your bookmarks and more from <ph name="DEVICE">$2<ex>your phone</ex></ph>. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_SAVED_INFO_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access saved info (such as autofill data, addresses, and payment methods) from their other device.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your saved info and more from <ph name="DEVICE">$2<ex>your phone</ex></ph>. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_READING_LIST_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access their reading list from their other device.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your reading list and more from <ph name="DEVICE">$2<ex>your phone</ex></ph>. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_EXTENSIONS_WITH_DEVICE" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access extensions from their computer. Only desktop/computer DEVICE are supported for extensions.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your extensions and more from <ph name="DEVICE">$2<ex>your computer</ex></ph>. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_PASSWORDS" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access passwords on all their devices.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your passwords and more on all your devices. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_BOOKMARKS" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access bookmarks on all their devices.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your bookmarks and more on all your devices. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_SAVED_INFO" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access saved info (such as autofill data, addresses, and payment methods) on all their devices.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your saved info and more on all your devices. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_READING_LIST" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access their reading list on all their devices.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your reading list and more on all your devices. Your current profile and these tabs stay open in this window.
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_NEW_PROFILE_BUBBLE_DESC_EXTENSIONS" translateable="false" desc="Body of the Smart Account Switching startup prompt bubble (new profile) informing the user they can open a new profile window and access extensions on all their devices.">
-          Open a new Chromium window signed in as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph> to get your extensions and more on all your devices. Your current profile and these tabs stay open in this window.
+        <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_CONFIRMATION_BUBBLE_BODY" desc="Secondary body paragraph of the Smart Account Switching confirmation bubble shown after an in-profile account switch.">
+          You can always manage your account in Chromium from this menu.
         </message>
         <!-- Account Preview Settings Signin Promo Subtitles -->
         <message name="IDS_ACCOUNT_PREVIEW_SETTINGS_PROMO_SUBTITLE_PASSWORDS_WITH_DEVICE" desc="Subtitle of a sign-in promo in Settings informing the user they can access their passwords from their other device.">
@@ -1582,7 +1524,7 @@ Chromium is unable to recover your settings.
         <message name="IDS_PROFILE_MENU_SIGN_OUT_WHEN_SIGNIN_PENDING" desc="The text label of the Sign out of Chromium button in the Profile Menu when the user is in sign in pending state.">
           Remove account from Chromium
         </message>
-        <message name="IDS_PROFILE_MENU_PROFILES_LIST_TITLE" desc="Title in the profile menu for the list of 'other Chromium profiles'.">
+        <message name="IDS_PROFILE_MENU_PROFILES_LIST_TITLE" desc="Title in the profile menu for the list of 'other Chromium profiles'." formatter_data="android_java">
           Other Chromium profiles
         </message>
         <message name="IDS_PROFILE_MENU_MANAGE_PROFILES" desc="The text label of the Manage Chromium Profiles item in the Profile Menu.">
@@ -1859,12 +1801,22 @@ Chromium is unable to recover your settings.
           Chromium is out of date
         </message>
       </if>
-      <message name="IDS_UPGRADE_BUBBLE_TITLE" desc="Text for the title of the upgrade bubble view.">
-        Can't update Chromium
-      </message>
-      <message name="IDS_UPGRADE_BUBBLE_TEXT" desc="Text for the upgrade bubble view full description.">
-        Chromium couldn't update to the latest version, so you're missing out on new features and security fixes.
-      </message>
+      <if expr="is_linux">
+        <message name="IDS_UPGRADE_BUBBLE_TITLE" desc="Text for the title of the upgrade bubble view on Linux when Chromium is out of date.">
+          Chromium is out of date
+        </message>
+        <message name="IDS_UPGRADE_BUBBLE_TEXT" desc="Text for the upgrade bubble view full description on Linux instructing the user to update via their system package manager.">
+          You're missing out on new features and security fixes. To update Chromium, use your package manager.
+        </message>
+      </if>
+      <if expr="not is_linux">
+        <message name="IDS_UPGRADE_BUBBLE_TITLE" desc="Text for the title of the upgrade bubble view.">
+          Can't update Chromium
+        </message>
+        <message name="IDS_UPGRADE_BUBBLE_TEXT" desc="Text for the upgrade bubble view full description.">
+          Chromium couldn't update to the latest version, so you're missing out on new features and security fixes.
+        </message>
+      </if>
 
       <!-- User menu errors -->
       <message name="IDS_SYNC_ERROR_USER_MENU_UPGRADE_BUTTON" desc="Button in the header of desktop user menu that prompts the user to update Chrome to fix the out-of-date Chrome client error.">
@@ -2630,6 +2582,9 @@ Chromium is unable to recover your settings.
         <message name="IDS_PROFILE_PICKER_FORCE_SIGN_IN_ERROR_DIALOG_NOT_SUPPORTED_BY_GLIC_FLOW_BODY" desc="Body of the force sign in error dialog, the dialog is shown when the user attempts to reauth a profile while in the Glic version. This flow is not supported in this version of the picker. The overall purpose of the dialog is to redirect the user to the regular picker to finalize the reauth." translateable="false">
           To use this profile with Glic, open Chromium and sign in
         </message>
+        <message name="IDS_PROFILE_PICKER_FORCE_SIGN_IN_ERROR_DIALOG_NOT_SUPPORTED_BY_OMNIBOX_EVERYWHERE_FLOW_BODY" desc="Body of the force sign in error dialog, shown when the user attempts to reauth a profile while in the Omnibox Everywhere (Search with Chromium) version. This flow is not supported in this version of the picker, so the dialog asks the user to sign in from the regular browser.">
+          To use this profile with Search with Chromium, open Chromium and sign in
+        </message>
 
         <!-- First Run Experience -->
         <message name="IDS_FRE_WELCOME_START_BUTTON_LABEL" desc="This string is found on a primary button that takes the user into the main browser experience. It is a verb-based call to action. (CHAR LIMIT = 20)">
@@ -3074,11 +3029,6 @@ Chromium is unable to recover your settings.
       </if>
 
       <!-- Toast Strings-->
-      <if expr="not is_android">
-        <message name="IDS_CLEAR_BROWSING_DATA_TOAST_BODY" desc="Text on a toast notification that is shown when browsing data is successfully cleared.">
-          Cleared Chromium data
-        </message>
-      </if>
       <message name="IDS_SKILL_SAVED_TOAST_BUTTON" desc="Text on the toast action button after a skill is saved">
         Try with Gemini in Chromium
       </message>
@@ -3242,6 +3192,9 @@ Chromium is unable to recover your settings.
       </message>
       <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_SHOW_SHORTCUTS_TITLE" desc="Label for the toggle to show shortcuts in Omnibox Everywhere.">
         Show Chromium site shortcuts
+      </message>
+      <message name="IDS_OMNIBOX_EVERYWHERE_CONTEXT_MENU_SHOW_SHORTCUTS" desc="In Title Case: Label for the toggle option in the Loomnibox (Omnibox Everywhere) 3-dot settings menu to show Chromium site shortcuts.">
+        Show Chromium Site Shortcuts
       </message>
       <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_SHOW_SHORTCUTS_SUBLABEL" desc="Description for the toggle to show shortcuts in Omnibox Everywhere.">
         Easy access to websites below the address bar

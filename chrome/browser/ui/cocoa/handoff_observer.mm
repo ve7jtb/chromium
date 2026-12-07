@@ -8,6 +8,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
@@ -47,7 +48,8 @@ void HandoffObserver::OnTabStripModelChanged(
     return;
   }
 
-  StartObservingWebContents(selection.new_contents);
+  tabs::TabInterface* const new_tab = selection.new_state.active_tab();
+  StartObservingWebContents(new_tab ? new_tab->GetContents() : nullptr);
   [delegate_ handoffContentsChanged:GetActiveWebContents()];
 }
 

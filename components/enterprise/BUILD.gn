@@ -12,6 +12,8 @@ static_library("enterprise") {
   configs += [ "//components/enterprise:extra_warnings" ]
 
   sources = [
+    "browser/reporting/browser_histogram/browser_histogram_event_controller.cc",
+    "browser/reporting/browser_histogram/browser_histogram_event_controller.h",
     "browser/reporting/browser_histogram/enterprise_reported_histograms_allowlist.h",
     "browser/reporting/browser_launch/browser_launch_event_controller.cc",
     "browser/reporting/browser_launch/browser_launch_event_controller.h",
@@ -249,6 +251,7 @@ source_set("unit_tests") {
     "//components/policy/core/common:test_support",
     "//components/prefs:test_support",
     "//components/version_info",
+    "//crypto",
     "//services/network:test_support",
     "//testing/gmock",
     "//testing/gtest",
@@ -304,7 +307,6 @@ source_set("unit_tests") {
       "//chromeos/ash/components/dbus/attestation:attestation_proto",
       "//chromeos/ash/components/dbus/constants",
       "//chromeos/ash/components/install_attributes:test_support",
-      "//crypto",
     ]
   }
 

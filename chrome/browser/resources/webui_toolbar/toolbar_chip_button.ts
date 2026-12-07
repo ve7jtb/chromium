@@ -2,10 +2,20 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+// <if expr="is_win or is_chromeos">
+import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
+// </if>
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 
 import {getCss} from './toolbar_chip_button.css.js';
 import {getHtml} from './toolbar_chip_button.html.js';
+
+// <if expr="is_win or is_chromeos">
+// Pointer events that indicate Blink has up-to-date knowledge of the pointer
+// position relative to the button, and hence that `:hover` is accurate again.
+const STALE_HOVER_CLEAR_EVENTS =
+    ['pointerenter', 'pointermove', 'pointerleave', 'pointerdown'];
+// </if>
 
 export interface ToolbarChipButtonElement {
   $: {
@@ -15,21 +25,17 @@ export interface ToolbarChipButtonElement {
 }
 
 /**
- * toolbar-chip-button is a pill-shaped button element. It is used for
- * toolbar buttons and location bar chips (e.g., app menu button, avatar
- * button, permission chips) that can have text, icons, or both.
+ * toolbar-chip-button is the shared pill-shaped button for WebUI toolbar
+ * controls that can have text, icons, or both. Their native counterparts come
+ * from different Views classes: ToolbarButtons (e.g. back, app menu, avatar,
+ * pinned actions), location bar IconLabelBubbleViews (e.g. location icon,
+ * content setting and page action icons) and extension actions
+ * (ToolbarActionView, a views::MenuButton).
  *
- * It is designed for 1:1 parity with C++ Native Views (e.g., LocationIconView):
- * - InkDrop Parity: Uses CSS ::before and ::after for independent hover
- *   and pressed transitions, matching C++ InkDrop behavior.
- * - Focus-Theft Survival: Supports is-menu-open attribute to lock the
- *   active state and prevent flicker when a native bubble steals focus.
- * - Native Interaction: Uses a native button and CSS :active for
- *   automatic accessibility, keyboard nav, and drag-to-cancel behavior.
- * - Label Animation: Supports sliding label transitions via animates-label
- *   and has-label attributes.
- * - Split Button: Supports flattening one side via the flat-edge attribute
- *   to visually join an adjacent companion chip.
+ * It only implements what these controls share (see toolbar_chip_button.css).
+ * Each control's own CSS maps its native class's states and colors (e.g. Mac
+ * inactive window, engaged, IPH, anchored bubble, ink drop colors) onto the
+ * chip's --toolbar-chip-* variables.
  *
  * Slots:
  * - prefix-icon: Icon before the text.
@@ -85,14 +91,24 @@ export class ToolbarChipButtonElement extends CrLitElement {
         reflect: true,
         attribute: 'flat-edge',
       },
+      isMenuOpen: {
+        type: Boolean,
+        reflect: true,
+        attribute: 'is-menu-open',
+      },
     };
   }
 
   /** Accessibility label for the inner button. */
   override accessor ariaLabel: string = '';
 
-  /** Accessibility description for the inner button. */
-  override accessor ariaDescription: string = '';
+  /**
+   * Accessibility description for the inner button. When null (default), the
+   * `aria-description` attribute is omitted so Blink can fall back to `title`
+   * unless `tooltip` matches `ariaLabel`. Pass an explicit empty string (`''`)
+   * to suppress `title` fallback.
+   */
+  override accessor ariaDescription: string|null = null;
 
   /** Tooltip text to show on hover. */
   accessor tooltip: string = '';
@@ -132,6 +148,42 @@ export class ToolbarChipButtonElement extends CrLitElement {
    */
   accessor flatEdge: 'start'|'end'|null = null;
 
+  /**
+   * Whether a menu or bubble anchored to the button is open, which locks the
+   * button in its highlighted state.
+   */
+  accessor isMenuOpen: boolean = false;
+
+  // <if expr="is_win or is_chromeos">
+  override updated(changedProperties: PropertyValues<this>) {
+    super.updated(changedProperties);
+    // While a menu holds mouse capture, mouse exit events never reach the
+    // renderer, so Blink keeps matching `:hover` on this button after the menu
+    // closes, even if the pointer has moved away:
+    // - On Windows, the menu is in another aura root, and
+    //   aura::WindowEventDispatcher::OnOtherRootGotCapture() doesn't send a
+    //   mouse exit there.
+    // - On ChromeOS, the menu is in the same aura root, and
+    //   aura::WindowEventDispatcher::UpdateCapture() redirects mouse events to
+    //   the menu without sending a mouse exit.
+    // Suppress the hover highlight until pointer input reaches the button again
+    // and `:hover` is accurate.
+    if (changedProperties.get('isMenuOpen') === true && !this.isMenuOpen) {
+      this.toggleAttribute('suppress-stale-hover', true);
+      for (const type of STALE_HOVER_CLEAR_EVENTS) {
+        this.addEventListener(type, this.clearStaleHover_);
+      }
+    }
+  }
+
+  private clearStaleHover_ = () => {
+    this.removeAttribute('suppress-stale-hover');
+    for (const type of STALE_HOVER_CLEAR_EVENTS) {
+      this.removeEventListener(type, this.clearStaleHover_);
+    }
+  };
+  // </if>
+
   override focus(options?: FocusOptions) {
     // `focus()` is a no-op on the focused element, so blur first if a focus
     // ring is requested for a button that has focus without one (e.g. after a
@@ -144,6 +196,19 @@ export class ToolbarChipButtonElement extends CrLitElement {
       this.$.button.blur();
     }
     this.$.button.focus(options);
+  }
+
+  protected getAriaDescription_(): string|null {
+    if (this.ariaDescription !== null) {
+      return this.ariaDescription;
+    }
+    // Match Views ViewAccessibility::OnTooltipTextChanged(): suppress Blink's
+    // `title` fallback when the tooltip matches `aria-label` so screen readers
+    // do not announce the same string twice.
+    if (this.tooltip && this.tooltip === this.ariaLabel) {
+      return '';
+    }
+    return null;
   }
 
   protected onPrefixIconSlotchange_(e: Event) {

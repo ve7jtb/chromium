@@ -1285,6 +1285,7 @@ class MODULES_EXPORT WebGLRenderingContextWebGPUBase
   bool IsOpaque() const override;
   base::ByteSize AllocatedBufferSize() const override;
   bool isContextLost() const override;
+  void LoseContext(LostContextMode) override;
   scoped_refptr<StaticBitmapImage> GetImage() override;
   void SetHdrMetadata(const gfx::HDRMetadata& hdr_metadata) override;
 
@@ -1302,6 +1303,7 @@ class MODULES_EXPORT WebGLRenderingContextWebGPUBase
   cc::Layer* CcLayer() const override;
   void Reshape(gfx::Size old_size, gfx::Size new_size) override;
   void Stop() override;
+  void Dispose() override;
   void FinalizeFrame(FlushReason) override;
   scoped_refptr<ExportedCanvasResource> GetResourceForPushFrame(
       bool& should_call_push_frame) override;
@@ -1332,7 +1334,7 @@ class MODULES_EXPORT WebGLRenderingContextWebGPUBase
   // Drawing Buffer.
   void EnsureDefaultFramebuffer();
 
-  void InitializeContext();
+  bool InitializeContext(String* error_msg);
   void UpdateDynamicBindings();
   void Destroy();
 

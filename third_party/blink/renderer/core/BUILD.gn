@@ -23,7 +23,6 @@ import("//third_party/blink/renderer/core/ad_tracker/build.gni")
 import("//third_party/blink/renderer/core/animation/build.gni")
 import("//third_party/blink/renderer/core/animation_frame/build.gni")
 import("//third_party/blink/renderer/core/annotation/build.gni")
-import("//third_party/blink/renderer/core/canvas_interventions/build.gni")
 import("//third_party/blink/renderer/core/clipboard/build.gni")
 import("//third_party/blink/renderer/core/content_capture/build.gni")
 import("//third_party/blink/renderer/core/context_features/build.gni")
@@ -248,10 +247,10 @@ rust_static_library("xml_ffi") {
   ]
   cxx_bindings = [ crate_root ]
   deps = [
-    "//third_party/blink/renderer/platform/wtf",
     "//third_party/rust/cxx/v1:lib",
     "//third_party/rust/xml/v1:lib",
   ]
+  cxx_deps = [ "//third_party/blink/renderer/platform/wtf" ]
 }
 
 component("core") {
@@ -276,9 +275,6 @@ component("core") {
   sources +=
       rebase_path(blink_core_sources_animation_frame, "", "animation_frame")
   sources += rebase_path(blink_core_sources_annotation, "", "annotation")
-  sources += rebase_path(blink_core_sources_canvas_interventions,
-                         "",
-                         "canvas_interventions")
   sources += rebase_path(blink_core_sources_clipboard, "", "clipboard")
   sources +=
       rebase_path(blink_core_sources_content_capture, "", "content_capture")
@@ -984,14 +980,15 @@ code_generator("make_core_generated_css_value_keywords") {
 }
 
 process_json5_files("make_core_generated_html_element_factory") {
-  script = "../build/scripts/make_element_factory.py"
+  python_binary =
+      "//third_party/blink/renderer/build/scripts:make_element_factory"
 
   in_files = [
     "html/aria_properties.json5",
     "html/html_tag_names.json5",
     "html/html_attribute_names.json5",
   ]
-  other_inputs = make_element_factory_files
+  other_inputs = make_element_factory_templates
   outputs = [
     "$blink_core_output_dir/html_element_factory.cc",
     "$blink_core_output_dir/html_element_factory.h",
@@ -1014,10 +1011,11 @@ process_json5_files("make_core_generated_element_type_enum") {
 }
 
 process_json5_files("make_core_generated_html_element_type_helpers") {
-  script = "../build/scripts/make_element_type_helpers.py"
+  python_binary =
+      "//third_party/blink/renderer/build/scripts:make_element_type_helpers"
 
   in_files = [ "html/html_tag_names.json5" ]
-  other_inputs = make_element_type_helpers_files
+  other_inputs = make_element_type_helpers_templates
   outputs = [
     "$blink_core_output_dir/html_element_type_helpers.cc",
     "$blink_core_output_dir/html_element_type_helpers.h",
@@ -1025,13 +1023,14 @@ process_json5_files("make_core_generated_html_element_type_helpers") {
 }
 
 process_json5_files("make_core_generated_mathml_names") {
-  script = "../build/scripts/make_element_factory.py"
+  python_binary =
+      "//third_party/blink/renderer/build/scripts:make_element_factory"
 
   in_files = [
     "mathml/mathml_tag_names.json5",
     "mathml/mathml_attribute_names.json5",
   ]
-  other_inputs = make_element_factory_files
+  other_inputs = make_element_factory_templates
   outputs = [
     "$blink_core_output_dir/mathml_element_factory.cc",
     "$blink_core_output_dir/mathml_element_factory.h",
@@ -1041,10 +1040,11 @@ process_json5_files("make_core_generated_mathml_names") {
 }
 
 process_json5_files("make_core_generated_mathml_element_type_helpers") {
-  script = "../build/scripts/make_element_type_helpers.py"
+  python_binary =
+      "//third_party/blink/renderer/build/scripts:make_element_type_helpers"
 
   in_files = [ "mathml/mathml_tag_names.json5" ]
-  other_inputs = make_element_type_helpers_files
+  other_inputs = make_element_type_helpers_templates
   outputs = [
     "$blink_core_output_dir/mathml_element_type_helpers.cc",
     "$blink_core_output_dir/mathml_element_type_helpers.h",
@@ -1052,13 +1052,14 @@ process_json5_files("make_core_generated_mathml_element_type_helpers") {
 }
 
 process_json5_files("make_core_generated_svg_names") {
-  script = "../build/scripts/make_element_factory.py"
+  python_binary =
+      "//third_party/blink/renderer/build/scripts:make_element_factory"
 
   in_files = [
     "svg/svg_tag_names.json5",
     "svg/svg_attribute_names.json5",
   ]
-  other_inputs = make_element_factory_files
+  other_inputs = make_element_factory_templates
   outputs = [
     "$blink_core_output_dir/svg_element_factory.cc",
     "$blink_core_output_dir/svg_element_factory.h",
@@ -1068,10 +1069,11 @@ process_json5_files("make_core_generated_svg_names") {
 }
 
 process_json5_files("make_core_generated_svg_element_type_helpers") {
-  script = "../build/scripts/make_element_type_helpers.py"
+  python_binary =
+      "//third_party/blink/renderer/build/scripts:make_element_type_helpers"
 
   in_files = [ "svg/svg_tag_names.json5" ]
-  other_inputs = make_element_type_helpers_files
+  other_inputs = make_element_type_helpers_templates
   outputs = [ "$blink_core_output_dir/svg_element_type_helpers.h" ]
 }
 
@@ -1149,30 +1151,14 @@ make_names("make_core_generated_pointer_type_names") {
   output_dir = blink_core_output_dir
 }
 
-code_generator("make_core_generated_preference_names") {
-  script = "../build/scripts/make_names.py"
-  json_inputs = [ "preferences/preference_names.json5" ]
-  templates = [
-    "../build/scripts/templates/make_names.cc.tmpl",
-    "../build/scripts/templates/make_names.h.tmpl",
-  ]
-  outputs = [
-    "$blink_core_output_dir/preferences/preference_names.cc",
-    "$blink_core_output_dir/preferences/preference_names.h",
-  ]
+make_names("make_core_generated_preference_names") {
+  in_files = [ "preferences/preference_names.json5" ]
+  output_dir = "$blink_core_output_dir/preferences"
 }
 
-code_generator("make_core_generated_preference_values") {
-  script = "../build/scripts/make_names.py"
-  json_inputs = [ "preferences/preference_values.json5" ]
-  templates = [
-    "../build/scripts/templates/make_names.cc.tmpl",
-    "../build/scripts/templates/make_names.h.tmpl",
-  ]
-  outputs = [
-    "$blink_core_output_dir/preferences/preference_values.cc",
-    "$blink_core_output_dir/preferences/preference_values.h",
-  ]
+make_names("make_core_generated_preference_values") {
+  in_files = [ "preferences/preference_values.json5" ]
+  output_dir = "$blink_core_output_dir/preferences"
 }
 
 make_names("make_core_generated_script_type_names") {
@@ -1586,9 +1572,6 @@ source_set("unit_tests") {
   sources +=
       rebase_path(blink_core_tests_animation_frame, "", "animation_frame")
   sources += rebase_path(blink_core_tests_annotation, "", "annotation")
-  sources += rebase_path(blink_core_tests_canvas_interventions,
-                         "",
-                         "canvas_interventions")
   sources += rebase_path(blink_core_tests_clipboard, "", "clipboard")
   sources +=
       rebase_path(blink_core_tests_content_capture, "", "content_capture")

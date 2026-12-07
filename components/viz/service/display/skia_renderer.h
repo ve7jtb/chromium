@@ -194,9 +194,6 @@ class VIZ_SERVICE_EXPORT SkiaRenderer
       const SkImage* image,
       const gfx::RectF& valid_texel_bounds,
       DrawQuadParams* params) const;
-  gfx::RectF GetRenderPassLogicalBounds(
-      AggregatedRenderPassId render_pass_id) const;
-
   bool MustFlushBatchedQuads(const DrawQuad* new_quad,
                              const DrawRPDQParams* rpdq_params,
                              const DrawQuadParams& params) const;
@@ -278,7 +275,6 @@ class VIZ_SERVICE_EXPORT SkiaRenderer
   struct RenderPassBacking {
     RenderPassBacking();
     RenderPassBacking(gfx::Size size,
-                      bool generate_mipmap,
                       gfx::ColorSpace color_space,
                       RenderPassAlphaType alpha_type,
                       SharedImageFormat format,
@@ -295,7 +291,6 @@ class VIZ_SERVICE_EXPORT SkiaRenderer
         const RenderPassRequirements& requirements) const;
 
     gfx::Size size;
-    bool generate_mipmap = false;
     gfx::ColorSpace color_space;
     RenderPassAlphaType alpha_type = RenderPassAlphaType::kPremul;
     SharedImageFormat format;
@@ -417,7 +412,6 @@ class VIZ_SERVICE_EXPORT SkiaRenderer
 #if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_OZONE) || BUILDFLAG(IS_WIN)
   // Tracks RenderPassDrawQuad and render pass overlay backings that are
   // currently in use and available for re-using via mailboxes.
-  // RenderPassBacking.generate_mipmap is not used.
   // Since OverlayLocks for render passes can refer to these, they must be
   // declared before anything owning OverlayLocks to ensure a safe destruction
   // order.

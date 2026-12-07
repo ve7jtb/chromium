@@ -1,11 +1,15 @@
 # TODO(crbug.com/40759171): implement the feature for Wayland.
 -GlobalCommandsApiTest.GlobalCommand
 
-# Wayland compositors don't let a client activate an already-mapped window
-# without an activation token from user input, so BaseWindow::Activate() can't
-# switch between two shown browser windows. See crbug.com/483363917 for context.
+# Weston doesn't support xdg-activation, so BaseWindow::Activate() can't switch
+# between two shown browser windows. The bundled mutter activates them through a
+# test workaround (see //third_party/mutter/chromium/meta-test-workarounds.c).
+# TODO(crbug.com/40863331): Enable once the test compositor supports activation.
 -GlobalBrowserCollectionTest.TestObservationWithSingleProfile
 -GlobalBrowserCollectionTest.TestObservationWithMultipleProfiles
+-OrganizerPanelUiTest.TrayStaysOpenAfterTabSwitchWhileInactive
+-PerformanceInterventionInteractiveTest.NonactiveInterventionButtonHides
+-PerformanceInterventionInteractiveTest.UiShowsOnlyOnActiveWindow
 
 # TODO(crbug.com/40927367): This test relies on popups being destroyed when the user clicks on the
 # desktop. This currently only works in Chromium when passing `--use-wayland-explicit-grab` (see
@@ -15,7 +19,7 @@
 
 # TODO(crbug.com/40279447): Requires an additional custom "set bounds using mouse emulation"
 # implementation similar to what was introduced in https://crrev.com/c/4738688.
--TabDragging/DetachToBrowserTabDragControllerTest.DragDirectlyToSecondWindow/*
+-TabDragging/DetachToBrowserTabDragController*Test.DragDirectlyToSecondWindow/*
 
 # TODO(crbug.com/373738727): Extremely flaky on the bot, locally only sometimes times out.
 -BookmarkBarViewTest4.ContextMenus
@@ -96,3 +100,9 @@
 # TODO(crbug.com/586671479): Times out waiting for the target window to become
 # active.
 -All/FullWebUIOmniboxInteractiveTest.SwitchToTabFromClosingNtpActivatesOtherWindow/*
+-All/FullWebUIOmniboxInteractiveTest.WindowDeactivationKeepsInlineAutocompletion/*
+
+# TODO(crbug.com/582409410): Tab detach + ReleaseMouseAsync()
+# (crrev.com/c/7915696) stalls Weston and causes downstream test timeouts.
+-All/HorizontalTabDragTest.VerticalDetachMagnetism/*
+-All/HorizontalTabDragTest.DetachCompressedTabPreservesBoundsDuringDrag/*

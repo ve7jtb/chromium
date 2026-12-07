@@ -56,8 +56,6 @@ struct TestCase {
 
   TestCase& Offline();
 
-  TestCase& EnableConflictDialog();
-
   TestCase& DisableNativeSmb();
 
   TestCase& FakeFileSystemProvider();
@@ -82,8 +80,6 @@ struct TestCase {
 
   TestCase& EnableFileTransferConnector();
 
-  TestCase& EnableFileTransferConnectorNewUX();
-
   TestCase& FileTransferConnectorReportOnlyMode();
 
   TestCase& BypassRequiresJustification();
@@ -97,8 +93,6 @@ struct TestCase {
   TestCase& FeatureIds(const std::vector<std::string>& ids);
 
   TestCase& EnableBulkPinning();
-
-  TestCase& EnableDriveShortcuts();
 
   TestCase& SetDeviceMode(DeviceMode device_mode);
 

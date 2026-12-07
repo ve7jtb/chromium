@@ -121,6 +121,7 @@ import org.chromium.chrome.browser.night_mode.NightModeStateProvider;
 import org.chromium.chrome.browser.profiles.OtrProfileId;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
+import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabDestroyStatus;
 import org.chromium.chrome.browser.tab.TabState;
@@ -537,7 +538,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
 
     @Override
     protected OneshotSupplier<ProfileProvider> createProfileProvider() {
-        return new ActivityProfileProvider(getLifecycleDispatcher()) {
+        return new ActivityProfileProvider(
+                getLifecycleDispatcher(), ProfileTokenUtils.getProfileToken(getIntent())) {
 
             @Override
             protected @Nullable OtrProfileId createOffTheRecordProfileId() {
@@ -895,7 +897,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                         getCustomTabBrowserControlsVisibilityDelegate(),
                         getCustomTabToolbarColorController(),
                         getAppHeaderCoordinator(),
-                        getCustomTabCompositorContentInitializer());
+                        getCustomTabCompositorContentInitializer(),
+                        this::openTabSwitcher);
 
         CustomTabIntentHandlingStrategy customTabIntentHandlingStrategy =
                 new DefaultCustomTabIntentHandlingStrategy(
@@ -1186,8 +1189,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
     @Override
     protected boolean shouldApplyBrowserThemeToWindow() {
         // BaseCustomTabActivity (including popups) uses CustomTabNightModeStateController and
-        // returns false from maybeApplyCustomizedColors(), so keep its WindowAndroid on Activity
-        // night mode rather than Chrome's ThemeService.
+        // returns false from shouldApplyNtpThemeCustomization(), so keep its WindowAndroid on
+        // Activity night mode rather than Chrome's ThemeService.
         return false;
     }
 
@@ -1198,7 +1201,7 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
     }
 
     @Override
-    protected boolean maybeApplyCustomizedColors() {
+    protected boolean shouldApplyNtpThemeCustomization() {
         return false;
     }
 
@@ -1207,12 +1210,21 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
         return getCustomTabActivityTabFactory().createTabModelOrchestrator();
     }
 
-    @Override
-    protected @TabDestroyStatus int destroyTabModels() {
+    /**
+     * Releases this activity from its {@link CustomTabAppTabModelOrchestrator}, if attached. Safe
+     * to call multiple times (e.g. when retiring tabs on finish in {@code onStopWithNative()} and
+     * later during {@link #destroyTabModels()}).
+     */
+    public void releaseAppTabModelOrchestrator() {
         if (mAppTabModelOrchestrator != null) {
             mAppTabModelOrchestrator.releaseActivity(this);
             mAppTabModelOrchestrator = null;
         }
+    }
+
+    @Override
+    protected @TabDestroyStatus int destroyTabModels() {
+        releaseAppTabModelOrchestrator();
         @TabDestroyStatus int status = TabDestroyStatus.NO_SHUTDOWN;
         if (mTabFactory != null) {
             status = mTabFactory.destroyTabModelOrchestrator();
@@ -1332,6 +1344,9 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                 mBaseCustomTabRootUiCoordinator.getOpenInAppMenuItemProvider(),
                 mBaseCustomTabRootUiCoordinator::getWebAppHeaderLayoutCoordinator);
     }
+
+    /** Opens the app tab switcher when Tabbed Custom Tabs is enabled. */
+    protected void openTabSwitcher() {}
 
     @Override
     protected int getControlContainerLayoutId() {
@@ -1900,12 +1915,15 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                         CustomTabAppTabModelOrchestrator.getOrCreate(
                                 this, clientPackageName, persistencePolicy.getAccountId());
                 persistencePolicy.setTaskRunner(mAppTabModelOrchestrator.getTaskRunner());
+                mTabFactory.setReleaseAppTabModelOrchestratorCallback(
+                        this::releaseAppTabModelOrchestrator);
             }
         }
         return mTabFactory;
     }
 
-    private CustomTabActivityTabController getCustomTabActivityTabController() {
+    /** Returns the {@link CustomTabActivityTabController} for this activity. */
+    public CustomTabActivityTabController getCustomTabActivityTabController() {
         return assertNonNull(mTabController);
     }
 

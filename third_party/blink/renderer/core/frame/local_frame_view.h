@@ -60,6 +60,7 @@
 #include "third_party/blink/renderer/platform/graphics/subtree_paint_property_update_reason.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_map.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_linked_hash_set.h"
+#include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
 #include "third_party/blink/renderer/platform/scheduler/public/post_cancellable_task.h"
 #include "third_party/blink/renderer/platform/timer.h"
 #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
@@ -67,6 +68,7 @@
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size_f.h"
 
 namespace cc {
 class AnimatedImageFrameIndexMap;
@@ -76,10 +78,6 @@ class Layer;
 class PaintRecord;
 enum class PropertyChangeForcesCommitCriteria;
 struct PaintBenchmarkResult;
-}
-
-namespace gfx {
-class SizeF;
 }
 
 namespace ui {
@@ -242,8 +240,6 @@ class CORE_EXPORT LocalFrameView final
 
   bool LoadAllLazyLoadedIframes();
 
-  void UpdateStyleAndLayout();
-
   // Marks this frame, and ancestor frames, as needing one intersection
   // observation. This overrides throttling for one frame through
   // kPrePaintClean. The order of these enums is important - they must proceed
@@ -314,6 +310,8 @@ class CORE_EXPORT LocalFrameView final
 
   std::optional<NaturalSizingInfo> GetNaturalDimensions() const override;
   void ClearNaturalDimensions() override;
+
+  bool ContainsSVGDocument() const override;
 
   void Dispose();
   void ZoomFactorChanged(float zoom_factor) override;
@@ -476,6 +474,7 @@ class CORE_EXPORT LocalFrameView final
   // run yet, they will execute here.
   void DidBeginMainFrame();
   bool InvalidationDisallowed() const;
+  bool IsComputingIntersections() const;
 
   void ScheduleVisualUpdateForVisualOverflowIfNeeded();
   void ScheduleVisualUpdateForPaintInvalidationIfNeeded();
@@ -552,6 +551,17 @@ class CORE_EXPORT LocalFrameView final
 
   void AddScrollableAreaWithScrollNode(PaintLayerScrollableArea&);
   void RemoveScrollableAreaWithScrollNode(PaintLayerScrollableArea&);
+
+  // State for PaintLayerScrollableArea::DelayScrollOffsetClampScope.
+  void BeginDelayScrollOffsetClamp();
+  // Returns the scrollable areas to clamp when the last scope ends, and an
+  // empty list otherwise. Either way the stored list is then empty whenever
+  // no scope is alive.
+  HeapVector<Member<PaintLayerScrollableArea>> EndDelayScrollOffsetClamp();
+  bool IsScrollOffsetClampingDelayed() const {
+    return delay_scroll_offset_clamp_count_ > 0;
+  }
+  void AddNeedsScrollOffsetClamp(PaintLayerScrollableArea&);
 
   void ServiceScrollAnimations(base::TimeTicks);
 
@@ -969,6 +979,8 @@ class CORE_EXPORT LocalFrameView final
   void ProcessDeferredScrollEvents();
 
  private:
+  // For UpdateStyleAndLayout().
+  friend class Document;
   friend class NaturalSizeLayoutScope;
 
   LocalFrameView(LocalFrame&, gfx::Rect);
@@ -1036,6 +1048,7 @@ class CORE_EXPORT LocalFrameView final
   friend class AllowThrottlingScope;
   friend class DisallowThrottlingScope;
   friend class ForceThrottlingScope;
+  friend class ComputeIntersectionsContext;
 
   PaintControllerPersistentData& EnsurePaintControllerPersistentData();
 
@@ -1086,6 +1099,11 @@ class CORE_EXPORT LocalFrameView final
   bool HasPendingResponsiveIframeResize();
   void UpdateResponsiveIframeSizesIfNeeded();
   void UpdateStyleAndLayoutIfNeededRecursive();
+  // Updates style and layout for this frame. Outside this class, call
+  // Document::UpdateStyleAndLayout() instead: when layout was already clean,
+  // this leaves the document's lifecycle wherever the style update put it, and
+  // only Document::UpdateStyleAndLayout() then advances it to kLayoutClean.
+  void UpdateStyleAndLayout();
   bool UpdateStyleAndLayoutInternal();
   void UpdateLayout();
   void PerformLayout();
@@ -1129,6 +1147,7 @@ class CORE_EXPORT LocalFrameView final
   static bool CollectDraggableRegions(LayoutObject&,
                                       Vector<DraggableRegionValue>&);
 
+  void ForAllPlugins(base::FunctionRef<void(WebPluginContainerImpl&)>);
   void ForAllChildViewsAndPlugins(
       base::FunctionRef<void(EmbeddedContentView&)>);
 
@@ -1261,12 +1280,16 @@ class CORE_EXPORT LocalFrameView final
   ScrollableAreaMap scrollable_areas_;
   ScrollableAreaSet scrollable_areas_with_scroll_node_;
 
+  // See PaintLayerScrollableArea::DelayScrollOffsetClampScope.
+  int delay_scroll_offset_clamp_count_ = 0;
+  HeapVector<Member<PaintLayerScrollableArea>> needs_scroll_offset_clamp_list_;
+
   BoxModelObjectSet background_attachment_fixed_objects_;
   Member<FrameViewAutoSizeInfo> auto_size_info_;
 
   Member<PaginationState> pagination_state_;
   gfx::Size layout_size_;
-  std::optional<gfx::Size> layout_size_for_natural_size_;
+  std::optional<gfx::SizeF> unscaled_layout_size_for_natural_size_;
   bool layout_size_fixed_to_frame_size_;
 
   bool is_being_auto_sized_ = false;
@@ -1281,13 +1304,14 @@ class CORE_EXPORT LocalFrameView final
 #endif
 
   PluginSet plugins_;
+  int plugins_iteration_count_ = 0;
   HeapHashSet<Member<Scrollbar>> scrollbars_;
 
   // TODO(bokan): This is unneeded when root-layer-scrolls is turned on.
   // crbug.com/417782.
   gfx::Size layout_overflow_size_;
   gfx::Size layout_overflow_size_without_padding_box_;
-  std::optional<gfx::Size> natural_size_;
+  std::optional<gfx::SizeF> unscaled_natural_size_;
   bool needs_responsive_iframe_resize_ = false;
 
   bool root_layer_did_scroll_;
@@ -1340,6 +1364,9 @@ class CORE_EXPORT LocalFrameView final
   // 2) It won't force document lifecycle updates. Dirty layout will be treated
   //    as degenerate "not intersecting" status.
   bool needs_update_delayed_intersection_ = false;
+  // True while computing intersections for the local frame tree; only set on
+  // the local root LocalFrameView. Used to detect reentry.
+  bool computing_intersections_ = false;
 
   mojom::blink::ViewportIntersectionState last_intersection_state_;
 
@@ -1351,7 +1378,8 @@ class CORE_EXPORT LocalFrameView final
   // added to the trace.
   uint64_t last_dom_stats_version_ = 0;
 
-  // True if the frame has deferred commits at least once per document load.
+  // True if the frame has deferred commits at least once per document load,
+  // or skipped paint holding because a view transition owned the first render.
   // We won't defer again for the same document. This is only meaningful for
   // main frames.
   bool have_deferred_main_frame_commits_ = false;
@@ -1474,6 +1502,8 @@ class CORE_EXPORT LocalFrameView final
       ResponsiveIframeAsyncResizeAvoidsSyncLayoutAndLimitsLayouts);
   FRIEND_TEST_ALL_PREFIXES(HTMLIFrameElementSimTest,
                            ResponsiveIframeDisplayNoneSkipsUntilAttached);
+  FRIEND_TEST_ALL_PREFIXES(InternalPopupMenuTest,
+                           DocumentInstallShouldntUseDisposedView);
 };
 
 inline void LocalFrameView::IncrementVisuallyNonEmptyCharacterCount(

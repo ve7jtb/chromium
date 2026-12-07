@@ -4,11 +4,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
 #include <string_view>
+#include <vector>
 
 #include "base/compiler_specific.h"
 #include "base/containers/extend.h"
 #include "base/containers/to_vector.h"
+#include "base/numerics/safe_conversions.h"
 #include "components/cbor/reader.h"
 #include "components/cbor/values.h"
 #include "components/cbor/writer.h"
@@ -598,6 +604,57 @@ TEST(CTAPResponseTest, TestReadGetAssertionResponse) {
   EXPECT_THAT(
       get_assertion_response->signature,
       ::testing::ElementsAreArray(test_data::kCtap2GetAssertionSignature));
+}
+
+// Regression test for https://crbug.com/590113468: parsing a largeBlob
+// extension response whose originalSize exceeds UINT32_MAX must return
+// std::nullopt instead of CHECK-crashing on 32-bit platforms.
+TEST(CTAPResponseTest, ReadGetAssertionLargeBlobOriginalSize) {
+  const std::vector<uint8_t> kCompressedBlob = {1, 2, 3};
+  constexpr struct {
+    uint64_t original_size;
+    bool expect_valid;
+  } kTestCases[] = {
+      {0, true},
+      {42, true},
+      {std::numeric_limits<uint32_t>::max(), true},
+      {uint64_t{std::numeric_limits<uint32_t>::max()} + 1, false},
+      {uint64_t{std::numeric_limits<int64_t>::max()}, false},
+  };
+
+  for (const auto& test_case : kTestCases) {
+    SCOPED_TRACE(test_case.original_size);
+    cbor::Value::MapValue large_blob_ext;
+    large_blob_ext.emplace(kExtensionLargeBlobBlob, kCompressedBlob);
+    large_blob_ext.emplace(
+        kExtensionLargeBlobOriginalSize,
+        base::checked_cast<int64_t>(test_case.original_size));
+
+    cbor::Value::MapValue unsigned_extension_outputs;
+    unsigned_extension_outputs.emplace(kExtensionLargeBlob,
+                                       std::move(large_blob_ext));
+
+    cbor::Value::MapValue response_map;
+    response_map.emplace(0x02,
+                         base::ToVector(test_data::kCtap2GetAssertionAuthData));
+    response_map.emplace(
+        0x03, base::ToVector(test_data::kCtap2GetAssertionSignature));
+    response_map.emplace(0x08, std::move(unsigned_extension_outputs));
+
+    std::optional<AuthenticatorGetAssertionResponse> parsed =
+        ReadCTAPGetAssertionResponse(
+            FidoTransportProtocol::kUsbHumanInterfaceDevice,
+            cbor::Value(std::move(response_map)));
+    if (test_case.expect_valid) {
+      ASSERT_TRUE(parsed.has_value());
+      ASSERT_TRUE(parsed->large_blob_extension.has_value());
+      EXPECT_EQ(parsed->large_blob_extension->compressed_data, kCompressedBlob);
+      EXPECT_EQ(parsed->large_blob_extension->original_size,
+                test_case.original_size);
+    } else {
+      EXPECT_FALSE(parsed.has_value());
+    }
+  }
 }
 
 // Test that U2F register response is properly parsed.
@@ -1215,6 +1272,49 @@ TEST(CTAPResponseTest, MldsaPublicKey) {
         static_cast<int32_t>(CoseAlgorithmIdentifier::kMlDsa44), *cbor_bytes,
         map);
     EXPECT_FALSE(pubkey);
+  }
+}
+
+// Parsing valid EC2 COSE and SPKI public keys should succeed.
+TEST(CTAPResponseTest, EcPublicKey) {
+  const struct {
+    CoseAlgorithmIdentifier algo;
+    crypto::keypair::PublicKey pubkey;
+    std::vector<uint8_t> cose_bytes;
+  } kTests[] = {
+      {CoseAlgorithmIdentifier::kEs256,
+       crypto::test::FixedEcP256PublicKeyForTesting(),
+       base::ToVector(crypto::test::FixedEcP256PublicKeyAsCoseForTesting())},
+      {CoseAlgorithmIdentifier::kEs384,
+       crypto::test::FixedEcP384PublicKeyForTesting(),
+       base::ToVector(crypto::test::FixedEcP384PublicKeyAsCoseForTesting())},
+  };
+
+  for (const auto& test : kTests) {
+    SCOPED_TRACE(static_cast<int>(test.algo));
+    const std::vector<uint8_t> expected_spki =
+        test.pubkey.ToSubjectPublicKeyInfo();
+
+    std::optional<cbor::Value> cose_val = cbor::Reader::Read(test.cose_bytes);
+    ASSERT_TRUE(cose_val && cose_val->is_map());
+
+    // Test FromCOSEKey.
+    std::unique_ptr<PublicKey> pubkey = PublicKey::FromCOSEKey(
+        static_cast<int32_t>(test.algo), test.cose_bytes, cose_val->GetMap());
+    ASSERT_TRUE(pubkey);
+    EXPECT_EQ(pubkey->algorithm, static_cast<int32_t>(test.algo));
+    EXPECT_EQ(pubkey->cose_key_bytes, test.cose_bytes);
+    ASSERT_TRUE(pubkey->der_bytes.has_value());
+    EXPECT_EQ(*pubkey->der_bytes, expected_spki);
+
+    // Test FromSpkiDer.
+    std::unique_ptr<PublicKey> pubkey_from_spki =
+        PublicKey::FromSpkiDer(static_cast<int32_t>(test.algo), expected_spki);
+    ASSERT_TRUE(pubkey_from_spki);
+    EXPECT_EQ(pubkey_from_spki->algorithm, static_cast<int32_t>(test.algo));
+    EXPECT_EQ(pubkey_from_spki->cose_key_bytes, test.cose_bytes);
+    ASSERT_TRUE(pubkey_from_spki->der_bytes.has_value());
+    EXPECT_EQ(*pubkey_from_spki->der_bytes, expected_spki);
   }
 }
 

@@ -89,7 +89,7 @@ class ReadAloudService
     kNegative = 2,
     kMaxValue = kNegative,
   };
-  // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingAiPlaybackFeedbackSentiment)
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingAiPlaybackFeedbackSentiment,//chrome/browser/readaloud/android/read_aloud_bridge.cc:FromJavaAiPlaybackFeedbackType)
 
   // These values are persisted to logs. Entries should not be renumbered and
   // numeric values should never be reused.
@@ -103,7 +103,7 @@ class ReadAloudService
     kOther = 5,
     kMaxValue = kOther,
   };
-  // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingAiPlaybackNegativeFeedbackReason)
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingAiPlaybackNegativeFeedbackReason,//chrome/browser/readaloud/android/read_aloud_bridge.cc:FromJavaNegativeFeedbackReason)
 
   static constexpr int kMaxFeedbackReportsPerPlayback = 20;
 
@@ -262,10 +262,6 @@ class ReadAloudService
   // Enables or disables synchronized word highlighting in the UI.
   void SetHighlightingEnabled(bool enabled);
 
-  // Legacy Android no-op; remove once `ReadAloudBridge` uses
-  // `SendAiPlaybackFeedback()`.
-  void SendFeedback(FeedbackType feedback_type);
-
   // Records AI Playback feedback UMA and queues a `FeedbackUploader` report
   // when `web_contents` matches the active Overview playback with a loaded
   // overview script, policy allows feedback, an uploader is available, and the
@@ -273,7 +269,7 @@ class ReadAloudService
   // dropped. Only `FeedbackType::kPositive` and `FeedbackType::kNegative` are
   // accepted; `reasons` are deduplicated for negative feedback and ignored for
   // positive feedback.
-  bool SendAiPlaybackFeedback(
+  virtual bool SendAiPlaybackFeedback(
       content::WebContents* web_contents,
       AiPlaybackFeedbackSurface surface,
       FeedbackType feedback_type,

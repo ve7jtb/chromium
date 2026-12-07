@@ -16,7 +16,6 @@
 #import "components/password_manager/core/browser/ui/saved_passwords_presenter.h"
 #import "components/password_manager/ios/features.h"
 #import "components/segmentation_platform/embedder/home_modules/tips_manager/signal_constants.h"
-#import "components/webauthn/ios/ios_passkey_client_commands.h"
 #import "ios/chrome/browser/device_reauth/model/reauthentication_service.h"
 #import "ios/chrome/browser/device_reauth/model/reauthentication_service_factory.h"
 #import "ios/chrome/browser/favicon/model/ios_chrome_favicon_loader_factory.h"
@@ -33,6 +32,7 @@
 #import "ios/chrome/browser/shared/model/utils/web_state_keyboard_util.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
+#import "ios/chrome/browser/shared/public/commands/credential_bottom_sheet_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
@@ -80,23 +80,10 @@ using PasswordSuggestionBottomSheetExitReason::kUsePasswordSuggestion;
 
   // The index of the suggestion that should be initially selected.
   NSInteger _activeIndex;
-}
 
-- (instancetype)initWithBaseViewController:(UIViewController*)viewController
-                                   browser:(Browser*)browser
-                               suggestions:
-                                   (NSArray<FormSuggestion*>*)suggestions
-                               activeIndex:(NSInteger)activeIndex {
-  CHECK_GE(activeIndex, 0);
-  CHECK_GT(suggestions.count, static_cast<NSUInteger>(activeIndex),
-           base::NotFatalUntil::M166);
-  self = [super initWithBaseViewController:viewController browser:browser];
-  if (self) {
-    _dismissing = NO;
-    _suggestions = [suggestions copy];
-    _activeIndex = activeIndex;
-  }
-  return self;
+  // One-shot callback invoked when the preset credential sheet finishes before
+  // `-start` transfers ownership to `_mediator`.
+  CredentialSuggestionSelectionCompletion _completion;
 }
 
 - (instancetype)initWithBaseViewController:(UIViewController*)viewController
@@ -122,6 +109,38 @@ using PasswordSuggestionBottomSheetExitReason::kUsePasswordSuggestion;
     _requestInfo = std::move(requestInfo);
   }
   return self;
+}
+
+- (instancetype)
+    initWithBaseViewController:(UIViewController*)viewController
+                       browser:(Browser*)browser
+                   suggestions:(NSArray<FormSuggestion*>*)suggestions
+                   activeIndex:(NSInteger)activeIndex
+                    completion:
+                        (CredentialSuggestionSelectionCompletion)completion {
+  CHECK_GE(activeIndex, 0);
+  CHECK_GT(suggestions.count, static_cast<NSUInteger>(activeIndex),
+           base::NotFatalUntil::M166);
+  self = [super initWithBaseViewController:viewController browser:browser];
+  if (self) {
+    _dismissing = NO;
+    _suggestions = [suggestions copy];
+    _activeIndex = activeIndex;
+    _completion = [completion copy];
+  }
+  return self;
+}
+
+- (instancetype)initWithBaseViewController:(UIViewController*)viewController
+                                   browser:(Browser*)browser
+                               suggestions:
+                                   (NSArray<FormSuggestion*>*)suggestions
+                               activeIndex:(NSInteger)activeIndex {
+  return [self initWithBaseViewController:viewController
+                                  browser:browser
+                              suggestions:suggestions
+                              activeIndex:activeIndex
+                               completion:nil];
 }
 
 #pragma mark - ChromeCoordinator
@@ -191,8 +210,10 @@ using PasswordSuggestionBottomSheetExitReason::kUsePasswordSuggestion;
     _mediator = [[PresetCredentialSuggestionBottomSheetMediator alloc]
         initWithWebStateList:webStateList
                faviconLoader:faviconLoader
-                 suggestions:_suggestions];
+                 suggestions:_suggestions
+                  completion:_completion];
     _suggestions = nil;
+    _completion = nil;
   }
   _mediator.presenter = self;
 
@@ -262,6 +283,7 @@ using PasswordSuggestionBottomSheetExitReason::kUsePasswordSuggestion;
   _suggestions = nil;
   _activeIndex = 0;
   _secondaryButtonTapped = NO;
+  _completion = nil;
   [super stop];
 }
 
@@ -515,9 +537,10 @@ using PasswordSuggestionBottomSheetExitReason::kUsePasswordSuggestion;
     [self.delegate credentialSuggestionBottomSheetCoordinatorDidDismiss:self];
     return;
   }
-  id<IOSPasskeyClientCommands> passkeyClientHandler = HandlerForProtocol(
-      self.browser->GetCommandDispatcher(), IOSPasskeyClientCommands);
-  [passkeyClientHandler dismissPasskeySuggestions];
+  id<CredentialBottomSheetCommands> credentialBottomSheetHandler =
+      HandlerForProtocol(self.browser->GetCommandDispatcher(),
+                         CredentialBottomSheetCommands);
+  [credentialBottomSheetHandler dismissCredentialBottomSheet];
 }
 
 @end

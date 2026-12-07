@@ -142,7 +142,7 @@ void TabStripModelStatsRecorder::OnTabStripModelChanged(
 #if !BUILDFLAG(IS_CHROMEOS)
   if (selection.selection_changed()) {
     UMA_HISTOGRAM_COUNTS_1000("Tabs.Selections.Count",
-                              selection.new_model.selected_indices().size());
+                              selection.new_state.selected_tabs().size());
   }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
@@ -150,6 +150,15 @@ void TabStripModelStatsRecorder::OnTabStripModelChanged(
     return;
   }
 
-  OnActiveTabChanged(selection.old_contents, selection.new_contents,
-                     selection.reason);
+  content::WebContents* const old_contents =
+      change.type() == TabStripModelChange::kReplaced
+          ? change.GetReplace()->old_contents.get()
+          : (selection.old_state.active_tab()
+                 ? selection.old_state.active_tab()->GetContents()
+                 : nullptr);
+  content::WebContents* const new_contents =
+      selection.new_state.active_tab()
+          ? selection.new_state.active_tab()->GetContents()
+          : nullptr;
+  OnActiveTabChanged(old_contents, new_contents, selection.reason);
 }

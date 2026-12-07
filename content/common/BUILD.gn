@@ -163,8 +163,6 @@ source_set("common") {
     "process_type.cc",
     "pseudonymization_salt.cc",
     "pseudonymization_salt.h",
-    "scheduler_loop_quarantine_task_observer.cc",
-    "scheduler_loop_quarantine_task_observer.h",
     "service_worker/forwarded_race_network_request_url_loader_factory.cc",
     "service_worker/forwarded_race_network_request_url_loader_factory.h",
     "service_worker/race_network_request_read_buffer_manager.cc",
@@ -412,17 +410,6 @@ source_set("common") {
   if (use_clang_profiling_inside_sandbox) {
     sources += [ "profiling_utils.cc" ]
   }
-}
-
-# This is used by content/shell as well, which we don't want to depend on the
-# entire content/common.
-component("main_frame_counter") {
-  defines = [ "IS_MAIN_FRAME_COUNTER_IMPL" ]
-  sources = [
-    "main_frame_counter.cc",
-    "main_frame_counter.h",
-  ]
-  deps = [ "//base" ]
 }
 
 # See comment at the top of //content/BUILD.gn for how this works.

@@ -34,8 +34,8 @@
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 #include "chrome/browser/signin/cross_device_signin_promo_manager.h"
-#include "chrome/browser/signin/signin_promo.h"
 #include "chrome/browser/signin/web_signin_interceptor.h"
+#include "chrome/browser/ui/profiles/signin_intercept_first_run_experience_options.h"
 #include "chrome/browser/ui/webui/signin/signin_email_confirmation_dialog.h"
 #endif
 
@@ -119,9 +119,10 @@ class SigninViewController {
   // Returns true if a tabbed browser of `profile` has a Chrome signin tab that
   // can be reused for an extension request, i.e. a tab for the signin page
   // that `ShowEnableHistorySyncTab()` (if `enable_history_sync` is true) or
-  // `ShowDiceAddAccountTab()` would open for `AccessPoint::kExtensions` and
-  // `email_hint`. Extensions do not activate an existing signin tab, so there
-  // is nothing to show for the request in this case.
+  // `ShowDiceAddAccountTab()` would open for `email_hint`. The signin URL does
+  // not depend on the access point, so tabs opened from other access points
+  // match too. Extensions do not activate an existing signin tab, so there is
+  // nothing to show for the request in this case.
   static bool HasDiceSigninTabForExtensions(Profile* profile,
                                             bool enable_history_sync,
                                             const std::string& email_hint);
@@ -150,10 +151,14 @@ class SigninViewController {
 
   // Shows the modal signin intercept first run experience dialog as a
   // browser-modal dialog on top of the `browser_`'s window. `account_id`
-  // corresponds to the intercepted account.
+  // corresponds to the intercepted or newly signed-in account. If non-null,
+  // `on_close_callback` is posted asynchronously to the current task runner
+  // once the dialog closes (including on abort, replacement, or teardown).
   void ShowModalInterceptFirstRunExperienceDialog(
       const CoreAccountId& account_id,
-      bool is_forced_intercept);
+      signin_metrics::AccessPoint access_point,
+      const SigninInterceptFirstRunExperienceOptions& options = {},
+      base::OnceClosure on_close_callback = base::OnceClosure());
 
   // Possibly show a confirmation prompt and then sign the user out, open a
   // reauth tab, or do nothing depending on the user choice.
@@ -257,7 +262,16 @@ class SigninViewController {
 #endif
 
   // Returns true if the modal dialog is shown.
-  bool ShowsModalDialog();
+  bool ShowsModalDialog() const;
+
+  // Returns true if a bubble-based signin flow (e.g., interception bubble,
+  // Chrome Signin bubble, cross-device QR bubble, or Smart Account Switching
+  // bubble) is currently shown or pending display.
+  bool ShowsOrHasPendingBubble() const;
+
+  // Returns true if any signin modal dialog or bubble is currently shown or
+  // pending display.
+  bool HasActiveOrPendingSigninUi() const;
 
   // Closes the tab-modal signin flow previously shown using this
   // SigninViewController, if one exists. Does nothing otherwise.
@@ -314,8 +328,7 @@ class SigninViewController {
                          signin_metrics::AccessPoint access_point,
                          signin_metrics::PromoAction promo_action,
                          const std::string& email_hint,
-                         const GURL& redirect_url,
-                         signin::Flow signin_flow = signin::Flow::NONE);
+                         const GURL& redirect_url);
 
   // Called by `SignoutOrReauthWithPrompt()` once the unsynced datatypes are
   // fetched.

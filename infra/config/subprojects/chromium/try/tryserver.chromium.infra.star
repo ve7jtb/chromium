@@ -123,6 +123,29 @@ try_.builder(
 )
 
 try_.builder(
+    name = "crowbar-verifier-linux-amd64",
+    description_html = "Verifies CLs touching Crowbar-managed third-party packages match their Crowbar specs.",
+    executable = "recipe:chromium/crowbar",
+    builderless = False,
+    cores = 8,
+    os = os.LINUX_DEFAULT,
+    contact_team_email = "chops-security-core@google.com",
+    # TODO(b/464370790): Uncomment cq_settings to enable automatic CQ runs on
+    # Crowbar file changes after verifying end-to-end functionality.
+    # cq_settings = try_.cq_settings(
+    #     location_filters = [
+    #         r"(?:.+/)?crowbar\.txtpb",
+    #         r"(?:.+/)?copy\.bara\.sky",
+    #     ],
+    # ),
+    execution_timeout = 2 * time.hour,
+    properties = {
+        "crowbar_role": "ROLE_TRYJOB_VERIFIER",
+    },
+    service_account = try_constants.DEFAULT_SERVICE_ACCOUNT,
+)
+
+try_.builder(
     name = "mega-cq-launcher",
     # TODO(crbug.com/40189365): Document the Mega-CQ somewhere in markdown, then
     # link to it in the description here.
@@ -462,5 +485,24 @@ try_.builder(
         # history, e.g. to exonerate known flaky failures.
         "chromium_tests.resultdb_module": 100,
     },
+    service_account = "chromium-orchestrator@chops-service-accounts.iam.gserviceaccount.com",
+)
+
+try_.builder(
+    name = "rts-complement-trigger",
+    description_html = "Launches rts-complement-runner builds for the past 24 hours of CQ builds where RTS skipped tests, every night from 19:00 to 05:00 PT.",
+    executable = "recipe:chromium/rts_complement_trigger",
+    # 02:05 UTC (18:05 PST / 19:05 PDT). Relies on the recipe's 19:00-05:00 PT
+    # overnight window defaults.
+    schedule = "5 2 * * *",
+    builderless = True,
+    cores = 2,
+    os = os.LINUX_DEFAULT,
+    contact_team_email = "chrome-test-infra-mx@google.com",
+    # Covers up to ~11h until the 05:00 PT deadline (10h window + up to 1h DST
+    # sleep or fall-back hour) plus the runner's builder timeout (expiration +
+    # execution), since runners can't outlive the trigger.
+    execution_timeout = 19 * time.hour,
+    # Same account as the runner, it schedules them in this bucket.
     service_account = "chromium-orchestrator@chops-service-accounts.iam.gserviceaccount.com",
 )

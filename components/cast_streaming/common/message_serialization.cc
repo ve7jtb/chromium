@@ -5,9 +5,11 @@
 #include "components/cast_streaming/common/message_serialization.h"
 
 #include <optional>
+#include <string_view>
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/types/expected_macros.h"
 #include "base/values.h"
 
 namespace cast_streaming {
@@ -48,7 +50,8 @@ const char kInitialConnectMessage[] = R"(
         "urn:x-cast:com.google.cast.media",
         "urn:x-cast:com.google.cast.exo.bootstrap",
         "urn:x-cast:com.google.cast.exo.input",
-        "urn:x-cast:com.google.cast.exo.capability"
+        "urn:x-cast:com.google.cast.exo.capability",
+        "urn:x-cast:com.google.cast.exo.display"
       ],
       "version": "2.0.0",
       "messagesVersion": "1.0"
@@ -65,24 +68,10 @@ bool DeserializeCastMessage(std::string_view buffer,
     return false;
   }
 
-  const std::string* sender_id_value = converted_dict->FindString(kKeySenderId);
-  if (!sender_id_value) {
-    return false;
-  }
-  *sender_id = *sender_id_value;
-
-  const std::string* message_namespace_value =
-      converted_dict->FindString(kKeyNamespace);
-  if (!message_namespace_value) {
-    return false;
-  }
-  *message_namespace = *message_namespace_value;
-
-  const std::string* message_value = converted_dict->FindString(kKeyData);
-  if (!message_value) {
-    return false;
-  }
-  *message = *message_value;
+  ASSIGN_OR_RETURN(*sender_id, converted_dict->FindStr(kKeySenderId), false);
+  ASSIGN_OR_RETURN(*message_namespace, converted_dict->FindStr(kKeyNamespace),
+                   false);
+  ASSIGN_OR_RETURN(*message, converted_dict->FindStr(kKeyData), false);
 
   return true;
 }

@@ -33,13 +33,14 @@
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_id.h"
 #include "extensions/common/features/feature.h"
-#include "extensions/common/mojom/context_type.mojom.h"
-#include "extensions/common/mojom/extra_response_data.mojom.h"
+#include "extensions/common/mojom/context_type.mojom-shared.h"
+#include "extensions/common/mojom/extra_response_data.mojom-forward.h"
 #include "extensions/common/mojom/response_wrapper.mojom-forward.h"
 #include "extensions/common/stack_frame.h"
 #include "mojo/public/cpp/base/big_buffer.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "third_party/blink/public/mojom/blob/blob.mojom-forward.h"
+#include "third_party/blink/public/mojom/blob/serialized_blob.mojom-forward.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom-forward.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-forward.h"
 #include "third_party/blink/public/mojom/service_worker/service_worker_database.mojom-forward.h"
@@ -457,11 +458,6 @@ class ExtensionFunction : public base::RefCountedThreadSafe<
   // unsure, please consult the extensions team.
   virtual bool ShouldKeepWorkerAliveIndefinitely();
 
-  // Notifies the function that the renderer received the reply from the
-  // browser. The function will only receive this notification if it registers
-  // via `AddResponseTarget()`.
-  virtual void OnResponseAck();
-
   // Returns original args, as they were set by `SetArgs()`. Must not be called
   // after `GetMutableArgs()`.
   const base::ListValue& GetOriginalArgs() const;
@@ -580,10 +576,6 @@ class ExtensionFunction : public base::RefCountedThreadSafe<
   // More specifically: call this iff Run() has already executed, it returned
   // RespondLater(), and Respond(...) hasn't already been called.
   void Respond(ResponseValue result);
-
-  // Adds this instance to the set of targets waiting for an ACK from the
-  // renderer.
-  void AddResponseTarget();
 
   virtual ~ExtensionFunction();
 

@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/time/time.h"
 #include "cc/cc_export.h"
 #include "cc/metrics/event_metrics.h"
@@ -26,7 +27,8 @@ namespace cc {
 // `EventMetrics`, never modifies one, and never infers scroll boundaries from
 // raw event sequences. Scroll starts and ends come from
 // `ScrollJankV4FrameStageCalculator`, and applied movement comes from
-// `ScrollUpdateEventMetrics::applied_scroll_observations()`.
+// `ScrollUpdateEventMetrics::applied_scroll_observations()` and impl-only
+// scroll animation ticks.
 class CC_EXPORT ScrollTimingEmitter {
  public:
   ScrollTimingEmitter();
@@ -42,9 +44,20 @@ class CC_EXPORT ScrollTimingEmitter {
   void ProcessTimeline(const ScrollJankV4Frame::Timeline& timeline,
                        const EventMetrics::List& events_metrics);
 
+  // Records impl-only animation movement presented at `presentation_ts` for the
+  // active scroller. Never opens a segment. Call after `ProcessTimeline()` for
+  // the same frame to exclude movement with or after its `ScrollEnd`.
+  void ProcessAnimatedScrollMovement(
+      base::span<const ElementId> animated_scroll_element_ids,
+      base::TimeTicks presentation_ts);
+
   // Returns true if `events_metrics` can extend the active segment when later
   // presented. This requires applied movement for the active scroll.
   bool CanExtendActiveSegment(const EventMetricsSet& events_metrics) const;
+  // Returns true if animated movement of `animated_scroll_element_ids` can
+  // extend the active segment when later presented.
+  bool CanAnimatedMovementExtendActiveSegment(
+      base::span<const ElementId> animated_scroll_element_ids) const;
 
   // Finalizes the active segment; idempotent. Needed because the stages which
   // would otherwise finalize it may never arrive. A flush which records a
@@ -62,14 +75,29 @@ class CC_EXPORT ScrollTimingEmitter {
  private:
   using ScrollUpdates = ScrollJankV4Frame::Stage::ScrollUpdates;
 
+  // Presentation timestamps of the first and last frames, in processing order,
+  // which carried a segment's movement. Presentation timestamps are not
+  // guaranteed to increase across frames, so `first > last` is possible. It
+  // means a later frame was presented before the first one, and
+  // `FlushActiveSegment()` does not record such a segment.
+  struct MovementPresentations {
+    base::TimeTicks first;
+    base::TimeTicks last;
+  };
+
   struct ActiveSegment {
+    // Records that a frame presented at `presentation_ts` carried this
+    // segment's movement.
+    void AddMovementPresentation(base::TimeTicks presentation_ts);
+
     // Identifies the gesture this segment belongs to. This is the propagated
     // GestureScrollBegin arrival timestamp that scroll jank v4 uses as a
     // scroll ID, not the segment's `start_time`.
     base::TimeTicks scroll_id;
     base::TimeTicks start_time;
-    // Tracks the segment's eventual `ScrollTimingInfo::end_time`.
-    std::optional<base::TimeTicks> last_movement_presentation;
+    // Becomes the record's `first_frame_time` and `end_time`. Set by
+    // `AddMovementPresentation()`.
+    std::optional<MovementPresentations> movement_presentations;
     ui::ScrollInputType input_type;
     ElementId element_id;
   };

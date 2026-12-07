@@ -16,7 +16,6 @@ import androidx.annotation.Nullable;
 import org.junit.Assert;
 
 import org.chromium.base.ThreadUtils;
-import org.chromium.base.Token;
 import org.chromium.base.TriState;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.test.transit.Condition;
@@ -31,7 +30,6 @@ import org.chromium.chrome.browser.ntp.IncognitoNewTabPage;
 import org.chromium.chrome.browser.ntp.NewTabPage;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabWebContentsObserver;
-import org.chromium.chrome.browser.tabmodel.TabGroupMergeNotificationType;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabmodel.TabModelSelectorSupplier;
@@ -44,7 +42,6 @@ import org.chromium.chrome.test.transit.page.PageLoadedCondition;
 import org.chromium.chrome.test.transit.page.PageUrlCondition;
 import org.chromium.chrome.test.transit.tabmodel.TabAddedCondition;
 import org.chromium.chrome.test.transit.tabmodel.TabSelectedCondition;
-import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.browser.RenderWidgetHostView;
 import org.chromium.content_public.browser.WebContents;
@@ -191,32 +188,13 @@ public class ChromeTabUtils {
     }
 
     /**
-     * Creates a new tab by invoking the 'New Tab' menu item.
-     *
-     * <p>Returns when the tab has been created and has finished navigating.
-     *
-     * @return The new tab.
-     * @deprecated From a page Station, use {@code openGenericAppMenu().openNewTab()}, or {@code
-     *     openNewTabFast()} if the test doesn't need the menu.
-     */
-    @Deprecated
-    public static Tab newTabFromMenu(
-            Instrumentation instrumentation, final ChromeActivity activity) {
-        return newTabFromMenu(instrumentation, activity, false, true);
-    }
-
-    /**
      * Creates a new tab by invoking the 'New Tab' or 'New Incognito Tab' menu item.
      *
      * <p>Returns when the tab has been created and has finished navigating.
      *
      * @return The new tab.
-     * @deprecated From a page Station, use {@code openGenericAppMenu().openNewTab()} or {@code
-     *     openGenericAppMenu().openNewIncognitoTab()}, or {@code openNewTabFast()} / {@code
-     *     openNewIncognitoTabFast()} if the test doesn't need the menu.
      */
-    @Deprecated
-    public static Tab newTabFromMenu(
+    private static Tab newTabFromMenu(
             Instrumentation instrumentation,
             final ChromeActivity activity,
             boolean incognito,
@@ -325,33 +303,6 @@ public class ChromeTabUtils {
     }
 
     /**
-     * Groups together two tabs.
-     *
-     * @param sourceTab Source tab (or group) to merge.
-     * @param destinationTab Destination tab to merge into.
-     * @deprecated Use {@code Journeys#mergeTabsToGroupProgrammatically()} with a Station instead.
-     */
-    @Deprecated
-    public static void mergeTabsToGroup(Tab sourceTab, Tab destinationTab) {
-        Assert.assertTrue(ThreadUtils.runningOnUiThread());
-
-        // Verify that the two tabs do not belong with different models.
-        Assert.assertEquals(sourceTab.isIncognito(), destinationTab.isIncognito());
-        final TabModelSelector selector = getTabModelSelector(sourceTab.getWindowAndroid());
-        final TabModel tabModel = selector.getModel(sourceTab.isIncognito());
-
-        Token sourceTabGroupId = sourceTab.getTabGroupId();
-        List<Tab> tabsToMerge =
-                sourceTabGroupId != null
-                        ? tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(sourceTabGroupId))
-                        : List.of(sourceTab);
-        tabModel.mergeListOfTabsToGroup(
-                tabsToMerge, destinationTab, TabGroupMergeNotificationType.NOTIFY_IF_NOT_NEW_GROUP);
-        Assert.assertNotNull(destinationTab.getTabGroupId());
-        Assert.assertEquals(sourceTab.getTabGroupId(), destinationTab.getTabGroupId());
-    }
-
-    /**
      * Issues a fake notification about the renderer being killed.
      *
      * @param tab {@link Tab} instance where the target renderer resides.
@@ -390,7 +341,7 @@ public class ChromeTabUtils {
      *     Transit at the NTP Station, or start at the NTP with an entry point such as {@code
      *     startOnNtp()}.
      */
-    // TODO(crbug.com/428022848): Remove once legacy tests that start on the NTP or open NTPs via
+    // TODO(crbug.com/586569481): Remove once legacy tests that start on the NTP or open NTPs via
     // the *FromMenu() helpers use a Public Transit entry point or hop on.
     @Deprecated
     public static void waitForNtpLoaded(final Tab tab) {

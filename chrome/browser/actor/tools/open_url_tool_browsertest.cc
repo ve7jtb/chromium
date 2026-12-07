@@ -5,11 +5,12 @@
 #include <memory>
 #include <string>
 
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
+#include "chrome/browser/actor/tab_observation_strategy.h"
 #include "chrome/browser/actor/tools/open_url_tool_request.h"
 #include "chrome/browser/actor/tools/tool_request.h"
 #include "chrome/browser/actor/tools/tools_test_util.h"
@@ -17,6 +18,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/actor.mojom.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
@@ -113,11 +115,21 @@ IN_PROC_BROWSER_TEST_P(ActorOpenUrlToolBrowserTest, OpenUrl) {
   const int initial_tab_count = tab_list()->GetTabCount();
   tabs::TabInterface* source_tab = active_tab();
 
+  base::HistogramTester histograms;
   std::unique_ptr<ToolRequest> action =
       MakeOpenUrlRequest(*source_tab, url_target);
   ActResultFuture result;
   actor_task().Act(ToRequestList(action), result.GetCallback());
   ExpectOkResult(result);
+
+  histograms.ExpectTotalCount("Actor.Tools.ExecutionDuration.OpenUrlValidate",
+                              0);
+  const ActorSurfaceHandle source_surface =
+      ActorSurfaceHandle::From(source_tab->GetHandle());
+  EXPECT_EQ(result.GetStrategy().GetScreenshotPolicy(source_surface),
+            ScreenshotPolicy::kRequested);
+  EXPECT_EQ(result.GetStrategy().GetPageContentExtractionPolicy(source_surface),
+            PageContentExtractionPolicy::kRequested);
 
   tabs::TabInterface* navigated_tab =
       GetNavigatedTab(source_tab, url_start, initial_tab_count);
@@ -189,7 +201,7 @@ IN_PROC_BROWSER_TEST_P(ActorOpenUrlToolBrowserTest, InvalidUrl) {
       MakeOpenUrlRequest(*active_tab(), GURL("not a url"));
   ActResultFuture result;
   actor_task().Act(ToRequestList(action), result.GetCallback());
-  ExpectErrorResult(result, mojom::ActionResultCode::kArgumentsInvalid);
+  ExpectErrorResult(result, mojom::ActionResultCode::kNavigateInvalidUrl);
 
   EXPECT_EQ(tab_list()->GetTabCount(), initial_tab_count);
   EXPECT_EQ(web_contents()->GetLastCommittedURL(), url_start);

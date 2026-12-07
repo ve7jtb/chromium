@@ -30,6 +30,7 @@ class FederatedIdentityPermissionContextDelegate;
 enum class IdpSigninStatus;
 class NavigationHandle;
 class RenderFrameHost;
+class WebContents;
 
 namespace webid {
 
@@ -46,6 +47,10 @@ bool IsSameSiteWithAncestors(const url::Origin& origin,
 bool IsSameOriginWithAncestors(const url::Origin& origin,
                                RenderFrameHost* render_frame_host);
 
+// Returns true if `web_contents` or any outer `WebContents` containing it is
+// never composited.
+bool IsInNeverCompositedWebContents(WebContents* web_contents);
+
 void SetIdpSigninStatus(base::WeakPtr<BrowserContext> context,
                         network::mojom::RequestDestination destination,
                         FrameTreeNodeId frame_tree_node_id,
@@ -61,8 +66,8 @@ CONTENT_EXPORT std::optional<std::string>
 ComputeConsoleMessageForHttpResponseCode(const char* endpoint_name,
                                          int http_response_code);
 
-// Returns whether a FedCM endpoint URL is valid given the passed-in config
-// endpoint URL.
+// Returns whether a FedCM endpoint URL is a valid HTTP(S) URL with the same
+// origin as the passed-in config endpoint URL.
 bool IsEndpointSameOrigin(const GURL& identity_provider_config_url,
                           const GURL& endpoint_url);
 

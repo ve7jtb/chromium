@@ -10,15 +10,15 @@
 #include <string>
 #include <string_view>
 
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/tools/tool_request.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "url/gurl.h"
 
 namespace actor {
 class ToolRequestVisitorFunctor;
 
 // Navigates a specified tab to a specified URL. If `open_in_new_tab` is true,
-// instead opens a new foreground tab in the profile's most recently active
+// instead opens a new background tab in the profile's most recently active
 // normal window, adds it to the task, and navigates it to the URL. In that case
 // `actor_surface_handle` must be null.
 class NavigateToolRequest : public ToolRequest {

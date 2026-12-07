@@ -35,14 +35,12 @@
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
-#import "ios/chrome/browser/url_loading/model/url_loading_util.h"
 #import "ios/chrome/common/ui/util/ui_util.h"
 #import "ios/web/public/web_state.h"
 
 @interface ComposeboxCoordinator () <ComposeboxAnimationContext,
                                      ComposeboxDebuggerCoordinatorDelegate,
                                      ComposeboxiPadAnimatorDelegate,
-                                     ComposeboxNavigationMediatorDelegate,
                                      ComposeboxViewControllerDelegate,
                                      UIViewControllerTransitioningDelegate>
 
@@ -51,7 +49,9 @@
 @implementation ComposeboxCoordinator {
   // The coordinator for the composebox.
   ComposeboxInputPlateCoordinator* _aimComposeboxCoordinator;
-  // The mediator for the web navigation.
+  // The mediator for the web navigation. Created once in `-start` and kept
+  // across iPad size class re-presentations, so `javascript:` URLs keep
+  // targeting the page shown when the composebox was opened.
   ComposeboxNavigationMediator* _navigationMediator;
   // The entrypoint that triggered the composebox.
   ComposeboxEntrypoint _entrypoint;
@@ -100,9 +100,11 @@
 
   UrlLoadingBrowserAgent* urlLoadingBrowserAgent =
       UrlLoadingBrowserAgent::FromBrowser(self.browser);
+  id<BrowserCoordinatorCommands> browserCoordinatorHandler = HandlerForProtocol(
+      self.browser->GetCommandDispatcher(), BrowserCoordinatorCommands);
   _navigationMediator = [[ComposeboxNavigationMediator alloc]
-      initWithUrlLoadingBrowserAgent:urlLoadingBrowserAgent];
-  _navigationMediator.delegate = self;
+      initWithUrlLoadingBrowserAgent:urlLoadingBrowserAgent
+           browserCoordinatorHandler:browserCoordinatorHandler];
 
   if (experimental_flags::IsOmniboxDebuggingEnabled()) {
     _debuggerCoordinator = [[ComposeboxDebuggerCoordinator alloc]
@@ -277,19 +279,6 @@
                          }];
 }
 
-#pragma mark - ComposeboxNavigationMediatorDelegate
-
-- (void)navigationMediatorDidFinish:
-    (ComposeboxNavigationMediator*)navigationMediator {
-  [self dismissComposebox];
-}
-
-- (void)navigationMediator:(ComposeboxNavigationMediator*)navigationMediator
-    wantsToLoadJavaScriptURL:(const GURL&)URL {
-  LoadJavaScriptURL(URL, self.browser,
-                    self.browser->GetWebStateList()->GetActiveWebState());
-}
-
 #pragma mark - OmniboxStateProvider
 
 - (BOOL)isOmniboxFocused {
@@ -362,19 +351,15 @@
     return;
   }
 
-  std::set<ClipboardContentType> desired_types = {ClipboardContentType::URL,
-                                                  ClipboardContentType::Text,
-                                                  ClipboardContentType::Image};
+  ClipboardContentTypeSet desired_types = ClipboardContentTypeSet::All();
   __weak __typeof(self) weakSelf = self;
   clipboardRecentContent->HasRecentContentFromClipboard(
-      desired_types,
-      base::BindOnce(^(std::set<ClipboardContentType> matched_types) {
+      desired_types, base::BindOnce(^(ClipboardContentTypeSet matched_types) {
         [weakSelf onClipboardMatchedTypesReceived:matched_types];
       }));
 }
 
-- (void)onClipboardMatchedTypesReceived:
-    (std::set<ClipboardContentType>)matchedTypes {
+- (void)onClipboardMatchedTypesReceived:(ClipboardContentTypeSet)matchedTypes {
   BOOL hasClipboardContent = !matchedTypes.empty();
   [_viewController setExpectsClipboardSuggestion:hasClipboardContent];
 }

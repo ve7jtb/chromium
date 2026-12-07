@@ -14,12 +14,14 @@
 <translation id="1006873397406093306">Tiện ích này có thể đọc và thay đổi dữ liệu của bạn trên các trang web. Bạn có thể kiểm soát việc tiện ích có thể truy cập vào các trang web nào.</translation>
 <translation id="1008186147501209563">Xuất dấu trang</translation>
 <translation id="1008261151167010035"><ph name="BRAND" /> ghi nhớ cách bạn đăng nhập và tự động giúp bạn đăng nhập khi có thể. Nếu tắt tính năng này thì bạn sẽ cần xác nhận mỗi lần đăng nhập.</translation>
+<translation id="1008557486741366299">Để sau</translation>
 <translation id="100881991356161927">Tên trang web</translation>
 <translation id="1010833424573920260">{NUM_PAGES,plural, =1{Trang không phản hồi}other{Trang không phản hồi}}</translation>
 <translation id="1011431628606634753">Thay đổi mã PIN khôi phục cho Trình quản lý mật khẩu của Google</translation>
 <translation id="1015318665228971643">Chỉnh sửa tên thư mục</translation>
 <translation id="1016566241875885511">Thông tin bổ sung (không bắt buộc)</translation>
 <translation id="1016876401615857435">Để dùng khoá truy cập trên thiết bị này, hãy xác minh danh tính của bạn</translation>
+<translation id="1017274157068243337">Chạy lại để tiếp tục sử dụng phiên bản Gemini hiện tại</translation>
 <translation id="1017280919048282932">&amp;Thêm vào từ điển</translation>
 <translation id="1018656279737460067">Đã hủy</translation>
 <translation id="1020008977311763380">Cấp hiệu suất danh nghĩa là: <ph name="CPU_TIER" /></translation>
@@ -211,13 +213,13 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="1203247227716551969">Xác minh tài khoản của bạn</translation>
 <translation id="1203942045716040624">Shared Worker: <ph name="SCRIPT_URL" /></translation>
 <translation id="1206832039833782423">Mã bảo mật nằm ở mặt sau của thẻ</translation>
+<translation id="1207569719181453240">Dùng hồ sơ được đề xuất</translation>
 <translation id="1208339823324516598">{GROUP_COUNT,plural, =1{Xoá nhóm}other{Xoá các nhóm}}</translation>
 <translation id="1210376751550516429">Chọn một thiết bị đầu ra âm thanh</translation>
 <translation id="1211769675100312947">Lối tắt do bạn lựa chọn</translation>
 <translation id="1215411991991485844">Đã thêm ứng dụng nền mới</translation>
 <translation id="121586831132481915">Tắt tính năng tự động mở rộng thẻ</translation>
 <translation id="1216628023580643945">Đặt tên cho kỹ năng</translation>
-<translation id="1216649545251458081">Bạn có thể tiếp tục dùng Gemini trong Chrome, nhưng tính năng này sẽ không còn tìm kiếm hoặc tham chiếu thông tin do tổ chức của bạn quản lý. Nhật ký trò chuyện của bạn có thể sẽ không được chuyển sang tài khoản mới.</translation>
 <translation id="1216891999012841486">Tìm hiểu thêm về cách khắc phục các lỗi cập nhật</translation>
 <translation id="1217117837721346030">Tải tệp đáng ngờ xuống</translation>
 <translation id="1217437913373100941">Thẻ mới vào <ph name="GROUP_NAME" /></translation>
@@ -374,7 +376,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="1407970155431887387">Nhấp để mở hộp thoại Chỉnh sửa của <ph name="SEARCH_ENGINE_NAME" /></translation>
 <translation id="1410197035576869800">Biểu tượng ứng dụng</translation>
 <translation id="1410616244180625362">Tiếp tục cho phép <ph name="HOST" /> truy cập máy ảnh của bạn</translation>
-<translation id="1410797069449661718">Di chuyển đến thẻ đầu tiên</translation>
 <translation id="1411400282355634827">Đặt lại tất cả các quyền của thiết bị Bluetooth?</translation>
 <translation id="1414315029670184034">Không cho phép trang web sử dụng máy ảnh</translation>
 <translation id="1415708812149920388">Đã từ chối quyền truy cập đọc bảng nhớ tạm</translation>
@@ -541,6 +542,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="1594703455918849716">Chuyển đến trang Kiểm tra</translation>
 <translation id="1596286373007273895">Có sẵn</translation>
 <translation id="1596780725094407793">– bao gồm các miền con</translation>
+<translation id="1597359766734075461">Sử dụng dấu trang trên điện thoại</translation>
 <translation id="1598163867407640634">Sử dụng <ph name="SITE_ETLD_PLUS_ONE" /> bằng tài khoản <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="1598233202702788831">Quản trị viên của bạn đã tắt bản cập nhật.</translation>
 <translation id="1598293830962835699">Nhanh chóng tạo chế độ xem phân tách khi cần</translation>
@@ -669,7 +671,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="1722460139690167654"><ph name="ENROLLMENT_DOMAIN" /> <ph name="BEGIN_LINK" />quản lý <ph name="DEVICE_TYPE" /><ph name="END_LINK" /> của bạn</translation>
 <translation id="1723824996674794290">Cửa sổ &amp;mới</translation>
 <translation id="1729533290416704613">Tiện ích này cũng điều khiển trang nào được hiển thị khi bạn tìm kiếm từ Thanh địa chỉ.</translation>
-<translation id="1730989807608739928">Di chuyển đến thẻ cuối cùng</translation>
 <translation id="1731520826054843792">Mẫu Chứng chỉ của Microsoft</translation>
 <translation id="1731911755844941020">Đang gửi yêu cầu…</translation>
 <translation id="1732380773380808394">Bạn cũng có thể sử dụng mật khẩu cùng nhiều dữ liệu khác từ Tài khoản Google của mình.</translation>
@@ -789,7 +790,9 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="1850508293116537636">Xoay &amp;theo chiều kim đồng hồ</translation>
 <translation id="1851551847729706116">Đang chia sẻ <ph name="TAB_NAME" /> với thẻ này</translation>
 <translation id="1854180393107901205">Dừng truyền</translation>
+<translation id="1854463785401910334">Tìm kiếm trên các thẻ đang mở</translation>
 <translation id="1857044401921988155">Khi bạn nhấp vào lưu, nhóm thẻ này sẽ trở thành một thư mục dấu trang và sẽ bị xoá khỏi các nhóm trên mọi thiết bị của bạn</translation>
+<translation id="1858652634014471688">Hiện tại, tiện ích này chỉ có thể truy cập vào dữ liệu của bạn trên trang web này khi bạn nhấp vào biểu tượng của tiện ích</translation>
 <translation id="1859294693760125695">Không còn quan tâm</translation>
 <translation id="1859339856433307593">Đã có một mật khẩu của tài khoản này được lưu vào <ph name="BRAND" /> (<ph name="USER_EMAIL" />)</translation>
 <translation id="1861262398884155592">Thư mục này trống</translation>
@@ -803,7 +806,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="1871131409931646355">Toàn bộ nhật ký tải xuống</translation>
 <translation id="1872846000961079826">Trong quá trình đổi mật khẩu, nội dung trên các trang được bảo vệ bằng mật khẩu và thông tin liên quan sẽ được gửi đến Google và có thể được nhân viên xem xét nhằm cải thiện chất lượng của tính năng này</translation>
 <translation id="1873513359268939357">Lịch Outlook</translation>
-<translation id="1873841881061248761">Tổ chức của bạn đã cập nhật các chính sách và yêu cầu bạn chạy lại Chrome để tiếp tục sử dụng Gemini Enterprise trong Chrome</translation>
 <translation id="1873920700418191231">Cấp lại quyền cho <ph name="WEBSITE" /></translation>
 <translation id="1874248162548993294">Được phép hiển thị quảng cáo bất kỳ</translation>
 <translation id="1874972853365565008">{NUM_TABS,plural, =1{Di chuyển thẻ sang một cửa sổ khác}other{Di chuyển các thẻ sang một cửa sổ khác}}</translation>
@@ -817,7 +819,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="1885066963699478692">Các tệp XML được dùng để đặt giá trị cho chính sách.</translation>
 <translation id="1885089541024391265">Lịch Google</translation>
 <translation id="188537499764410817">Các trang web mà Gemini có thể đăng nhập cho bạn vào sẽ xuất hiện ở đây</translation>
-<translation id="1886996562706621347">Cho phép các trang web yêu cầu trở thành trình xử lý mặc định cho giao thức (nên chọn)</translation>
 <translation id="1887210448491286312">Dừng truyền thẻ tới <ph name="DEVICE_NAME" /></translation>
 <translation id="1888096615505794228">Kiểm tra hoạt động của bạn</translation>
 <translation id="1888692623866312036">Kỹ năng đã lưu</translation>
@@ -1016,6 +1017,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="2114326799768592691">Tải lại &amp;khung</translation>
 <translation id="2115808389282428160">Không cho phép trang web truy cập vào các ứng dụng và dịch vụ khác trên thiết bị này</translation>
 <translation id="2116619964159595185">Các trang web thường kết nối với thiết bị Bluetooth cho những tính năng như thiết lập hoặc đồng bộ hóa beacon năng lượng thấp, trình theo dõi sức khỏe/hoạt động tập thể dục hoặc bóng đèn thông minh</translation>
+<translation id="2117418736479959999">Nhấp vào biểu tượng tiện ích để quản lý tiện ích</translation>
 <translation id="2118594521750010466">Khắc phục ngay</translation>
 <translation id="2119602978828978573">Ngôn ngữ được hỗ trợ cho tính năng Phụ đề trực tiếp</translation>
 <translation id="2120639962942052471">Đã chặn <ph name="PERMISSION" /></translation>
@@ -1035,6 +1037,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="2135420518376202233">Tên thiết bị Bluetooth</translation>
 <translation id="21354425047973905">Ẩn mã PIN</translation>
 <translation id="2135787500304447609">&amp;Tiếp tục</translation>
+<translation id="2135817401849813046">Tạo hồ sơ?</translation>
 <translation id="2136476978468204130">Cụm mật khẩu bạn đã nhập không chính xác</translation>
 <translation id="2137871148058020508">Trợ giúp trong sản phẩm: Bản dịch PDF sẽ xuất hiện trong bảng điều khiển bên của chế độ đọc</translation>
 <translation id="2142328300403846845">Mở đường liên kết dưới dạng</translation>
@@ -1172,6 +1175,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="2271452184061378400">Các nhóm thẻ của bạn được lưu tại đây</translation>
 <translation id="2271986192355138465">Tìm hiểu cách cài đặt ứng dụng web</translation>
 <translation id="2275352532065325930">Vị trí của tính năng Tìm thẻ</translation>
+<translation id="2276192166848926921">Thay đổi tài khoản?</translation>
 <translation id="227763434929139750">Không cho phép các trang web sử dụng cảm biến chuyển động hoặc cảm biến ánh sáng</translation>
 <translation id="2278193750452754829">Các tiện ích được phép hoạt động trên trang web này Chọn để mở trình đơn</translation>
 <translation id="2278562042389100163">Mở cửa sổ trình duyệt</translation>
@@ -1233,10 +1237,11 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="2343160676229467122">Các tiện ích không được cho phép trên <ph name="SITE_NAME" /></translation>
 <translation id="2343390523044483367">Vườn quốc gia Núi Rocky</translation>
 <translation id="234559068082989648">Các phiên bản cũ của Ứng dụng Chrome sẽ không mở sau tháng Mười hai năm 2022. Hãy liên hệ với quản trị viên để cập nhật lên phiên bản mới hoặc xóa ứng dụng này.</translation>
+<translation id="2346930159146218161">Trên máy tính này</translation>
 <translation id="2348729153658512593"><ph name="WINDOW_TITLE" /> – Đã yêu cầu quyền. Hãy nhấn tổ hợp phím Ctrl + Mũi tên tiến để phản hồi</translation>
 <translation id="2349610121459545414">Tiếp tục cho phép trang web này truy cập thông tin vị trí của bạn</translation>
 <translation id="2350133097354918058">Đã tải lại</translation>
-<translation id="2351165193188463938">Giờ đây, bạn sẽ duyệt web bằng Gemini Enterprise</translation>
+<translation id="2350411688004301551">Chuyển sang Gemini Enterprise</translation>
 <translation id="2352662711729498748">&lt; 1 MB</translation>
 <translation id="2353297238722298836">Cho phép máy ảnh và micrô</translation>
 <translation id="2353682139907904963">Ghim các tiện ích mới vào Thanh công cụ</translation>
@@ -1367,6 +1372,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="2491587035099903063">nghe thử giọng nói <ph name="LANGUAGE" /></translation>
 <translation id="2492461744635776704">Đang chuẩn bị yêu cầu ký chứng chỉ</translation>
 <translation id="2496180316473517155">Nhật ký duyệt web</translation>
+<translation id="2496341582341465204">Bạn có thể tiếp tục duyệt web và làm việc với Gemini, nhưng Gemini sẽ không kết nối với các nguồn của tổ chức bạn. Câu trả lời sẽ không neo bám vào các tệp và dịch vụ của tổ chức bạn, đồng thời nhật ký trò chuyện của bạn sẽ không được chuyển theo.</translation>
 <translation id="2496616243169085015">Nhiếp ảnh</translation>
 <translation id="24977856422126200"><ph name="WINDOW_TITLE" /> – Bạn đang chia sẻ thẻ này với Gemini trong thời gian diễn ra cuộc trò chuyện</translation>
 <translation id="2498539833203011245">Thu nhỏ</translation>
@@ -1400,7 +1406,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="2523184218357549926">Gửi cho Google URL của các trang bạn truy cập</translation>
 <translation id="252513908494776481">Hỏi về thẻ này</translation>
 <translation id="2525746158911982776">Không cập nhật được vì hệ thống không có đủ không gian lưu trữ.</translation>
-<translation id="2525842906387880861">Bạn sẽ không thấy đề xuất trên trang này nữa</translation>
 <translation id="2526346836766369775">&amp;Thẻ biệt lập mới</translation>
 <translation id="2526590354069164005">Màn hình nền</translation>
 <translation id="2526619973349913024">Kiểm tra để tìm bản cập nhật</translation>
@@ -1476,7 +1481,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="2620215283731032047">Không thể tải <ph name="FILE_NAME" /> xuống một cách an toàn.</translation>
 <translation id="2620436844016719705">Hệ thống</translation>
 <translation id="2622280935687585828">Xoá <ph name="SITE_NAME" /> khỏi các trang web bị vô hiệu hoá</translation>
-<translation id="26224892172169984">Không cho phép bất kỳ trang web nào xử lý giao thức</translation>
 <translation id="2624045385113367716">Được phép điều khiển và lập trình lại thiết bị MIDI</translation>
 <translation id="2624142942574147739">Trang này đang truy cập máy ảnh và micrô của bạn.</translation>
 <translation id="2626746300781063303">Các trang web (bao gồm cả Google) sẽ tự quyết định cách phản hồi yêu cầu này</translation>
@@ -1694,7 +1698,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="2849926636739429924">Tuỳ chọn khác cho <ph name="TAB_GROUP_NAME" /></translation>
 <translation id="285033512555869047">Đã đóng</translation>
 <translation id="2851291081585704741">Bạn hiện không có kết nối mạng</translation>
-<translation id="2851527955600412545">Tổ chức của bạn đã cập nhật các chính sách cho Gemini Enterprise trong Chrome. Nhật ký trò chuyện của bạn có thể sẽ không được chuyển sang.</translation>
 <translation id="285237063405807022">(đang tải)</translation>
 <translation id="2853121255651601031">Đã lưu mật khẩu</translation>
 <translation id="2855243985454069333">Xoá nhật ký khỏi mọi thiết bị đã đồng bộ hoá</translation>
@@ -1759,6 +1762,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="2920346489891435227">Mở đường liên kết ở dạng xem bên phải</translation>
 <translation id="2920852127376356161">Không được phép xử lý các giao thức</translation>
 <translation id="292371311537977079">Cài đặt Chrome</translation>
+<translation id="2924766244879918241">Đã tạo hồ sơ</translation>
 <translation id="2926085873880284723">Khôi phục các phím tắt mặc định</translation>
 <translation id="2926708162326352948">Giao diện đã được cập nhật thành hình ảnh bạn tải lên</translation>
 <translation id="2928030851119977280">Đã lưu lựa chọn. Lựa chọn của bạn sẽ được áp dụng khi bạn đăng nhập vào các dịch vụ khác của Google.</translation>
@@ -1889,6 +1893,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="3048742847101793553">Tổ chức của bạn đã chặn tệp này vì quá trình quét tệp không thành công.</translation>
 <translation id="3048917188684939573">Nhật ký về thiết bị và hoạt động truyền</translation>
 <translation id="3049356453907822148">Thêm một kỹ năng mới</translation>
+<translation id="3049518648433463756">Hiện tại</translation>
 <translation id="3053273573829329829">Cho phép mã pin của người dùng</translation>
 <translation id="3057938290530993634">Nhấn và giữ để ghim những trang web bạn truy cập nhiều nhất, giúp dễ dàng truy cập vào lần tới</translation>
 <translation id="3058498974290601450">Bạn có thể bật tính năng đồng bộ hóa bất cứ lúc nào trong phần cài đặt</translation>
@@ -1983,6 +1988,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="3159335509547415276">Tìm hiểu về tài khoản bị chặn</translation>
 <translation id="3159493096109238499">Màu be</translation>
 <translation id="3163085718713826852">Nhập mật khẩu của chứng chỉ</translation>
+<translation id="3163123168164085995">Hiện bạn đã có thể dùng Gemini Enterprise trong Chrome</translation>
 <translation id="3163201441334626963">Sản phẩm không xác định <ph name="PRODUCT_ID" /> từ nhà cung cấp <ph name="VENDOR_ID" /></translation>
 <translation id="3164329792803560526">Đang chia sẻ thẻ này với <ph name="APP_NAME" /></translation>
 <translation id="3164924738522238507">Nhà riêng, nơi làm việc và các địa chỉ khác</translation>
@@ -2021,7 +2027,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="3195773549050092642">Gemini sẽ dừng thực hiện việc cần làm</translation>
 <translation id="3199637719075529971">Thẻ này đã kết nối với một cổng nối tiếp</translation>
 <translation id="3201237270673604992">Từ Z đến A</translation>
-<translation id="3201749168732432347">Ưu đãi và thẻ khách hàng thân thiết</translation>
 <translation id="3202499879214571401">Tạm dừng truyền màn hình tới <ph name="DEVICE_NAME" /></translation>
 <translation id="3202578601642193415">Mới nhất</translation>
 <translation id="3207344462385471911">Bạn sẽ thấy các cụm từ tìm kiếm đề xuất và ưu đãi giảm giá hàng hoá mà bạn có thể quan tâm, dựa trên hoạt động gần đây của bạn.
@@ -2535,6 +2540,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="3721119614952978349">Bạn và Google</translation>
 <translation id="3721178866505920080">Thông tin bổ sung về cách bật tính năng tải trước mở rộng</translation>
 <translation id="3722624153992426516">Đã nhận được hướng dẫn <ph name="IMPORT_CERTIFICATE__INSTRUCTION_NAME" /></translation>
+<translation id="3722965255780629153">Đã thay đổi tài khoản</translation>
 <translation id="3726334084188857295"><ph name="SITE_ETLD_PLUS_ONE" /> • <ph name="LAST_USED" /></translation>
 <translation id="3726965532284929944">QT</translation>
 <translation id="3727187387656390258">Kiểm tra cửa sổ bật lên</translation>
@@ -2576,7 +2582,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="3756806135608816820">Các trang web có thể yêu cầu tìm thiết bị Bluetooth</translation>
 <translation id="3756823472711156529">Khôi phục nhóm</translation>
 <translation id="3757567010566591880">Bỏ ghim khỏi Thanh công cụ</translation>
-<translation id="3757645900890881944">Các công cụ tìm kiếm</translation>
 <translation id="3757733214359997190">Không tìm thấy trang web nào</translation>
 <translation id="375841316537350618">Đang tải xuống tập lệnh proxy...</translation>
 <translation id="375962596908891207"><ph name="DROPDOWN_NAME" /> tháng</translation>
@@ -2597,6 +2602,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="3771721161825963003">Hiện các thẻ theo chiều dọc</translation>
 <translation id="3771851622616482156">Bạn sẽ bị đăng xuất khỏi trang web này, kể cả ở các thẻ đang mở</translation>
 <translation id="3772951945682043324">Không có thẻ nào đóng gần đây</translation>
+<translation id="3775389358290351377">Chuyển đổi nhà cung cấp (Tab)</translation>
 <translation id="3775432569830822555">Chứng chỉ Máy chủ SSL</translation>
 <translation id="3776508619697147021">Các trang web có thể yêu cầu tự động tải nhiều tệp xuống</translation>
 <translation id="3776796446459804932">Tiện ích này vi phạm chính sách của Cửa hàng Chrome trực tuyến.</translation>
@@ -2780,6 +2786,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="3950479158728806902">Tự động tạo khoá truy cập để đăng nhập nhanh hơn</translation>
 <translation id="3950755269510650933">Quản lý thông tin mà Gemini có thể sử dụng để cá nhân hoá trải nghiệm của bạn</translation>
 <translation id="3950820424414687140">Đăng nhập</translation>
+<translation id="3953908535048190971">Bạn không thể sử dụng Gemini Enterprise trong Chrome do các chính sách mà tổ chức của bạn thiết lập. Bạn có thể tiếp tục duyệt web và làm việc với Gemini, nhưng Gemini sẽ không kết nối với các nguồn của tổ chức bạn. Câu trả lời sẽ không neo bám vào các tệp và dịch vụ của tổ chức bạn.</translation>
 <translation id="3954953195017194676">Bạn không ghi nhật ký sự kiện WebRTC nào gần đây.</translation>
 <translation id="3955321697524543127">Không cho phép các trang web kết nối với thiết bị USB</translation>
 <translation id="3957663711862465084">Cài đặt USB</translation>
@@ -3062,6 +3069,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="429530814437327574">Hiển thị ở dạng xếp chồng</translation>
 <translation id="4296632172536745000">Mật khẩu ban đầu của bạn cho trang web này đã bị lộ trong một sự cố rò rỉ dữ liệu công khai. Vào ngày <ph name="DATE" />, bạn đã yêu cầu <ph name="BRAND" /> tự động thay đổi mật khẩu cho bạn.</translation>
 <translation id="42981349822642051">Mở rộng</translation>
+<translation id="4298381759837744019">Tìm "<ph name="QUERY" />" trong phần cài đặt</translation>
 <translation id="4298660926525614540">Tên bộ nhớ di động</translation>
 <translation id="4299022904780065004">Cửa sổ Ẩ&amp;n danh mới</translation>
 <translation id="4301231341924904092">Giúp tôi đổi mật khẩu</translation>
@@ -3096,6 +3104,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="4330963457501417204">Mở rộng các thẻ đã thu gọn bằng cách di chuột</translation>
 <translation id="4334768748331667190">Bạn sẽ không thấy <ph name="MODULE_NAME" /> nữa</translation>
 <translation id="4335835283689002019">Tính năng Duyệt web an toàn đang tắt</translation>
+<translation id="4336342431188283719">Dùng hồ sơ được đề xuất</translation>
 <translation id="4336967529148557673">Bạn cần đăng nhập để Chromium có thể hoàn tất việc này</translation>
 <translation id="433776600277609450">Thêm bộ lọc</translation>
 <translation id="4339203724549370495">Gỡ cài đặt ứng dụng</translation>
@@ -3131,6 +3140,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="4370759810292068807">Các tính năng dựa trên AI này đang trong giai đoạn phát triển ban đầu và không phải lúc nào cũng chính xác</translation>
 <translation id="4373973310429385827">Ngọn hải đăng</translation>
 <translation id="4375035964737468845">Mở các tệp đã tải xuống</translation>
+<translation id="4375713324844644827">Trên <ph name="DEVICE" /></translation>
 <translation id="4376226992615520204">Đã tắt dịch vụ vị trí</translation>
 <translation id="4377363674125277448">Đã xảy ra sự cố với chứng chỉ của máy chủ.</translation>
 <translation id="4378154925671717803">Điện thoại</translation>
@@ -3237,6 +3247,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="4490798467014431984">Các tiện ích không được phép hoạt động trên trang web này</translation>
 <translation id="4492265221907525667">Vui lòng đăng nhập để sử dụng tính năng thử nghiệm mới này.</translation>
 <translation id="449232563137139956">Các trang web thường hiển thị hình ảnh để cung cấp hình minh họa, như ảnh cho cửa hàng trực tuyến hoặc tin bài</translation>
+<translation id="4492544090316143330">Sử dụng mật khẩu trên điện thoại</translation>
 <translation id="4493167769966437077">Xoá <ph name="LANGUAGE_NAME" /> khỏi danh sách ngôn ngữ không cần đề xuất dịch</translation>
 <translation id="4495002167047709180">Cho phép tiện ích này chạy trên <ph name="SITE" />?</translation>
 <translation id="4500055235123625757">Gemini có thể trả lời câu hỏi về video hoặc âm thanh mà bạn đã phát trên <ph name="LINK_BEGIN" />một số trang web<ph name="LINK_END" />.</translation>
@@ -3264,6 +3275,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="4522570452068850558">Chi tiết</translation>
 <translation id="4522600456902129422">Tiếp tục cho phép trang web này xem bảng nhớ tạm</translation>
 <translation id="4523876148417776526">Chưa tìm nạp được danh sách trang web XML.</translation>
+<translation id="4525145875333990752">Hiện bạn không thể sử dụng Gemini Enterprise trong Chrome</translation>
 <translation id="4526051299161934899">Các nhóm thẻ đã lưu bị ẩn</translation>
 <translation id="4528216716764031072">Hiện đại (trong suốt)</translation>
 <translation id="4529455689802245339">Tính năng Phụ đề trực tiếp trên Chrome có thể không hoạt động</translation>
@@ -3389,6 +3401,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="4666483368282673356">Quản lý nhật ký của bạn trên Gemini</translation>
 <translation id="4667646546186544608">thu nhỏ, thu nhỏ chữ, thu nhỏ trang, giảm kích thước chữ, chữ nhỏ, nhỏ hơn, thu phóng trang, zoom trang</translation>
 <translation id="4668929960204016307">,</translation>
+<translation id="4670516938999126440">Bạn cần chạy lại Chrome để tiếp tục duyệt web bằng phiên bản Gemini vốn được liên kết với Tài khoản Google của bạn</translation>
 <translation id="4670909875730475086">Chúc mừng bạn! <ph name="APP_NAME" /> đã được cài đặt thành công trên thiết bị của bạn</translation>
 <translation id="4672759829555593783">Mở <ph name="FILE_NAME" /> ngay</translation>
 <translation id="4673785607287397025">Đã xảy ra lỗi khi kết nối. Đảm bảo rằng Chromecast và máy tính của bạn sử dụng cùng một mạng rồi thử lại.</translation>
@@ -3425,8 +3438,10 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="4699172675775169585">Tệp và hình ảnh được lưu trong bộ nhớ đệm</translation>
 <translation id="4699357559218762027">(tự động chạy)</translation>
 <translation id="4699473989647132421">Bờ biển</translation>
+<translation id="4700248816060146237">Chào mừng bạn đến với Gemini Enterprise trong Chrome</translation>
 <translation id="4700734033170984447">Tóm tắt trang này bằng Gemini</translation>
 <translation id="4705082603944362042">{MIN_PIN_LENGTH,plural, =1{Nhập mã PIN mới. Mã PIN phải có ít nhất một ký tự, có thể chứa chữ cái, số và các ký tự khác.}other{Nhập mã PIN mới. Mã PIN phải có ít nhất # ký tự, có thể chứa chữ cái, số và các ký tự khác.}}</translation>
+<translation id="4705416609012354006">Dùng <ph name="USER_EMAIL_ADDRESS" /> trong một cửa sổ hồ sơ mới. Các thẻ hiện tại của bạn sẽ vẫn mở.</translation>
 <translation id="4707337002099455863">Luôn cho phép trên mọi trang web</translation>
 <translation id="4708849949179781599">Thoát <ph name="PRODUCT_NAME" /></translation>
 <translation id="4708892882822652439">Cho phép cả âm thanh trên thẻ</translation>
@@ -3575,7 +3590,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="485480310608090163">Các quyền và chế độ cài đặt khác</translation>
 <translation id="4857304314344645169">Xem nội dung giải thích từng bước về mọi vấn đề</translation>
 <translation id="4858913220355269194">Nam cầu thủ Fritz</translation>
-<translation id="4860012864737017059">Thẻ gần đây</translation>
 <translation id="4864334716800138793">Tổ chức của bạn đã tắt tính năng thiết lập hồ sơ công việc</translation>
 <translation id="4865526064010209178"><ph name="TASK_TITLE" />: Tác vụ bạn tạo trên Ứng dụng Gemini đang được thực hiện trong Chrome. Hãy kiểm tra Chrome để biết các thông tin cập nhật khác</translation>
 <translation id="486635084936119914">Tự động mở một số loại tệp nhất định sau khi tải xuống</translation>
@@ -3630,6 +3644,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="490375751687810070">Dọc</translation>
 <translation id="4906679076183257864">Đặt lại về mặc định</translation>
 <translation id="4907129260985716018">Chọn thời điểm tiện ích này có thể đọc và thay đổi dữ liệu trang web của bạn</translation>
+<translation id="4908893273698037926">Nhấp vào "Chỉ khi bạn nhấp vào tiện ích" để xem tất cả các lựa chọn về quyền</translation>
 <translation id="4912643508233590958">Đánh thức khỏi chế độ rảnh</translation>
 <translation id="4913209098186576320">Tệp này có thể nguy hiểm<ph name="LINE_BREAK" />Quá trình kiểm tra mất nhiều thời gian hơn bình thường...</translation>
 <translation id="4915961947098019832">Được phép hiển thị hình ảnh</translation>
@@ -3761,6 +3776,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="5068553687099139861">hiện mật khẩu</translation>
 <translation id="5068919226082848014">Pizza</translation>
 <translation id="5070630163913211970">Thẻ hiện tại sẽ được chia sẻ với Gemini khi bạn bắt đầu một cuộc trò chuyện mới. <ph name="LINK_BEGIN" />Tìm hiểu thêm về AI và quyền riêng tư<ph name="LINK_END" /></translation>
+<translation id="5071044909215005741">Hãy chạy lại Chrome để bắt đầu duyệt web bằng Gemini Enterprise.</translation>
 <translation id="5071295820492622726">Quay lại mục tệp mới tải xuống gần đây</translation>
 <translation id="5071892329440114717">Hiển thị thông tin chi tiết về phương thức bảo vệ tiêu chuẩn</translation>
 <translation id="5072836811783999860">Hiển thị dấu trang được quản lý</translation>
@@ -3887,6 +3903,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="5206980963892466043">Áp dụng <ph name="BEGIN_LINK_TERMS" />Điều khoản<ph name="END_LINK_TERMS" />, <ph name="BEGIN_LINK_LOCATION_TERMS" />Điều khoản dịch vụ vị trí ở Hàn Quốc<ph name="END_LINK_LOCATION_TERMS" /> và <ph name="BEGIN_LINK_PRIVACY" />Thông báo về quyền riêng tư<ph name="END_LINK_PRIVACY" /> của chúng tôi.</translation>
 <translation id="5209320130288484488">Không tìm thấy thiết bị nào</translation>
 <translation id="5209513429611499188">Thiết bị HID với giá trị sử dụng từ trang sử dụng <ph name="USAGE_PAGE" /></translation>
+<translation id="5210365745912300556">Đóng thẻ</translation>
 <translation id="5211174138048232917">Xuất các tệp nhật ký</translation>
 <translation id="5213114823401215820">Mở lại nhóm đã đóng</translation>
 <translation id="5214639857958972833">Đã tạo dấu trang "<ph name="BOOKMARK_TITLE" />".</translation>
@@ -4102,7 +4119,6 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="5459864179070366255">Tiếp tục cài đặt</translation>
 <translation id="5460861858595506978">Hình ảnh truyền cảm hứng</translation>
 <translation id="5463275305984126951">Chỉ mục của <ph name="LOCATION" /></translation>
-<translation id="5463348003600590648">Vô hiệu hoá đề xuất</translation>
 <translation id="5463625433003343978">Đang tìm thiết bị...</translation>
 <translation id="5463856536939868464">Menu chứa các dấu trang bị ẩn</translation>
 <translation id="5465214111614807935">Cửa sổ &amp;biệt lập mới</translation>
@@ -4241,6 +4257,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="5616571005307953937">Cũ nhất</translation>
 <translation id="561698261642843490">Đóng Firefox</translation>
 <translation id="5616991717083739666">Ghim nhóm vào thanh dấu trang</translation>
+<translation id="5617102698820048861">Một số tiện ích có thể cần quyền truy cập vĩnh viễn để hoạt động như dự kiến. Bạn có thể thay đổi chế độ này bất cứ lúc nào.</translation>
 <translation id="561748693926762192">Đồng bộ hoá nhóm thẻ</translation>
 <translation id="5620163320393916465">Bạn chưa lưu mật khẩu nào</translation>
 <translation id="5620540760831960151">Danh sách này chịu ảnh hưởng của <ph name="BEGIN_LINK1" />{BrowserSwitcherUrlList}<ph name="END_LINK1" />
@@ -4300,6 +4317,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="5689516760719285838">Vị trí</translation>
 <translation id="568984110402742489">Không thể gửi ý kiến phản hồi</translation>
 <translation id="5691772641933328258">Không nhận dạng được vân tay</translation>
+<translation id="5693100627879528952">Tìm hiểu thêm về chế độ cài đặt tìm kiếm trên trang web và công cụ tìm kiếm</translation>
 <translation id="5693255400847650006">Micrô đang được sử dụng</translation>
 <translation id="5693806089748511108">Kỹ năng của bạn</translation>
 <translation id="5694689722959820210">Tạo nhóm thẻ</translation>
@@ -4858,6 +4876,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="6334414747317381822">Bạn sẽ tìm thấy các kỹ năng tại đây</translation>
 <translation id="6336496072159969591">Nhấp vào biểu tượng này rồi lưu khung video vào máy tính</translation>
 <translation id="6337543438445391085">Dữ liệu vẫn có thể chứa một số thông tin cá nhân. Bạn hãy nhớ kiểm tra các tệp đã xuất.</translation>
+<translation id="633872643108308775">Đã thay đổi tài khoản</translation>
 <translation id="6339668969738228384">Tạo hồ sơ mới cho <ph name="USER_EMAIL_ADDRESS" /></translation>
 <translation id="6341850831632289108">Phát hiện vị trí thực của bạn</translation>
 <translation id="6342069812937806050">Vừa xong</translation>
@@ -4895,6 +4914,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="6379228010899751161">Xác minh danh tính của bạn để đảm bảo bạn luôn có thể sử dụng mật khẩu trong tài khoản <ph name="ACCOUNT_EMAIL" /> của mình</translation>
 <translation id="6379827283296619736">Không, hãy tiếp tục sử dụng hồ sơ này cho công việc</translation>
 <translation id="6380618366311601172">Gemini sẽ không thể hoàn thành những công việc mà cần phải đăng nhập trên <ph name="DOMAIN" />.</translation>
+<translation id="6382325494528333354">Quản lý quyền truy cập dữ liệu cho tiện ích này</translation>
 <translation id="6383382161803538830">Chế độ đọc không hoạt động trên trang này</translation>
 <translation id="638418309848716977">Các đường liên kết được hỗ trợ</translation>
 <translation id="6384275966486438344">Thay đổi cài đặt tìm kiếm của bạn thành: <ph name="SEARCH_HOST" /></translation>
@@ -4909,6 +4929,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="6393550101331051049">Được phép hiển thị nội dung không an toàn</translation>
 <translation id="6394634179843537518">Thêm tệp</translation>
 <translation id="6395423953133416962">Gửi <ph name="BEGIN_LINK1" />thông tin hệ thống<ph name="END_LINK1" /> và <ph name="BEGIN_LINK2" />số liệu<ph name="END_LINK2" /></translation>
+<translation id="6397487714290370018">Chạy lại để bắt đầu duyệt web bằng Gemini Enterprise trong Chrome</translation>
 <translation id="6398765197997659313">Thoát khỏi chế độ toàn màn hình</translation>
 <translation id="639880411171387127">Nội dung bạn chọn để tìm kiếm bằng Google Ống kính. Nhấn phím Enter hoặc phím Backspace để xoá nội dung bạn chọn để tìm kiếm bằng Google Ống kính</translation>
 <translation id="6400360390396538896">Luôn cho phép trên <ph name="ORIGIN" /></translation>
@@ -5036,6 +5057,7 @@ Bạn có thể kiểm tra mật khẩu bất cứ lúc nào trong <ph name="GOO
 <translation id="6540488083026747005">Bạn đã cho phép cookie của bên thứ ba trên trang web này</translation>
 <translation id="6541638731489116978">Trang web này đã bị chặn sử dụng cảm biến chuyển động.</translation>
 <translation id="6542417422899025860">Tự động xoá hầu hết thông tin cá nhân</translation>
+<translation id="6543442716664192638">Tạo hồ sơ?</translation>
 <translation id="654871471440386944">Bật tính năng duyệt web có con nháy?</translation>
 <translation id="6549689063733911810">Gần đây</translation>
 <translation id="6550675742724504774">Tùy chọn</translation>
@@ -5155,6 +5177,7 @@ Bạn còn # mật khẩu bị lộ nữa. Trình quản lý mật khẩu của 
 <translation id="6659594942844771486">Thẻ</translation>
 <translation id="6660099350750552197"><ph name="WINDOW_TITLE" /> – Camera đang ghi</translation>
 <translation id="6660301751798595791">Chọn giọng nói</translation>
+<translation id="6660618475263683726">Hãy chạy lại Chrome để tiếp tục duyệt web bằng Gemini.</translation>
 <translation id="666099631117081440">Máy chủ máy in</translation>
 <translation id="6662339038589469159">Chọn văn bản để hỏi Gemini</translation>
 <translation id="6662394424395160792">Sử dụng Trình quản lý mật khẩu của Google để đăng nhập vào các trang web nhanh hơn từ mọi thiết bị của bạn</translation>
@@ -5169,6 +5192,7 @@ Bạn còn # mật khẩu bị lộ nữa. Trình quản lý mật khẩu của 
 <translation id="6670767097276846646">Một số tiện ích có thể thêm công cụ tìm kiếm vào Chrome</translation>
 <translation id="6672697278890207089">Nhập cụm mật khẩu của bạn</translation>
 <translation id="6673353404516008367">Chế độ ẩn danh giúp <ph name="BEGIN_LINK" />ẩn hoạt động duyệt web của bạn với những người dùng<ph name="END_LINK" /> sử dụng thiết bị của bạn</translation>
+<translation id="6675643386639799976">Nếu bạn chuyển sang Gemini Enterprise, nhật ký trò chuyện của bạn sẽ không được chuyển theo, nhưng bạn có thể chuyển lại bất cứ lúc nào trong phần cài đặt.</translation>
 <translation id="6675717447295898330">Tạo một hồ sơ công việc mới mà không có dữ liệu hiện tại của tôi</translation>
 <translation id="6678604587151240716">Những con sóng lớn tung bọt trên biển, phía xa là đất liền. Những vệt sáng màu cam ở ngay bên kia đường chân trời, còn bầu trời vẫn tối tăm, u ám.</translation>
 <translation id="6678717876183468697">URL truy vấn</translation>
@@ -5188,6 +5212,7 @@ Bạn còn # mật khẩu bị lộ nữa. Trình quản lý mật khẩu của 
 <translation id="6694634756612002311">Quản lý việc chia sẻ</translation>
 <translation id="6697172646384837537">Chọn vị trí cần nhập mật khẩu</translation>
 <translation id="6698810901424468597">Đọc và thay đổi dữ liệu của bạn trên <ph name="WEBSITE_1" /> và <ph name="WEBSITE_2" /></translation>
+<translation id="6698843902793742388">Chuyển đổi giữa các hồ sơ bất cứ lúc nào</translation>
 <translation id="6700480081846086223">Truyền <ph name="HOST_NAME" /></translation>
 <translation id="670121579181704262">Tính năng &amp;đồng bộ hoá đang bật</translation>
 <translation id="6701535245008341853">Không thể tải hồ sơ.</translation>
@@ -5428,7 +5453,6 @@ Bạn còn # mật khẩu bị lộ nữa. Trình quản lý mật khẩu của 
 <translation id="6934597021412437058">Giờ đây, bạn có thể dùng chế độ xem phân tách để so sánh, làm nhiều việc cùng lúc, v.v.</translation>
 <translation id="6941514251635934269">Hỏi về tài liệu này</translation>
 <translation id="694168622559714949">Bạn không thể sửa đổi ngôn ngữ vì quản trị viên đã đặt đây là ngôn ngữ mặc định.</translation>
-<translation id="6941953303876950920">Bạn cần chạy lại Chrome để tiếp tục duyệt web bằng Gemini</translation>
 <translation id="6943803108751887058">Nhấn phím Escape để đóng</translation>
 <translation id="6944854424004126054">Khôi phục cửa sổ</translation>
 <translation id="6945221475159498467">Chọn</translation>
@@ -5507,7 +5531,7 @@ Bạn còn # mật khẩu bị lộ nữa. Trình quản lý mật khẩu của 
 <translation id="7015135594296285641">Cho phép tiện ích</translation>
 <translation id="7017219178341817193">Thêm trang mới</translation>
 <translation id="7017354871202642555">Không thể đặt chế độ sau khi cửa sổ được đặt.</translation>
-<translation id="7020606255631609371">Bạn cần chạy lại Chrome để chuyển đổi.</translation>
+<translation id="7017401995560463366">Quản trị viên của trình duyệt này đã bật Gemini Enterprise trong Chrome. Gemini Enterprise do <ph name="DOMAIN" /> thiết lập cho công việc. Gemini Enterprise có thể tìm thông tin hoặc đưa ra câu trả lời neo bám vào các tệp và dịch vụ của tổ chức.</translation>
 <translation id="7020810150082302220">Trình duyệt mặc định của bạn đã thay đổi</translation>
 <translation id="7020961208013161090">Tiện ích và kỹ năng</translation>
 <translation id="7022562585984256452">Trang chủ của bạn đã được đặt.</translation>
@@ -5627,6 +5651,7 @@ Bạn còn # mật khẩu bị lộ nữa. Trình quản lý mật khẩu của 
 <translation id="7165263843655074092">Bạn đang sử dụng biện pháp bảo mật tiêu chuẩn trên thiết bị này</translation>
 <translation id="7166017546802325772">Không có nội dung cập nhật nào cho nhóm này</translation>
 <translation id="7167486101654761064">&amp;Luôn mở loại tệp này</translation>
+<translation id="7167492035723448423">Chuyển lại về <ph name="USER_EMAIL" /></translation>
 <translation id="7168109975831002660">Cỡ chữ tối thiểu</translation>
 <translation id="7171000599584840888">Thêm hồ sơ...</translation>
 <translation id="7172470549472604877">{NUM_TABS,plural, =1{Thêm thẻ vào nhóm mới}other{Thêm các thẻ vào nhóm mới}}</translation>
@@ -5697,11 +5722,13 @@ Bạn còn # mật khẩu bị lộ nữa. Trình quản lý mật khẩu của 
 <translation id="7227458944009118910">Những ứng dụng được liệt kê bên dưới cũng có thể xử lý các đường liên kết giao thức. Các ứng dụng khác sẽ yêu cầu bạn cấp quyền.</translation>
 <translation id="7232962679391151113">{BOOKMARK_COUNT,plural, =1{Có 1 dấu trang và các mục khác chỉ được lưu trên thiết bị này. Để sử dụng những dữ liệu này trên các thiết bị khác, hãy lưu dữ liệu vào Tài khoản Google của bạn.}other{Có {BOOKMARK_COUNT} dấu trang và các mục khác chỉ được lưu trên thiết bị này. Để sử dụng những dữ liệu này trên các thiết bị khác, hãy lưu dữ liệu vào Tài khoản Google của bạn.}}</translation>
 <translation id="723343421145275488">Tìm hình ảnh bằng <ph name="VISUAL_SEARCH_PROVIDER" /></translation>
+<translation id="7234562059184754703">Chuyển sang <ph name="USER_EMAIL_ADDRESS" /> trong cửa sổ này. Các thẻ hiện tại của bạn sẽ vẫn mở.</translation>
 <translation id="7235716375204803342">Đang tìm nạp hoạt động...</translation>
 <translation id="7235737137505019098">Khóa bảo mật của bạn không có đủ dung lượng cho bất kỳ tài khoản nào khác nữa.</translation>
 <translation id="7235873936132740888">Các trang web có thể xử lý những thao tác đặc biệt khi bạn nhấp vào một số loại đường liên kết, như tạo một thư mới trong ứng dụng email hoặc thêm sự kiện mới vào lịch trực tuyến của bạn</translation>
 <translation id="7237454422623102448">Cài đặt hệ thống</translation>
 <translation id="7237820815228048635">Cho <ph name="EXAMPLE_DOMAIN_1" />, <ph name="EXAMPLE_DOMAIN_2" /></translation>
+<translation id="7238677216545503547">Bạn có thể cần làm mới trang của một số ứng dụng Google, chẳng hạn như Gmail hoặc YouTube.</translation>
 <translation id="7239401402533584029">Giúp bạn viết mọi nội dung trên web trau chuốt hơn hoặc thêm cảm hứng sáng tạo</translation>
 <translation id="7241763419756062043">Chọn chất lượng tìm kiếm và duyệt web</translation>
 <translation id="7243092385765551741">Xoá khoá truy cập?</translation>
@@ -5756,7 +5783,6 @@ Bạn còn # mật khẩu bị lộ nữa. Trình quản lý mật khẩu của 
 <translation id="7293774463163321848">Bạn có thể xoá nhật ký tìm kiếm, nhật ký hoạt động trên Gemini và mật khẩu trong phần cài đặt quản lý tương ứng</translation>
 <translation id="7296503797589217366">Chọn thư mục <ph name="FOLDER_TITLE" /></translation>
 <translation id="7297228218361240128">Lưu thông tin vào Google Wallet từ các trang bạn xem</translation>
-<translation id="7297535265731442945">Gemini Enterprise đã được cập nhật</translation>
 <translation id="7297726121602187087">Xanh lục đậm</translation>
 <translation id="7298195798382681320">Được đề xuất</translation>
 <translation id="7299515639584427954">Thay đổi ứng dụng mặc định cho các đường liên kết được hỗ trợ?</translation>
@@ -6243,6 +6269,7 @@ Thông tin này có thể bao gồm thông tin về phần mềm đã cài đặ
 <translation id="7843778027750163580">tìm trong trang, tìm kiếm, tìm từ, tìm chữ, tìm văn bản, thay thế, chuỗi, xác định vị trí, tìm trang</translation>
 <translation id="7846161022626028328">Đã xảy ra lỗi. Hãy thử lại.</translation>
 <translation id="7846296061357476882">Các dịch vụ của Google</translation>
+<translation id="784652447248278262">Cửa sổ hiện tại</translation>
 <translation id="7848244988854036372">Mở tất cả (<ph name="URL_COUNT" />) trong nhóm thẻ mới</translation>
 <translation id="7848892492535275379"><ph name="CREDENTIAL_TYPE" /> cho <ph name="USER_EMAIL" /></translation>
 <translation id="7849264908733290972">Mở &amp;hình ảnh trong thẻ mới</translation>
@@ -6261,9 +6288,9 @@ Thông tin này có thể bao gồm thông tin về phần mềm đã cài đặ
 <translation id="7870005751202275328">Nhấp vào thanh địa chỉ</translation>
 <translation id="7876027585589532670">Không thể chỉnh sửa lối tắt</translation>
 <translation id="7876243839304621966">Xoá tất cả</translation>
+<translation id="7876303817029245204">Nhật ký trò chuyện của bạn sẽ không được chuyển theo.</translation>
 <translation id="7877212753140190672">Hỏi về hình ảnh này</translation>
 <translation id="7877451762676714207">Lỗi máy chủ không xác định. Vui lòng thử lại hoặc liên hệ với quản trị viên máy chủ.</translation>
-<translation id="7878848322697986074">Gemini Enterprise không dùng được trong Gemini trong Chrome</translation>
 <translation id="7879631849810108578">Đã đặt phím tắt: <ph name="IDS_SHORT_SET_COMMAND" /></translation>
 <translation id="788453346724465748">Đang tải thông tin tài khoản...</translation>
 <translation id="7887174313503389866">Xem hướng dẫn về các chế độ kiểm soát quan trọng đối với quyền riêng tư và tính bảo mật. Để có thêm lựa chọn, hãy chuyển đến từng phần cài đặt cụ thể.</translation>
@@ -6328,6 +6355,7 @@ Thông tin này có thể bao gồm thông tin về phần mềm đã cài đặ
 <translation id="7946243258100028201"><ph name="ORIGIN" /> sẽ có thể xem và tự sao chép các tệp trong <ph name="FOLDERNAME" /> cho đến khi bạn đóng tất cả các thẻ cho trang web này</translation>
 <translation id="7946586320617670168">Nguồn phải bảo mật</translation>
 <translation id="794676567536738329">Xác nhận quyền</translation>
+<translation id="7947179918742716848">Đã tạo hồ sơ cho <ph name="USER_EMAIL" />. Bạn có thể quay lại hồ sơ còn lại của mình trong trình đơn này.</translation>
 <translation id="7947962633355574091">S&amp;ao chép địa chỉ video</translation>
 <translation id="7947964080535614577">Các trang web thường hiện quảng cáo để có thể cung cấp miễn phí nội dung hoặc dịch vụ. Tuy nhiên, một số trang web được xác định là đưa ra quảng cáo xâm nhập hoặc quảng cáo gây hiểu lầm.</translation>
 <translation id="7949038991703929816">Không tải được nhật ký. Đảm bảo các tệp chứa nhật ký trình cập nhật hợp lệ.</translation>
@@ -6381,6 +6409,8 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="8000020256436988724">Thanh công cụ</translation>
 <translation id="800117767980299235">Đánh dấu bằng giọng nói</translation>
 <translation id="8001561107130904792">Chia sẻ nội dung trang</translation>
+<translation id="8001891211663742263">Mở trình đơn tiện ích</translation>
+<translation id="8001985815636144092">Chọn cách tiện ích truy cập vào dữ liệu của bạn</translation>
 <translation id="8002597610026749658">Chrome có thể tạo phụ đề cho các ngôn ngữ được hiển thị tại đây</translation>
 <translation id="8004092996156083991">Nếu mật khẩu của bạn bị lộ, chúng tôi sẽ thông báo cho bạn.</translation>
 <translation id="8004582292198964060">Trình duyệt</translation>
@@ -6447,6 +6477,7 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="8054517699425078995">Loại tệp này có thể gây hại cho thiết bị của bạn. Bạn vẫn muốn giữ lại <ph name="FILE_NAME" />?</translation>
 <translation id="8054883179223321715">Tương thích với các trang web video cụ thể</translation>
 <translation id="8058655154417507695">Năm hết hạn</translation>
+<translation id="8058859727260002063">Đã chuyển sang <ph name="USER_EMAIL" /></translation>
 <translation id="8058986560951482265">Giật hình</translation>
 <translation id="8059417245945632445">&amp;Kiểm tra thiết bị</translation>
 <translation id="8061091456562007989">Chuyển lại</translation>
@@ -6539,11 +6570,13 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="8163152278172770963">Không cho phép các trang web tự động chuyển sang chế độ hình trong hình</translation>
 <translation id="8163708146810922598">cũ nhất</translation>
 <translation id="8164842729077473463">Tiếp tục chặn trang web này dùng giá trị nhận dạng để phát nội dung được bảo vệ</translation>
+<translation id="8168423969194642240">Giờ đây, bạn có thể duyệt web bằng phiên bản Gemini dành cho công việc. Phiên bản Gemini này có thể tìm thông tin hoặc đưa ra câu trả lời neo bám vào các tệp và dịch vụ của tổ chức bạn.</translation>
 <translation id="8168435359814927499">Nội dung</translation>
 <translation id="8169165065843881617">{NUM_TABS,plural, =1{Thêm thẻ vào danh sách đọc}other{Thêm các thẻ vào danh sách đọc}}</translation>
 <translation id="8174047975335711832">Thông tin thiết bị</translation>
 <translation id="8176332201990304395">Hồng và trắng</translation>
 <translation id="8177318697334260664">{NUM_TABS,plural, =1{Di chuyển thẻ sang cửa sổ mới}other{Di chuyển các thẻ sang cửa sổ mới}}</translation>
+<translation id="8177438555390725227">Đã tạo hồ sơ</translation>
 <translation id="8178657161962192959">Bạn đã mở ngày hôm qua</translation>
 <translation id="8180785270975217276">Trình tiết kiệm pin đã bật</translation>
 <translation id="8181132988581553950">Gemini sẽ có quyền truy cập vào những trang web mà bạn có quyền truy cập, kể cả những trang web bạn đã đăng nhập. Gemini sẽ chia sẻ thông tin cần thiết với các bên thứ ba, bao gồm cả thông tin cá nhân mà bạn có thể cho là nhạy cảm.</translation>
@@ -6679,7 +6712,6 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="8323317289166663449">Đọc và thay đổi tất cả dữ liệu trên mọi trang web và trên máy tính của bạn</translation>
 <translation id="8323518750352551353">Tách riêng hoạt động duyệt web?</translation>
 <translation id="8323744572398547859">Để truy cập các thẻ mà bạn mở trên những thiết bị khác, hãy đăng nhập và đồng bộ hoá nhật ký. Bạn cũng có thể sử dụng mật khẩu và nhiều dữ liệu khác trên mọi thiết bị của mình. Bạn có thể dừng đồng bộ hoá bất cứ lúc nào trong phần cài đặt. Google có thể cá nhân hoá dịch vụ Tìm kiếm và các dịch vụ khác dựa trên nhật ký của bạn.</translation>
-<translation id="8324035203198677529">Tổ chức của bạn đã tắt Gemini Enterprise trong Chrome. Bạn có thể tiếp tục dùng Gemini trong Chrome, nhưng công cụ này sẽ không còn tìm hoặc tham chiếu thông tin do tổ chức của bạn quản lý. Nhật ký trò chuyện của bạn có thể sẽ không được chuyển sang.</translation>
 <translation id="8325413836429495820">Không được phép xem bảng nhớ tạm của bạn</translation>
 <translation id="8326478304147373412">PKCS #7, chuỗi chứng chỉ</translation>
 <translation id="8327386430364625757">Phông chữ toán học</translation>
@@ -6752,7 +6784,6 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="8403807918453631441"><ph name="BRAND" /> có thể kiểm tra các mật khẩu của bạn khi bạn lưu các mật khẩu đó</translation>
 <translation id="8405118833120731611">{0,plural, =1{Đóng hồ sơ này}other{Đóng hồ sơ này (# cửa sổ)}}</translation>
 <translation id="8407199357649073301">Cấp độ nhật ký:</translation>
-<translation id="8410079205308393430">Hiện gợi ý</translation>
 <translation id="8412136526970428322">Đã cho phép <ph name="PERMISSION" /> và <ph name="COUNT" /> quyền khác</translation>
 <translation id="8413795581997394485">Bảo vệ bạn khỏi các trang web, nội dung tải xuống và tiện ích được xác định là nguy hiểm. Khi bạn truy cập vào một trang web, Chrome sẽ gửi cho Google một phần URL đã làm rối mã nguồn thông qua một máy chủ đảm bảo quyền riêng tư giúp ẩn địa chỉ IP của bạn. Nếu một trang web có hành vi đáng ngờ, thì Chrome cũng sẽ gửi URL đầy đủ và các đoạn nội dung trên trang cho Google.</translation>
 <translation id="8414396119627470038">Đăng nhập vào <ph name="SITE_ETLD_PLUS_ONE" /> bằng tài khoản <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
@@ -6776,6 +6807,7 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="8434837876193928924">Thông tin về nhóm thẻ</translation>
 <translation id="8435951291982398331">{NUM_TABS,plural, =1{Khắc phục thẻ này}other{Khắc phục các thẻ này}}</translation>
 <translation id="8436800506934625875">Tạo mã PIN khôi phục gồm chữ và số để truy cập vào Trình quản lý mật khẩu của Google</translation>
+<translation id="8437114898564982762">Bạn đã đăng nhập vào các ứng dụng Google khác trên máy tính này bằng tài khoản <ph name="USER_EMAIL" /></translation>
 <translation id="8438518537545182071">Giờ đây, các lựa chọn của cha mẹ sẽ giúp bạn an toàn hơn trên mạng</translation>
 <translation id="8438566539970814960">Cải thiện tính năng tìm kiếm và duyệt web</translation>
 <translation id="8439351243086395033">Gửi và nhận tin nhắn từ các thiết bị Bluetooth sử dụng công nghệ Năng lượng thấp.</translation>
@@ -6933,6 +6965,7 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="8606857385325125054">Ứng dụng này do <ph name="PARENT_APP_NAME" /> cài đặt. Việc gỡ cài đặt <ph name="APP_NAME" /> không ảnh hưởng đến <ph name="PARENT_APP_NAME" /> hay bất kỳ ứng dụng nào khác mà ứng dụng gốc đã cài đặt.</translation>
 <translation id="8607661817136110841">Nhóm thẻ của bạn</translation>
 <translation id="860907040896565281">Tuỳ chỉnh phím tắt...</translation>
+<translation id="8609384931113445781">Nhật ký trò chuyện của bạn sẽ không được chuyển theo, nhưng bạn vẫn có thể thấy nhật ký đó tại <ph name="GEMINI_URL" />. Bạn cũng có thể chuyển lại về phiên bản Gemini vốn được liên kết với Tài khoản Google của bạn bất cứ lúc nào trong phần cài đặt.</translation>
 <translation id="8609465669617005112">Di chuyển lên</translation>
 <translation id="8611922158252451755">Bất cứ ai có đường liên kết này đều có thể chỉnh sửa tất cả các thẻ. Vì vậy, hãy chia sẻ một cách sáng suốt. Đường liên kết này sẽ hết hạn sau 48 giờ nữa.</translation>
 <translation id="8612252270453580753">&amp;Tìm kiếm khung video bằng <ph name="VISUAL_SEARCH_PROVIDER" /></translation>
@@ -6979,7 +7012,6 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="8651806635673244884">Bạn có thể di chuyển các thẻ trở lại vị trí trên cùng bằng cách nhấp chuột phải vào một thẻ bất kỳ rồi chọn "Hiện các thẻ theo chiều ngang"</translation>
 <translation id="8652400352452647993">Lỗi đóng gói tiện ích</translation>
 <translation id="8654151524613148204">Rất tiếc, tệp quá lớn để máy tính của bạn có thể xử lý.</translation>
-<translation id="8654872240409864765">Tổ chức của bạn đã thiết lập Gemini Enterprise trong Chrome. Bạn có thể hỏi Gemini về bất cứ điều gì trong khi duyệt web và nhận câu trả lời neo bám vào các tệp cũng như dịch vụ trong tổ chức bạn.</translation>
 <translation id="8657393004602556571">Bạn có muốn loại bỏ ý kiến phản hồi này không?</translation>
 <translation id="865857184419171576">Dịch phụ đề sang</translation>
 <translation id="865936634714975126">Thêm tham số truy vấn trong URL để chọn loại khi tải trang. Ví dụ: chrome://device-log/?types=Bluetooth,USB</translation>
@@ -7052,6 +7084,7 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="8715480913140015283">Thẻ nền đang sử dụng máy ảnh</translation>
 <translation id="8716050156658570300">Các trang web có thể yêu cầu sử dụng cảm biến chuyển động và cảm biến ánh sáng</translation>
 <translation id="8717864919010420084">Sao chép đường liên kết</translation>
+<translation id="871802252366489669">Chuyển lại về <ph name="USER_EMAIL" /></translation>
 <translation id="8719472795285728850">Đang nghe các hoạt động của tiện ích...</translation>
 <translation id="8721093493695533465">Thao tác này sẽ xoá <ph name="TOTAL_USAGE" /> dữ liệu do các trang web hiển thị và ứng dụng đã cài đặt lưu trữ</translation>
 <translation id="8724859055372736596">&amp;Hiển thị trong Thư mục</translation>
@@ -7170,6 +7203,7 @@ Thông tin này có thể bao gồm thông tin về phần mềm đã cài đặ
 <translation id="8845001906332463065">Nhận trợ giúp</translation>
 <translation id="8846132060409673887">Đọc thông tin về nhà sản xuất và kiểu máy của máy tính này</translation>
 <translation id="8847988622838149491">USB</translation>
+<translation id="8848795681217461838">Kiểm soát thời điểm <ph name="EXTENSION_NAME" /> có thể truy cập vào dữ liệu của bạn</translation>
 <translation id="8849262417389398097"><ph name="CHECKED" />/<ph name="CHECKING" /></translation>
 <translation id="885246833287407341">Đối số hàm API</translation>
 <translation id="8853586775156634952">Thẻ này sẽ chỉ được lưu vào thiết bị này</translation>
@@ -7183,7 +7217,7 @@ Thông tin này có thể bao gồm thông tin về phần mềm đã cài đặ
 <translation id="8863753581171631212">Mở đường liên kết trong <ph name="APP" /> mới</translation>
 <translation id="8864055848767439877">Đang chia sẻ <ph name="TAB_NAME" /> với <ph name="APP_NAME" /></translation>
 <translation id="8864104359314908853">Mật khẩu của bạn đã được lưu</translation>
-<translation id="8865924457197342642">Gemini Enterprise không còn được cung cấp nữa</translation>
+<translation id="8864621997418130768">Chạy lại để tiếp tục duyệt web bằng Gemini</translation>
 <translation id="8866424952450451412">Quản lý quy trình công việc tuỳ chỉnh được hỗ trợ bởi</translation>
 <translation id="8867102760244540173">Tìm kiếm thẻ...</translation>
 <translation id="8867568208303837180">Đang gửi...</translation>
@@ -7441,6 +7475,7 @@ Thông tin này có thể bao gồm thông tin về phần mềm đã cài đặ
 <translation id="9148126808321036104">Đăng nhập lại</translation>
 <translation id="9148963623915467028">Trang web này có thể truy cập thông tin vị trí của bạn.</translation>
 <translation id="9149350223856106714">Hỏi Google về trang này</translation>
+<translation id="9149838591339335235">Thay đổi tài khoản?</translation>
 <translation id="9149866541089851383">Chỉnh sửa...</translation>
 <translation id="9150045010208374699">Sử dụng máy ảnh của bạn</translation>
 <translation id="9154194610265714752">Đã cập nhật</translation>

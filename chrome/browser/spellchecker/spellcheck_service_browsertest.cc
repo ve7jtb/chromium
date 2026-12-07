@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "base/command_line.h"
@@ -23,7 +24,6 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/synchronization/waitable_event.h"
 #include "base/test/metrics/histogram_tester.h"
-#include "base/test/scoped_feature_list.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -69,10 +69,8 @@ class SpellcheckServiceBrowserTest : public InProcessBrowserTest,
                                      public spellcheck::mojom::SpellChecker {
  public:
 #if BUILDFLAG(IS_WIN)
-  explicit SpellcheckServiceBrowserTest(bool use_browser_spell_checker = false,
-                                        bool enable_on_demand = false) {
-    feature_list_.InitWithFeatureState(
-        spellcheck::kOnDemandSpellcheckInitialization, enable_on_demand);
+  explicit SpellcheckServiceBrowserTest(
+      bool use_browser_spell_checker = false) {
     if (!use_browser_spell_checker) {
       // Tests were designed assuming Hunspell dictionary used and many fail
       // when Windows spellcheck is enabled.
@@ -80,10 +78,7 @@ class SpellcheckServiceBrowserTest : public InProcessBrowserTest,
     }
   }
 #else
-  explicit SpellcheckServiceBrowserTest(bool enable_on_demand = false) {
-    feature_list_.InitWithFeatureState(
-        spellcheck::kOnDemandSpellcheckInitialization, enable_on_demand);
-  }
+  SpellcheckServiceBrowserTest() = default;
 #endif
 
   SpellcheckServiceBrowserTest(const SpellcheckServiceBrowserTest&) = delete;
@@ -260,8 +255,6 @@ class SpellcheckServiceBrowserTest : public InProcessBrowserTest,
   // Quits the RunLoop on Mojo request flow completion.
   base::OnceClosure quit_;
 
-  base::test::ScopedFeatureList feature_list_;
-
  private:
 #if BUILDFLAG(IS_WIN)
   std::optional<spellcheck::ScopedDisableBrowserSpellCheckerForTesting>
@@ -286,7 +279,7 @@ class SpellcheckServiceBrowserTest : public InProcessBrowserTest,
 
 class SpellcheckServiceHostBrowserTest : public SpellcheckServiceBrowserTest {
  public:
-  using SpellcheckServiceBrowserTest::SpellcheckServiceBrowserTest;
+  SpellcheckServiceHostBrowserTest() = default;
 
   SpellcheckServiceHostBrowserTest(const SpellcheckServiceHostBrowserTest&) =
       delete;
@@ -305,7 +298,7 @@ class SpellcheckServiceHostBrowserTest : public SpellcheckServiceBrowserTest {
     RequestSpellCheckHost(&interface);
 
     const bool misspelt = true;
-    base::UTF8ToUTF16("hallo", 5, &word_);
+    std::ignore = base::UTF8ToUTF16("hallo", &word_);
     interface->NotifyChecked(word_, misspelt);
     base::RunLoop().RunUntilIdle();
   }
@@ -314,7 +307,7 @@ class SpellcheckServiceHostBrowserTest : public SpellcheckServiceBrowserTest {
     mojo::Remote<spellcheck::mojom::SpellCheckHost> interface;
     RequestSpellCheckHost(&interface);
 
-    base::UTF8ToUTF16("hello", 5, &word_);
+    std::ignore = base::UTF8ToUTF16("hello", &word_);
     interface->CallSpellingService(
         word_,
         base::BindOnce(&SpellcheckServiceHostBrowserTest::SpellingServiceDone,
@@ -338,8 +331,7 @@ class SpellcheckServiceHostBrowserTest : public SpellcheckServiceBrowserTest {
       mojo::Remote<spellcheck::mojom::SpellCheckInitializationHost>*
           interface) {
     SpellCheckInitializationHostImpl::Create(
-        GetRenderer()->GetDeprecatedID(),
-        interface->BindNewPipeAndPassReceiver());
+        GetRenderer()->GetID(), interface->BindNewPipeAndPassReceiver());
   }
 
   void SpellingServiceDone(bool success,
@@ -541,42 +533,6 @@ IN_PROC_BROWSER_TEST_F(SpellcheckServiceHostBrowserTest, CallSpellingService) {
   CallSpellingService();
 }
 #endif  // BUILDFLAG(USE_RENDERER_SPELLCHECKER)
-
-// Dedicated test fixture for testing on-demand (pull-based) spellcheck
-// initialization.
-class OnDemandSpellcheckServiceHostBrowserTest
-    : public SpellcheckServiceHostBrowserTest {
- public:
-#if BUILDFLAG(IS_WIN)
-  OnDemandSpellcheckServiceHostBrowserTest()
-      : SpellcheckServiceHostBrowserTest(/*use_browser_spell_checker=*/false,
-                                         /*enable_on_demand=*/true) {}
-#else
-  OnDemandSpellcheckServiceHostBrowserTest()
-      : SpellcheckServiceHostBrowserTest(/*enable_on_demand=*/true) {}
-#endif
-};
-
-// When on-demand initialization is enabled, dictionaries are pulled on demand
-// via RequestDictionary rather than being pushed unconditionally at startup.
-IN_PROC_BROWSER_TEST_F(OnDemandSpellcheckServiceHostBrowserTest,
-                       RequestDictionary) {
-  InitSpellcheck(true, "", "en-US");
-  RequestDictionary();
-  EXPECT_TRUE(GetEnableSpellcheckState());
-}
-
-// Verify that custom dictionary updates continue to be received after on-demand
-// initialization.
-IN_PROC_BROWSER_TEST_F(OnDemandSpellcheckServiceHostBrowserTest,
-                       CustomDictionaryChanged) {
-  InitSpellcheck(true, "", "en-US");
-  RequestDictionary();
-  EXPECT_TRUE(GetEnableSpellcheckState());
-
-  ChangeCustomDictionary();
-  EXPECT_TRUE(GetCustomDictionaryChangedState());
-}
 
 // Tests that we can delete a corrupted BDICT file used by hunspell. We do not
 // run this test on Mac because Mac does not use hunspell by default.

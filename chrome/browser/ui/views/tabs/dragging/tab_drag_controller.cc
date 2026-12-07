@@ -367,7 +367,7 @@ class TabDragController::SourceTabStripEmptinessTracker
   }
 
   const raw_ptr<TabStripModel, AcrossTasksDanglingUntriaged> tab_strip_;
-  const raw_ptr<TabDragController, AcrossTasksDanglingUntriaged> parent_;
+  const raw_ptr<TabDragController> parent_;
 };
 
 class TabDragController::DraggedTabsClosedTracker
@@ -399,7 +399,7 @@ class TabDragController::DraggedTabsClosedTracker
   }
 
  private:
-  const raw_ptr<TabDragController, DanglingUntriaged> parent_;
+  const raw_ptr<TabDragController> parent_;
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1677,11 +1677,14 @@ void TabDragController::AttachImpl() {
     drag_data_.tab_drag_data_[i].attached_view = views[i];
   }
 
+  auto ref = weak_factory_.GetWeakPtr();
   ResetSelection(attached_context_->GetTabStripModel());
+  CHECK(ref);
 
   // This should be called after ResetSelection() in order to generate
   // bounds correctly. http://crbug.com/40573140
   OnContextStartedDragging(views);
+  CHECK(ref);
 
   // Make sure the window has capture. This is important so that if activation
   // changes the drag isn't prematurely canceled.
@@ -3460,12 +3463,15 @@ void TabDragController::OnDragDropClientDestroying() {
 void TabDragController::UpdateDragTarget(TabDragTarget* new_target,
                                          const gfx::Point& point_in_screen) {
   if (current_drag_target_ != new_target) {
+    auto ref = weak_factory_.GetWeakPtr();
     if (current_drag_target_) {
       current_drag_target_->OnTabDragExited(point_in_screen);
+      CHECK(ref);
     }
     current_drag_target_ = new_target;
     if (current_drag_target_) {
       current_drag_target_->OnTabDragEntered();
+      CHECK(ref);
       drag_target_destroyed_subscription_ =
           current_drag_target_->RegisterWillDestroyCallback(base::BindOnce(
               &TabDragController::ResetDragTarget, base::Unretained(this)));

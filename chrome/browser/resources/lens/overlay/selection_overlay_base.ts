@@ -11,13 +11,13 @@ import '//resources/cr_elements/cr_button/cr_button.js';
 import '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import '//resources/cr_elements/cr_toast/cr_toast.js';
 
-import {I18nMixin} from '//resources/cr_elements/i18n_mixin.js';
 import {assert} from '//resources/js/assert.js';
 import {EventTracker} from '//resources/js/event_tracker.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import type {PolymerElementProperties} from '//resources/polymer/v3_0/polymer/interfaces.js';
 import {afterNextRender, PolymerElement} from '//resources/polymer/v3_0/polymer/polymer_bundled.min.js';
 
+import {I18nMixin} from './i18n_mixin.js';
 import type {OverlayBorderGlowElement} from './overlay_border_glow.js';
 import type {OverlayShimmerCanvasElement} from './overlay_shimmer_canvas.js';
 import type {PostSelectionBoundingBox, PostSelectionRendererElement} from './post_selection_renderer.js';
@@ -481,6 +481,7 @@ export abstract class SelectionOverlayBaseElement extends
       startY: event.clientY,
       clientX: event.clientX,
       clientY: event.clientY,
+      pointerType: event.pointerType,
     };
 
     this.pointerDownHandled();
@@ -577,7 +578,7 @@ export abstract class SelectionOverlayBaseElement extends
         // should return true if its handling the gesture, and
         // draggingRespondent should be updated. Currently used to trigger the
         // fade in of the darkened scrim.
-        this.regionSelectionLayer().handleGestureStart();
+        this.regionSelectionLayer().handleGestureStart(this.currentGesture);
       }
     }
   }

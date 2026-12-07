@@ -16,6 +16,7 @@
 
 #include "base/containers/span.h"
 #include "base/i18n/language_tag.h"
+#include "base/i18n/string_search.h"
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -1245,6 +1246,30 @@ TEST_F(
   EXPECT_TRUE(doc_info->text_copyable);
 }
 
+TEST_F(PdfViewWebPluginTest, GetWordAtPosition) {
+  // The document has no width, so the available area starts in the middle of
+  // the plugin, at x = 100. The engine's coordinates are relative to it.
+  UpdatePluginGeometry(/*device_scale=*/2.0f, gfx::Rect(0, 0, 200, 200));
+
+  EXPECT_CALL(*engine_ptr_, GetWordAtPoint(gfx::PointF(30, 40)))
+      .WillOnce(Return(
+          PDFiumEngine::WordInfo{.text = u"word",
+                                 .font_name = "Helvetica",
+                                 .font_size = 24.0f,
+                                 .baseline_origin = gfx::PointF(20, 50)}));
+  std::optional<blink::WebPlugin::WordAtPosition> word =
+      plugin_->GetWordAtPosition(gfx::PointF(130, 40));
+  ASSERT_TRUE(word);
+  EXPECT_EQ("word", word->text.Utf8());
+  EXPECT_EQ("Helvetica", word->font_name.Utf8());
+  EXPECT_EQ(24.0f, word->font_size);
+  EXPECT_EQ(gfx::PointF(120, 50), word->baseline_origin);
+
+  EXPECT_CALL(*engine_ptr_, GetWordAtPoint(gfx::PointF(-99, 2)))
+      .WillOnce(Return(std::nullopt));
+  EXPECT_FALSE(plugin_->GetWordAtPosition(gfx::PointF(1, 2)));
+}
+
 TEST_F(PdfViewWebPluginTest, UpdateGeometrySetsPluginRect) {
   EXPECT_CALL(*engine_ptr_, ZoomUpdated(2.0f));
   TestUpdateGeometrySetsPluginRect(
@@ -1937,15 +1962,49 @@ TEST_F(PdfViewWebPluginTest, SearchString) {
     static constexpr PDFiumEngineClient::SearchStringResult kExpectation[] = {
         {16, 3}};
     EXPECT_THAT(
-        plugin_->SearchString(kNeedle, kHaystack, /*case_sensitive=*/true),
+        plugin_->SearchString(
+            kNeedle, kHaystack,
+            base::i18n::StringSearchSensitivity::kCaseAndAccentSensitive),
         Pointwise(SearchStringResultEq(), kExpectation));
   }
   {
     static constexpr PDFiumEngineClient::SearchStringResult kExpectation[] = {
         {16, 3}, {41, 3}};
-    EXPECT_THAT(
-        plugin_->SearchString(kNeedle, kHaystack, /*case_sensitive=*/false),
-        Pointwise(SearchStringResultEq(), kExpectation));
+    EXPECT_THAT(plugin_->SearchString(kNeedle, kHaystack,
+                                      base::i18n::StringSearchSensitivity::
+                                          kCaseInsensitiveAsymmetricAccents),
+                Pointwise(SearchStringResultEq(), kExpectation));
+  }
+}
+
+TEST_F(PdfViewWebPluginTest, SearchStringDiacritics) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      base::i18n::kAsymmetricDiacriticStringSearch);
+  static constexpr char16_t kHaystack[] = u"cafe caf\u00e9 CAF\u00c9 caf\u00e8";
+
+  {
+    static constexpr PDFiumEngineClient::SearchStringResult kExpectation[] = {
+        {0, 4}, {5, 4}, {10, 4}, {15, 4}};
+    EXPECT_THAT(plugin_->SearchString(u"cafe", kHaystack,
+                                      base::i18n::StringSearchSensitivity::
+                                          kCaseInsensitiveAsymmetricAccents),
+                Pointwise(SearchStringResultEq(), kExpectation));
+  }
+  {
+    static constexpr PDFiumEngineClient::SearchStringResult kExpectation[] = {
+        {5, 4}, {10, 4}};
+    EXPECT_THAT(plugin_->SearchString(u"caf\u00e9", kHaystack,
+                                      base::i18n::StringSearchSensitivity::
+                                          kCaseInsensitiveAsymmetricAccents),
+                Pointwise(SearchStringResultEq(), kExpectation));
+  }
+  {
+    static constexpr PDFiumEngineClient::SearchStringResult kExpectation[] = {
+        {0, 4}, {5, 4}, {10, 4}, {15, 4}};
+    EXPECT_THAT(plugin_->SearchString(
+                    u"caf\u00e9", kHaystack,
+                    base::i18n::StringSearchSensitivity::kIgnoreCaseAndAccents),
+                Pointwise(SearchStringResultEq(), kExpectation));
   }
 }
 

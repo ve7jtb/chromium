@@ -4,13 +4,15 @@
 
 #import "ios/chrome/browser/download/model/vcard_tab_helper.h"
 
+#import <utility>
+
+#import "base/check.h"
+#import "base/check_op.h"
 #import "base/files/file_path.h"
-#import "base/strings/sys_string_conversions.h"
 #import "ios/chrome/browser/download/model/vcard_tab_helper_delegate.h"
 #import "ios/chrome/browser/shared/model/utils/mime_type_util.h"
 #import "ios/web/public/download/download_task.h"
 #import "ios/web/public/navigation/navigation_context.h"
-#import "net/base/apple/url_conversions.h"
 
 #pragma mark - Initialization
 
@@ -21,9 +23,7 @@ VcardTabHelper::VcardTabHelper(web::WebState* web_state)
 }
 
 VcardTabHelper::~VcardTabHelper() {
-  for (auto& task : tasks_) {
-    task->RemoveObserver(this);
-  }
+  CancelPendingDownloads();
 }
 
 #pragma mark - Public
@@ -31,24 +31,27 @@ VcardTabHelper::~VcardTabHelper() {
 void VcardTabHelper::Download(std::unique_ptr<web::DownloadTask> task) {
   DCHECK(task->GetMimeType() == kVcardMimeType ||
          task->GetMimeType() == kXVcardMimeType);
-  web::DownloadTask* task_ptr = task.get();
-
-  // Add the task to the set of unfinished tasks before calling
-  // Start() because the download may make progress synchronously
-  // and OnDownloadUpdated called immediately.
-  tasks_.insert(std::move(task));
-  task_ptr->AddObserver(this);
-  task_ptr->Start(base::FilePath());
+  // Drop hidden-tab downloads to prevent background tabs from presenting
+  // Contacts UI over another origin when later shown.
+  if (!web_state_->IsVisible()) {
+    return;
+  }
+  CancelPendingDownloads();
+  // Store `task_` before calling Start() because Start() may notify
+  // OnDownloadUpdated() synchronously.
+  task_ = std::move(task);
+  task_observation_.Observe(task_.get());
+  task_->Start(base::FilePath());
 }
 
 #pragma mark - WebStateObserver
 
-void VcardTabHelper::WasShown(web::WebState* web_state) {
+void VcardTabHelper::WasHidden(web::WebState* web_state) {
   CHECK_EQ(web_state_, web_state);
-  if (delegate_ && pending_vcard_) {
-    [delegate_ openVcardFromData:pending_vcard_];
-    pending_vcard_ = nil;
-  }
+  // Cancel in-flight downloads and pending disk reads when the tab leaves the
+  // foreground so they cannot complete in the background and unexpectedly
+  // present Contacts UI if the user later returns to this tab.
+  CancelPendingDownloads();
 }
 
 void VcardTabHelper::DidStartNavigation(
@@ -56,7 +59,7 @@ void VcardTabHelper::DidStartNavigation(
     web::NavigationContext* navigation_context) {
   CHECK_EQ(web_state_, web_state);
   if (!navigation_context->IsSameDocument()) {
-    pending_vcard_ = nil;
+    CancelPendingDownloads();
   }
 }
 
@@ -66,40 +69,44 @@ void VcardTabHelper::DidFinishNavigation(
   CHECK_EQ(web_state_, web_state);
   if (navigation_context->HasCommitted() &&
       !navigation_context->IsSameDocument()) {
-    pending_vcard_ = nil;
+    CancelPendingDownloads();
   }
 }
 
 #pragma mark - DownloadTaskObserver
 
 void VcardTabHelper::OnDownloadUpdated(web::DownloadTask* updated_task) {
-  auto iterator = tasks_.find(updated_task);
-  DCHECK(iterator != tasks_.end());
+  CHECK_EQ(task_.get(), updated_task);
   if (!updated_task->IsDone()) {
     return;
   }
 
-  // Extract the std::unique_ptr<> from the std::set<>.
-  auto node = tasks_.extract(iterator);
-  auto task = std::move(node.value());
-  DCHECK_EQ(task.get(), updated_task);
-
-  // Stop observing the task as its ownership is transfered to the callback
-  // that will destroy when it is invoked or cancelled.
-  updated_task->RemoveObserver(this);
-  updated_task->GetResponseData(
-      base::BindOnce(&VcardTabHelper::OnDownloadDataRead,
-                     weak_factory_.GetWeakPtr(), std::move(task)));
+  // Transfer ownership of the task to the callback so its temporary file stays
+  // alive until the read completes.
+  task_observation_.Reset();
+  std::unique_ptr<web::DownloadTask> task = std::move(task_);
+  web::DownloadTask* task_ptr = task.get();
+  task_ptr->GetResponseData(base::BindOnce(&VcardTabHelper::OnDownloadDataRead,
+                                           weak_factory_.GetWeakPtr(),
+                                           std::move(task)));
 }
 
 #pragma mark - Private
 
+void VcardTabHelper::CancelPendingDownloads() {
+  weak_factory_.InvalidateWeakPtrs();
+  task_observation_.Reset();
+  if (std::unique_ptr<web::DownloadTask> task = std::move(task_)) {
+    if (!task->IsDone()) {
+      task->Cancel();
+    }
+  }
+}
+
 void VcardTabHelper::OnDownloadDataRead(std::unique_ptr<web::DownloadTask> task,
                                         NSData* data) {
-  DCHECK(task);
+  CHECK(task);
   if (web_state_->IsVisible()) {
     [delegate_ openVcardFromData:data];
-  } else {
-    pending_vcard_ = data;
   }
 }

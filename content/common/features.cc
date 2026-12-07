@@ -96,11 +96,11 @@ BASE_FEATURE(kAuraDragDropSessionId,
 // on the stack. This results in re-entrancy which is unsafe and triggers a
 // CHECK.
 //
-// Embedders like Android WebView cannot guarantee that re-entrancy would never
-// occur - in particular, there are existing Android WebView apps that do the
-// problematic sync navigation. Hence Android WebView entirely disables this
-// feature via
-// ContentBrowserClient::SupportsAvoidUnnecessaryBeforeUnloadCheckSync().
+// Embedders like Android WebView currently opt out of synchronous continuation
+// via ContentBrowserClient::SupportsAvoidUnnecessaryBeforeUnloadCheckSync() as
+// a precaution against potential re-entrancy. kDumpWithoutCrashing mode can
+// still be enabled to verify whether re-entrancy actually occurs in the field
+// (see b/512745436).
 //
 // The eventual goal of this feature flag is to make it possible to continue
 // navigation synchronously for some platforms
@@ -120,6 +120,8 @@ BASE_FEATURE(kAvoidUnnecessaryBeforeUnloadCheckSync,
 
 constexpr base::FeatureParam<AvoidUnnecessaryBeforeUnloadCheckSyncMode>::Option
     kAvoidUnnecessaryBeforeUnloadCheckSyncModeOption[] = {
+        {AvoidUnnecessaryBeforeUnloadCheckSyncMode::kDumpWithoutCrashing,
+         "DumpWithoutCrashing"},
         {AvoidUnnecessaryBeforeUnloadCheckSyncMode::kWithSendBeforeUnload,
          "WithSendBeforeUnload"},
         {AvoidUnnecessaryBeforeUnloadCheckSyncMode::kWithoutSendBeforeUnload,
@@ -280,6 +282,14 @@ BASE_FEATURE(kEnforceGamepadPermissionsPolicy,
 BASE_FEATURE(kEnforceSameDocumentOriginInvariants,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Enforces same-origin validation for dedicated and shared worker main script
+// loads and redirects. This acts as a kill switch for
+// https://crbug.com/585384388.
+// TODO(crbug.com/585384388): Remove this kill switch once the checks have
+// shipped safely.
+BASE_FEATURE(kEnforceWorkerScriptSameOriginCheck,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Content counterpart of ExperimentalContentSecurityPolicyFeatures in
 // third_party/blink/renderer/platform/runtime_enabled_features.json5. Enables
 // experimental Content Security Policy features ('navigate-to').
@@ -387,13 +397,6 @@ BASE_FEATURE(kGroupNIKByJoiningOrigin, base::FEATURE_DISABLED_BY_DEFAULT);
 // A feature to experiment with removing the soft process limit. See
 // https://crbug.com/369342694.
 BASE_FEATURE(kRemoveRendererProcessLimit, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Purge PartitionAlloc's Scheduler-Loop quarantine when the UI thread is done
-// executing a task. This allow purging memory without scanning the stack. See:
-// https://crbug.com/329027914
-BASE_FEATURE(
-    kPartitionAllocSchedulerLoopQuarantineTaskObserverForBrowserUIThread,
-    base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Killswitch for prefetch devtools UA override (crbug.com/422193319).
 BASE_FEATURE(kPrefetchDevtoolsUserAgentOverride,
@@ -608,6 +611,19 @@ BASE_FEATURE(kPointerLockRestoreScreenPosition,
 #endif
 );
 
+// When enabled, the browser only shows a popup widget (e.g. a <select> popup)
+// if the frame that created it is the focused frame, and closes popup widgets
+// when focus moves to a different frame. See https://crbug.com/573982579.
+// TODO(crbug.com/573982579): Remove this killswitch after it has been on
+// stable for a few milestones.
+BASE_FEATURE(kPopupWidgetRequiresFocusedCreator,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// If enabled, NavigationControllerImpl::SetActive() posts the load of a tab
+// that needs a reload (e.g., a discarded or crashed tab becoming visible)
+// instead of starting it synchronously. See https://crbug.com/592511776.
+BASE_FEATURE(kPostLoadIfNecessaryOnSetActive, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // If enabled, responses with an operative Cookie-Indices will not be used
 // if the relevant cookie values have changed.
 BASE_FEATURE(kPrefetchCookieIndices, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -689,8 +705,10 @@ BASE_FEATURE_PARAM(bool,
                    &kReduceMojoURLLoaderFactoryCloning,
                    false);
 
-// Controls whether lazy URLLoaderFactory cloning is used for subresource
-// proxying factory bundle during navigation commit.
+// Controls whether navigation commit reuses the UI-thread
+// `URLLoaderFactoryBundle` directly for subresource proxying instead of
+// performing a second `CloneFactoryBundle()`. The param name is preserved for
+// field trial compatibility.
 BASE_FEATURE_PARAM(bool,
                    kUseLazyURLLoaderFactoryForSubresourceProxying,
                    &kReduceMojoURLLoaderFactoryCloning,
@@ -964,6 +982,11 @@ BASE_FEATURE(kUseEventBasedMessagePumpForIOInRenderer,
 BASE_FEATURE(kValidateNetworkServiceProcessIdentity,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_MAC)
+
+// Gates DedicatedWorker BrowserInterfaceBroker binders until script load starts
+// (killswitch for crbug.com/585386594).
+BASE_FEATURE(kVerifyScriptLoadStartedForDedicatedWorkerBinders,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Pre-warm up the network process on browser startup.
 #if BUILDFLAG(IS_ANDROID)

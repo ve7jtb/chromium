@@ -575,12 +575,14 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
         void beginBuildingFrame(
                 JniPtr<NativeTabStripSceneLayer> self,
                 boolean visible,
-                ResourceManager resourceManager,
-                LayerTitleCache layerTitleCache);
+                @JniType("ui::ResourceManager*") ResourceManager resourceManager,
+                @JniType("android::LayerTitleCache*") LayerTitleCache layerTitleCache);
 
         void finishBuildingFrame(JniPtr<NativeTabStripSceneLayer> self);
 
-        void updateOffsetTag(JniPtr<NativeTabStripSceneLayer> self, @Nullable OffsetTag offsetTag);
+        void updateOffsetTag(
+                JniPtr<NativeTabStripSceneLayer> self,
+                @JniType("viz::OffsetTag") @Nullable OffsetTag offsetTag);
 
         void updateTabStripLayer(
                 JniPtr<NativeTabStripSceneLayer> self,
@@ -783,7 +785,7 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                 boolean foreground,
                 boolean collapsed,
                 boolean showBubble,
-                Token groupToken,
+                @JniType("base::Token") Token groupToken,
                 @TabGroupColorId int tint,
                 @ColorInt int reorderBackgroundTint,
                 @ColorInt int bubbleTint,
@@ -804,7 +806,9 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                 int keyboardFocusRingOffset,
                 int keyboardFocusRingWidth);
 
-        void setContentTree(JniPtr<NativeTabStripSceneLayer> self, SceneLayer contentTree);
+        void setContentTree(
+                JniPtr<NativeTabStripSceneLayer> self,
+                @JniType("android::SceneLayer*") SceneLayer contentTree);
     }
 
     public void initializeNativeForTesting() {

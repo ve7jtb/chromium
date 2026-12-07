@@ -131,6 +131,11 @@ void ExtensionsToolbarButton::UpdateState(
   CHECK(base::FeatureList::IsEnabled(
       extensions_features::kExtensionsMenuAccessControl));
 
+  if (button_state_ == state) {
+    return;
+  }
+  button_state_ = state;
+
   SetVectorIcon(ExtensionsToolbarViewModel::GetToolbarButtonIcon(state));
   UpdateCachedTooltipText(state);
   GetViewAccessibility().SetName(
@@ -144,12 +149,17 @@ void ExtensionsToolbarButton::OnWidgetDestroying(views::Widget* widget) {
 }
 
 void ExtensionsToolbarButton::ToggleExtensionsMenu() {
-  if (extensions_menu_coordinator_ &&
-      extensions_menu_coordinator_->IsShowing()) {
-    extensions_menu_coordinator_->Hide();
-    return;
-  } else if (ExtensionsMenuView::IsShowing()) {
-    ExtensionsMenuView::Hide();
+  const bool coordinator_showing =
+      extensions_menu_coordinator_ && extensions_menu_coordinator_->IsShowing();
+  if (coordinator_showing || ExtensionsMenuView::IsShowing()) {
+    if (views::Widget* const menu = extension_menu_observation_.GetSource()) {
+      menu->CloseWithReason(views::Widget::ClosedReason::kCloseButtonClicked);
+    }
+    if (coordinator_showing) {
+      extensions_menu_coordinator_->Hide();
+    } else {
+      ExtensionsMenuView::Hide();
+    }
     return;
   }
 
@@ -180,6 +190,7 @@ void ExtensionsToolbarButton::ToggleExtensionsMenu() {
   }
   extensions_menu_widget_ = menu->GetWeakPtr();
   extension_menu_observation_.Observe(menu);
+  extensions_toolbar_->OnMenuOpened();
 }
 
 bool ExtensionsToolbarButton::GetExtensionsMenuShowing() const {

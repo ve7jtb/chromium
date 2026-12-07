@@ -25,7 +25,6 @@
 #include "components/sync/service/sync_service.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
-#include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "url/gurl.h"
 
@@ -320,6 +319,8 @@ class ContextualCueingController : public TabListInterfaceObserver {
       scoped_unowned_user_data_;
 
   base::WeakPtrFactory<ContextualCueingController> weak_ptr_factory_{this};
+  base::WeakPtrFactory<ContextualCueingController> evaluation_weak_ptr_factory_{
+      this};
 };
 
 }  // namespace contextual_cueing

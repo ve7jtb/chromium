@@ -10,11 +10,9 @@
 #include "base/feature_list.h"
 #include "build/build_config.h"
 #include "chrome/browser/context_hub/features.h"
-#include "chrome/browser/launchpad/features.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/webui/context_hub/context_hub.mojom-features.h"
 #include "chrome/browser/ui/webui/context_hub/context_hub_page_handler.h"
-#include "chrome/common/chrome_features.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/context_hub_resources.h"
 #include "chrome/grit/context_hub_resources_map.h"
@@ -23,10 +21,10 @@
 #include "ui/webui/webui_util.h"
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/glic/actor/glic_actor_policy_checker.h"  // nogncheck
-#include "chrome/browser/glic/public/glic_enabling.h"             // nogncheck
-#include "chrome/browser/glic/public/glic_keyed_service.h"        // nogncheck
+#include "chrome/browser/launchpad/features.h"                    // nogncheck
+#include "chrome/browser/launchpad/launchpad_service.h"           // nogncheck
 #include "chrome/browser/ui/webui/favicon_source.h"               // nogncheck
+#include "chrome/browser/ui/webui/launchpad/launchpad_page_handler.h"  // nogncheck
 #include "chrome/browser/ui/webui/sanitized_image/sanitized_image_source.h"  // nogncheck
 #include "components/favicon_base/favicon_url_parser.h"
 #include "content/public/browser/url_data_source.h"
@@ -56,21 +54,15 @@ ContextHubUI::ContextHubUI(content::WebUI* web_ui)
   source->AddBoolean("kAutoTabGroups",
                      base::FeatureList::IsEnabled(
                          browser::context_hub::mojom::kAutoTabGroups));
-  source->AddBoolean(
-      "kAutoTodos",
-      base::FeatureList::IsEnabled(browser::context_hub::mojom::kAutoTodos));
+#if !BUILDFLAG(IS_ANDROID)
   source->AddBoolean("kLaunchpad", base::FeatureList::IsEnabled(
                                        launchpad::features::kLaunchpad));
-  bool can_act_on_web = false;
-#if !BUILDFLAG(IS_ANDROID)
-  if (base::FeatureList::IsEnabled(features::kGlicActor) &&
-      glic::GlicEnabling::IsEnabledForProfile(profile)) {
-    glic::GlicKeyedService* glic_service = glic::GlicKeyedService::Get(profile);
-    can_act_on_web = glic_service && glic_service->HasActorPolicyChecker() &&
-                     glic_service->actor_policy_checker().CanActOnWeb();
-  }
+  source->AddBoolean("can_act_on_web",
+                     launchpad::LaunchpadService::CanActOnWeb(profile));
+#else
+  source->AddBoolean("kLaunchpad", false);
+  source->AddBoolean("can_act_on_web", false);
 #endif
-  source->AddBoolean("can_act_on_web", can_act_on_web);
   source->AddBoolean(
       "kSmartSearch",
       base::FeatureList::IsEnabled(browser::context_hub::mojom::kSmartSearch));
@@ -109,6 +101,14 @@ void ContextHubUI::BindInterface(
   page_factory_receiver_.Bind(std::move(receiver));
 }
 
+#if !BUILDFLAG(IS_ANDROID)
+void ContextHubUI::BindInterface(
+    mojo::PendingReceiver<launchpad::mojom::PageHandlerFactory> receiver) {
+  launchpad_factory_receiver_.reset();
+  launchpad_factory_receiver_.Bind(std::move(receiver));
+}
+#endif
+
 void ContextHubUI::CreatePageHandler(
     mojo::PendingRemote<browser::context_hub::mojom::Page> page,
     mojo::PendingReceiver<browser::context_hub::mojom::PageHandler> handler) {
@@ -116,5 +116,14 @@ void ContextHubUI::CreatePageHandler(
       std::move(page), std::move(handler), Profile::FromWebUI(web_ui()),
       web_ui()->GetWebContents());
 }
+
+#if !BUILDFLAG(IS_ANDROID)
+void ContextHubUI::CreatePageHandler(
+    mojo::PendingRemote<launchpad::mojom::Page> page,
+    mojo::PendingReceiver<launchpad::mojom::PageHandler> handler) {
+  launchpad_page_handler_ = std::make_unique<LaunchpadPageHandler>(
+      std::move(handler), std::move(page), web_ui()->GetWebContents());
+}
+#endif
 
 WEB_UI_CONTROLLER_TYPE_IMPL(ContextHubUI)

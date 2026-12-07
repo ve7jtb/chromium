@@ -18,8 +18,6 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_execute_tool_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_model_context_get_tool_options.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_model_context_register_tool_options.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_model_context_tool.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_script_runner.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_annotations.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_execute_callback.h"
@@ -42,6 +40,7 @@
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/probe/core_probes.h"
 #include "third_party/blink/renderer/core/script_tools/dom_model_context.h"
+#include "third_party/blink/renderer/core/script_tools/dom_tool_manager.h"
 #include "third_party/blink/renderer/core/script_tools/model_context_supplement.h"
 #include "third_party/blink/renderer/core/script_tools/model_context_tool_invocation.h"
 #include "third_party/blink/renderer/core/script_tools/script_tool_context.h"
@@ -54,6 +53,7 @@
 #include "third_party/blink/renderer/platform/json/json_values.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/scheduler/public/task_attribution_tracker.h"
+#include "third_party/blink/renderer/platform/timer.h"
 #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 #include "third_party/blink/renderer/platform/wtf/text/ascii_ctype.h"
@@ -87,13 +87,14 @@ const char kDataErrorMessage[] = "Failed to parse tool input arguments.";
 const char kOperationErrorMessage[] = "Tool execution failed.";
 const char kAbortErrorMessage[] = "Tool execution aborted.";
 
-// Matches the default of the timeout used by the actor stack in the browser
-// when the agent initiates an observation.
-constexpr base::TimeDelta kWaitForToolsWarningDelay = base::Seconds(10);
-const char kWaitForToolsWarningMessage[] =
-    "WebMCP: This page's tools have not been ready for 10 seconds, waiting on "
-    "a promise passed to waitForToolsUntil(). Agents delay using the page "
-    "until its tools are ready, and may stop waiting before then.";
+// How long a promise passed to `waitForToolsUntil()` can keep this document's
+// tools not ready, so a promise that never settles doesn't keep them not ready
+// for the document's lifetime. Matches the default of the timeout used by the
+// actor stack in the browser when the agent initiates an observation.
+constexpr base::TimeDelta kWaitForToolsPromiseExpiry = base::Seconds(10);
+const char kWaitForToolsPromiseExpiredMessage[] =
+    "WebMCP: A promise passed to waitForToolsUntil() did not settle within 10 "
+    "seconds, so it no longer keeps this page's tools not ready.";
 
 // `input` must be a non-empty, non-null object.
 String ValidateAndStringifyValue(ScriptState* script_state,
@@ -186,7 +187,7 @@ String ComputeScriptToolResult(const Document& document) {
   }
 
   builder.Append("]");
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 // Returns the key for `token` in `ModelContext::pending_resumptions_`.
@@ -317,23 +318,50 @@ class ModelContext::ToolFunctionFinishedCallback
   const bool success_;
 };
 
-class ModelContext::WaitForToolsSettled final
-    : public ThenCallable<IDLAny, WaitForToolsSettled> {
+class ModelContext::PendingWaitForToolsPromise final
+    : public ThenCallable<IDLAny, PendingWaitForToolsPromise> {
  public:
-  explicit WaitForToolsSettled(ModelContext* model_context)
-      : model_context_(model_context) {}
+  // `source_location` is where `waitForToolsUntil()` was called.
+  PendingWaitForToolsPromise(
+      ModelContext* model_context,
+      scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+      SourceLocation* source_location)
+      : model_context_(model_context),
+        source_location_(source_location),
+        expiry_timer_(std::move(task_runner),
+                      this,
+                      &PendingWaitForToolsPromise::OnExpiryTimerFired) {
+    expiry_timer_.StartOneShot(kWaitForToolsPromiseExpiry, FROM_HERE);
+  }
 
   void React(ScriptState*, ScriptValue) {
-    model_context_->OnWaitForToolsPromiseSettled();
+    expiry_timer_.Stop();
+    model_context_->StopWaitingOnPromise(this);
   }
 
   void Trace(Visitor* visitor) const override {
-    ThenCallable<IDLAny, WaitForToolsSettled>::Trace(visitor);
+    ThenCallable<IDLAny, PendingWaitForToolsPromise>::Trace(visitor);
     visitor->Trace(model_context_);
+    visitor->Trace(source_location_);
+    visitor->Trace(expiry_timer_);
   }
 
  private:
+  void OnExpiryTimerFired(TimerBase*) {
+    if (!model_context_->StopWaitingOnPromise(this) ||
+        !model_context_->document_->IsActive()) {
+      return;
+    }
+    model_context_->GetExecutionContext()->AddConsoleMessage(
+        MakeGarbageCollected<ConsoleMessage>(
+            mojom::blink::ConsoleMessageSource::kJavaScript,
+            mojom::blink::ConsoleMessageLevel::kWarning,
+            kWaitForToolsPromiseExpiredMessage, source_location_));
+  }
+
   Member<ModelContext> model_context_;
+  Member<SourceLocation> source_location_;
+  HeapTaskRunnerTimer<PendingWaitForToolsPromise> expiry_timer_;
 };
 
 // static
@@ -347,11 +375,7 @@ ModelContext::ModelContext(Document& document)
       task_runner_(document.GetTaskRunner(TaskType::kUserInteraction)),
       script_tool_host_remote_(document.GetExecutionContext()),
       model_context_host_remote_(document.GetExecutionContext()),
-      model_context_receiver_(this, document.GetExecutionContext()),
-      wait_for_tools_warning_timer_(
-          task_runner_,
-          this,
-          &ModelContext::OnWaitForToolsWarningTimerFired) {
+      model_context_receiver_(this, document.GetExecutionContext()) {
   // Documents without a frame can share another document's execution context,
   // but must not bind to that document's browser host.
   if (!document.GetFrame()) {
@@ -373,10 +397,17 @@ void ModelContext::ForEachScriptTool(
   }
 }
 
-ScriptPromise<IDLUndefined> ModelContext::registerTool(
+ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
     ScriptState* script_state,
-    ModelContextTool* tool,
-    ModelContextRegisterToolOptions* options) {
+    const String& name,
+    const String& title,
+    const String& description,
+    ScriptObject input_schema_object,
+    ScriptObject output_schema_object,
+    const ToolAnnotations* annotations,
+    V8ToolExecuteCallback* execute,
+    const Vector<String>& exposed_to,
+    AbortSignal* signal) {
   if (!document_->IsActive()) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
@@ -392,22 +423,22 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
                           kPermissionPolicyNotEnabledErrorMessage));
   }
 
-  if (FindToolDataByName(tool->name())) {
+  if (FindToolDataByName(name)) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
                                            "Duplicate tool name"));
   }
 
-  if (!IsValidScriptToolName(tool->name().Utf8())) {
+  if (!IsValidScriptToolName(name.Utf8())) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
                                            "Invalid tool name"));
   }
 
-  if (!tool->description() ||
-      StripLeadingAndTrailingHtmlSpaces(tool->description()).empty()) {
+  if (!description.IsNull() &&
+      StripLeadingAndTrailingHtmlSpaces(description).empty()) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
@@ -415,10 +446,10 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
   }
 
   String input_schema;
-  if (tool->hasInputSchema()) {
+  if (!input_schema_object.IsEmpty()) {
     input_schema = ValidateAndStringifyValue(
         script_state, PassThroughException(script_state->GetIsolate()),
-        tool->inputSchema(), "input schema");
+        input_schema_object, "input schema");
     if (!input_schema) {
       // Exception already thrown by ValidateAndStringifyValue.
       return EmptyPromise();
@@ -426,10 +457,10 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
   }
 
   String output_schema;
-  if (tool->hasOutputSchema()) {
+  if (!output_schema_object.IsEmpty()) {
     output_schema = ValidateAndStringifyValue(
         script_state, PassThroughException(script_state->GetIsolate()),
-        tool->outputSchema(), "output schema");
+        output_schema_object, "output schema");
     if (!output_schema) {
       // Exception already thrown by ValidateAndStringifyValue.
       return EmptyPromise();
@@ -450,7 +481,7 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
   // Likewise, that script could have registered a tool with the same name, so
   // check for a duplicate again. Otherwise, the browser would receive two tools
   // with the same name from this document, and kill the renderer.
-  if (FindToolDataByName(tool->name())) {
+  if (FindToolDataByName(name)) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
@@ -461,24 +492,22 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
       MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(script_state);
   ScriptPromise promise = resolver->Promise();
 
-  if (options && options->hasSignal() && options->signal()->aborted()) {
-    resolver->Reject(options->signal()->reason(script_state));
+  if (signal && signal->aborted()) {
+    resolver->Reject(signal->reason(script_state));
     return promise;
   }
 
   Vector<scoped_refptr<const SecurityOrigin>> exposed_origins;
-  if (options && options->hasExposedTo()) {
-    for (const String& origin_str : options->exposedTo()) {
-      scoped_refptr<const SecurityOrigin> origin =
-          SecurityOrigin::CreateFromString(origin_str);
-      if (!origin->IsPotentiallyTrustworthy()) {
-        resolver->RejectWithDOMException(
-            DOMExceptionCode::kSecurityError,
-            "Only secure origins are allowed in the exposedTo list.");
-        return promise;
-      }
-      exposed_origins.push_back(origin);
+  for (const String& origin_str : exposed_to) {
+    scoped_refptr<const SecurityOrigin> origin =
+        SecurityOrigin::CreateFromString(origin_str);
+    if (!origin->IsPotentiallyTrustworthy()) {
+      resolver->RejectWithDOMException(
+          DOMExceptionCode::kSecurityError,
+          "Only secure origins are allowed in the exposedTo list.");
+      return promise;
     }
+    exposed_origins.push_back(origin);
   }
 
   // Mint the tool's identity up-front, so that the unregistration abort
@@ -486,8 +515,7 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
   const ScriptToolToken tool_id;
 
   AbortSignal::AlgorithmHandle* abort_handle = nullptr;
-  if (options && options->hasSignal()) {
-    AbortSignal* signal = options->signal();
+  if (signal) {
     CHECK(!signal->aborted());
 
     // Grab the `AlgorithmHandle` and tie its lifetime to `ToolData` farther
@@ -497,40 +525,42 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
             this, tool_id, resolver, signal));
   }
 
-  auto natural_language_properties =
-      mojom::blink::NaturalLanguageProperties::New();
-  // If `tool` is not provided, the null string fallback is treated as a
-  // nullable member by mojo.
-  natural_language_properties->title =
-      tool->hasTitle() ? tool->title() : String();
-  natural_language_properties->description = tool->description();
-  natural_language_properties->input_schema = input_schema;
-  natural_language_properties->output_schema = output_schema;
-
-  if (tool->hasAnnotations()) {
-    auto annotations = mojom::blink::ScriptToolAnnotations::New();
-    CHECK(tool->annotations()->hasReadOnlyHint());
-    annotations->read_only = tool->annotations()->readOnlyHint();
-    CHECK(tool->annotations()->hasUntrustedContentHint());
-    annotations->untrusted_content =
-        tool->annotations()->untrustedContentHint();
-    CHECK(tool->annotations()->hasConsequentialHint());
-    annotations->consequential = tool->annotations()->consequentialHint();
-    CHECK(tool->annotations()->hasDebugging());
-    annotations->debugging = tool->annotations()->debugging();
-    natural_language_properties->annotations = std::move(annotations);
-  }
-
   auto script_tool = mojom::blink::ScriptTool::New();
   script_tool->tool_id = tool_id;
-  script_tool->name = tool->name();
-  script_tool->natural_language_properties =
-      std::move(natural_language_properties);
+  script_tool->name = name;
   script_tool->exposed_origins = std::move(exposed_origins);
+
+  if (!description.IsNull()) {
+    auto natural_language_properties =
+        mojom::blink::NaturalLanguageProperties::New();
+    // If `title` is not provided, the null string is treated as a nullable
+    // member by mojo.
+    natural_language_properties->title = title;
+    natural_language_properties->description = description;
+    natural_language_properties->input_schema = input_schema;
+    natural_language_properties->output_schema = output_schema;
+
+    if (annotations) {
+      auto script_tool_annotations = mojom::blink::ScriptToolAnnotations::New();
+      CHECK(annotations->hasReadOnlyHint());
+      script_tool_annotations->read_only = annotations->readOnlyHint();
+      CHECK(annotations->hasUntrustedContentHint());
+      script_tool_annotations->untrusted_content =
+          annotations->untrustedContentHint();
+      CHECK(annotations->hasConsequentialHint());
+      script_tool_annotations->consequential = annotations->consequentialHint();
+      CHECK(annotations->hasDebugging());
+      script_tool_annotations->debugging = annotations->debugging();
+      natural_language_properties->annotations =
+          std::move(script_tool_annotations);
+    }
+    script_tool->natural_language_properties =
+        std::move(natural_language_properties);
+  }
 
   auto* tool_data = MakeGarbageCollected<ToolData>(
       base::PassKey<ModelContext>(), std::move(script_tool),
-      /*v8_tool_function=*/tool->execute(),
+      /*v8_tool_function=*/execute,
       CaptureSourceLocation(ExecutionContext::From(script_state)),
       abort_handle);
 
@@ -595,36 +625,25 @@ void ModelContext::waitForToolsUntil(ScriptState* script_state,
     return;
   }
 
-  ++unsettled_wait_for_tools_promises_;
-  if (unsettled_wait_for_tools_promises_ == 1) {
+  if (pending_wait_for_tools_.empty()) {
     model_context_host_remote_->SetScriptToolsReady(/*ready=*/false);
-    wait_for_tools_warning_timer_.StartOneShot(kWaitForToolsWarningDelay,
-                                               FROM_HERE);
   }
-  auto* settled = MakeGarbageCollected<WaitForToolsSettled>(this);
-  promise.Then(script_state, settled, settled);
+  auto* pending = MakeGarbageCollected<PendingWaitForToolsPromise>(
+      this, task_runner_, CaptureSourceLocation(execution_context));
+  pending_wait_for_tools_.insert(pending);
+  promise.Then(script_state, pending, pending);
 }
 
-void ModelContext::OnWaitForToolsPromiseSettled() {
-  CHECK_GT(unsettled_wait_for_tools_promises_, 0u);
-  if (--unsettled_wait_for_tools_promises_ > 0) {
-    return;
+bool ModelContext::StopWaitingOnPromise(PendingWaitForToolsPromise* pending) {
+  auto it = pending_wait_for_tools_.find(pending);
+  if (it == pending_wait_for_tools_.end()) {
+    return false;
   }
-  wait_for_tools_warning_timer_.Stop();
-  if (!document_->IsActive()) {
-    return;
+  pending_wait_for_tools_.erase(it);
+  if (pending_wait_for_tools_.empty() && document_->IsActive()) {
+    model_context_host_remote_->SetScriptToolsReady(/*ready=*/true);
   }
-  model_context_host_remote_->SetScriptToolsReady(/*ready=*/true);
-}
-
-void ModelContext::OnWaitForToolsWarningTimerFired(TimerBase*) {
-  if (!document_->IsActive()) {
-    return;
-  }
-  GetExecutionContext()->AddConsoleMessage(MakeGarbageCollected<ConsoleMessage>(
-      mojom::blink::ConsoleMessageSource::kJavaScript,
-      mojom::blink::ConsoleMessageLevel::kWarning,
-      kWaitForToolsWarningMessage));
+  return true;
 }
 
 std::optional<ScriptToolDeclaration> ModelContext::GetScriptToolDeclaration(
@@ -734,11 +753,7 @@ bool ModelContext::ExecuteTool(ToolInvocationToken invocation_id,
   // ExecuteDeclarativeTool(), so by the time the event is fired, the form will
   // be populated.
   // This is a synchronous, non-cancelable event.
-  if (DOMModelContext* dom_model_context =
-          ModelContextSupplement::DOMModelContextIfExists(*document_)) {
-    dom_model_context->DispatchEvent(
-        *ToolActivatedEvent::Create(event_type_names::kToolactivated, name));
-  }
+  DispatchToolActivatedEvent(name);
 
   return success;
 }
@@ -808,11 +823,7 @@ bool ModelContext::CancelTool(ToolInvocationToken invocation_id) {
   }
 
   // Dispatch the synchronous toolcancel event for both types of tools.
-  if (DOMModelContext* dom_model_context =
-          ModelContextSupplement::DOMModelContextIfExists(*document_)) {
-    dom_model_context->DispatchEvent(
-        *ToolCancelEvent::Create(event_type_names::kToolcancel, tool_name));
-  }
+  DispatchToolCancelEvent(tool_name);
 
   return true;
 }
@@ -1169,10 +1180,32 @@ void ModelContext::RunResumedScriptTool(
                     },
                     std::move(callback)));
 
+  DispatchToolActivatedEvent(tool_name);
+}
+
+void ModelContext::DispatchToolActivatedEvent(const String& tool_name) {
   if (DOMModelContext* dom_model_context =
           ModelContextSupplement::DOMModelContextIfExists(*document_)) {
     dom_model_context->DispatchEvent(*ToolActivatedEvent::Create(
         event_type_names::kToolactivated, tool_name));
+  }
+  if (DOMToolManager* dom_tool_manager =
+          ModelContextSupplement::DOMToolManagerIfExists(*document_)) {
+    dom_tool_manager->DispatchEvent(*ToolActivatedEvent::Create(
+        event_type_names::kToolactivated, tool_name));
+  }
+}
+
+void ModelContext::DispatchToolCancelEvent(const String& tool_name) {
+  if (DOMModelContext* dom_model_context =
+          ModelContextSupplement::DOMModelContextIfExists(*document_)) {
+    dom_model_context->DispatchEvent(
+        *ToolCancelEvent::Create(event_type_names::kToolcancel, tool_name));
+  }
+  if (DOMToolManager* dom_tool_manager =
+          ModelContextSupplement::DOMToolManagerIfExists(*document_)) {
+    dom_tool_manager->DispatchEvent(
+        *ToolCancelEvent::Create(event_type_names::kToolcancel, tool_name));
   }
 }
 
@@ -1616,7 +1649,7 @@ void ModelContext::Trace(Visitor* visitor) const {
   visitor->Trace(script_tool_host_remote_);
   visitor->Trace(model_context_host_remote_);
   visitor->Trace(model_context_receiver_);
-  visitor->Trace(wait_for_tools_warning_timer_);
+  visitor->Trace(pending_wait_for_tools_);
 }
 
 const String& ToolData::Name() const {

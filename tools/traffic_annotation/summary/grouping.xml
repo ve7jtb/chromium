@@ -80,11 +80,6 @@ after discussions on the right group.
       <annotation id="cros_recovery_image_download"/>
     </sender>
     <sender name="ChromeOS Printers Manager">
-      <annotation id="printing_oauth2_first_token_request"/>
-      <annotation id="printing_oauth2_metadata_request"/>
-      <annotation id="printing_oauth2_next_token_request"/>
-      <annotation id="printing_oauth2_registration_request"/>
-      <annotation id="printing_oauth2_token_exchange_request"/>
       <annotation id="printing_server_printers_query"/>
     </sender>
     <sender name="Report using PSM">
@@ -312,7 +307,6 @@ after discussions on the right group.
       <annotation id="contextual_search_resolve_debug"/>
       <annotation id="help_me_read_request"/>
       <annotation id="chrome_data_sharing_preview"/>
-      <annotation id="lens_overlay_save"/>
       <annotation id="iwa_dev_tools_installation_web_bundle"/>
       <annotation id="remoting_cloud_send_heartbeat"/>
       <annotation id="remoting_cloud_update_remote_access_host"/>
@@ -393,6 +387,7 @@ after discussions on the right group.
       <annotation id="device_management_reporting"/>
       <annotation id="device_management_remote_commands"/>
       <annotation id="private_verification_tokens_service_get_tokens"/>
+      <annotation id="private_verification_tokens_service_get_proxied_tokens"/>
       <annotation id="skills_fetcher"/>
       <annotation id="web_app_custom_icon_fetcher"/>
       <annotation id="suggestions_powered_by_ai"/>
@@ -447,6 +442,7 @@ after discussions on the right group.
       <annotation id="actor_file_upload_tool"/>
       <annotation id="context_hub_memory_bank_image_fetch"/>
       <annotation id="android_connectivity_detector"/>
+      <annotation id="proxy_config_mac_resolver"/>
     </sender>
   </group>
   <group name="Admin Features">

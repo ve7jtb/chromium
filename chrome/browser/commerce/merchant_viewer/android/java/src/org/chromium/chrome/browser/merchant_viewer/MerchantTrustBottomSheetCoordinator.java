@@ -18,6 +18,7 @@ import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.build.annotations.EnsuresNonNull;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.ui.favicon.FaviconHelper;
@@ -39,13 +40,25 @@ import org.chromium.url.GURL;
 /** Coordinator for managing the merchant trust bottom sheet experience. */
 @NullMarked
 public class MerchantTrustBottomSheetCoordinator implements View.OnLayoutChangeListener {
+    // Height components of BottomSheetView's built-in @id/handlebar:
+    // - bottom_sheet.xml: 6dp paddingTop + 4dp @drawable/drag_handlebar.
+    // - bottom_sheet_desktop.xml: 2 * bottom_sheet_handlebar_padding_vertical_desktop
+    //   + 4dp @drawable/drag_handlebar.
+    // These literals must be kept in sync with bottom_sheet.xml and drag_handlebar.xml.
+    // TODO(crbug.com/582307863): Query the handlebar height from BottomSheetController once
+    // exposed.
+    private static final float PHONE_HANDLEBAR_PADDING_TOP_DP = 6f;
+    private static final float HANDLEBAR_DRAWABLE_HEIGHT_DP = 4f;
+
     private final Context mContext;
+    private final WindowAndroid mWindowAndroid;
     private final BottomSheetController mBottomSheetController;
     private final View mLayoutView;
     private final MerchantTrustMetrics mMetrics;
     private final IntentRequestTracker mIntentRequestTracker;
+    private final NonNullObservableSupplier<Profile> mProfileSupplier;
 
-    private MerchantTrustBottomSheetMediator mMediator;
+    private @Nullable MerchantTrustBottomSheetMediator mMediator;
     private @Nullable BottomSheetObserver mBottomSheetObserver;
     private @Nullable MerchantTrustBottomSheetContent mSheetContent;
     private int mCurrentMaxViewHeight;
@@ -74,20 +87,36 @@ public class MerchantTrustBottomSheetCoordinator implements View.OnLayoutChangeL
             IntentRequestTracker intentRequestTracker,
             NonNullObservableSupplier<Profile> profileSupplier) {
         mContext = context;
+        mWindowAndroid = windowAndroid;
         mBottomSheetController = bottomSheetController;
         mLayoutView = layoutView;
         mMetrics = metrics;
         mIntentRequestTracker = intentRequestTracker;
+        mProfileSupplier = profileSupplier;
 
-        mMediator =
-                new MerchantTrustBottomSheetMediator(
-                        context, windowAndroid, metrics, profileSupplier, new FaviconHelper());
+        if (!ChromeFeatureList.sClankStartupTabOptimizations.isEnabled()) {
+            getOrCreateMediator();
+        }
+    }
+
+    @EnsuresNonNull("mMediator")
+    private MerchantTrustBottomSheetMediator getOrCreateMediator() {
+        if (mMediator == null) {
+            mMediator =
+                    new MerchantTrustBottomSheetMediator(
+                            mContext,
+                            mWindowAndroid,
+                            mMetrics,
+                            mProfileSupplier,
+                            new FaviconHelper());
+        }
+        return mMediator;
     }
 
     /** Displays the details tab sheet. */
     public void requestOpenSheet(GURL url, String title, Runnable onBottomSheetDismissed) {
         setupSheet(onBottomSheetDismissed);
-        mMediator.navigateToUrl(url, title);
+        getOrCreateMediator().navigateToUrl(url, title);
         mBottomSheetController.requestShowContent(assumeNonNull(mSheetContent), true);
     }
 
@@ -116,13 +145,15 @@ public class MerchantTrustBottomSheetCoordinator implements View.OnLayoutChangeL
                     }
                 });
 
-        mMediator.setupSheetWebContents(mThinWebView, mToolbarModel);
+        MerchantTrustBottomSheetMediator mediator = getOrCreateMediator();
+        mediator.setupSheetWebContents(mThinWebView, mToolbarModel);
         mSheetContent =
                 new MerchantTrustBottomSheetContent(
                         mToolbarView.getView(),
                         mThinWebView.getView(),
-                        () -> mMediator.getVerticalScrollOffset(),
+                        mediator::getVerticalScrollOffset,
                         this::closeSheet);
+        setThinWebViewLayout();
 
         mBottomSheetObserver =
                 new BottomSheetObserver() {
@@ -180,12 +211,14 @@ public class MerchantTrustBottomSheetCoordinator implements View.OnLayoutChangeL
         if (mBottomSheetObserver != null) {
             mBottomSheetController.removeObserver(mBottomSheetObserver);
         }
-        closeSheet();
         if (mSheetContent != null) {
+            closeSheet();
             mSheetContent.destroy();
         }
         mSheetContent = null;
-        mMediator.destroyWebContents();
+        if (mMediator != null) {
+            mMediator.destroyWebContents();
+        }
         if (mThinWebView != null) {
             mThinWebView.destroy();
         }
@@ -205,15 +238,12 @@ public class MerchantTrustBottomSheetCoordinator implements View.OnLayoutChangeL
                         new ThinWebViewConstraints(),
                         mIntentRequestTracker,
                         /* enablePermissionRequests= */ false);
-        setThinWebViewLayout();
     }
 
     private void setThinWebViewLayout() {
         assumeNonNull(mThinWebView);
         assumeNonNull(mToolbarView);
-        int height =
-                (int) (getMaxViewHeight() * MerchantTrustBottomSheetContent.FULL_HEIGHT_RATIO)
-                        - mToolbarView.getToolbarHeightPx();
+        int height = calculateThinWebViewHeight(getMaxViewHeight());
         mThinWebView
                 .getView()
                 .setLayoutParams(
@@ -221,6 +251,27 @@ public class MerchantTrustBottomSheetCoordinator implements View.OnLayoutChangeL
         ViewGroup.MarginLayoutParams params =
                 (ViewGroup.MarginLayoutParams) mThinWebView.getView().getLayoutParams();
         params.topMargin = mToolbarView.getToolbarHeightPx();
+    }
+
+    private int calculateThinWebViewHeight(int maxViewHeight) {
+        assumeNonNull(mToolbarView);
+        return Math.max(
+                0,
+                (int) (maxViewHeight * MerchantTrustBottomSheetContent.FULL_HEIGHT_RATIO)
+                        - mToolbarView.getToolbarHeightPx()
+                        - getHandlebarHeightPx());
+    }
+
+    private int getHandlebarHeightPx() {
+        int drawableHeightPx = ViewUtils.dpToPx(mContext, HANDLEBAR_DRAWABLE_HEIGHT_DP);
+        if (mBottomSheetController.isLargeFormFactorUiEnabled(mSheetContent)) {
+            int verticalPaddingPx =
+                    mContext.getResources()
+                            .getDimensionPixelSize(
+                                    R.dimen.bottom_sheet_handlebar_padding_vertical_desktop);
+            return 2 * verticalPaddingPx + drawableHeightPx;
+        }
+        return ViewUtils.dpToPx(mContext, PHONE_HANDLEBAR_PADDING_TOP_DP) + drawableHeightPx;
     }
 
     @EnsuresNonNull({"mToolbarView", "mToolbarModel"})
@@ -266,9 +317,7 @@ public class MerchantTrustBottomSheetCoordinator implements View.OnLayoutChangeL
         // This should never be more than the tab height for it to function correctly.
         // We scale it by |FULL_HEIGHT_RATIO| to make the size equal to that of
         // ThinWebView and so it can leave a portion of the page below it visible.
-        layoutParams.height =
-                (int) (maxViewHeight * MerchantTrustBottomSheetContent.FULL_HEIGHT_RATIO)
-                        - mToolbarView.getToolbarHeightPx();
+        layoutParams.height = calculateThinWebViewHeight(maxViewHeight);
         ViewUtils.requestLayout(
                 mThinWebView.getView(), "MerchantTrustBottomSheetCoordinator.onLayoutChange");
         mCurrentMaxViewHeight = maxViewHeight;
@@ -276,5 +325,9 @@ public class MerchantTrustBottomSheetCoordinator implements View.OnLayoutChangeL
 
     void setMediatorForTesting(MerchantTrustBottomSheetMediator mediator) {
         mMediator = mediator;
+    }
+
+    @Nullable MerchantTrustBottomSheetMediator getMediatorForTesting() {
+        return mMediator;
     }
 }

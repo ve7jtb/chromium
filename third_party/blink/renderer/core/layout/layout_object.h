@@ -495,6 +495,19 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
   // Return the nearest fragmentation context root, if any.
   LayoutBox* ContainingFragmentationContextRoot() const;
 
+  class InLayoutScope {
+    STACK_ALLOCATED();
+
+   public:
+    explicit InLayoutScope(LayoutObject* obj) : object_(obj) {
+      object_->SetBeingLaidOut(true);
+    }
+    ~InLayoutScope() { object_->SetBeingLaidOut(false); }
+
+   private:
+    LayoutObject* object_;
+  };
+
 #if DCHECK_IS_ON()
   void SetHasAXObject(bool flag) {
     NOT_DESTROYED();
@@ -3194,9 +3207,15 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
       layout_object_.needs_paint_property_update_ = true;
     }
 
+    // Same as LayoutObject::AddSubtreePaintPropertyUpdateReason(), but does not
+    // mark self or ancestors as needing a paint property update.
     void AddSubtreePaintPropertyUpdateReason(
         SubtreePaintPropertyUpdateReason reason) {
-      layout_object_.AddSubtreePaintPropertyUpdateReason(reason);
+      DCHECK(!layout_object_.GetDocument().InvalidationDisallowed());
+      DCHECK_LE(static_cast<unsigned>(reason),
+                1u << (kSubtreePaintPropertyUpdateReasonsBitfieldWidth - 1));
+      layout_object_.subtree_paint_property_update_reasons_ |=
+          static_cast<unsigned>(reason);
     }
 
     void UpdateInsideBlockingTouchEventHandler(bool inside) {
@@ -3365,6 +3384,19 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
     NOT_DESTROYED();
     auto* context = GetDisplayLockContext();
     return context && !context->ShouldPaintChildren();
+  }
+
+  void SetBeingLaidOut(bool b) {
+    NOT_DESTROYED();
+    if (RuntimeEnabledFeatures::ReentrantLayoutCheckEnabled()) {
+      CHECK_NE(being_laid_out_, b);
+    }
+    being_laid_out_ = b;
+  }
+
+  bool BeingLaidOut() const {
+    NOT_DESTROYED();
+    return being_laid_out_;
   }
 
   bool BeingDestroyed() const {
@@ -4015,6 +4047,9 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
   // observer.
   unsigned registered_as_first_line_image_observer_ : 1 = false;
 
+  // True if currently inside BlockNode::Layout().
+  unsigned being_laid_out_ : 1 = false;
+
   // True before calling `WillBeDestroyed()`.
   unsigned being_destroyed_ : 1 = false;
 
@@ -4173,11 +4208,12 @@ inline void LayoutObject::ClearNeedsLayoutWithoutPaintInvalidation() {
   if (!ChildLayoutBlockedByDisplayLock()) {
     SetChildNeedsFullLayout(false);
     SetNeedsSimplifiedLayout(false);
-  } else if (!ChildNeedsFullLayout() && !NeedsSimplifiedLayout()) {
+  } else if (!ChildNeedsFullLayout()) {
     // We aren't clearing the child dirty bits because the node is locked and
-    // layout for children is not done. If the children aren't dirty,  we need
-    // to notify the display lock that child traversal was blocked so that when
-    // the subtree gets updated/unlocked we will traverse the children.
+    // layout for children was skipped. If ChildNeedsFullLayout() is already
+    // set, the next unlocked layout is already guaranteed to perform full
+    // child layout. Otherwise, notify the display lock so it marks full child
+    // layout when the subtree is updated or unlocked.
     auto* context = GetDisplayLockContext();
     DCHECK(context);
     context->NotifyChildLayoutWasBlocked();

@@ -159,7 +159,7 @@ public class NestedLayoutDelegateUnitTest {
     @Test
     public void testOnTabAdded_TabInExpandedGroup() {
         setupTabsInModel(mTab1);
-        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         when(mTabModel.getTabGroupCollapsed(TabGroupId.fromRawToken(TAB_GROUP_ID)))
                 .thenReturn(false);
 
@@ -174,7 +174,7 @@ public class NestedLayoutDelegateUnitTest {
     @Test
     public void testOnTabAdded_TabInCollapsedGroup_NewHeader() {
         setupTabsInModel(mTab1);
-        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         when(mTabModel.getTabGroupCollapsed(TabGroupId.fromRawToken(TAB_GROUP_ID)))
                 .thenReturn(true);
 
@@ -190,7 +190,7 @@ public class NestedLayoutDelegateUnitTest {
     public void testOnTabAdded_TabInCollapsedGroup_HeaderAlreadyExists() {
         addGroupHeaderToModelList(TAB1_ID);
         setupTabsInModel(mTab1, mTab2);
-        when(mTab2.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab2.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         when(mTabModel.getTabGroupCollapsed(TabGroupId.fromRawToken(TAB_GROUP_ID)))
                 .thenReturn(true);
 
@@ -225,7 +225,7 @@ public class NestedLayoutDelegateUnitTest {
 
     @Test
     public void testDidAddTab_FromRestore() {
-        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         addTabToModelList(TAB1_ID, TAB_GROUP_ID);
 
         mDelegate.didAddTab(mTab1, TabLaunchType.FROM_RESTORE);
@@ -342,7 +342,7 @@ public class NestedLayoutDelegateUnitTest {
         addTabToModelList(TAB1_ID, TAB_GROUP_ID);
         addTabToModelList(TAB2_ID, TAB_GROUP_ID);
 
-        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         when(mTabModel.containsTabGroup(TabGroupId.fromOptionalToken(TAB_GROUP_ID)))
                 .thenReturn(true);
 
@@ -429,7 +429,7 @@ public class NestedLayoutDelegateUnitTest {
 
     @Test
     public void testDidMoveTab_InGroup_NoOp() {
-        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         addTabToModelList(TAB1_ID, TAB_GROUP_ID);
         addTabToModelList(TAB2_ID, TAB_GROUP_ID);
 
@@ -464,7 +464,7 @@ public class NestedLayoutDelegateUnitTest {
 
     @Test
     public void testDidChangeTabGroupTitle() {
-        mDelegate.didChangeTabGroupTitle(TAB_GROUP_ID, "New Title");
+        mDelegate.didChangeTabGroupTitle(TabGroupId.fromRawToken(TAB_GROUP_ID), "New Title");
         verify(mMediator).updateTabGroupTitle(TAB_GROUP_ID);
     }
 
@@ -472,11 +472,14 @@ public class NestedLayoutDelegateUnitTest {
     public void testDidChangeTabGroupColor() {
         PropertyModel headerModel = addGroupHeaderToModelList(TAB1_ID);
 
-        mDelegate.didChangeTabGroupColor(TAB_GROUP_ID, TabGroupColorId.BLUE);
+        mDelegate.didChangeTabGroupColor(
+                TabGroupId.fromRawToken(TAB_GROUP_ID), TabGroupColorId.BLUE);
 
         verify(mMediator)
                 .updateTabGroupColorViewProvider(any(), eq(headerModel), eq(TabGroupColorId.BLUE));
-        verify(mMediator).updateColorForChildTabs(TAB_GROUP_ID, TabGroupColorId.BLUE);
+        verify(mMediator)
+                .updateColorForChildTabs(
+                        TabGroupId.fromRawToken(TAB_GROUP_ID), TabGroupColorId.BLUE);
     }
 
     @Test
@@ -488,10 +491,10 @@ public class NestedLayoutDelegateUnitTest {
 
         assertEquals(3, mModelList.size());
 
-        when(mTabModel.getTabCountForGroup(TabGroupId.fromOptionalToken(TAB_GROUP_ID)))
-                .thenReturn(2);
+        TabGroupId tabGroupId = TabGroupId.fromRawToken(TAB_GROUP_ID);
+        when(mTabModel.getTabCountForGroup(tabGroupId)).thenReturn(2);
 
-        mDelegate.didChangeTabGroupCollapsed(TAB_GROUP_ID, true, false);
+        mDelegate.didChangeTabGroupCollapsed(tabGroupId, true, false);
 
         assertTrue(headerModel.get(TabProperties.IS_COLLAPSED));
         assertEquals(1, mModelList.size());
@@ -507,13 +510,13 @@ public class NestedLayoutDelegateUnitTest {
 
         assertEquals(3, mModelList.size());
 
-        when(mTabModel.getTabCountForGroup(TabGroupId.fromOptionalToken(TAB_GROUP_ID)))
-                .thenReturn(2);
+        TabGroupId tabGroupId = TabGroupId.fromRawToken(TAB_GROUP_ID);
+        when(mTabModel.getTabCountForGroup(tabGroupId)).thenReturn(2);
 
-        mDelegate.didChangeTabGroupCollapsed(TAB_GROUP_ID, true, false);
+        mDelegate.didChangeTabGroupCollapsed(tabGroupId, true, false);
         assertEquals(1, mModelList.size());
 
-        mDelegate.didChangeTabGroupCollapsed(TAB_GROUP_ID, true, false);
+        mDelegate.didChangeTabGroupCollapsed(tabGroupId, true, false);
         assertEquals(1, mModelList.size());
     }
 
@@ -524,10 +527,11 @@ public class NestedLayoutDelegateUnitTest {
 
         assertEquals(1, mModelList.size());
 
-        mDelegate.didChangeTabGroupCollapsed(TAB_GROUP_ID, false, false);
+        TabGroupId tabGroupId = TabGroupId.fromRawToken(TAB_GROUP_ID);
+        mDelegate.didChangeTabGroupCollapsed(tabGroupId, false, false);
 
         assertFalse(headerModel.get(TabProperties.IS_COLLAPSED));
-        verify(mMediator).insertChildTabs(TAB_GROUP_ID, 0);
+        verify(mMediator).insertChildTabs(tabGroupId, 0);
     }
 
     @Test
@@ -563,9 +567,9 @@ public class NestedLayoutDelegateUnitTest {
         addTabToModelList(TAB1_ID, TAB_GROUP_ID);
         PropertyModel tab3Model = addTabToModelList(TAB3_ID, TAB_GROUP_ID);
 
-        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
 
-        mDelegate.didMoveTabOutOfGroup(mTab3, TAB_GROUP_ID);
+        mDelegate.didMoveTabOutOfGroup(mTab3, TabGroupId.fromRawToken(TAB_GROUP_ID));
 
         verify(mMediator).clearTabGroupProperties(tab3Model);
         verify(mMediator).updateTabGroupTitle(TAB_GROUP_ID);
@@ -578,11 +582,11 @@ public class NestedLayoutDelegateUnitTest {
         setupTabsInModel(mTab1, mTab3);
         addGroupHeaderToModelList(TAB1_ID);
 
-        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         when(mTabModel.getTabGroupCollapsed(TabGroupId.fromRawToken(TAB_GROUP_ID)))
                 .thenReturn(true);
 
-        mDelegate.didMoveTabOutOfGroup(mTab3, TAB_GROUP_ID);
+        mDelegate.didMoveTabOutOfGroup(mTab3, TabGroupId.fromRawToken(TAB_GROUP_ID));
 
         verify(mMediator).addTabInfoToModelForTab(mTab3, 1);
     }
@@ -594,9 +598,9 @@ public class NestedLayoutDelegateUnitTest {
         PropertyModel tab1Model = addTabToModelList(TAB1_ID, TAB_GROUP_ID);
         addTabToModelList(TAB3_ID, TAB_GROUP_ID);
 
-        when(mTab3.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab3.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
 
-        mDelegate.didMoveTabOutOfGroup(mTab1, TAB_GROUP_ID);
+        mDelegate.didMoveTabOutOfGroup(mTab1, TabGroupId.fromRawToken(TAB_GROUP_ID));
 
         verify(mMediator).clearTabGroupProperties(tab1Model);
         verify(mMediator).updateTabGroupTitle(TAB_GROUP_ID);
@@ -614,17 +618,18 @@ public class NestedLayoutDelegateUnitTest {
         addTabToModelList(TAB1_ID, TAB_GROUP_ID);
         PropertyModel tab3Model = addTabToModelList(TAB3_ID, TAB_GROUP_ID);
 
-        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
 
         // When group removal is active, updateTabGroupTitle should be suppressed.
-        mDelegate.onTabGroupRemoving(TAB_GROUP_ID);
-        mDelegate.didMoveTabOutOfGroup(mTab3, TAB_GROUP_ID);
+        mDelegate.onTabGroupRemoving(TabGroupId.fromRawToken(TAB_GROUP_ID));
+        mDelegate.didMoveTabOutOfGroup(mTab3, TabGroupId.fromRawToken(TAB_GROUP_ID));
 
         verify(mMediator).clearTabGroupProperties(tab3Model);
         verify(mMediator, never()).updateTabGroupTitle(any());
 
-        mDelegate.didRemoveTabGroup(TAB_GROUP_ID, DidRemoveTabGroupReason.UNGROUP);
-        assertFalse(mDelegate.isRemovingTabGroup(TAB_GROUP_ID));
+        mDelegate.didRemoveTabGroup(
+                TabGroupId.fromRawToken(TAB_GROUP_ID), DidRemoveTabGroupReason.UNGROUP);
+        assertFalse(mDelegate.isRemovingTabGroup(TabGroupId.fromRawToken(TAB_GROUP_ID)));
     }
 
     @Test
@@ -633,7 +638,7 @@ public class NestedLayoutDelegateUnitTest {
         addGroupHeaderToModelList(TAB1_ID);
         PropertyModel tab1Model = addTabToModelList(TAB1_ID, TAB_GROUP_ID);
 
-        mDelegate.didMoveTabOutOfGroup(mTab1, TAB_GROUP_ID);
+        mDelegate.didMoveTabOutOfGroup(mTab1, TabGroupId.fromRawToken(TAB_GROUP_ID));
 
         verify(mMediator).clearTabGroupProperties(tab1Model);
     }
@@ -644,8 +649,8 @@ public class NestedLayoutDelegateUnitTest {
         PropertyModel tab1Model = addTabToModelList(TAB1_ID, null);
         PropertyModel tab2Model = addTabToModelList(TAB2_ID, null);
 
-        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID);
-        when(mTab2.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
+        when(mTab2.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(TAB_GROUP_ID)))
                 .thenReturn(List.of(mTab1, mTab2));
 
@@ -654,8 +659,12 @@ public class NestedLayoutDelegateUnitTest {
 
         assertEquals(TAB_GROUP_ID, tab1Model.get(TabProperties.TAB_GROUP_ID));
         assertEquals(TAB_GROUP_ID, tab2Model.get(TabProperties.TAB_GROUP_ID));
-        verify(mMediator).updateTabGroupProperties(tab1Model, TAB_GROUP_ID, TabGroupColorId.BLUE);
-        verify(mMediator).updateTabGroupProperties(tab2Model, TAB_GROUP_ID, TabGroupColorId.BLUE);
+        verify(mMediator)
+                .updateTabGroupProperties(
+                        tab1Model, TabGroupId.fromRawToken(TAB_GROUP_ID), TabGroupColorId.BLUE);
+        verify(mMediator)
+                .updateTabGroupProperties(
+                        tab2Model, TabGroupId.fromRawToken(TAB_GROUP_ID), TabGroupColorId.BLUE);
         verify(mMediator).addTabInfoToModelForGroup(mTab1, TAB_GROUP_ID, 0);
         verify(mMediator, times(2)).updateTabGroupTitle(TAB_GROUP_ID);
     }
@@ -668,14 +677,16 @@ public class NestedLayoutDelegateUnitTest {
         addTabToModelList(TAB2_ID, TAB_GROUP_ID);
         PropertyModel tab1Model = addTabToModelList(TAB3_ID, null);
 
-        when(mTab3.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab3.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(TAB_GROUP_ID)))
                 .thenReturn(List.of(mTab1, mTab2, mTab3));
 
         mDelegate.didMergeTabToGroup(mTab3, false);
 
         assertEquals(TAB_GROUP_ID, tab1Model.get(TabProperties.TAB_GROUP_ID));
-        verify(mMediator).updateTabGroupProperties(tab1Model, TAB_GROUP_ID, TabGroupColorId.BLUE);
+        verify(mMediator)
+                .updateTabGroupProperties(
+                        tab1Model, TabGroupId.fromRawToken(TAB_GROUP_ID), TabGroupColorId.BLUE);
         verify(mMediator).updateTabGroupTitle(TAB_GROUP_ID);
     }
 
@@ -687,7 +698,7 @@ public class NestedLayoutDelegateUnitTest {
 
         assertEquals(2, mModelList.size());
 
-        when(mTab3.getTabGroupId()).thenReturn(TAB_GROUP_ID);
+        when(mTab3.getTabGroupId()).thenReturn(TabGroupId.fromRawToken(TAB_GROUP_ID));
         when(mTabModel.getTabGroupCollapsed(TabGroupId.fromRawToken(TAB_GROUP_ID)))
                 .thenReturn(true);
         when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(TAB_GROUP_ID)))
@@ -712,7 +723,9 @@ public class NestedLayoutDelegateUnitTest {
         when(mTabModel.getTabAt(2)).thenReturn(mTab1);
 
         mDelegate.onTabGroupMoved(
-                TAB_GROUP_ID, /* tabModelOldIndex= */ 1, /* tabModelNewIndex= */ 0);
+                TabGroupId.fromRawToken(TAB_GROUP_ID),
+                /* tabModelOldIndex= */ 1,
+                /* tabModelNewIndex= */ 0);
 
         assertModelListTabIds(TAB2_ID, TAB2_ID, TAB3_ID, TAB1_ID);
     }
@@ -728,7 +741,9 @@ public class NestedLayoutDelegateUnitTest {
                 .thenReturn(2);
 
         mDelegate.onTabGroupMoved(
-                TAB_GROUP_ID, /* tabModelOldIndex= */ 0, /* tabModelNewIndex= */ 1);
+                TabGroupId.fromRawToken(TAB_GROUP_ID),
+                /* tabModelOldIndex= */ 0,
+                /* tabModelNewIndex= */ 1);
 
         assertModelListTabIds(TAB2_ID, TAB1_ID, TAB1_ID, TAB3_ID);
     }
@@ -743,11 +758,14 @@ public class NestedLayoutDelegateUnitTest {
         addGroupHeaderToModelListWithGroupId(TAB1_ID, groupId1);
         addTabToModelList(TAB1_ID, groupId1);
 
-        when(mTab2.getTabGroupId()).thenReturn(groupId2);
+        when(mTab2.getTabGroupId()).thenReturn(TabGroupId.fromOptionalToken(groupId2));
         when(mTabModel.getTabCountForGroup(TabGroupId.fromOptionalToken(groupId1))).thenReturn(1);
         when(mTabModel.getTabAt(1)).thenReturn(mTab2);
 
-        mDelegate.onTabGroupMoved(groupId1, /* tabModelOldIndex= */ 1, /* tabModelNewIndex= */ 0);
+        mDelegate.onTabGroupMoved(
+                TabGroupId.fromRawToken(groupId1),
+                /* tabModelOldIndex= */ 1,
+                /* tabModelNewIndex= */ 0);
 
         assertModelListTabIds(TAB1_ID, TAB1_ID, TAB2_ID, TAB2_ID);
     }
@@ -763,7 +781,9 @@ public class NestedLayoutDelegateUnitTest {
         when(mTabModel.getTabAt(2)).thenReturn(mTab1);
 
         mDelegate.onTabGroupMoved(
-                TAB_GROUP_ID, /* tabModelOldIndex= */ 1, /* tabModelNewIndex= */ 0);
+                TabGroupId.fromRawToken(TAB_GROUP_ID),
+                /* tabModelOldIndex= */ 1,
+                /* tabModelNewIndex= */ 0);
 
         assertModelListTabIds(TAB2_ID, TAB1_ID);
     }
@@ -775,7 +795,8 @@ public class NestedLayoutDelegateUnitTest {
 
         assertEquals(2, mModelList.size());
 
-        mDelegate.didRemoveTabGroup(TAB_GROUP_ID, DidRemoveTabGroupReason.CLOSE);
+        mDelegate.didRemoveTabGroup(
+                TabGroupId.fromRawToken(TAB_GROUP_ID), DidRemoveTabGroupReason.CLOSE);
 
         assertEquals(1, mModelList.size());
         assertEquals(TabProperties.UiType.TAB, mModelList.get(0).type);
@@ -788,7 +809,8 @@ public class NestedLayoutDelegateUnitTest {
 
         assertEquals(1, mModelList.size());
 
-        mDelegate.didRemoveTabGroup(TAB_GROUP_ID, DidRemoveTabGroupReason.CLOSE);
+        mDelegate.didRemoveTabGroup(
+                TabGroupId.fromRawToken(TAB_GROUP_ID), DidRemoveTabGroupReason.CLOSE);
 
         assertEquals(1, mModelList.size());
         assertEquals(TAB1_ID, mModelList.get(0).model.get(TabProperties.TAB_ID));

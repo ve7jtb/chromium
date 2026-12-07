@@ -19,6 +19,7 @@ import static org.chromium.ui.listmenu.ListMenuItemProperties.TITLE;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -555,9 +556,10 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
     }
 
     private static void recordGlicEntryPointClick(
-            @GlicInvocationSource int source, @Nullable Tab tab) {
-        boolean isNtp = tab != null && UrlUtilities.isNtpUrl(tab.getUrl());
-        GlicMetrics.recordEntryPointClick(source, isNtp);
+            Profile profile, @GlicInvocationSource int source, Tab tab) {
+        GURL url = tab.getUrl();
+        boolean isNtp = url != null && UrlUtilities.isNtpUrl(url);
+        GlicMetrics.recordEntryPointClick(profile, source, isNtp);
     }
 
     @Override
@@ -817,7 +819,9 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
                 }
             }
             if (UrlUtilities.isTelScheme(mParams.getLinkUrl())
-                    || MailTo.isMailTo(mParams.getLinkUrl().getSpec())) {
+                    || (MailTo.isMailTo(mParams.getLinkUrl().getSpec())
+                            && !TextUtils.isEmpty(
+                                    MailTo.parse(mParams.getLinkUrl().getSpec()).getTo()))) {
                 linkGroup.add(createListItem(Item.COPY));
             }
             if (!linkGroup.isEmpty()) {
@@ -1195,13 +1199,16 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             mItemDelegate.onAddToContacts(mParams.getLinkUrl());
         } else if (itemId == R.id.contextmenu_copy) {
             if (MailTo.isMailTo(mParams.getLinkUrl().getSpec())) {
-                recordContextMenuSelection(ContextMenuUma.Action.COPY_EMAIL_ADDRESS);
-                copyLinkTextIfAllowedByPolicy(
-                        MailTo.parse(mParams.getLinkUrl().getSpec()).getTo(),
-                        () ->
-                                mItemDelegate.onSaveToClipboard(
-                                        MailTo.parse(mParams.getLinkUrl().getSpec()).getTo(),
-                                        TabContextMenuItemDelegate.ClipboardType.LINK_URL));
+                String email = MailTo.parse(mParams.getLinkUrl().getSpec()).getTo();
+                if (!TextUtils.isEmpty(email)) {
+                    recordContextMenuSelection(ContextMenuUma.Action.COPY_EMAIL_ADDRESS);
+                    copyLinkTextIfAllowedByPolicy(
+                            email,
+                            () ->
+                                    mItemDelegate.onSaveToClipboard(
+                                            email,
+                                            TabContextMenuItemDelegate.ClipboardType.LINK_URL));
+                }
             } else if (UrlUtilities.isTelScheme(mParams.getLinkUrl())) {
                 recordContextMenuSelection(ContextMenuUma.Action.COPY_PHONE_NUMBER);
                 copyLinkTextIfAllowedByPolicy(
@@ -1383,16 +1390,16 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
                             ? ContextMenuImageFormat.PNG
                             : ContextMenuImageFormat.ORIGINAL,
                     (Uri uri) -> {
-                        assert ShareHelper.getLastShareComponentName() != null;
+                        Profile profile = getProfile();
+                        if (profile == null) return;
+                        ComponentName lastShareComponent =
+                                ShareHelper.getLastShareComponentName(profile);
+                        assert lastShareComponent != null;
                         ShareParams params =
                                 new ShareParams.Builder(getWindow(), mParams.getTitleText(), "")
                                         .setSingleImageUri(uri)
                                         .build();
-                        ShareHelper.shareDirectly(
-                                params,
-                                ShareHelper.getLastShareComponentName(),
-                                getProfile(),
-                                false);
+                        ShareHelper.shareDirectly(params, lastShareComponent, profile, false);
                     });
         } else if (itemId == R.id.contextmenu_open_in_browser_id) {
             recordContextMenuSelection(ContextMenuUma.Action.OPEN_IN_BROWSER);
@@ -1545,19 +1552,22 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             recordContextMenuSelection(ContextMenuUma.Action.ASK_GEMINI);
             @GlicInvocationSource int source = getAskGeminiInvocationSource();
             Tab askGeminiTab = getTab();
-            recordGlicEntryPointClick(source, askGeminiTab);
-            mClickedGlicSource = source;
-            if (askGeminiTab != null) {
-                GlicKeyedServiceHandler.invoke(getProfile(), askGeminiTab, source);
+            Profile profile = getProfile();
+            if (askGeminiTab != null && profile != null) {
+                recordGlicEntryPointClick(profile, source, askGeminiTab);
+                mClickedGlicSource = source;
+                GlicKeyedServiceHandler.invoke(profile, askGeminiTab, source);
             }
         } else if (itemId == R.id.contextmenu_ask_gemini_image) {
             recordContextMenuSelection(ContextMenuUma.Action.ASK_GEMINI_IMAGE);
             Tab askGeminiImageTab = getTab();
-            recordGlicEntryPointClick(GlicInvocationSource.SHARED_IMAGE, askGeminiImageTab);
-            mClickedGlicSource = GlicInvocationSource.SHARED_IMAGE;
-            if (askGeminiImageTab != null) {
+            Profile profile = getProfile();
+            if (askGeminiImageTab != null && profile != null) {
+                recordGlicEntryPointClick(
+                        profile, GlicInvocationSource.SHARED_IMAGE, askGeminiImageTab);
+                mClickedGlicSource = GlicInvocationSource.SHARED_IMAGE;
                 GlicKeyedServiceHandler.shareContextImage(
-                        getProfile(),
+                        profile,
                         askGeminiImageTab,
                         mNativeDelegate.getRenderFrameHost(),
                         mParams.getSrcUrl());
@@ -1879,7 +1889,7 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             @Item int item, @Item int iconButtonItem, boolean enabled) {
         final boolean isLink = (item == Item.SHARE_LINK || item == Item.SHARE_PAGE);
         final Pair<@Nullable Drawable, @Nullable CharSequence> shareInfo =
-                enabled ? createRecentShareAppInfo(isLink) : Pair.create(null, null);
+                enabled ? createRecentShareAppInfo(getProfile(), isLink) : Pair.create(null, null);
         final PropertyModel model =
                 new PropertyModel.Builder(ContextMenuItemWithIconButtonProperties.ALL_KEYS)
                         .with(MENU_ITEM_ID, ChromeContextMenuItem.getMenuId(item))
@@ -1908,15 +1918,16 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
     /**
      * Return the icon and name of the most recently shared app by certain app.
      *
+     * @param profile The profile the last shared app was saved to.
      * @param isLink Whether the item is SHARE_LINK.
      */
     private static Pair<@Nullable Drawable, @Nullable CharSequence> createRecentShareAppInfo(
-            boolean isLink) {
+            Profile profile, boolean isLink) {
         return isLink
-                ? ShareHelper.getShareableIconAndNameForText()
+                ? ShareHelper.getShareableIconAndNameForText(profile)
                 // Use jpeg as a generic image type to be shared. Most apps accepting jpeg
                 // should also accept other image types.
-                : ShareHelper.getShareableIconAndNameForFileContentType("image/jpeg");
+                : ShareHelper.getShareableIconAndNameForFileContentType(profile, "image/jpeg");
     }
 
     private String getTitleOrGuessIfNotPresent() {

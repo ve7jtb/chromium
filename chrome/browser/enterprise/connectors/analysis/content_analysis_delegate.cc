@@ -27,7 +27,6 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/enterprise/connectors/analysis/content_analysis_dialog_controller_base.h"
 #include "chrome/browser/enterprise/connectors/analysis/files_request_handler.h"
 #include "chrome/browser/enterprise/connectors/common.h"
 #include "chrome/browser/enterprise/connectors/connectors_service.h"
@@ -55,7 +54,6 @@
 #include "components/enterprise/connectors/core/features.h"
 #include "components/enterprise/connectors/core/reporting_constants.h"
 #include "components/enterprise/connectors/core/reporting_utils.h"
-#include "components/guest_view/browser/guest_view_base.h"
 #include "components/policy/core/common/chrome_schema.h"
 #include "components/prefs/pref_service.h"
 #include "components/safe_browsing/content/browser/web_ui/safe_browsing_ui.h"
@@ -81,13 +79,13 @@
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/enterprise/connectors/analysis/content_analysis_dialog_controller.h"
 #include "chrome/browser/enterprise/connectors/analysis/copy_warning_delegate_tracker.h"
 #include "chrome/browser/enterprise/connectors/analysis/page_print_analysis_request.h"
 #include "chrome/browser/enterprise/connectors/analysis/page_print_request_handler.h"
 #include "chrome/browser/enterprise/data_protection/clipboard_toast_tracker.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
-#include "chrome/browser/ui/toasts/toast_features.h"
 #endif
 
 namespace enterprise_connectors {
@@ -169,16 +167,13 @@ void ContentAnalysisDelegate::Data::AddClipboardData(
     text.emplace_back(ui::ClipboardFormatType::HtmlType(),
                       base::UTF16ToUTF8(clipboard_paste_data.html));
   }
-  if (!clipboard_paste_data.svg.empty()) {
-    text.emplace_back(ui::ClipboardFormatType::SvgType(),
-                      base::UTF16ToUTF8(clipboard_paste_data.svg));
-  }
   if (!clipboard_paste_data.rtf.empty()) {
     text.emplace_back(ui::ClipboardFormatType::RtfType(),
                       clipboard_paste_data.rtf);
   }
-  // `png` (populated on paste) and `bitmap` (populated on copy) are mutually
-  // exclusive and do not coexist in `clipboard_paste_data`.
+  // Each `ClipboardPasteData` passed here represents a clipboard read or
+  // write of a single format, so at most one of `png` (populated on paste),
+  // `bitmap` (populated on copy), or `svg` is set.
   if (!clipboard_paste_data.png.empty()) {
     image.emplace(ui::ClipboardFormatType::PngType(),
                   std::string(clipboard_paste_data.png.begin(),
@@ -189,6 +184,9 @@ void ContentAnalysisDelegate::Data::AddClipboardData(
             clipboard_paste_data.bitmap);
     image.emplace(ui::ClipboardFormatType::PngType(),
                   std::string(png_bytes.begin(), png_bytes.end()));
+  } else if (!clipboard_paste_data.svg.empty()) {
+    image.emplace(ui::ClipboardFormatType::SvgType(),
+                  base::UTF16ToUTF8(clipboard_paste_data.svg));
   }
   if (!clipboard_paste_data.custom_data.empty()) {
     for (const auto& entry : clipboard_paste_data.custom_data) {
@@ -272,10 +270,7 @@ void ContentAnalysisDelegate::BypassWarnings(
   // A warned image is only copied now, so it gets the toast of an allowed one,
   // if the image itself is allowed.
   if (access_point_ == DeepScanAccessPoint::COPY && data_.image &&
-      !data_.image->data.empty() && result_.image_result &&
-      toast_features::IsEnabled(is_video_frame_
-                                    ? toast_features::kVideoFrameCopiedToast
-                                    : toast_features::kImageCopiedToast)) {
+      !data_.image->data.empty() && result_.image_result) {
     if (auto* toast_controller =
             ToastController::MaybeGetForWebContents(web_contents_.get())) {
       toast_controller->MaybeShowToast(
@@ -524,9 +519,9 @@ void ContentAnalysisDelegate::CreateForWebContents(
   // If the UI is enabled, create the modal dialog.
   if (show_in_progress_ui || show_fail_closed_ui) {
 #if BUILDFLAG(IS_ANDROID)
-    // TODO(crbug.com/428696170): Implement ContentAnalysisDialogControllerBase
-    // and its Create() for Android, then remove this branch. Until then, the
-    // analysis continues without UI.
+    // TODO(crbug.com/428696170): Implement ContentAnalysisDialogController on
+    // Android, then remove this branch. Until then, the analysis continues
+    // without UI.
     NOTIMPLEMENTED();
 #else
     ContentAnalysisDelegate* delegate_ptr = delegate.get();
@@ -538,11 +533,10 @@ void ContentAnalysisDelegate::CreateForWebContents(
         show_fail_closed_ui ? FinalContentAnalysisResult::FAIL_CLOSED
                             : FinalContentAnalysisResult::SUCCESS;
 
-    // This dialog is owned by the constrained_window code.
+    // The controller owns `delegate` and deletes itself when the dialog closes.
     content::WebContents* top_web_contents =
-        guest_view::GuestViewBase::GetTopLevelWebContents(
-            web_contents->GetResponsibleWebContents());
-    delegate_ptr->dialog_ = ContentAnalysisDialogControllerBase::Create(
+        GetTopLevelWebContents(web_contents);
+    delegate_ptr->dialog_ = new ContentAnalysisDialogController(
         std::move(delegate),
         delegate_ptr->data_.settings.cloud_or_local_settings
             .is_cloud_analysis(),
@@ -759,6 +753,9 @@ bool ContentAnalysisDelegate::ShowFinalResultInDialog() {
     return false;
   }
 
+#if BUILDFLAG(IS_ANDROID)
+  NOTREACHED();
+#else
   if (access_point_ == DeepScanAccessPoint::ACTOR && web_contents_ &&
       !web_contents_->IsBeingDestroyed() &&
       final_result_ != FinalContentAnalysisResult::SUCCESS) {
@@ -770,6 +767,7 @@ bool ContentAnalysisDelegate::ShowFinalResultInDialog() {
 
   dialog_->ShowResult(final_result_);
   return true;
+#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 bool ContentAnalysisDelegate::ShowFinalResultInToast() {
@@ -900,10 +898,7 @@ bool ContentAnalysisDelegate::ShowFinalResultInToast() {
                 profile_, web_contents_.get(),
                 enterprise_data_protection::CopyToastType::kAudit)) {
           tracker->set_last_toast_time(base::TimeTicks::Now());
-        } else if (is_new_copy && data_.image && !data_.image->data.empty() &&
-                   toast_features::IsEnabled(
-                       is_video_frame_ ? toast_features::kVideoFrameCopiedToast
-                                       : toast_features::kImageCopiedToast)) {
+        } else if (is_new_copy && data_.image && !data_.image->data.empty()) {
           // The image is only copied now that the scan allowed it.
           maybe_show_toast(is_video_frame_ ? ToastId::kVideoFrameCopied
                                            : ToastId::kImageCopied);
@@ -936,8 +931,12 @@ bool ContentAnalysisDelegate::CancelDialog() {
     return false;
   }
 
+#if BUILDFLAG(IS_ANDROID)
+  NOTREACHED();
+#else
   dialog_->CancelDialogAndDelete();
   return true;
+#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -1076,9 +1075,9 @@ void ContentAnalysisDelegate::PrepareTextRequest() {
     text_request_handler_ = ClipboardRequestHandler::Create(
         this, GetBinaryUploadService(),
         ReportingEventRouterFactory::GetForBrowserContext(profile_), url_,
-        ClipboardRequestHandler::Type::kText, access_point_,
-        data_.clipboard_source, data_.source_content_area_email,
-        GetContentTransferMethod(), std::move(full_text),
+        data_.GetTextFormatType(), access_point_, data_.clipboard_source,
+        data_.source_content_area_email, GetContentTransferMethod(),
+        std::move(full_text),
         base::BindOnce(&ContentAnalysisDelegate::TextRequestCallback,
                        weak_ptr_factory_.GetWeakPtr()),
         base::BindRepeating(&GetBrowserPolicyConnector));
@@ -1130,9 +1129,9 @@ void ContentAnalysisDelegate::PrepareImageRequest() {
     image_request_handler_ = ClipboardRequestHandler::Create(
         this, GetBinaryUploadService(),
         ReportingEventRouterFactory::GetForBrowserContext(profile_), url_,
-        ClipboardRequestHandler::Type::kImage, access_point_,
-        data_.clipboard_source, data_.source_content_area_email,
-        GetContentTransferMethod(), data_.image->data,
+        data_.image->format_type, access_point_, data_.clipboard_source,
+        data_.source_content_area_email, GetContentTransferMethod(),
+        data_.image->data,
         base::BindOnce(&ContentAnalysisDelegate::ImageRequestCallback,
                        weak_ptr_factory_.GetWeakPtr()),
         base::BindRepeating(&GetBrowserPolicyConnector));

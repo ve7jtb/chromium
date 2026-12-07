@@ -5,13 +5,16 @@
 import './toolbar_chip_button.js';
 import '/shared/icon_from_table.js';
 
+import {assertNotReachedCase} from '//resources/js/assert.js';
 import {TrackedElementManager} from '//resources/js/tracked_element/tracked_element_manager.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
+import {MenuSourceType} from '//resources/mojo/ui/base/mojom/menu_source_type.mojom-webui.js';
 import {getExtensionActionKey, isExtensionAction, isExtensionsMenuButton, isRequestAccessButton} from '/shared/extension_action_id.js';
 import {FlatEdge} from '/shared/extensions_bar_data_model.mojom-webui.js';
 import type {ExtensionActionInfo} from '/shared/extensions_bar_data_model.mojom-webui.js';
-import {getContextMenuSourceType, setHasHelpBubble} from '/shared/toolbar_button.js';
+import {HelpBubbleRegistrationTracker} from '/shared/help_bubble_registration_tracker.js';
+import {getContextMenuSourceType} from '/shared/toolbar_button.js';
 import type {OverflowMenuItem} from '/shared/toolbar_ui_api.mojom-webui.js';
 
 import {BrowserProxyImpl} from './browser_proxy.js';
@@ -61,22 +64,42 @@ export class ExtensionElement extends ExtensionElementBase {
   }
 
   private browserProxy_ = BrowserProxyImpl.getInstance();
-  private isPinnedByDefaultIphAnchorRegistered_: boolean = false;
+  // TrackedElementManager tracks a single identifier per element, and the host
+  // is already tracked as kToolbarActionViewElementId, so anchor the
+  // pinned-by-default IPH to the inner button instead.
+  private pinnedByDefaultIphTracker_ = new HelpBubbleRegistrationTracker(this, {
+    getAnchor: () => this.$.button,
+    getOptions: () => ({
+      secondaryId: this.getSecondaryElementId(),
+      onHelpBubbleShown:
+          () => {
+            this.hasHelpBubble = true;
+          },
+      // Another anchor registered on `this` (ToolbarActionMixin) may still have
+      // an open help bubble.
+      onHelpBubbleHidden:
+          () => {
+            this.hasHelpBubble = this.isHelpBubbleShowing();
+          },
+    }),
+    onReset:
+        () => {
+          this.hasHelpBubble = this.isHelpBubbleShowing();
+          this.classList.toggle('help-anchor-highlight', this.hasHelpBubble);
+        },
+  });
 
   override connectedCallback() {
     super.connectedCallback();
-    // On the first connection, updated() registers the anchor after the initial
-    // render. On later reconnections (e.g. after being moved in the DOM), there
-    // may be no update, so re-register here.
-    if (this.hasUpdated) {
-      this.updatePinnedByDefaultIphAnchorRegistration_();
-    }
+    // Re-sync the pinned-by-default IPH anchor on reconnect or after rendering
+    // while detached (no-op on initial connect if updated() already
+    // registered).
+    this.updatePinnedByDefaultIphAnchorRegistration_();
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
-    // HelpBubbleMixin unregisters all help bubbles on disconnect.
-    this.isPinnedByDefaultIphAnchorRegistered_ = false;
+    this.pinnedByDefaultIphTracker_.onDisconnected();
   }
 
   override willUpdate(changedProperties: PropertyValues<this>) {
@@ -110,24 +133,10 @@ export class ExtensionElement extends ExtensionElementBase {
   }
 
   private updatePinnedByDefaultIphAnchorRegistration_() {
-    const shouldRegister =
-        this.isConnected && this.state.isPinnedByDefaultIphAnchor;
-    if (shouldRegister === this.isPinnedByDefaultIphAnchorRegistered_) {
-      return;
-    }
-    if (shouldRegister) {
-      // TrackedElementManager tracks a single identifier per element, and this
-      // element is already tracked as kToolbarActionViewElementId, so anchor to
-      // the inner button instead.
-      this.registerHelpBubble(PINNED_BY_DEFAULT_IPH_ELEMENT_ID, this.$.button, {
-        secondaryId: this.getSecondaryElementId(),
-        onHelpBubbleShown: () => setHasHelpBubble(this, true),
-        onHelpBubbleHidden: () => setHasHelpBubble(this, false),
-      });
-    } else {
-      this.unregisterHelpBubble(PINNED_BY_DEFAULT_IPH_ELEMENT_ID);
-    }
-    this.isPinnedByDefaultIphAnchorRegistered_ = shouldRegister;
+    this.pinnedByDefaultIphTracker_.sync(
+        this.state.isPinnedByDefaultIphAnchor ?
+            PINNED_BY_DEFAULT_IPH_ELEMENT_ID :
+            null);
   }
 
   // Extensions are hidden on overflow, but not added to the overflow menu.
@@ -153,8 +162,38 @@ export class ExtensionElement extends ExtensionElementBase {
     if (this.highlightTracker.shouldSkipClick(e)) {
       return;
     }
+    this.activate_();
+  }
+
+  private activate_() {
     TrackedElementManager.getInstance().notifyElementActivated(this);
     this.browserProxy_.toolbarUIHandler.executeExtensionAction(this.state.id);
+  }
+
+  override onKeydown(e: KeyboardEvent) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (isExtensionAction(this.state.id)) {
+        // Matches Views' ToolbarActionView::OnKeyPressed and
+        // MenuButtonController::OnKeyPressed: Down opens the extension's
+        // context menu, and Up activates the extension action.
+        e.preventDefault();
+        if (e.key === 'ArrowDown') {
+          this.browserProxy_.toolbarUIHandler.showExtensionContextMenu(
+              this.state.id, MenuSourceType.kKeyboard);
+        } else {
+          this.activate_();
+        }
+        return;
+      }
+      if (isExtensionsMenuButton(this.state.id)) {
+        // Matches Views' MenuButtonController::OnKeyPressed: Up and Down open
+        // the extensions menu on keydown.
+        e.preventDefault();
+        this.activate_();
+        return;
+      }
+    }
+    super.onKeydown(e);
   }
 
   protected onContextmenu_(e: Event) {
@@ -184,8 +223,10 @@ export class ExtensionElement extends ExtensionElementBase {
         return 'start';
       case FlatEdge.kEnd:
         return 'end';
-      default:
+      case FlatEdge.kNone:
         return null;
+      default:
+        assertNotReachedCase(this.state.flatEdge);
     }
   }
 

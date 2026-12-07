@@ -5,9 +5,11 @@
 #include "chrome/browser/signin/dice_web_signin_interceptor.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/check.h"
@@ -96,6 +98,7 @@
 #include "components/signin/public/identity_manager/identity_utils.h"
 #include "components/signin/public/identity_manager/primary_account_mutator.h"
 #include "components/signin/public/identity_manager/tribool.h"
+#include "content/public/browser/web_contents.h"
 #include "google_apis/gaia/core_account_id.h"
 #include "google_apis/gaia/gaia_auth_util.h"
 #include "google_apis/gaia/gaia_id.h"
@@ -543,6 +546,27 @@ ProfileAttributesEntry* FindMatchingEntry(
   return it != entries.end() ? *it : nullptr;
 }
 
+void ClearPrimaryOrRemoveAccount(
+    base::WeakPtr<signin::IdentityManager> identity_manager,
+    const CoreAccountId& account_id,
+    bool should_clear_primary_account,
+    bool should_remove_account) {
+  if (!identity_manager) {
+    return;
+  }
+  if (should_clear_primary_account &&
+      account_id == identity_manager->GetPrimaryAccountId(
+                        signin::ConsentLevel::kSignin)) {
+    identity_manager->GetPrimaryAccountMutator()->ClearPrimaryAccount(
+        signin_metrics::ProfileSignout::kAbortSignin);
+  }
+  if (should_remove_account) {
+    identity_manager->GetAccountsMutator()->RemoveAccount(
+        account_id, signin_metrics::SourceForRefreshTokenOperation::
+                        kEnterpriseForcedProfileCreation_UserDecline);
+  }
+}
+
 }  // namespace
 
 DiceWebSigninInterceptor::DiceWebSigninInterceptor(
@@ -813,28 +837,41 @@ void DiceWebSigninInterceptor::CreateBrowserAfterSigninInterception(
     std::unique_ptr<ScopedWebSigninInterceptionBubbleHandle> bubble_handle,
     bool is_new_profile,
     WebSigninInterceptor::SigninInterceptionType interception_type) {
-  // TODO(crbug.com/589687052): CHECK-exclusion: Convert to a CHECK once we are
-  // confident it won't be triggered.
-  DCHECK(!state_->session_startup_helper_);
   CHECK(bubble_handle, base::NotFatalUntil::M162);
-  state_->interception_bubble_handle_ = std::move(bubble_handle);
-  state_->account_id_ = account_id;
-  state_->interception_type_ = interception_type;
-  state_->session_startup_helper_ =
+  if (bubble_handle) {
+    session_startup_bubble_handles_.push_back(std::move(bubble_handle));
+  }
+
+  // If a session startup is already in progress on this profile, coalesce onto
+  // it: `bubble_handle` stays alive until the pending startup finishes without
+  // starting a second helper or dropping a pending new-profile startup's
+  // multilogin or first-run experience. A second call on the same profile is
+  // always an existing-profile switch (`!is_new_profile`), since new-profile
+  // creation always allocates a fresh profile.
+  if (session_startup_helper_) {
+    CHECK(!is_new_profile, base::NotFatalUntil::M162);
+    return;
+  }
+
+  session_startup_helper_ =
       std::make_unique<DiceInterceptedSessionStartupHelper>(
           profile_, is_new_profile, account_id, intercepted_contents);
-  state_->session_startup_helper_->Startup(
-      base::BindOnce(&DiceWebSigninInterceptor::OnNewBrowserCreated,
-                     base::Unretained(this), is_new_profile));
+  // `base::Unretained(this)` is safe because `this` owns
+  // `session_startup_helper_`, which owns this callback.
+  session_startup_helper_->Startup(base::BindOnce(
+      &DiceWebSigninInterceptor::OnNewBrowserCreated, base::Unretained(this),
+      std::move(account_id), is_new_profile, interception_type));
 }
 
 void DiceWebSigninInterceptor::Shutdown() {
   if (state_->is_interception_in_progress_ &&
       !state_->was_interception_ui_displayed_) {
     AbortInterception(SigninInterceptionHeuristicOutcome::kAbortShutdown);
-    return;
+  } else {
+    Reset();
   }
-  Reset();
+  session_startup_bubble_handles_.clear();
+  session_startup_helper_.reset();
 }
 
 void DiceWebSigninInterceptor::OnDiceSigninSessionComplete(
@@ -1155,8 +1192,17 @@ void DiceWebSigninInterceptor::MaybeShowSigninInterceptionBubble(
         kChromeSigninNonIntercept:
       NOTREACHED() << "This interception type is not used by the interceptor";
   }
-  state_->interception_bubble_handle_ = delegate_->ShowSigninInterceptionBubble(
-      state_->web_contents_.get(), bubble_parameters, std::move(callback));
+  std::unique_ptr<ScopedWebSigninInterceptionBubbleHandle>
+      interception_bubble_handle = delegate_->ShowSigninInterceptionBubble(
+          state_->web_contents_.get(), bubble_parameters, std::move(callback));
+  // `ShowSigninInterceptionBubble()` may resolve `callback` synchronously and
+  // call `Reset()` when the UI cannot be shown (e.g. `kNotDisplayed`). Per the
+  // delegate contract, it must return a null handle in that case.
+  if (!state_->is_interception_in_progress_) {
+    CHECK(!interception_bubble_handle);
+    return;
+  }
+  state_->interception_bubble_handle_ = std::move(interception_bubble_handle);
 }
 
 void DiceWebSigninInterceptor::EnsureObservingExtendedAccountInfo() {
@@ -1842,7 +1888,8 @@ void DiceWebSigninInterceptor::ProceedWithProfileCreation(
           base::BindOnce(
               &DiceWebSigninInterceptor::OnNewSignedInProfileCreated,
               base::Unretained(this),
-              std::optional<ProfilePresets>(std::move(profile_presets))));
+              std::optional<ProfilePresets>(std::move(profile_presets))),
+          signin_metrics::AccessPoint::kSigninInterceptFirstRunExperience);
 }
 
 void DiceWebSigninInterceptor::ProceedWithProfileSwitch(
@@ -1854,7 +1901,8 @@ void DiceWebSigninInterceptor::ProceedWithProfileSwitch(
           profile_, state_->account_id_, state_->secondary_accounts_,
           profile_path,
           base::BindOnce(&DiceWebSigninInterceptor::OnNewSignedInProfileCreated,
-                         base::Unretained(this), std::nullopt));
+                         base::Unretained(this), std::nullopt),
+          signin_metrics::AccessPoint::kSigninInterceptFirstRunExperience);
 }
 
 std::vector<CoreAccountId>
@@ -1870,81 +1918,101 @@ void DiceWebSigninInterceptor::OnEnterpriseProfileCreationResult(
     const AccountInfo& account_info,
     SkColor profile_color,
     SigninInterceptionResult create) {
-  signin_util::RecordEnterpriseProfileCreationUserChoice(
-      /*enforced_by_policy=*/!signin_util::IsProfileSeparationEnforcedByProfile(
-          profile_, account_info.GetEmail()) &&
-          !signin_util::IsProfileSeparationEnforcedByPolicies(
-              state_->intercepted_account_profile_separation_policies_.value_or(
-                  policy::ProfileSeparationPolicies())),
-      /*created=*/create == SigninInterceptionResult::kAccepted);
+  auto record_user_choice = [&](bool created) {
+    signin_util::RecordEnterpriseProfileCreationUserChoice(
+        /*enforced_by_policy=*/!signin_util::
+                IsProfileSeparationEnforcedByProfile(profile_,
+                                                     account_info.GetEmail()) &&
+            !signin_util::IsProfileSeparationEnforcedByPolicies(
+                state_->intercepted_account_profile_separation_policies_
+                    .value_or(policy::ProfileSeparationPolicies())),
+        created);
+  };
 
   // Make sure existing account is a non-signed in profile.
-  if (create == SigninInterceptionResult::kAccepted) {
-    state_->intercepted_account_management_accepted_ = true;
-    // In case of a reauth if there was no consent for management, do not create
-    // a new profile.
-    if (IsReauthPrimaryAccount(state_->new_account_interception_,
-                               account_info.GetAccountId(),
-                               identity_manager_)) {
+  switch (create) {
+    case SigninInterceptionResult::kAccepted:
+      record_user_choice(/*created=*/true);
+      state_->intercepted_account_management_accepted_ = true;
+      // In case of a reauth if there was no consent for management, do not
+      // create a new profile.
+      if (IsReauthPrimaryAccount(state_->new_account_interception_,
+                                 account_info.GetAccountId(),
+                                 identity_manager_)) {
+        enterprise_util::SetUserAcceptedAccountManagement(
+            profile_, state_->intercepted_account_management_accepted_);
+        Reset();
+      } else {
+        signin_metrics::LogSignInStarted(
+            signin_metrics::AccessPoint::
+                kEnterpriseDialogAfterSigninInterception,
+            profile_metrics_service_.get());
+        OnProfileCreationChoice(account_info, profile_color,
+                                SigninInterceptionResult::kAccepted);
+      }
+      return;
+    case SigninInterceptionResult::kAcceptedWithExistingProfile:
+      record_user_choice(/*created=*/false);
+      state_->intercepted_account_management_accepted_ = true;
+      if (GetPrimaryAccountInfo(identity_manager_).IsEmpty()) {
+        signin_metrics::LogSignInStarted(
+            signin_metrics::AccessPoint::
+                kEnterpriseDialogAfterSigninInterception,
+            profile_metrics_service_.get());
+        identity_manager_->GetPrimaryAccountMutator()->SetPrimaryAccount(
+            account_info.GetAccountId(), signin::ConsentLevel::kSignin,
+            signin_metrics::AccessPoint::
+                kEnterpriseDialogAfterSigninInterception);
+      } else {
+        CHECK_EQ(GetPrimaryAccountInfo(identity_manager_).GetAccountId(),
+                 account_info.GetAccountId(), base::NotFatalUntil::M162);
+      }
+
       enterprise_util::SetUserAcceptedAccountManagement(
           profile_, state_->intercepted_account_management_accepted_);
       Reset();
-    } else {
-      signin_metrics::LogSignInStarted(
-          signin_metrics::AccessPoint::kEnterpriseDialogAfterSigninInterception,
-          profile_metrics_service_.get());
-      OnProfileCreationChoice(account_info, profile_color,
-                              SigninInterceptionResult::kAccepted);
+      return;
+    case SigninInterceptionResult::kDeclined:
+      record_user_choice(/*created=*/false);
+      [[fallthrough]];
+    case SigninInterceptionResult::kNotDisplayed: {
+      const bool should_clear_primary_account =
+          account_info.GetCoreAccountInfo() ==
+          identity_manager_->GetPrimaryAccountInfo(
+              signin::ConsentLevel::kSignin);
+      const bool should_remove_account =
+          state_->interception_type_ ==
+          WebSigninInterceptor::SigninInterceptionType::kEnterpriseForced;
+      if (should_clear_primary_account || should_remove_account) {
+        // Defer account mutations because this callback may run synchronously
+        // inside `IdentityManager` observer dispatch (e.g. `kNotDisplayed`),
+        // avoiding re-entrant/out-of-order notifications to other observers and
+        // teardown of live fetchers on the stack.
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce(&ClearPrimaryOrRemoveAccount,
+                                      identity_manager_->GetWeakPtr(),
+                                      account_info.GetAccountId(),
+                                      should_clear_primary_account,
+                                      should_remove_account));
+      }
+      OnProfileCreationChoice(account_info, profile_color, create);
+      return;
     }
-  } else if (create == SigninInterceptionResult::kAcceptedWithExistingProfile) {
-    state_->intercepted_account_management_accepted_ = true;
-    if (GetPrimaryAccountInfo(identity_manager_).IsEmpty()) {
-      signin_metrics::LogSignInStarted(
-          signin_metrics::AccessPoint::kEnterpriseDialogAfterSigninInterception,
-          profile_metrics_service_.get());
-      identity_manager_->GetPrimaryAccountMutator()->SetPrimaryAccount(
-          account_info.GetAccountId(), signin::ConsentLevel::kSignin,
-          signin_metrics::AccessPoint::
-              kEnterpriseDialogAfterSigninInterception);
-    } else {
-      CHECK_EQ(GetPrimaryAccountInfo(identity_manager_).GetAccountId(),
-               account_info.GetAccountId(), base::NotFatalUntil::M162);
-    }
-
-    enterprise_util::SetUserAcceptedAccountManagement(
-        profile_, state_->intercepted_account_management_accepted_);
-    Reset();
-  } else {
-    DCHECK_EQ(SigninInterceptionResult::kDeclined, create)
-        << "The user can only accept or decline";
-    if (account_info.GetCoreAccountInfo() ==
-        identity_manager_->GetPrimaryAccountInfo(
-            signin::ConsentLevel::kSignin)) {
-      auto* primary_account_mutator =
-          IdentityManagerFactory::GetForProfile(profile_)
-              ->GetPrimaryAccountMutator();
-      primary_account_mutator->ClearPrimaryAccount(
-          signin_metrics::ProfileSignout::kAbortSignin);
-    }
-    if (state_->interception_type_ ==
-        WebSigninInterceptor::SigninInterceptionType::kEnterpriseForced) {
-      auto* accounts_mutator = identity_manager_->GetAccountsMutator();
-      accounts_mutator->RemoveAccount(
-          account_info.GetAccountId(),
-          signin_metrics::SourceForRefreshTokenOperation::
-              kEnterpriseForcedProfileCreation_UserDecline);
-    }
-    OnProfileCreationChoice(account_info, profile_color,
-                            SigninInterceptionResult::kDeclined);
+    case SigninInterceptionResult::kIgnored:
+    case SigninInterceptionResult::kDismissed:
+      NOTREACHED() << "The user can only accept or decline";
   }
 }
 
 void DiceWebSigninInterceptor::OnNewBrowserCreated(
+    CoreAccountId account_id,
     bool is_new_profile,
+    WebSigninInterceptor::SigninInterceptionType interception_type,
     BrowserWindowInterface* browser) {
-  CHECK(state_->interception_bubble_handle_, base::NotFatalUntil::M162);
-  state_->interception_bubble_handle_.reset();  // Close the bubble now.
-  state_->session_startup_helper_.reset();
+  CHECK(session_startup_helper_);
+  CHECK(!session_startup_bubble_handles_.empty(), base::NotFatalUntil::M162);
+  session_startup_bubble_handles_.clear();  // Close the bubble(s) now.
+  session_startup_helper_.reset();
 
   if (!is_new_profile || profile_->IsGuestSession()) {
     return;
@@ -1956,8 +2024,8 @@ void DiceWebSigninInterceptor::OnNewBrowserCreated(
     // shutting down).
     return;
   }
-  delegate_->ShowFirstRunExperienceInNewProfile(browser, state_->account_id_,
-                                                *state_->interception_type_);
+  delegate_->ShowFirstRunExperienceInNewProfile(browser, account_id,
+                                                interception_type);
 }
 
 // static

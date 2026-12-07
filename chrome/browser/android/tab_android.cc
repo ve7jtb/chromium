@@ -14,19 +14,18 @@
 #include "base/android/callback_android.h"
 #include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/token_android.h"  // IWYU pragma: keep
 #include "base/check_is_test.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/user_metrics.h"
 #include "base/notimplemented.h"
 #include "base/scoped_observation.h"
-#include "base/token.h"
 #include "base/trace_event/trace_event.h"
 #include "cc/slim/layer.h"
 #include "chrome/browser/android/background_tab_manager.h"
 #include "chrome/browser/android/chrome_window_color_provider_delegate.h"
 #include "chrome/browser/android/compositor/tab_content_manager.h"
+#include "chrome/browser/android/media/media_capture_devices_dispatcher_android.h"
 #include "chrome/browser/android/selection/chrome_selection_dropdown_menu_delegate.h"
 #include "chrome/browser/android/tab_features.h"
 #include "chrome/browser/android/tab_web_contents_delegate_android.h"
@@ -68,7 +67,9 @@
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/android/split_tab_id_jni_conversion.h"
+#include "components/tab_groups/android/tab_group_id_jni_conversion.h"  // IWYU pragma: keep
 #include "components/tab_groups/tab_group_id.h"
+#include "components/tabs/public/async_web_contents_destroyer_data.h"
 #include "components/tabs/public/split_tab_collection.h"
 #include "components/tabs/public/supports_handles.h"
 #include "components/tabs/public/tab_alert.h"
@@ -87,6 +88,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
+#include "third_party/jni_zero/default_conversions.h"
 #include "ui/android/view_android.h"
 #include "url/android/gurl_android.h"
 #include "url/gurl.h"
@@ -136,6 +138,20 @@ TabAndroid* TabAndroid::FromWebContents(content::WebContents* web_contents) {
   tabs::TabLookupFromWebContents* helper =
       tabs::TabLookupFromWebContents::FromWebContents(web_contents);
   return helper ? static_cast<TabAndroid*>(helper->model()) : nullptr;
+}
+
+// static
+bool TabAndroid::IsWebContentsClosing(content::WebContents* web_contents) {
+  if (!web_contents) {
+    return false;
+  }
+  content::WebContents* outermost = web_contents->GetOutermostWebContents();
+  if (web_contents->IsBeingDestroyed() || outermost->IsBeingDestroyed() ||
+      tabs::AsyncWebContentsDestroyerData::WillBeDestroyed(outermost)) {
+    return true;
+  }
+  TabAndroid* tab = TabAndroid::FromWebContents(outermost);
+  return tab && (tab->IsClosing() || tab->IsDestroyed());
 }
 
 // static
@@ -390,7 +406,22 @@ void TabAndroid::SetWindowSessionID(SessionID window_id) {
 
 bool TabAndroid::IsClosing() const {
   JNIEnv* env = AttachCurrentThread();
-  return Java_TabImpl_isClosing(env, GetJavaObject(env));
+  ScopedJavaLocalRef<jobject> j_obj = GetJavaObject(env);
+  if (!j_obj) {
+    CHECK_IS_TEST();
+    return false;
+  }
+  return Java_TabImpl_isClosing(env, j_obj);
+}
+
+bool TabAndroid::IsDestroyed() const {
+  JNIEnv* env = AttachCurrentThread();
+  ScopedJavaLocalRef<jobject> j_obj = GetJavaObject(env);
+  if (!j_obj) {
+    CHECK_IS_TEST();
+    return false;
+  }
+  return Java_TabImpl_isDestroyed(env, j_obj);
 }
 
 bool TabAndroid::IsCustomTab() const {
@@ -686,6 +717,7 @@ tabs::TabDestroyStatus TabAndroid::DestroyWebContents() {
     return DestroyWebContentsSlowShutdown();
   }
 
+  media_capture_devices_dispatcher_android::NotifyStopped(web_contents());
   ResetTabAlertController();
   if (synced_tab_delegate_) {
     synced_tab_delegate_->ResetWebContents();
@@ -698,6 +730,8 @@ tabs::TabDestroyStatus TabAndroid::DestroyWebContents() {
 }
 
 tabs::TabDestroyStatus TabAndroid::DestroyWebContentsSlowShutdown() {
+  tabs::AsyncWebContentsDestroyerData::CreateForWebContents(
+      web_contents_.get());
   std::unique_ptr<content::WebContents> contents =
       ReleaseWebContentsInternal(/*keep_session_id=*/true,
                                  /*clear_delegate=*/true);
@@ -824,9 +858,13 @@ void TabAndroid::NotifyPinnedStateChanged(bool is_pinned) {
 }
 
 void TabAndroid::NotifyTabGroupChanged(
-    std::optional<base::Token> tab_group_id) {
-  group_changed_callback_list_.Notify(
-      this, tab_groups::TabGroupId::FromOptionalToken(tab_group_id));
+    std::optional<tab_groups::TabGroupId> tab_group_id) {
+  group_changed_callback_list_.Notify(this, tab_group_id);
+}
+
+void TabAndroid::NotifySplitTabChanged(
+    std::optional<split_tabs::SplitTabId> split_tab_id) {
+  split_changed_callback_list_.Notify(this, split_tab_id);
 }
 
 bool TabAndroid::IsDragging() const {
@@ -977,11 +1015,9 @@ base::CallbackListSubscription TabAndroid::RegisterGroupChanged(
   return group_changed_callback_list_.Add(std::move(callback));
 }
 
-// Split tabs is currently desktop only.
 base::CallbackListSubscription TabAndroid::RegisterSplitChanged(
     SplitChangedCallback callback) {
-  NOTIMPLEMENTED();
-  return base::CallbackListSubscription();
+  return split_changed_callback_list_.Add(std::move(callback));
 }
 
 base::CallbackListSubscription TabAndroid::RegisterBlockedStateChanged(
@@ -1054,9 +1090,7 @@ bool TabAndroid::IsSplit() const {
 
 std::optional<tab_groups::TabGroupId> TabAndroid::GetGroup() const {
   JNIEnv* env = AttachCurrentThread();
-  std::optional<base::Token> token =
-      Java_TabImpl_getTabGroupId(env, GetJavaObject(env));
-  return tab_groups::TabGroupId::FromOptionalToken(token);
+  return Java_TabImpl_getTabGroupId(env, GetJavaObject(env));
 }
 
 std::optional<split_tabs::SplitTabId> TabAndroid::GetSplit() const {
@@ -1138,10 +1172,8 @@ void TabAndroid::UpdateProperties() {
   }
 
   JNIEnv* env = AttachCurrentThread();
-  std::optional<base::Token> tab_group_token =
-      tab_groups::TabGroupId::ToOptionalToken(tab_group_id);
   Java_TabImpl_updateParentCollectionProperties(env, GetJavaObject(env), pinned,
-                                                tab_group_token, split_tab_id);
+                                                tab_group_id, split_tab_id);
 }
 
 ScopedJavaLocalRef<jobject> TabAndroid::GetJavaObject(JNIEnv* env) const {

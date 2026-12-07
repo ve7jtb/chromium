@@ -11,6 +11,7 @@
 #include "base/byte_size.h"
 #include "base/feature_list.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
@@ -18,35 +19,30 @@
 
 namespace optimization_guide {
 
-// Whether on-device models are downloaded in background prior to feature usage.
-BASE_DECLARE_FEATURE(kOnDeviceModelBackgroundDownload);
-
 // Whether on-device model session creation is gated on sufficient disk space to
 // build execution caches.
 BASE_DECLARE_FEATURE(kOnDeviceModelCachesDiskSpaceCheck);
 
-// Return the disk space required for on-device model install.
-inline constexpr base::ByteSize GetDiskSpaceRequiredForOnDeviceModelInstall() {
-  return base::GiB(20);
-}
+// The disk space required for on-device model install.
+inline constexpr base::ByteSize kDiskSpaceRequiredForOnDeviceModelInstall =
+    base::GiB(20);
 
-// Return the disk space required to retain the on-device model.
-inline constexpr base::ByteSize GetDiskSpaceRequiredForOnDeviceModelRetain() {
-  return base::GiB(5);
-}
+// The disk space required to retain the on-device model.
+inline constexpr base::ByteSize kDiskSpaceRequiredForOnDeviceModelRetain =
+    base::GiB(5);
 
 // Whether there is enough free disk space to allow on-device model
 // installation.
 inline constexpr bool IsFreeDiskSpaceSufficientForOnDeviceModelInstall(
     base::ByteSize free_disk_space_bytes) {
-  return GetDiskSpaceRequiredForOnDeviceModelInstall() <= free_disk_space_bytes;
+  return kDiskSpaceRequiredForOnDeviceModelInstall <= free_disk_space_bytes;
 }
 
 // Whether there is too little disk space to retain the on-device model
 // installation.
 inline constexpr bool IsFreeDiskSpaceTooLowForOnDeviceModelInstall(
     base::ByteSize free_disk_space_bytes) {
-  return GetDiskSpaceRequiredForOnDeviceModelRetain() >= free_disk_space_bytes;
+  return kDiskSpaceRequiredForOnDeviceModelRetain >= free_disk_space_bytes;
 }
 
 // Whether there is too little disk space to build caches for the
@@ -54,16 +50,13 @@ inline constexpr bool IsFreeDiskSpaceTooLowForOnDeviceModelInstall(
 bool IsFreeDiskSpaceTooLowForOnDeviceModelCachesBuild(
     base::ByteSize free_disk_space_bytes);
 
-// Whether there is enough free disk space to allow on-device model
-// installation proactively in background.
-bool IsFreeDiskSpaceSufficientForBackgroundOnDeviceModelInstall(
-    base::ByteSize free_disk_space_bytes);
-
 // Tracks the available free disk space, its freshness TTL, and pending
 // evaluation callbacks.
 class DiskSpaceStatus {
  public:
-  explicit DiskSpaceStatus(const ManifestMonitorDelegate& delegate);
+  explicit DiskSpaceStatus(
+      const ManifestMonitorDelegate& delegate,
+      base::RepeatingClosure on_refreshed = base::DoNothing());
   ~DiskSpaceStatus();
 
   DiskSpaceStatus(const DiskSpaceStatus&) = delete;
@@ -72,19 +65,19 @@ class DiskSpaceStatus {
   // Ensures the disk space status is fresh. If already fresh, invokes
   // `on_complete` (if non-null) immediately. Otherwise, starts an evaluation
   // via `delegate_` (if one is not already pending) and queues `on_complete` to
-  // run once the evaluation completes.
-  void EnsureEvaluated(base::OnceClosure on_complete);
+  // run after `on_refreshed_` once the evaluation completes.
+  void EnsureEvaluated(base::OnceClosure on_complete = base::OnceClosure());
 
   bool IsFresh() const;
   bool IsEvaluationPending() const { return evaluation_pending_; }
   bool IsSufficientForOnDemandInstall() const;
-  bool IsSufficientForBackgroundInstall() const;
   std::optional<base::ByteSize> free_space() const { return free_space_; }
 
  private:
   void OnDiskSpaceEvaluated(std::optional<base::ByteSize> free_space);
 
   const raw_ref<const ManifestMonitorDelegate> delegate_;
+  base::RepeatingClosure on_refreshed_;
   std::optional<base::ByteSize> free_space_;
   base::Time last_evaluated_;
   bool evaluation_pending_ = false;

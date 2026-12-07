@@ -25,7 +25,6 @@
 #include "build/branding_buildflags.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/app/vector_icons/vector_icons.h"
-#include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
 #include "chrome/browser/contextual_cueing/contextual_cueing_controller.h"
 #include "chrome/browser/contextual_cueing/features.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
@@ -58,7 +57,6 @@
 #include "chrome/browser/ui/accelerator_table.h"
 #include "chrome/browser/ui/autofill/payments/payments_churned_users_bubble_controller.h"
 #include "chrome/browser/ui/bookmarks/bookmark_stats.h"
-#include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/page_action/page_action_icon_type.h"
 #include "chrome/browser/ui/page_info/about_this_site_icon.h"
 #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_manager.h"
@@ -71,11 +69,11 @@
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "components/search_engines/ai_mode_button_config.h"
 #include "components/search_engines/ai_mode_button_service.h"
+#include "components/signin/core/browser/account_list_utils.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/page_zoom.h"
 #include "ui/base/interaction/element_identifier.h"
-#include "ui/base/interaction/element_tracker.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/global_keyboard_shortcuts_mac.h"
@@ -83,6 +81,9 @@
 #endif
 #include "base/strings/escape.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/default_browser/default_browser_controller.h"
+#include "chrome/browser/default_browser/default_browser_manager.h"
+#include "chrome/browser/default_browser/default_browser_setter.h"
 #include "chrome/browser/devtools/devtools_policy_dialog.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/feedback/show_feedback_page.h"
@@ -93,7 +94,6 @@
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/profiles/profiles_state.h"
-#include "chrome/browser/shell_integration.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_ui_util.h"
 #include "chrome/browser/skills/skills_service_factory.h"
@@ -183,8 +183,8 @@
 #include "chrome/browser/ui/views/js_optimization/js_optimizations_page_action_controller.h"
 #include "chrome/browser/ui/views/location_bar/cookie_controls/cookie_controls_page_action_controller.h"
 #include "chrome/browser/ui/views/location_bar/lens_overlay_homework_page_action_controller.h"
-#include "chrome/browser/ui/views/location_bar/record_replay_page_action_controller.h"
 #include "chrome/browser/ui/views/media_router/cast_browser_controller.h"
+#include "chrome/browser/ui/views/side_panel/actor_task/actor_task_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/tabs/groups/recent_activity_bubble_dialog_view.h"
 #include "chrome/browser/ui/views/toolbar/ai_overlay_toolbar_button.h"
 #include "chrome/browser/ui/views/toolbar/chrome_labs/chrome_labs_coordinator.h"
@@ -195,6 +195,7 @@
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/web_app_dialog_utils.h"
 #include "chrome/browser/ui/webid/account_selection_view.h"
+#include "chrome/browser/ui/webui/context_hub/context_hub.mojom-features.h"
 #include "chrome/browser/ui/webui/inspect/inspect_ui.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_section.h"
 #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
@@ -228,7 +229,6 @@
 #include "components/prefs/pref_member.h"
 #include "components/prefs/pref_service.h"
 #include "components/profile_metrics/browser_profile_type.h"
-#include "components/record_replay/core/common/record_replay_features.h"
 #include "components/saved_tab_groups/public/features.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
@@ -273,6 +273,8 @@
 
 #if !BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.h"
+#include "chrome/browser/webauthn/passkey_unlock_manager.h"
+#include "components/trusted_vault/trusted_vault_client.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -421,9 +423,7 @@ bool ShouldShowSkillsAndExtensions(Profile* profile) {
 // if unknown.
 base::TimeTicks GetInvocationEventTime(
     const actions::ActionInvocationContext& context) {
-  const base::TimeTicks* event_time =
-      context.GetProperty(chrome::kActionInvocationEventTimeKey);
-  return event_time ? *event_time : base::TimeTicks();
+  return context.GetProperty(chrome::kActionInvocationEventTimeKey);
 }
 
 }  // namespace
@@ -523,6 +523,16 @@ void BrowserActions::InitializeSidePanelActions() {
                             ? kDevicesIcon
                             : kDevicesChromeRefreshOldIcon,
                         kActionSidePanelShowTabsFromOtherDevices, bwi, true)
+            .Build());
+  }
+  if (ActorTaskSidePanelCoordinator::IsSupported(profile)) {
+    root_action_item_->AddChild(
+        SidePanelAction(
+            SidePanelEntryId::kActorTask, IDS_SIDE_PANEL_ACTOR_TASK_TITLE,
+            IDS_SIDE_PANEL_ACTOR_TASK_TITLE,
+            features::IsRoundedIconsEnabled() ? vector_icons::kChecklistIcon
+                                              : vector_icons::kChecklistOldIcon,
+            kActionSidePanelShowActorTask, bwi, false)
             .Build());
   }
   root_action_item_->AddChild(
@@ -894,6 +904,22 @@ void BrowserActions::InitializeSidePanelActions() {
             .SetVisible(glic::GlicEnabling::ShouldShowGlicButton(profile))
             .Build());
   }
+
+  if (base::FeatureList::IsEnabled(
+          browser::context_hub::mojom::kRecordReplay)) {
+    root_action_item_->AddChild(
+        actions::ActionItem::Builder(
+            CreateToggleSidePanelActionCallback(
+                SidePanelEntryKey(SidePanelEntryId::kRecordReplay), bwi))
+            .SetActionId(kActionSidePanelShowRecordReplay)
+            .SetProperty(
+                actions::kActionItemPinnableKey,
+                static_cast<
+                    std::underlying_type_t<actions::ActionPinnableState>>(
+                    actions::ActionPinnableState::kNotPinnable))
+            .SetVisible(false)
+            .Build());
+  }
 }
 
 void BrowserActions::InitializePageActionIconActions() {
@@ -986,28 +1012,6 @@ void BrowserActions::InitializePageActionIconActions() {
             .SetImage(ui::ImageModel::FromVectorIcon(
                 vector_icons::kShieldIcon, ui::kColorIcon,
                 ui::SimpleMenuModel::kDefaultIconSize))
-            .SetEnabled(true)
-            .Build());
-  }
-
-  if (base::FeatureList::IsEnabled(
-          record_replay::features::kRecordReplayBase)) {
-    root_action_item_->AddChild(
-        actions::ActionItem::Builder(
-            base::BindRepeating(
-                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
-                   actions::ActionInvocationContext context) {
-                  RecordReplayPageActionController::From(
-                      bwi->GetActiveTabInterface())
-                      ->ExecuteAction(item);
-                },
-                bwi))
-            .SetActionId(kActionRecordReplay)
-            .SetImage(ui::ImageModel::FromVectorIcon(
-                features::IsRoundedIconsEnabled()
-                    ? vector_icons::kScreenRecordIcon
-                    : vector_icons::kScreenRecordOldIcon,
-                ui::kColorIcon, ui::SimpleMenuModel::kDefaultIconSize))
             .SetEnabled(true)
             .Build());
   }
@@ -1475,18 +1479,6 @@ void BrowserActions::InitializeChromeMenuActions() {
                   chrome::ShowClearBrowsingDataDialog(
                       browser_for_opening_webui);
                 }
-#if !BUILDFLAG(IS_ANDROID)
-                ui::ElementContext browser_element_context =
-                    BrowserElements::From(bwi)->GetContext();
-                ui::TrackedElement* const tracked_element =
-                    ui::ElementTracker::GetElementTracker()->GetUniqueElement(
-                        kBrowserViewElementId, browser_element_context);
-                if (tracked_element) {
-                  ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-                      tracked_element, browsing_data_important_sites_util::
-                                           kShowClearBrowsingDataDialogEventId);
-                }
-#endif  // !BUILDFLAG(IS_ANDROID)
               },
               bwi, is_incognito),
           kActionClearBrowsingData, IDS_CLEAR_BROWSING_DATA,
@@ -2319,6 +2311,8 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
           .SetImage(ui::ImageModel::FromVectorIcon(
               GetLensOverlayHomeworkIcon(profile)))
           .SetText(l10n_util::GetStringUTF16(
+              IDS_CONTENT_LENS_OVERLAY_ASK_GOOGLE_ENTRYPOINT_LABEL))
+          .SetTooltipText(l10n_util::GetStringUTF16(
               IDS_CONTENT_LENS_OVERLAY_ASK_GOOGLE_ENTRYPOINT_LABEL))
           .Build());
 
@@ -4123,6 +4117,21 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
               bwi))
           .SetActionId(kActionShowSyncPassphraseDialog)
           .Build());
+
+  root_action_item_->AddChild(
+      actions::ActionItem::Builder(
+          base::BindRepeating(
+              [](BrowserWindowInterface* browser, actions::ActionItem* item,
+                 actions::ActionInvocationContext context) {
+                webauthn::PasskeyUnlockManager::
+                    OpenTabWithPasskeyUnlockChallenge(
+                        browser,
+                        trusted_vault::TrustedVaultUserActionTriggerForUMA::
+                            kPasskeyUnlockAppMenu);
+              },
+              bwi))
+          .SetActionId(kActionShowPasskeyUnlock)
+          .Build());
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
   root_action_item_->AddChild(
@@ -4201,9 +4210,8 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
                 },
                 bwi),
             kActionShowOffersAndLoyaltyCards,
-            IDS_OFFERS_AND_LOYALTY_CARDS_SUBMENU_OPTION,
-            IDS_OFFERS_AND_LOYALTY_CARDS_SUBMENU_OPTION,
-            vector_icons::kSellIcon,
+            IDS_DEALS_AND_REWARDS_SUBMENU_OPTION,
+            IDS_DEALS_AND_REWARDS_SUBMENU_OPTION, vector_icons::kSellIcon,
             /*is_pinnable=*/false)
             .Build());
   }
@@ -4389,10 +4397,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
                   if (!identity_manager->HasPrimaryAccount(
                           signin::ConsentLevel::kSignin)) {
                     AccountInfo account_for_promos =
-                        signin_ui_util::GetSingleAccountForPromos(
+                        signin::GetSingleAccountForPromos(
                             identity_manager,
                             AccountPreviewDataServiceFactory::GetForProfile(
-                                profile));
+                                profile),
+                            g_browser_process->local_state());
                     if (!account_for_promos.IsEmpty()) {
                       SigninViewController::From(bwi)->ShowChromeSigninBubble(
                           account_for_promos,
@@ -4430,12 +4439,17 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
           base::BindRepeating(
               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                  actions::ActionInvocationContext context) {
-                base::MakeRefCounted<shell_integration::DefaultBrowserWorker>()
-                    ->StartSetAsDefault(base::DoNothing());
                 chrome::startup::default_prompt::UpdatePrefsForDismissedPrompt(
                     bwi->GetProfile());
                 DefaultBrowserPromptManager::GetInstance()->CloseAllPrompts(
                     DefaultBrowserPromptManager::CloseReason::kAccept);
+                default_browser::DefaultBrowserController(
+                    CHECK_DEREF(default_browser::DefaultBrowserManager::From(
+                        g_browser_process)),
+                    default_browser::DefaultBrowserSetterType::
+                        kShellIntegration,
+                    default_browser::DefaultBrowserEntrypointType::kAppMenu)
+                    .OnAccepted(base::DoNothing());
               },
               bwi))
           .SetActionId(kActionSetBrowserAsDefault)
@@ -4547,7 +4561,7 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
           base::BindRepeating(
               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                  actions::ActionInvocationContext context) {
-                chrome::ShowManageProfile(bwi);
+                chrome::ShowEditProfile(bwi);
               },
               bwi),
           kActionCustomizeChrome, IDS_CUSTOMIZE_CHROME, IDS_CUSTOMIZE_CHROME,

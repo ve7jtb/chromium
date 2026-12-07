@@ -10,6 +10,7 @@
 
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
+#include "base/memory/weak_ptr.h"
 #include "chrome/browser/web_applications/jobs/finalize_install_or_update_job.h"
 #include "chrome/browser/web_applications/os_integration/os_integration_manager.h"
 #include "chrome/browser/web_applications/web_app_constants.h"
@@ -23,6 +24,7 @@
 class GURL;
 
 namespace content {
+class Page;
 class WebContents;
 }
 
@@ -131,6 +133,23 @@ void ApplyParamsToFinalizeOptions(const WebAppInstallParams& install_params,
 bool HomeTabIconsExistInTabStrip(const WebAppInstallInfo& web_app_info);
 
 bool IsSyncEnabledForApps(Profile* profile);
+
+// Returns true if `web_contents`'s primary main frame has committed a document
+// whose origin differs from `expected_url`. Callers must pass a live
+// `WebContents` (not being destroyed) after a completed load: an uncommitted
+// `WebContents` returns false because `FakeWebContentsManager::FakeUrlLoader`
+// does not commit navigations (unless a test explicitly commits one), whereas
+// in production `WebAppUrlLoader` only emits `kUrlLoaded` after a non-empty
+// committed navigation and once committed `GetLastCommittedURL()` never reverts
+// to empty.
+bool IsCrossOriginCommittedDocument(const content::WebContents& web_contents,
+                                    const GURL& expected_url);
+
+// Returns the owning `WebContents` if `page` is non-null, still primary, and
+// backed by a live `WebContents` whose `BrowserContext` has not started
+// shutting down; otherwise returns nullptr.
+content::WebContents* GetLivePrimaryWebContents(
+    const base::WeakPtr<content::Page>& page);
 
 }  // namespace web_app
 

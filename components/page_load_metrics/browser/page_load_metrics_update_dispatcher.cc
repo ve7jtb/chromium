@@ -15,6 +15,7 @@
 #include "base/metrics/histogram_functions.h"
 #include "components/page_load_metrics/browser/layout_shift_normalization.h"
 #include "components/page_load_metrics/browser/page_load_metrics_embedder_interface.h"
+#include "components/page_load_metrics/browser/page_load_metrics_observer_delegate.h"
 #include "components/page_load_metrics/browser/page_load_metrics_util.h"
 #include "components/page_load_metrics/browser/page_load_tracker.h"
 #include "content/public/browser/navigation_handle.h"
@@ -30,8 +31,6 @@ const char kPageLoadTimingDispatchStatus[] =
     "PageLoad.Internal.PageLoadTimingStatus.AtTimingCallbackDispatch";
 const char kPageLoadTimingPrerenderStatus[] =
     "PageLoad.Internal.PageLoadTimingStatus.OnPrerenderPage";
-const char kPageLoadTimingFencedFramesStatus[] =
-    "PageLoad.Internal.PageLoadTimingStatus.OnFencedFramesPage";
 
 }  // namespace internal
 
@@ -397,7 +396,6 @@ PageLoadMetricsUpdateDispatcher::PageLoadMetricsUpdateDispatcher(
       pending_merged_page_timing_(CreatePageLoadTiming()),
       main_frame_metadata_(mojom::FrameMetadata::New()),
       subframe_metadata_(mojom::FrameMetadata::New()),
-      is_prerendered_page_load_(navigation_handle->IsInPrerenderedMainFrame()),
       soft_navigation_tracker_(client) {}
 
 PageLoadMetricsUpdateDispatcher::~PageLoadMetricsUpdateDispatcher() {
@@ -446,8 +444,7 @@ void PageLoadMetricsUpdateDispatcher::UpdateMetrics(
     std::vector<mojom::SoftNavigationMetricsPtr> soft_navigation_metrics,
     std::vector<mojom::LargestContentfulPaintTimingPtr>
         soft_largest_contentful_paint,
-    mojom::FontLoadingMetricsPtr font_loading_metrics,
-    internal::PageLoadTrackerPageType page_type) {
+    mojom::FontLoadingMetricsPtr font_loading_metrics) {
   if (embedder_interface_->IsExtensionUrl(
           render_frame_host->GetLastCommittedURL())) {
     // Extensions can inject child frames into a page. We don't want to track
@@ -466,7 +463,7 @@ void PageLoadMetricsUpdateDispatcher::UpdateMetrics(
   bool is_main_frame = client_->IsPageMainFrame(render_frame_host);
   if (is_main_frame) {
     UpdateMainFrameMetadata(render_frame_host, std::move(new_metadata));
-    UpdateMainFrameTiming(std::move(new_timing), page_type);
+    UpdateMainFrameTiming(std::move(new_timing));
     UpdateMainFrameRenderData(*render_data);
     if (subresource_load_metrics) {
       UpdateMainFrameSubresourceLoadMetrics(*subresource_load_metrics);
@@ -673,8 +670,7 @@ void PageLoadMetricsUpdateDispatcher::MaybeUpdateMainFrameViewportRect(
 }
 
 void PageLoadMetricsUpdateDispatcher::UpdateMainFrameTiming(
-    mojom::PageLoadTimingPtr new_timing,
-    internal::PageLoadTrackerPageType page_type) {
+    mojom::PageLoadTimingPtr new_timing) {
   // Throw away IPCs that are not relevant to the current navigation.
   // Two timing structures cannot refer to the same navigation if they indicate
   // that a navigation started at different times, so a new timing struct with a
@@ -691,13 +687,8 @@ void PageLoadMetricsUpdateDispatcher::UpdateMainFrameTiming(
   internal::PageLoadTimingStatus status = IsValidPageLoadTiming(*new_timing);
   base::UmaHistogramEnumeration(internal::kPageLoadTimingStatus, status,
                                 internal::LAST_PAGE_LOAD_TIMING_STATUS);
-  if (page_type == internal::PageLoadTrackerPageType::kPrerenderPage) {
+  if (client_->GetPrerenderingState() != PrerenderingState::kNoPrerendering) {
     base::UmaHistogramEnumeration(internal::kPageLoadTimingPrerenderStatus,
-                                  status,
-                                  internal::LAST_PAGE_LOAD_TIMING_STATUS);
-  } else if (page_type ==
-             internal::PageLoadTrackerPageType::kFencedFramesPage) {
-    base::UmaHistogramEnumeration(internal::kPageLoadTimingFencedFramesStatus,
                                   status,
                                   internal::LAST_PAGE_LOAD_TIMING_STATUS);
   }
@@ -857,7 +848,7 @@ void PageLoadMetricsUpdateDispatcher::DispatchTimingUpdates() {
       // ordering of these events in their callbacks.
       return;
     }
-    if (is_prerendered_page_load_ &&
+    if (client_->GetPrerenderingState() != PrerenderingState::kNoPrerendering &&
         !pending_merged_page_timing_->activation_start) {
       // Similarly, in a prerendered page load we may receive a first paint in a
       // child frame before we've received a notification for activation start

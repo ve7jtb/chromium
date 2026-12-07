@@ -30,7 +30,6 @@ suite('ContextualEntrypointAndMenu', () => {
         document.createElement('cr-composebox-contextual-entrypoint-and-menu');
     Object.assign(entrypointAndMenu, {
       inputState,
-      usePecApi: loadTimeData.getBoolean('contextualMenuUsePecApi'),
       tabSuggestionsState: TabSuggestionsState.LOADED,
     });
     document.body.appendChild(entrypointAndMenu);
@@ -40,7 +39,6 @@ suite('ContextualEntrypointAndMenu', () => {
   setup(async () => {
     MojoPluralStringProxy.setInstance(new TestPluralStringProxy());
     loadTimeData.overrideValues({
-      contextualMenuUsePecApi: true,
       composeboxShowContextMenuDescription: true,
     });
     await createComponent();
@@ -90,17 +88,6 @@ suite('ContextualEntrypointAndMenu', () => {
 
     // Assert.
     assertTrue(entrypointAndMenu.$.menu.open);
-  });
-
-  test('entrypoint button is displayed when not using pec api', async () => {
-    loadTimeData.overrideValues({
-      contextualMenuUsePecApi: false,
-    });
-    await createComponent(/* inputState= */ null);
-
-    const entrypointButton = $$(entrypointAndMenu, '#entrypointButton');
-
-    assertTrue(!!entrypointButton);
   });
 
   test('entrypoint button is displayed with valid input state', () => {
@@ -423,5 +410,61 @@ suite('ContextualEntrypointAndMenu', () => {
 
           assertFalse(entrypointAndMenu.$.menu.$.menu.open);
         });
+  });
+});
+
+suite('ContextualEntrypointAndMenuHostApi', () => {
+  let entrypointAndMenu: ContextualEntrypointAndMenuElement;
+
+  function getEntrypointButton(): ContextualEntrypointButtonElement {
+    const button = $$<ContextualEntrypointButtonElement>(
+        entrypointAndMenu, '#entrypointButton');
+    assertTrue(!!button);
+    return button;
+  }
+
+  setup(async () => {
+    MojoPluralStringProxy.setInstance(new TestPluralStringProxy());
+    loadTimeData.overrideValues({
+      composeboxShowContextMenuDescription: false,
+    });
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    entrypointAndMenu =
+        document.createElement('cr-composebox-contextual-entrypoint-and-menu');
+    Object.assign(entrypointAndMenu, {
+      inputState: createValidInputState(),
+      tabSuggestionsState: TabSuggestionsState.LOADED,
+    });
+    document.body.appendChild(entrypointAndMenu);
+    await microtasksFinished();
+  });
+
+  test('ForwardsAndReflectsButtonProperties', async () => {
+    const button = getEntrypointButton();
+    function assertForwarded(value: boolean) {
+      assertEquals(
+          value,
+          entrypointAndMenu.hasAttribute('apply-context-button-background'));
+      assertEquals(value, entrypointAndMenu.hasAttribute('is-oblong-shape'));
+      assertEquals(value, entrypointAndMenu.hasAttribute('has-virtual-focus'));
+      assertEquals(value, button.applyContextButtonBackground);
+      assertEquals(value, button.isOblongShape);
+      assertEquals(value, button.hasVirtualFocus);
+    }
+
+    // The defaults leave the button and the host unchanged.
+    assertForwarded(false);
+
+    entrypointAndMenu.applyContextButtonBackground = true;
+    entrypointAndMenu.isOblongShape = true;
+    entrypointAndMenu.hasVirtualFocus = true;
+    await microtasksFinished();
+    assertForwarded(true);
+
+    entrypointAndMenu.applyContextButtonBackground = false;
+    entrypointAndMenu.isOblongShape = false;
+    entrypointAndMenu.hasVirtualFocus = false;
+    await microtasksFinished();
+    assertForwarded(false);
   });
 });

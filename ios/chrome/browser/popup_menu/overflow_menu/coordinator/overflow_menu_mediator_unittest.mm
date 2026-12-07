@@ -33,7 +33,7 @@
 #import "components/policy/core/common/mock_configuration_policy_provider.h"
 #import "components/pref_registry/pref_registry_syncable.h"
 #import "components/prefs/pref_registry_simple.h"
-#import "components/prefs/testing_pref_service.h"
+#import "components/prefs/pref_service.h"
 #import "components/reading_list/core/fake_reading_list_model_storage.h"
 #import "components/reading_list/core/reading_list_model.h"
 #import "components/reading_list/core/reading_list_model_impl.h"
@@ -60,6 +60,8 @@
 #import "ios/chrome/browser/home_customization/model/home_background_customization_service.h"
 #import "ios/chrome/browser/home_customization/model/home_background_customization_service_factory.h"
 #import "ios/chrome/browser/home_customization/model/user_uploaded_image_manager_factory.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
+#import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/lens_overlay/public/lens_overlay_availability.h"
@@ -85,7 +87,6 @@
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
-#import "ios/chrome/browser/shared/model/prefs/browser_prefs.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_manager_ios.h"
@@ -94,6 +95,7 @@
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_opener.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
 #import "ios/chrome/browser/shared/public/commands/popup_menu_commands.h"
+#import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
@@ -114,6 +116,7 @@
 #import "ios/chrome/browser/toolbar/legacy/ui_bundled/test/toolbar_test_navigation_manager.h"
 #import "ios/chrome/browser/web/model/font_size/font_size_java_script_feature.h"
 #import "ios/chrome/browser/web/model/font_size/font_size_tab_helper.h"
+#import "ios/chrome/browser/web/model/web_navigation_browser_agent.h"
 #import "ios/chrome/browser/web_distiller/model/distiller_service_factory.h"
 #import "ios/chrome/browser/whats_new/coordinator/whats_new_util.h"
 #import "ios/chrome/browser/whats_new/public/constants.h"
@@ -151,6 +154,44 @@ using user_prefs::PrefRegistrySyncable;
 - (void)startAskGemini;
 @end
 
+// Test view controller that records trait change registrations and
+// unregistrations while forwarding to UIKit.
+@interface TraitTrackingViewController : UIViewController
+@property(nonatomic, readonly)
+    NSMutableArray<id<UITraitChangeRegistration>>* activeRegistrations;
+@property(nonatomic, assign) NSInteger registerCount;
+@property(nonatomic, assign) NSInteger unregisterCount;
+@end
+
+@implementation TraitTrackingViewController
+
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _activeRegistrations = [[NSMutableArray alloc] init];
+  }
+  return self;
+}
+
+- (id<UITraitChangeRegistration>)registerForTraitChanges:
+                                     (NSArray<UITrait>*)traits
+                                              withTarget:(id)target
+                                                  action:(SEL)action {
+  id<UITraitChangeRegistration> registration =
+      [super registerForTraitChanges:traits withTarget:target action:action];
+  [_activeRegistrations addObject:registration];
+  _registerCount++;
+  return registration;
+}
+
+- (void)unregisterForTraitChanges:(id<UITraitChangeRegistration>)registration {
+  [super unregisterForTraitChanges:registration];
+  [_activeRegistrations removeObject:registration];
+  _unregisterCount++;
+}
+
+@end
+
 namespace {
 
 const int kNumberOfWebStates = 3;
@@ -172,16 +213,6 @@ void CleanupNSUserDefaults() {
       removeObjectForKey:kWhatsNewM116UsageEntryKey];
 }
 
-// Creates a PrefService that can be used by the profile.
-std::unique_ptr<PrefServiceSyncable> CreatePrefServiceForProfile() {
-  PrefServiceMockFactory factory;
-  scoped_refptr<PrefRegistrySyncable> registry(new PrefRegistrySyncable);
-  std::unique_ptr<PrefServiceSyncable> prefs =
-      factory.CreateSyncable(registry.get());
-  RegisterProfilePrefs(registry.get());
-  return prefs;
-}
-
 }  // namespace
 
 class OverflowMenuMediatorTest : public PlatformTest {
@@ -201,10 +232,6 @@ class OverflowMenuMediatorTest : public PlatformTest {
     CleanupNSUserDefaults();
 
     TestProfileIOS::Builder builder;
-    // Set a pref service for the ProfileIOS that is needed by some
-    // factories (e.g. AuthenticationServiceFactory). The browser prefs for
-    // testing the mediator are usually hosted in `profilePrefs_`.
-    builder.SetPrefService(CreatePrefServiceForProfile());
     builder.AddTestingFactory(
         ios::TemplateURLServiceFactory::GetInstance(),
         ios::TemplateURLServiceFactory::GetDefaultFactory());
@@ -239,6 +266,7 @@ class OverflowMenuMediatorTest : public PlatformTest {
     navigation_item_->SetURL(url);
     navigation_item_->SetUserAgentType(web::UserAgentType::MOBILE);
     navigation_manager->SetVisibleItem(navigation_item_.get());
+    navigation_manager->SetLastCommittedItem(navigation_item_.get());
 
     std::unique_ptr<web::FakeWebState> test_web_state =
         std::make_unique<web::FakeWebState>();
@@ -479,6 +507,16 @@ class OverflowMenuMediatorTest : public PlatformTest {
       }
     }
     return NO;
+  }
+
+  OverflowMenuFooter* GetFooter(NSString* accessibility_identifier) {
+    for (OverflowMenuActionGroup* group in mediator_.model.actionGroups) {
+      if ([group.footer.accessibilityIdentifier
+              isEqualToString:accessibility_identifier]) {
+        return group.footer;
+      }
+    }
+    return nil;
   }
 
   OverflowMenuDestination* GetDestination(NSString* accessibility_identifier) {
@@ -777,6 +815,51 @@ TEST_F(OverflowMenuMediatorTest, TestItemsStatusOnWebPage) {
 
   EXPECT_TRUE(HasItem(kToolsMenuNewTabId, /*enabled=*/YES));
   EXPECT_TRUE(HasItem(kToolsMenuSiteInformation, /*enabled=*/YES));
+}
+
+// Tests that Site Information is not offered while the first navigation of the
+// tab is pending, as Page Info describes the committed page.
+TEST_F(OverflowMenuMediatorTest, TestSiteInformationHiddenBeforeFirstCommit) {
+  static_cast<web::FakeNavigationManager*>(web_state_->GetNavigationManager())
+      ->SetLastCommittedItem(nullptr);
+  CreateMediator(/*incognito=*/NO);
+  SetUpActiveWebState();
+  mediator_.webStateList = browser_->GetWebStateList();
+
+  // Force model update.
+  mediator_.model = model_;
+
+  web::FakeNavigationContext context;
+  web_state_->OnNavigationFinished(&context);
+
+  EXPECT_TRUE(HasItem(kToolsMenuNewTabId, /*enabled=*/YES));
+  EXPECT_FALSE(HasItem(kToolsMenuSiteInformation, /*enabled=*/YES));
+}
+
+// Tests that Site Information is not offered while navigating away from the
+// NTP, as Page Info would describe the committed NTP.
+TEST_F(OverflowMenuMediatorTest, TestSiteInformationHiddenLeavingNTP) {
+  auto* navigation_manager = static_cast<web::FakeNavigationManager*>(
+      web_state_->GetNavigationManager());
+  navigation_item_->SetURL(GURL("chrome://newtab/"));
+  std::unique_ptr<web::NavigationItem> pending_item =
+      web::NavigationItem::Create();
+  pending_item->SetURL(GURL("https://chromium.test"));
+  navigation_manager->SetVisibleItem(pending_item.get());
+  CreateMediator(/*incognito=*/NO);
+  SetUpActiveWebState();
+  mediator_.webStateList = browser_->GetWebStateList();
+
+  // Force model update.
+  mediator_.model = model_;
+
+  web::FakeNavigationContext context;
+  web_state_->OnNavigationFinished(&context);
+
+  EXPECT_FALSE(HasItem(kToolsMenuSiteInformation, /*enabled=*/YES));
+
+  // `pending_item` is destroyed before the navigation manager.
+  navigation_manager->SetVisibleItem(navigation_item_.get());
 }
 
 // Tests that the "Set Reminder" action is visible in regular mode.
@@ -1830,7 +1913,7 @@ TEST_F(OverflowMenuMediatorTest,
 TEST_F(OverflowMenuMediatorTest,
        TestIdentityActionShowsAITierRingWhenEligibleAndNoError) {
   base::test::ScopedFeatureList scoped_feature_list(
-      kAiSubscriptionAvatarRingFollowupIOS);
+      {kAiSubscriptionAvatarRingFollowupIOS, kAiSubscriptionAvatarRingIOS});
 
   personal_profile_->GetPrefs()->SetInteger(
       subscription_eligibility::prefs::kAiSubscriptionTier, 1);
@@ -1947,4 +2030,220 @@ TEST_F(OverflowMenuMediatorTest,
   ASSERT_NE(nil, reader_mode_action);
   EXPECT_TRUE(reader_mode_action.enabled);
   EXPECT_TRUE(reader_mode_action.displayNewLabelIcon);
+}
+
+// Tests that reload and stop actions in the overflow menu are disabled while
+// the active tab is `kActorControlled`, and update live across
+// `kUserControlled` and `kInactive` transitions while the menu remains open.
+TEST_F(OverflowMenuMediatorTest, TestReloadAndStopDisabledWhenActorControlled) {
+  SetUpActiveWebState();
+  WebNavigationBrowserAgent::CreateForBrowser(browser_.get());
+  ActorTabHelper::CreateForWebState(web_state_);
+  ActorTabHelper* actor_tab_helper = ActorTabHelper::FromWebState(web_state_);
+  ASSERT_NE(nullptr, actor_tab_helper);
+
+  // Force compact width so the reload/stop action appears in the overflow menu.
+  baseViewController_.traitOverrides.horizontalSizeClass =
+      UIUserInterfaceSizeClassCompact;
+  baseViewController_.traitOverrides.verticalSizeClass =
+      UIUserInterfaceSizeClassRegular;
+
+  web_state_->SetLoading(false);
+  CreateMediator(/*incognito=*/NO);
+  mediator_.webStateList = browser_->GetWebStateList();
+  mediator_.navigationAgent =
+      WebNavigationBrowserAgent::FromBrowser(browser_.get());
+  mediator_.model = model_;
+
+  OverflowMenuAction* reload_action = GetAction(kToolsMenuReload);
+  ASSERT_NE(nil, reload_action);
+  EXPECT_TRUE(reload_action.enabled);
+
+  // Entering `kActorControlled` disables the reload action live.
+  actor_tab_helper->SetControlState(actor::ActorControlState::kActorControlled);
+  EXPECT_FALSE(reload_action.enabled);
+
+  // Starting a page load while `kActorControlled` shows a disabled stop action.
+  web_state_->SetLoading(true);
+  OverflowMenuAction* stop_action = GetAction(kToolsMenuStop);
+  ASSERT_NE(nil, stop_action);
+  EXPECT_FALSE(stop_action.enabled);
+
+  // Pausing (`kUserControlled`) re-enables the stop action live.
+  actor_tab_helper->SetControlState(actor::ActorControlState::kUserControlled);
+  EXPECT_TRUE(stop_action.enabled);
+
+  // Finishing load while `kUserControlled` shows an enabled reload action.
+  web_state_->SetLoading(false);
+  reload_action = GetAction(kToolsMenuReload);
+  ASSERT_NE(nil, reload_action);
+  EXPECT_TRUE(reload_action.enabled);
+
+  // Resuming actuation disables reload again, and `kInactive` restores it.
+  actor_tab_helper->SetControlState(actor::ActorControlState::kActorControlled);
+  EXPECT_FALSE(reload_action.enabled);
+
+  actor_tab_helper->SetControlState(actor::ActorControlState::kInactive);
+  EXPECT_TRUE(reload_action.enabled);
+}
+
+// Tests that the Enterprise managed footer does not retain the mediator and
+// its handler is a no-op both after `-disconnect` and after deallocation.
+TEST_F(OverflowMenuMediatorTest, TestEnterpriseFooterDisconnectAndDealloc) {
+  FakeSystemIdentity* fake_system_identity =
+      [FakeSystemIdentity fakeManagedIdentity];
+  TestProfileIOS* managed_profile =
+      AddManagedProfileWithBuilder(profile_manager_, fake_system_identity);
+  AuthenticationService* authentication_service =
+      AuthenticationServiceFactory::GetForProfile(managed_profile);
+  ASSERT_TRUE(authentication_service->HasPrimaryIdentityManaged());
+
+  id mock_scene_handler = OCMStrictProtocolMock(@protocol(SceneCommands));
+  id mock_popup_menu_handler =
+      OCMStrictProtocolMock(@protocol(PopupMenuCommands));
+
+  __weak OverflowMenuMediator* weak_mediator = nil;
+  OverflowMenuFooter* footer = nil;
+  @autoreleasepool {
+    CreateMediator(/*incognito=*/NO);
+    weak_mediator = mediator_;
+    mediator_.authenticationService = authentication_service;
+    mediator_.sceneHandler = mock_scene_handler;
+    mediator_.popupMenuHandler = mock_popup_menu_handler;
+    mediator_.model = model_;
+
+    footer = GetFooter(kTextMenuEnterpriseInfo);
+    ASSERT_NE(nil, footer);
+
+    [mediator_ disconnect];
+    footer.handler();
+    mediator_ = nil;
+  }
+  EXPECT_EQ(nil, weak_mediator);
+
+  footer.handler();
+  [mock_scene_handler verify];
+  [mock_popup_menu_handler verify];
+}
+
+// Tests that the Family Link managed footer does not retain the mediator and
+// its handler is a no-op both after `-disconnect` and after deallocation.
+TEST_F(OverflowMenuMediatorTest, TestFamilyLinkFooterDisconnectAndDealloc) {
+  SignInPrimaryAccountWithSupervisionStatus(/*is_supervised=*/true);
+  SetUpActiveWebState();
+
+  id mock_scene_handler = OCMStrictProtocolMock(@protocol(SceneCommands));
+  id mock_popup_menu_handler =
+      OCMStrictProtocolMock(@protocol(PopupMenuCommands));
+
+  __weak OverflowMenuMediator* weak_mediator = nil;
+  OverflowMenuFooter* footer = nil;
+  @autoreleasepool {
+    CreateMediator(/*incognito=*/NO);
+    weak_mediator = mediator_;
+    mediator_.webStateList = browser_->GetWebStateList();
+    mediator_.sceneHandler = mock_scene_handler;
+    mediator_.popupMenuHandler = mock_popup_menu_handler;
+    mediator_.model = model_;
+
+    footer = GetFooter(kTextMenuFamilyLinkInfo);
+    ASSERT_NE(nil, footer);
+
+    [mediator_ disconnect];
+    footer.handler();
+    mediator_ = nil;
+  }
+  EXPECT_EQ(nil, weak_mediator);
+
+  footer.handler();
+  [mock_scene_handler verify];
+  [mock_popup_menu_handler verify];
+}
+
+// Tests that invoking the Reload action handler after `-disconnect` is a no-op
+// and does not crash.
+TEST_F(OverflowMenuMediatorTest, TestReloadHandlerAfterDisconnectDoesNotCrash) {
+  SetUpActiveWebState();
+  WebNavigationBrowserAgent::CreateForBrowser(browser_.get());
+
+  // Force compact width so the reload action appears in the overflow menu.
+  baseViewController_.traitOverrides.horizontalSizeClass =
+      UIUserInterfaceSizeClassCompact;
+  baseViewController_.traitOverrides.verticalSizeClass =
+      UIUserInterfaceSizeClassRegular;
+
+  web_state_->SetLoading(false);
+  CreateMediator(/*incognito=*/NO);
+  id mock_popup_menu_handler =
+      OCMStrictProtocolMock(@protocol(PopupMenuCommands));
+  mediator_.popupMenuHandler = mock_popup_menu_handler;
+  mediator_.webStateList = browser_->GetWebStateList();
+  mediator_.navigationAgent =
+      WebNavigationBrowserAgent::FromBrowser(browser_.get());
+  mediator_.model = model_;
+
+  OverflowMenuAction* reload_action = GetAction(kToolsMenuReload);
+  ASSERT_NE(nil, reload_action);
+
+  [mediator_ disconnect];
+
+  reload_action.handler();
+  [mock_popup_menu_handler verify];
+}
+
+// Tests that trait change registrations are unregistered on
+// `baseViewController` reassignment and `-disconnect`, and that `-disconnect`
+// clears C++ service pointers while preserving `baseViewController` and command
+// handlers read after `-dismissMenu`.
+TEST_F(OverflowMenuMediatorTest, TestDisconnectCleanup) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      /*enabled_features=*/{kChromeNextIa, kOverflowMenuNTPRefactor,
+                            kOverflowMenuHomeCustomizationEntrypoint},
+      /*disabled_features=*/{});
+
+  TraitTrackingViewController* first_vc =
+      [[TraitTrackingViewController alloc] init];
+  TraitTrackingViewController* second_vc =
+      [[TraitTrackingViewController alloc] init];
+  image_fetcher::MockImageFetcher mock_image_fetcher;
+  id mock_scene_handler = OCMProtocolMock(@protocol(SceneCommands));
+
+  CreateMediator(/*incognito=*/NO);
+  mediator_.backgroundCustomizationService =
+      HomeBackgroundCustomizationServiceFactory::GetForProfile(
+          personal_profile_);
+  mediator_.userUploadedImageManager =
+      UserUploadedImageManagerFactory::GetForProfile(personal_profile_);
+  mediator_.imageFetcher = &mock_image_fetcher;
+  mediator_.sceneHandler = mock_scene_handler;
+
+  ASSERT_NE(nullptr, mediator_.backgroundCustomizationService);
+  ASSERT_NE(nullptr, mediator_.userUploadedImageManager);
+  ASSERT_NE(nullptr, mediator_.imageFetcher);
+  ASSERT_NE(nullptr, mediator_.identityAvatarProvider);
+
+  mediator_.baseViewController = first_vc;
+  EXPECT_EQ(1, first_vc.registerCount);
+  EXPECT_EQ(1u, first_vc.activeRegistrations.count);
+
+  mediator_.baseViewController = second_vc;
+  EXPECT_EQ(1, first_vc.unregisterCount);
+  EXPECT_EQ(0u, first_vc.activeRegistrations.count);
+  EXPECT_EQ(1, second_vc.registerCount);
+  EXPECT_EQ(1u, second_vc.activeRegistrations.count);
+
+  [mediator_ disconnect];
+  EXPECT_EQ(1, second_vc.unregisterCount);
+  EXPECT_EQ(0u, second_vc.activeRegistrations.count);
+  EXPECT_EQ(nullptr, mediator_.backgroundCustomizationService);
+  EXPECT_EQ(nullptr, mediator_.userUploadedImageManager);
+  EXPECT_EQ(nullptr, mediator_.imageFetcher);
+  EXPECT_EQ(nullptr, mediator_.identityAvatarProvider);
+  EXPECT_EQ(second_vc, mediator_.baseViewController);
+  EXPECT_EQ(mock_scene_handler, mediator_.sceneHandler);
+
+  // Calling `-disconnect` again does not unregister twice.
+  [mediator_ disconnect];
+  EXPECT_EQ(1, second_vc.unregisterCount);
 }

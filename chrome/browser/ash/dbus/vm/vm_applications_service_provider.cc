@@ -27,8 +27,8 @@
 #include "chrome/browser/ash/guest_os/guest_os_registry_service.h"
 #include "chrome/browser/ash/guest_os/guest_os_registry_service_factory.h"
 #include "chrome/browser/ash/guest_os/guest_os_terminal.h"
-#include "chrome/browser/chromeos/policy/dlp/dlp_file_destination.h"
-#include "chrome/browser/chromeos/policy/dlp/dlp_rules_manager.h"
+#include "chrome/browser/ash/policy/dlp/dlp_file_destination.h"
+#include "chrome/browser/ash/policy/dlp/dlp_rules_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
 #include "chrome/browser/ui/views/select_file_dialog_extension/select_file_dialog_extension.h"
@@ -341,7 +341,8 @@ void VmApplicationsServiceProvider::SelectFile(
 data_controls::Component VmApplicationsServiceProvider::DetermineDlpComponent(
     Profile* profile,
     const std::string& vm_name) {
-  std::optional<int> vm_type = guest_os::GetContainerVmType(profile, vm_name);
+  std::optional<int> vm_type =
+      guest_os::GetContainerVmType(*profile->GetPrefs(), vm_name);
 
   if (vm_type) {
     if (*vm_type < vm_tools::apps::VmType_MIN ||

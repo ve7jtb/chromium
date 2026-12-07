@@ -6,6 +6,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import <utility>
+
 #import "base/check.h"
 #import "base/functional/bind.h"
 #import "base/functional/callback.h"
@@ -25,10 +27,10 @@
 #import "ios/chrome/app/task_request_url_context_private.h"
 #import "ios/chrome/browser/default_browser/model/default_browser_interest_signals.h"
 #import "ios/chrome/browser/default_browser/model/utils.h"
+#import "ios/chrome/browser/default_browser/promo/non_modal/model/non_modal_default_browser_promo_scheduler_scene_agent.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/google_one/shared/google_one_deep_link_util.h"
 #import "ios/chrome/browser/policy/model/policy_util.h"
-#import "ios/chrome/browser/shared/coordinator/default_browser_promo/non_modal_default_browser_promo_scheduler_scene_agent.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
@@ -37,7 +39,6 @@
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/google_one_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
 #import "net/base/apple/url_conversions.h"
 #import "url/gurl.h"
@@ -68,9 +69,8 @@ GURL ReplaceCustomSchemeWithHTTP(const GURL& url) {
   return url.ReplaceComponents(replacements);
 }
 
-// If `url` is a handled Google One deep link URL and the feature is enabled,
-// populates `out_url` (if non-null) with the normalized HTTPS GURL and returns
-// true.
+// If `url` is a handled Google One deep link URL, populates `out_url` (if
+// non-null) with the normalized HTTPS GURL and returns true.
 bool GetGoogleOneDeepLinkURL(NSURL* url, GURL* out_url) {
   if (!url) {
     return false;
@@ -80,15 +80,7 @@ bool GetGoogleOneDeepLinkURL(NSURL* url, GURL* out_url) {
       !IsCustomSchemeURL(external_gurl)) {
     return false;
   }
-  GURL candidate_url;
-  if (!IsGoogleOneDeepLinkURL(external_gurl, &candidate_url) ||
-      !IsGoogleOneDeepLinkEnabled()) {
-    return false;
-  }
-  if (out_url) {
-    *out_url = std::move(candidate_url);
-  }
-  return true;
+  return IsGoogleOneDeepLinkURL(external_gurl, out_url);
 }
 
 // Presents the Google One screen for `url` on the current browser of
@@ -169,7 +161,7 @@ BOOL ShouldFetchAppSwitcherParam(NSString* source_app_id, PrefService* prefs) {
     return;
   }
   GURL virtualGURL;
-  ProceduralBlock postOpeningCompletion = nil;
+  base::OnceClosure postOpeningCompletion = base::DoNothing();
   ApplicationModeForTabOpening targetMode =
       ApplicationModeForTabOpening::UNDETERMINED;
 
@@ -191,40 +183,46 @@ BOOL ShouldFetchAppSwitcherParam(NSString* source_app_id, PrefService* prefs) {
     [self notifyURLOpenedWithSceneState:sceneState
                   openedViaChromeScheme:openedViaCustomScheme];
     GURL googleOneURL;
-    if (IsGoogleOneDeepLinkEnabled() &&
-        IsGoogleOneDeepLinkURL(externalGURL, &googleOneURL)) {
+    if (IsGoogleOneDeepLinkURL(externalGURL, &googleOneURL)) {
       externalGURL = GURL();
       __weak SceneState* weakSceneState = sceneState;
-      postOpeningCompletion = base::CallbackToBlock(
-          base::BindOnce(&ShowGoogleOneForURL, weakSceneState, googleOneURL));
+      postOpeningCompletion =
+          base::BindOnce(&ShowGoogleOneForURL, weakSceneState, googleOneURL);
     } else {
       ProfileIOS* profile = sceneState.profileState.profile;
       CHECK(profile);
       NSString* sourceAppID = self.URLContext.options.sourceApplication;
       if (ShouldFetchAppSwitcherParam(sourceAppID, profile->GetPrefs())) {
-        // The block retains `self` because `TaskOrchestrator` releases the
-        // request as soon as `-execute` returns, while `sceneState` is captured
-        // weakly to avoid retaining a scene that disconnects before the fetch
-        // completes.
+        // The execution completes once the tab is opened. The request is
+        // retained until then by its scene, so `self` and `sceneState` are
+        // captured weakly to avoid retaining them after a scene disconnects.
+        __weak __typeof(self) weakSelf = self;
         __weak SceneState* weakSceneState = sceneState;
         GURL URL = externalGURL;
         RequestAppSwitcherParams(
             URL, sourceAppID,
-            base::BindOnce(^(const AppSwitcherParams& params) {
-              [self openURL:URL
-                  withAppSwitcherParams:params
-                             sceneState:weakSceneState];
-            }));
+            base::BindOnce(
+                ^(base::OnceClosure executionCompletion,
+                  const AppSwitcherParams& params) {
+                  [weakSelf openURL:URL
+                      withAppSwitcherParams:params
+                                 sceneState:weakSceneState
+                        executionCompletion:std::move(executionCompletion)];
+                },
+                [self deferExecutionCompletion]));
         return;
       }
     }
   }
 
+  // The execution completes once the tab is opened.
   [self openTabWithSceneState:sceneState
                 urlLoadParams:UrlLoadParams::InNewTab(externalGURL, virtualGURL)
                    targetMode:targetMode
             postOpeningAction:TabOpeningPostOpeningAction::NO_ACTION
-        postOpeningCompletion:postOpeningCompletion];
+        postOpeningCompletion:base::CallbackToBlock(
+                                  std::move(postOpeningCompletion)
+                                      .Then([self deferExecutionCompletion]))];
 }
 
 - (NSString*)gaiaID {
@@ -263,9 +261,12 @@ BOOL ShouldFetchAppSwitcherParam(NSString* source_app_id, PrefService* prefs) {
 
 // Opens `URL` in `sceneState`, in the application mode requested by the App
 // Switcher `params`. Does nothing if the scene or its profile went away.
+// `executionCompletion` runs once the tab is opened, or when it is destroyed if
+// the tab isn't opened.
 - (void)openURL:(const GURL&)URL
     withAppSwitcherParams:(const AppSwitcherParams&)params
-               sceneState:(SceneState*)sceneState {
+               sceneState:(SceneState*)sceneState
+      executionCompletion:(base::OnceClosure)executionCompletion {
   ProfileIOS* profile = sceneState.profileState.profile;
   if (!profile) {
     // The scene was disconnected or its profile unloaded during the fetch.
@@ -289,7 +290,8 @@ BOOL ShouldFetchAppSwitcherParam(NSString* source_app_id, PrefService* prefs) {
                 urlLoadParams:UrlLoadParams::InNewTab(URL)
                    targetMode:targetMode
             postOpeningAction:TabOpeningPostOpeningAction::NO_ACTION
-        postOpeningCompletion:nil];
+        postOpeningCompletion:base::CallbackToBlock(
+                                  std::move(executionCompletion))];
 }
 
 @end

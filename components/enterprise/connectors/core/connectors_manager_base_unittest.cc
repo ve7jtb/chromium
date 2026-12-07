@@ -231,6 +231,8 @@ TEST_F(ConnectorsManagerBaseNetworkRequestFeatureDisabledTest,
   auto settings = manager.GetNetworkRequestAnalysisSettings(
       GURL("https://foo.com"), GURL("https://bar.org"));
   EXPECT_FALSE(settings.has_value());
+  EXPECT_FALSE(
+      manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://foo.com")));
 }
 
 class ConnectorsManagerBaseNetworkRequestTest
@@ -326,6 +328,8 @@ TEST_F(ConnectorsManagerBaseNetworkRequestTest, NonAuditRule) {
   auto settings = manager.GetNetworkRequestAnalysisSettings(
       GURL("https://foo.com"), GURL("https://bar.org"));
   EXPECT_FALSE(settings.has_value());
+  EXPECT_FALSE(
+      manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://foo.com")));
 }
 
 TEST_F(ConnectorsManagerBaseNetworkRequestTest, EmptyPolicy) {
@@ -336,7 +340,92 @@ TEST_F(ConnectorsManagerBaseNetworkRequestTest, EmptyPolicy) {
   auto settings = manager.GetNetworkRequestAnalysisSettings(
       GURL("https://foo.com"), GURL("https://bar.org"));
   EXPECT_FALSE(settings.has_value());
+  EXPECT_FALSE(
+      manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://foo.com")));
+}
+
+TEST_F(ConnectorsManagerBaseNetworkRequestTest,
+       CanTabTriggerNetworkRequestAnalysis) {
+  TestConnectorsManagerBase manager(pref_service(), GetServiceProviderConfig());
+  EXPECT_FALSE(
+      manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://foo.com")));
+
+  {
+    ScopedConnectorPref scoped_pref(pref_service(), kOnNetworkRequestPref,
+                                    kNormalNetworkRequestSettingsPref);
+    EXPECT_TRUE(
+        manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://foo.com")));
+    EXPECT_FALSE(manager.CanTabTriggerNetworkRequestAnalysis(
+        GURL("https://nonmatching.com")));
+  }
+
+  EXPECT_FALSE(
+      manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://foo.com")));
+
+  {
+    ScopedConnectorPref scoped_pref(pref_service(), kOnNetworkRequestPref,
+                                    kPartialMatchingNetworkRequestSettingsPref);
+    EXPECT_TRUE(
+        manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://foo.com")));
+    EXPECT_TRUE(
+        manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://other.com")));
+  }
+
+  EXPECT_FALSE(
+      manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://foo.com")));
+  EXPECT_FALSE(
+      manager.CanTabTriggerNetworkRequestAnalysis(GURL("https://other.com")));
 }
 #endif  // !BUILDFLAG(IS_IOS)
+
+#if BUILDFLAG(IS_ANDROID)
+TEST_F(ConnectorsManagerBaseTest,
+       BulkDataEntryDisabledWithoutFeatureOnAndroid) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(kEnableBulkDataEntryAndroid);
+  TestConnectorsManagerBase manager(pref_service(), GetServiceProviderConfig());
+  ScopedConnectorPref scoped_pref(pref_service(), kOnBulkDataEntryPref,
+                                  kNormalFileDownloadedSettingsPref);
+
+  EXPECT_FALSE(
+      manager.IsAnalysisConnectorEnabled(AnalysisConnector::BULK_DATA_ENTRY));
+  EXPECT_FALSE(manager
+                   .GetAnalysisSettings(GURL("https://foo.com"),
+                                        AnalysisConnector::BULK_DATA_ENTRY)
+                   .has_value());
+  EXPECT_TRUE(
+      manager
+          .GetAnalysisServiceProviderNames(AnalysisConnector::BULK_DATA_ENTRY)
+          .empty());
+  EXPECT_TRUE(manager.GetAnalysisConnectorsSettingsForTesting().empty());
+}
+
+TEST_F(ConnectorsManagerBaseTest, BulkDataEntryEnabledWithFeatureOnAndroid) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      kEnableBulkDataEntryAndroid);
+  TestConnectorsManagerBase manager(pref_service(), GetServiceProviderConfig());
+  ASSERT_TRUE(manager.GetAnalysisConnectorsSettingsForTesting().empty());
+
+  {
+    ScopedConnectorPref scoped_pref(pref_service(), kOnBulkDataEntryPref,
+                                    kNormalFileDownloadedSettingsPref);
+
+    EXPECT_TRUE(
+        manager.IsAnalysisConnectorEnabled(AnalysisConnector::BULK_DATA_ENTRY));
+    EXPECT_TRUE(manager
+                    .GetAnalysisSettings(GURL("https://foo.com"),
+                                         AnalysisConnector::BULK_DATA_ENTRY)
+                    .has_value());
+    EXPECT_EQ(std::vector<std::string>{"google"},
+              manager.GetAnalysisServiceProviderNames(
+                  AnalysisConnector::BULK_DATA_ENTRY));
+  }
+
+  // Pref observation clears the cache when the pref is cleared.
+  EXPECT_FALSE(
+      manager.IsAnalysisConnectorEnabled(AnalysisConnector::BULK_DATA_ENTRY));
+  EXPECT_TRUE(manager.GetAnalysisConnectorsSettingsForTesting().empty());
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 }  // namespace enterprise_connectors

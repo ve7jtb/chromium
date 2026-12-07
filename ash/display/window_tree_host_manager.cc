@@ -49,6 +49,7 @@
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/class_property.h"
 #include "ui/base/ime/init/input_method_factory.h"
+#include "ui/base/ime/input_method.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
@@ -776,7 +777,7 @@ void WindowTreeHostManager::OnHostResized(aura::WindowTreeHost* host) {
   if (display_manager->UpdateDisplayBounds(display.id(),
                                            host->GetBoundsInPixels())) {
     mirror_window_controller_->UpdateWindow();
-    cursor_window_controller_->UpdateContainer();
+    cursor_window_controller_->UpdateContainerFromCursorLocation();
   }
 }
 
@@ -807,7 +808,7 @@ void WindowTreeHostManager::CreateOrUpdateMirroringDisplay(
   if (GetDisplayManager()->IsInMirrorMode() ||
       GetDisplayManager()->IsInUnifiedMode()) {
     mirror_window_controller_->UpdateWindow(info_list);
-    cursor_window_controller_->UpdateContainer();
+    cursor_window_controller_->UpdateContainerFromCursorLocation();
   } else {
     DUMP_WILL_BE_NOTREACHED();
   }
@@ -821,7 +822,7 @@ void WindowTreeHostManager::CloseMirroringDisplayIfNotNecessary() {
   // unnecessary to handle the cursor_window at all. See:
   // http://crbug.com/412910
   if (!cursor_window_controller_->is_cursor_compositing_enabled())
-    cursor_window_controller_->UpdateContainer();
+    cursor_window_controller_->UpdateContainerFromCursorLocation();
 }
 
 void WindowTreeHostManager::PreDisplayConfigurationChange(bool clear_focus) {

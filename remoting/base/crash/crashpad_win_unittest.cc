@@ -7,9 +7,7 @@
 #include <windows.h>
 
 #include <array>
-#include <atomic>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,7 +21,6 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
-#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/logging.h"
@@ -31,16 +28,14 @@
 #include "base/numerics/safe_conversions.h"
 #include "base/path_service.h"
 #include "base/process/process.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/synchronization/waitable_event.h"
 #include "base/test/multiprocess_test.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_path_override.h"
-#include "base/test/scoped_run_loop_timeout.h"
 #include "base/test/task_environment.h"
-#include "base/test/test_future.h"
 #include "base/test/test_reg_util_win.h"
 #include "base/test/test_timeouts.h"
 #include "base/threading/simple_thread.h"
@@ -52,19 +47,14 @@
 #include "base/win/scoped_handle.h"
 #include "base/win/security_descriptor.h"
 #include "base/win/sid.h"
-#include "net/http/http_status_code.h"
-#include "net/test/embedded_test_server/embedded_test_server.h"
-#include "net/test/embedded_test_server/http_request.h"
-#include "net/test/embedded_test_server/http_response.h"
 #include "remoting/base/branding.h"
 #include "remoting/base/crash/crash_reporting_crashpad.h"
 #include "remoting/base/crash/crashpad_database_manager.h"
+#include "remoting/base/crash/test/crashpad_test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "testing/multiprocess_func_list.h"
-#include "third_party/crashpad/crashpad/client/crash_report_database.h"
 #include "third_party/crashpad/crashpad/util/win/address_types.h"
 #include "third_party/crashpad/crashpad/util/win/exception_handler_server.h"
-#include "third_party/zlib/google/compression_utils.h"
 
 namespace remoting {
 namespace {
@@ -374,9 +364,9 @@ TEST(CrashpadWinTest, ReadRegistryConfig) {
   EXPECT_FALSE(config.disable_rate_limit);
 
   base::win::RegKey key;
-  ASSERT_EQ(
-      key.Create(HKEY_LOCAL_MACHINE, kCrashpadRegistryKeyPath, KEY_SET_VALUE),
-      ERROR_SUCCESS);
+  ASSERT_EQ(key.Create(HKEY_LOCAL_MACHINE, kCrashpadRegistryKeyPath,
+                       KEY_READ | KEY_SET_VALUE),
+            ERROR_SUCCESS);
 
   // Valid HTTPS staging URL and rate-limit override.
   ASSERT_EQ(key.WriteValue(kCrashpadUploadUrlValue,
@@ -385,6 +375,12 @@ TEST(CrashpadWinTest, ReadRegistryConfig) {
   ASSERT_EQ(key.WriteValue(kCrashpadDisableRateLimitValue, DWORD{1}),
             ERROR_SUCCESS);
   config = CrashpadWin::ReadRegistryConfig();
+  EXPECT_EQ(config.upload_url, "https://clients2.google.com/cr/staging_report");
+  EXPECT_TRUE(config.disable_rate_limit);
+
+  // Direct ReadRegistryConfigFromKey() with default silent logging matches
+  // ReadRegistryConfig().
+  config = CrashpadWin::ReadRegistryConfigFromKey(key);
   EXPECT_EQ(config.upload_url, "https://clients2.google.com/cr/staging_report");
   EXPECT_TRUE(config.disable_rate_limit);
 
@@ -481,6 +477,12 @@ TEST(CrashpadWinTest, ReadRegistryConfig) {
                            sizeof(qword_one), REG_QWORD),
             ERROR_SUCCESS);
   config = CrashpadWin::ReadRegistryConfig();
+  EXPECT_FALSE(config.disable_rate_limit);
+
+  // Also verify invalid values through the silent ReadRegistryConfigFromKey()
+  // overload directly.
+  config = CrashpadWin::ReadRegistryConfigFromKey(key);
+  EXPECT_FALSE(config.upload_url.has_value());
   EXPECT_FALSE(config.disable_rate_limit);
 }
 
@@ -641,30 +643,8 @@ TEST(CrashpadWinTest, EndToEndClientCrashAndUploadViaRegistryOverride) {
   base::ScopedTempDir temp_local_app_data;
   ASSERT_TRUE(temp_local_app_data.CreateUniqueTempDir());
 
-  std::atomic<bool> upload_captured{false};
-  base::test::TestFuture<net::test_server::HttpRequest> upload_future;
-
-  net::EmbeddedTestServer test_server;
-  test_server.RegisterRequestHandler(base::BindRepeating(
-      [](std::atomic<bool>* captured,
-         base::RepeatingCallback<void(net::test_server::HttpRequest)> on_upload,
-         const net::test_server::HttpRequest& request)
-          -> std::unique_ptr<net::test_server::HttpResponse> {
-        if (!base::StartsWith(request.relative_url, "/cr/report",
-                              base::CompareCase::SENSITIVE)) {
-          return nullptr;
-        }
-        if (!captured->exchange(true)) {
-          on_upload.Run(request);
-        }
-        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
-        response->set_code(net::HTTP_OK);
-        response->set_content_type("text/plain");
-        response->set_content(kMockCrashReportId);
-        return response;
-      },
-      &upload_captured, upload_future.GetSequenceBoundRepeatingCallback()));
-  ASSERT_TRUE(test_server.Start());
+  MockCrashpadUploadServer upload_server(kMockCrashReportId);
+  ASSERT_TRUE(upload_server.Start());
 
   const std::wstring shutdown_event_name =
       L"Local\\remoting_crashpad_test_shutdown_" +
@@ -679,7 +659,7 @@ TEST(CrashpadWinTest, EndToEndClientCrashAndUploadViaRegistryOverride) {
   supervisor_cmd.AppendSwitchPath(kTestLocalAppDataSwitch,
                                   temp_local_app_data.GetPath());
   supervisor_cmd.AppendSwitchASCII(kTestUploadUrlSwitch,
-                                   test_server.GetURL("/cr/report").spec());
+                                   upload_server.GetUploadUrl());
   supervisor_cmd.AppendSwitchNative(kTestShutdownEventSwitch,
                                     shutdown_event_name);
   supervisor_cmd.AppendSwitchASCII(
@@ -703,56 +683,29 @@ TEST(CrashpadWinTest, EndToEndClientCrashAndUploadViaRegistryOverride) {
       },
       shutdown_event.get(), &supervisor_process));
 
-  // Periodically wake the task environment while RunUntil() polls external
-  // child process exit and external Crashpad database file updates.
-  base::RepeatingTimer poll_timer;
-  poll_timer.Start(FROM_HERE, base::Milliseconds(25), base::DoNothing());
-
   std::optional<int> early_supervisor_exit_code;
-  auto has_supervisor_exited_early = [&]() {
+  auto get_early_supervisor_exit_reason = [&]() -> std::optional<std::string> {
+    if (!early_supervisor_exit_code.has_value()) {
+      int code = 0;
+      if (base::WaitForMultiprocessTestChildExit(supervisor_process,
+                                                 base::TimeDelta(), &code)) {
+        early_supervisor_exit_code = code;
+      }
+    }
     if (early_supervisor_exit_code.has_value()) {
-      return true;
+      return base::StrCat({"Supervisor child exited early with code ",
+                           base::NumberToString(*early_supervisor_exit_code)});
     }
-    int code = 0;
-    if (base::WaitForMultiprocessTestChildExit(supervisor_process,
-                                               base::TimeDelta(), &code)) {
-      early_supervisor_exit_code = code;
-      return true;
-    }
-    return false;
+    return std::nullopt;
   };
 
-  {
-    // Allow 2 * action_timeout() (still well under the 45s test launcher
-    // timeout) for 3-process startup, minidump capture, and WinHTTP upload.
-    base::test::ScopedRunLoopTimeout upload_timeout(
-        FROM_HERE, 2 * TestTimeouts::action_timeout());
-    ASSERT_TRUE(base::test::RunUntil([&]() {
-      return upload_future.IsReady() || has_supervisor_exited_early();
-    }));
-  }
-  ASSERT_FALSE(early_supervisor_exit_code.has_value())
-      << "Supervisor child exited early with code "
-      << *early_supervisor_exit_code;
+  // Allow 2 * action_timeout() (still well under the 45s test launcher
+  // timeout) for 3-process startup, minidump capture, and WinHTTP upload.
+  ASSERT_NO_FATAL_FAILURE(upload_server.WaitForUpload(
+      get_early_supervisor_exit_reason, 2 * TestTimeouts::action_timeout()));
 
-  const net::test_server::HttpRequest& request = upload_future.Get();
-  EXPECT_EQ(request.method, net::test_server::METHOD_POST);
-  EXPECT_NE(request.relative_url.find("product=Chromoting_Win"),
-            std::string::npos)
-      << request.relative_url;
-  auto ua_it = request.headers.find("User-Agent");
-  ASSERT_NE(ua_it, request.headers.end());
-  EXPECT_TRUE(base::StartsWith(ua_it->second, "Crashpad/",
-                               base::CompareCase::SENSITIVE))
-      << ua_it->second;
-
-  std::string body = request.content;
-  auto encoding_it = request.headers.find("Content-Encoding");
-  if (encoding_it != request.headers.end() && encoding_it->second == "gzip") {
-    ASSERT_TRUE(compression::GzipUncompress(request.content, &body));
-  }
-  EXPECT_NE(body.find("Chromoting_Win"), std::string::npos);
-  EXPECT_NE(body.find("MDMP"), std::string::npos);
+  ASSERT_NO_FATAL_FAILURE(ExpectValidCrashpadUploadRequest(
+      upload_server.GetCapturedRequest(), "Chromoting_Win"));
 
   // Compute the expected Crashpad database path inside temp_local_app_data and
   // wait briefly for remoting_crashpad_handler.exe to finish recording the
@@ -764,28 +717,9 @@ TEST(CrashpadWinTest, EndToEndClientCrashAndUploadViaRegistryOverride) {
         /*is_absolute=*/true, /*create=*/false);
     expected_db_path = GetPerUserDataDir().Append(L"crashpad");
   }
-  auto db = crashpad::CrashReportDatabase::InitializeWithoutCreating(
-      expected_db_path);
-  ASSERT_NE(db, nullptr);
-
-  std::vector<crashpad::CrashReportDatabase::Report> completed_reports;
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    if (has_supervisor_exited_early()) {
-      return true;
-    }
-    completed_reports.clear();
-    return db->GetCompletedReports(&completed_reports) ==
-               crashpad::CrashReportDatabase::kNoError &&
-           !completed_reports.empty() && completed_reports[0].uploaded;
-  }));
-  ASSERT_FALSE(early_supervisor_exit_code.has_value())
-      << "Supervisor child exited early with code "
-      << *early_supervisor_exit_code;
-
-  ASSERT_EQ(completed_reports.size(), 1u);
-  EXPECT_TRUE(completed_reports[0].uploaded);
-  EXPECT_EQ(completed_reports[0].id, kMockCrashReportId);
-  db.reset();
+  ASSERT_NO_FATAL_FAILURE(ExpectUploadedCrashpadReport(
+      expected_db_path, kMockCrashReportId, get_early_supervisor_exit_reason,
+      TestTimeouts::action_timeout()));
 
   ::SetEvent(shutdown_event.get());
   int supervisor_exit_code = -1;
@@ -798,10 +732,87 @@ TEST(CrashpadWinTest, EndToEndClientCrashAndUploadViaRegistryOverride) {
   // remoting_crashpad_handler.exe exits asynchronously once its last client
   // (supervisor_process) disconnects from the handler pipe; retry deleting the
   // temp directory briefly in case the handler is still closing DB files.
-  EXPECT_TRUE(
-      base::test::RunUntil([&]() { return temp_local_app_data.Delete(); }));
-  poll_timer.Stop();
+  {
+    base::RepeatingTimer poll_timer;
+    poll_timer.Start(FROM_HERE, base::Milliseconds(25), base::DoNothing());
+    EXPECT_TRUE(
+        base::test::RunUntil([&]() { return temp_local_app_data.Delete(); }));
+  }
 #endif  // defined(ADDRESS_SANITIZER)
+}
+
+TEST(CrashpadWinTest, LocalServiceCrashpadDirectorySddl) {
+  auto sd = base::win::SecurityDescriptor::FromSddl(
+      kLocalServiceCrashpadDirectorySddl);
+  ASSERT_TRUE(sd.has_value());
+  EXPECT_TRUE(sd->dacl_protected());
+  ASSERT_TRUE(sd->dacl().has_value());
+
+  const std::vector<AllowedAceInfo> aces = GetAllowedAces(*sd->dacl());
+  EXPECT_EQ(aces.size(), 3u);
+  constexpr BYTE kOiciFlags = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+  for (base::win::WellKnownSid well_known_sid :
+       {base::win::WellKnownSid::kLocalService,
+        base::win::WellKnownSid::kLocalSystem,
+        base::win::WellKnownSid::kBuiltinAdministrators}) {
+    auto mask =
+        FindAllowedMaskForSid(aces, base::win::Sid(well_known_sid), kOiciFlags);
+    ASSERT_TRUE(mask.has_value());
+    EXPECT_EQ(*mask, static_cast<ACCESS_MASK>(FILE_ALL_ACCESS));
+  }
+
+  auto label_sddl = sd->ToSddl(LABEL_SECURITY_INFORMATION);
+  ASSERT_TRUE(label_sddl.has_value());
+  EXPECT_NE(label_sddl->find(L"(ML;OICI;NWNR;;;ME)"), std::wstring::npos)
+      << *label_sddl;
+
+  // Verify the inheritable Medium-IL NO_READ_UP | NO_WRITE_UP mandatory label
+  // can be applied to an existing directory at Medium IL and propagates to
+  // child files.
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  const base::FilePath crashpad_dir = temp_dir.GetPath().Append(L"crashpad");
+  ASSERT_TRUE(base::CreateDirectory(crashpad_dir));
+  ASSERT_TRUE(sd->WriteToFile(crashpad_dir, LABEL_SECURITY_INFORMATION));
+
+  const base::FilePath dump_file = crashpad_dir.Append(L"test.dmp");
+  ASSERT_TRUE(base::WriteFile(dump_file, "minidump"));
+
+  auto child_sd = base::win::SecurityDescriptor::FromFile(
+      dump_file, LABEL_SECURITY_INFORMATION);
+  ASSERT_TRUE(child_sd.has_value());
+  auto child_label = child_sd->ToSddl(LABEL_SECURITY_INFORMATION);
+  ASSERT_TRUE(child_label.has_value());
+  EXPECT_NE(child_label->find(L"NWNR;;;ME)"), std::wstring::npos)
+      << *child_label;
+
+  // Also exercise the fresh-directory CreateDirectoryW(&sa) + ToSelfRelative()
+  // path using a label-only SD (omitting the LocalService-only DACL so the
+  // test runner can create and clean up child files).
+  auto label_only_sd =
+      base::win::SecurityDescriptor::FromSddl(L"S:(ML;OICI;NWNR;;;ME)");
+  ASSERT_TRUE(label_only_sd.has_value());
+  auto self_relative_sd = label_only_sd->ToSelfRelative();
+  ASSERT_TRUE(self_relative_sd.has_value());
+
+  const base::FilePath fresh_dir = temp_dir.GetPath().Append(L"fresh_crashpad");
+  SECURITY_ATTRIBUTES sa = {
+      .nLength = sizeof(sa),
+      .lpSecurityDescriptor = self_relative_sd->get(),
+      .bInheritHandle = FALSE,
+  };
+  ASSERT_TRUE(::CreateDirectoryW(fresh_dir.value().c_str(), &sa));
+
+  const base::FilePath fresh_dump = fresh_dir.Append(L"test.dmp");
+  ASSERT_TRUE(base::WriteFile(fresh_dump, "minidump"));
+
+  auto fresh_child_sd = base::win::SecurityDescriptor::FromFile(
+      fresh_dump, LABEL_SECURITY_INFORMATION);
+  ASSERT_TRUE(fresh_child_sd.has_value());
+  auto fresh_child_label = fresh_child_sd->ToSddl(LABEL_SECURITY_INFORMATION);
+  ASSERT_TRUE(fresh_child_label.has_value());
+  EXPECT_NE(fresh_child_label->find(L"NWNR;;;ME)"), std::wstring::npos)
+      << *fresh_child_label;
 }
 
 }  // namespace remoting

@@ -51,6 +51,7 @@ cargo_crate("alloc") {
     "//third_party/rust-toolchain/lib/rustlib/src/rust/library/alloc/src/collections/linked_list.rs",
     "//third_party/rust-toolchain/lib/rustlib/src/rust/library/alloc/src/collections/linked_list/tests.rs",
     "//third_party/rust-toolchain/lib/rustlib/src/rust/library/alloc/src/collections/mod.rs",
+    "//third_party/rust-toolchain/lib/rustlib/src/rust/library/alloc/src/collections/retain.rs",
     "//third_party/rust-toolchain/lib/rustlib/src/rust/library/alloc/src/collections/vec_deque/drain.rs",
     "//third_party/rust-toolchain/lib/rustlib/src/rust/library/alloc/src/collections/vec_deque/extract_if.rs",
     "//third_party/rust-toolchain/lib/rustlib/src/rust/library/alloc/src/collections/vec_deque/into_iter.rs",
@@ -139,6 +140,14 @@ cargo_crate("alloc") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -159,8 +168,7 @@ cargo_crate("alloc") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("cfg_if") {
@@ -183,6 +191,14 @@ cargo_crate("cfg_if") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -209,8 +225,7 @@ cargo_crate("cfg_if") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("compiler_builtins") {
@@ -454,6 +469,14 @@ cargo_crate("compiler_builtins") {
     "//build/config/compiler:no_chromium_code",
     ":max_codegen_units",
   ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -481,8 +504,7 @@ cargo_crate("compiler_builtins") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("core") {
@@ -1037,6 +1059,14 @@ cargo_crate("core") {
     "//build/config/compiler:no_chromium_code",
     "//build/rust:panic_immediate_abort",
   ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -1052,8 +1082,7 @@ cargo_crate("core") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("getopts") {
@@ -1108,8 +1137,7 @@ cargo_crate("getopts") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("hashbrown") {
@@ -1160,6 +1188,14 @@ cargo_crate("hashbrown") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -1191,8 +1227,7 @@ cargo_crate("hashbrown") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("libc") {
@@ -1659,6 +1694,14 @@ cargo_crate("libc") {
     "//build/config/coverage:default_coverage",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -1684,8 +1727,7 @@ cargo_crate("libc") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("memchr") {
@@ -1755,6 +1797,14 @@ cargo_crate("memchr") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -1783,8 +1833,7 @@ cargo_crate("memchr") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("object") {
@@ -1892,6 +1941,14 @@ cargo_crate("object") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -1936,8 +1993,7 @@ cargo_crate("object") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("panic_abort") {
@@ -1963,6 +2019,14 @@ cargo_crate("panic_abort") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -1989,8 +2053,7 @@ cargo_crate("panic_abort") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("proc_macro") {
@@ -2053,8 +2116,7 @@ cargo_crate("proc_macro") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("profiler_builtins") {
@@ -2075,6 +2137,14 @@ cargo_crate("profiler_builtins") {
     "//build/config/coverage:default_coverage",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -2094,8 +2164,7 @@ cargo_crate("profiler_builtins") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("rustc_demangle") {
@@ -2122,6 +2191,14 @@ cargo_crate("rustc_demangle") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -2148,8 +2225,7 @@ cargo_crate("rustc_demangle") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("rustc_literal_escaper") {
@@ -2194,8 +2270,7 @@ cargo_crate("rustc_literal_escaper") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("rustc_std_workspace_alloc") {
@@ -2217,6 +2292,14 @@ cargo_crate("rustc_std_workspace_alloc") {
     "//build/config/coverage:default_coverage",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -2235,8 +2318,7 @@ cargo_crate("rustc_std_workspace_alloc") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("rustc_std_workspace_core") {
@@ -2258,6 +2340,14 @@ cargo_crate("rustc_std_workspace_core") {
     "//build/config/coverage:default_coverage",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -2277,8 +2367,7 @@ cargo_crate("rustc_std_workspace_core") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("rustc_std_workspace_std") {
@@ -2318,12 +2407,12 @@ cargo_crate("rustc_std_workspace_std") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("std") {
   crate_type = "rlib"
+  override_crate_type_as_dylib_in_component_builds = true
   crate_root =
       "//third_party/rust-toolchain/lib/rustlib/src/rust/library/std/src/lib.rs"
   sources = [
@@ -3124,8 +3213,7 @@ cargo_crate("std") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("std_detect") {
@@ -3190,6 +3278,14 @@ cargo_crate("std_detect") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -3217,8 +3313,7 @@ cargo_crate("std_detect") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("sysroot") {
@@ -3261,8 +3356,7 @@ cargo_crate("sysroot") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("test") {
@@ -3342,8 +3436,7 @@ cargo_crate("test") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("unwind") {
@@ -3369,6 +3462,14 @@ cargo_crate("unwind") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -3395,8 +3496,7 @@ cargo_crate("unwind") {
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
     "-Zlink-directives=false",
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }
 
 cargo_crate("windows_link") {
@@ -3418,6 +3518,14 @@ cargo_crate("windows_link") {
     "//build/config/compiler:disallow_unstable_features",
   ]
   library_configs += [ "//build/config/compiler:no_chromium_code" ]
+  if (rust_dylibs_in_component_build &&
+      filter_include(library_configs,
+                     [ "//build/config/gcc:symbol_visibility_hidden" ]) != []) {
+    # The `std` `dylib` has to export the symbols of this crate (see
+    # `linked_into_std_dylib` in `//build/rust/std/gnrt_config.toml`).
+    library_configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
+    library_configs += [ "//build/config/gcc:symbol_visibility_default" ]
+  }
   executable_configs -= [
     "//build/config/compiler:chromium_code",
     "//build/config/compiler:disallow_unstable_features",
@@ -3436,6 +3544,5 @@ cargo_crate("windows_link") {
     "-Zforce-unstable-if-unmarked",
     "--cap-lints=allow",  # Suppress all warnings in stdlib crates
   ]
-  output_dir =
-      "$root_out_dir/local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
+  output_dir = "$local_rustc_sysroot/lib/rustlib/$rust_abi_target/lib/"
 }

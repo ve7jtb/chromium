@@ -59,6 +59,7 @@
 <translation id="1183189057400844278">Та Google Бүртгэлийнхээ нууц үгнүүдийг үргэлж ашиглах боломжтой болохоо баталгаажуулахын тулд өөрийгөө мөн болохыг баталгаажуулна уу</translation>
 <translation id="1187810343066461819">Хавчуурга, түүх болон бусад зүйлийг мөн энэ автомашинаас устгах</translation>
 <translation id="1191987227666124897">Татгалзах хүсэлт</translation>
+<translation id="119220636935771414">Идэвхгүй таб, бусад төхөөрөмжийн бүлэг</translation>
 <translation id="1193729455103054076">Сайн нууц үг ашигласан уу?</translation>
 <translation id="11947597112837849">имэйл хаяг</translation>
 <translation id="1197267115302279827">Хавчуургыг шилжүүлэх</translation>
@@ -115,6 +116,7 @@
 Таны Chrome-н хэрэглээг сайжруулахын тулд өгөгдөл ашигладаг бусад тохиргоог авах бол <ph name="BEGIN_LINK2" />Google-н үйлчилгээ<ph name="END_LINK2" /> рүү очно уу.</translation>
 <translation id="1407069428457324124">Бараан загвар</translation>
 <translation id="1407135791313364759">Бүгдийг нээ</translation>
+<translation id="1408135466133328510">Өгөгдмөл томруулалт, тайлбар</translation>
 <translation id="1409879593029778104"><ph name="FILE_NAME" /> аль хэдийн байгаа учир дахин татахаас сэргийлсэн.</translation>
 <translation id="1413446866325418126">Google Бүртгэлдээ өгөгдөл хадгалах</translation>
 <translation id="1414919006379339073">Одоогийн цонхыг хаах</translation>
@@ -166,6 +168,7 @@
 <translation id="1600756129506222718"><ph name="TAB_TITLE" />, Хуваалцаж буй таб</translation>
 <translation id="1601378265092360672">Интернэтээр үзсэн өгөгдөлд таны хөтчийн түүх, күүки болон сайтын бусад өгөгдөл, завсрын санах ойд хадгалсан зураг, файл, нээлттэй таб багтана</translation>
 <translation id="160275202205869636">Асаалттай үед таны Google Бүртгэлийн өгөгдлийг ашиглаж, үүнд хадгалдаг. Унтраалттай үед өгөгдлийг зөвхөн энэ төхөөрөмжид хадгалдаг.</translation>
+<translation id="1620510694547887537">Камер</translation>
 <translation id="1628019612362412531">{NUM_SELECTED,plural, =1{Сонгосон 1 зүйлийг устгах}other{Сонгосон # зүйлийг устгах}}</translation>
 <translation id="1639239467298939599">Ачаалж байна</translation>
 <translation id="1641113438599504367">Аюулгүй хайлт</translation>
@@ -177,6 +180,7 @@
 <translation id="1672586136351118594">Дахиж бүү харуул</translation>
 <translation id="1683774088349393383">\u0020мөн <ph name="MONTHS_ARCHIVED" /> сарын дараа хаасан</translation>
 <translation id="1689333818294560261">Хоч</translation>
+<translation id="1692712537475336402">Интернэтээр үзсэн өгөгдөл, аюулгүй байдлын шалгалт</translation>
 <translation id="1696555181932908973">Та <ph name="SITE_ETLD_PLUS_ONE" />-д үргэлжлүүлэх бусад аргыг турших боломжтой.</translation>
 <translation id="1702543251015153180">Бараан загварын тохиргоогоо өөрчлөх үү?</translation>
 <translation id="1702907158640575240">Удирддаг хөтөч</translation>
@@ -576,6 +580,7 @@
 <translation id="3232754137068452469">Веб Апп</translation>
 <translation id="3236059992281584593">1 минут үлдсэн</translation>
 <translation id="3237087289225714896">Стандарт урьдчилан ачаалал:</translation>
+<translation id="3242123554343253302">Chrome-н профайл нэмэх</translation>
 <translation id="3243650379537999343">Зурах</translation>
 <translation id="3244271242291266297">MM</translation>
 <translation id="3245429137663807393">Хэрэв та мөн Chrome-н ашиглалтын тайланг хуваалцвал тэдгээр тайланд таны зочилсон URL багтана</translation>
@@ -1401,6 +1406,7 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="6411219469806822692">Илүү дээшлэх боломжгүй. Дараагийн хуудасны дээд хэсгээс эхлүүлж үзнэ үү.</translation>
 <translation id="6412215853589222273"><ph name="TAB_TITLE" />, Олноор нь сонгосон таб</translation>
 <translation id="641643625718530986">Хэвлэх...</translation>
+<translation id="6421842534761702437">Сайт таны өгөгдөлд хэрхэн хандаж болохыг өөрчлөхийн тулд энэ цэсийн <ph name="EXTENSION_NAME" />-н доорх “Зөвхөн таныг товшиход” гэснийг сонгоно уу.</translation>
 <translation id="6433501201775827830">Хайлтын системээ сонгоно уу</translation>
 <translation id="6434309073475700221">Хэрэгсэхгүй байх</translation>
 <translation id="6435307030888827407">Гарсан хэвээр байх</translation>
@@ -2085,6 +2091,7 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="8863714995118816041"><ph name="SITE_NAME" />-н зөвшөөрлийг дахин зөвшөөрсөн</translation>
 <translation id="8864055848767439877"><ph name="TAB_NAME" />-г <ph name="APP_NAME" />-тай хуваалцаж байна</translation>
 <translation id="8865415417596392024">Таны бүртгэлийн Chrome-н өгөгдөл</translation>
+<translation id="8866771569205959287">Сонгосон хэл, орчуулга</translation>
 <translation id="886968456388055613">Хэн үзсэнээр шүүх</translation>
 <translation id="8872506776304248286">Апп-д нээх</translation>
 <translation id="8876112961028111440">Хавчуурга, нууц үг, Автоматаар бөглөх онцлогийн мэдээлэл болон бусад зүйлээ бүх төхөөрөмж дээрээ авахын тулд нэвтэрнэ үү.</translation>
@@ -2130,6 +2137,7 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="9027728231343310283"><ph name="SITE" />-н зөвшөөрлийг цуцлахаа болих</translation>
 <translation id="9035378196785279980">Дараах руу зөөх\u2026</translation>
 <translation id="9038316201889095704">Хадгалаагүй өөрчлөлт байхад хуудаснаас олохыг идэвхгүй болгосон.</translation>
+<translation id="9038940927403120310">Бүтэн дэлгэцэд орох, гарах</translation>
 <translation id="904146253922032365">Табуудыг босоо байдлаар харуулахын тулд хүрээд удаан дарна уу</translation>
 <translation id="9042893549633094279">Нууцлал, аюулгүй байдал</translation>
 <translation id="9047347135558855162">Chrome-д түргэн хайж эхэлнэ үү</translation>
@@ -2159,6 +2167,7 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="9106148373857059373">Хавчуурганы хадгалах урсгалыг хаасан</translation>
 <translation id="9108808586816295166">Аюулгүй DNS нь үргэлж боломжтой биш байж болзошгүй</translation>
 <translation id="9112483451228487295">Интернэтээр үзсэн өгөгдөл устгах</translation>
+<translation id="9114157328827328761">Загвар, нүүр хуудас, хэрэгслийн мөрийн товчлол</translation>
 <translation id="9124978074365039456">Камер, зургийн цомгоо ашиглан харж буй зүйлээ худалдан авч, орчуулж, тодорхойлоорой</translation>
 <translation id="9130135798965366513">Үргэлжлүүлэхийн тулд <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> таны <ph name="FIELDS_STRING" />-г энэ сайттай хуваалцана. Энэ сайтын <ph name="BEGIN_LINK1" />Нууцлалын бодлого<ph name="END_LINK1" /> болон <ph name="BEGIN_LINK2" />Үйлчилгээний нөхцөлийг<ph name="END_LINK2" /> харна уу.</translation>
 <translation id="9133397713400217035">Офлайн горимд судлах</translation>

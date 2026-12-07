@@ -6,7 +6,6 @@ package org.chromium.chrome.browser.media.ui;
 
 import android.app.Activity;
 import android.graphics.Rect;
-import android.os.Build;
 
 import androidx.test.filters.MediumTest;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -28,7 +27,6 @@ import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
-import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
@@ -52,7 +50,7 @@ import org.chromium.content_public.browser.ScreenOrientationDelegate;
 import org.chromium.content_public.browser.ScreenOrientationProvider;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.transit.HtmlElement;
-import org.chromium.content_public.browser.test.transit.WebPageFacility;
+import org.chromium.content_public.browser.test.transit.WebPage;
 import org.chromium.content_public.browser.test.util.DOMUtils;
 import org.chromium.content_public.browser.test.util.JavaScriptUtils;
 import org.chromium.content_public.browser.test.util.WebContentsUtils;
@@ -103,19 +101,19 @@ public class FullscreenVideoPictureInPictureControllerTest {
 
     private ChromeTabbedActivity mActivity;
     private WebPageStation mPage;
-    private BigBuckPlayerPageFacility mPlayerFacility;
+    private BigBuckPlayerPage mPlayerPage;
 
-    private static class BigBuckPlayerPageFacility extends WebPageFacility {
+    private static class BigBuckPlayerPage extends WebPage {
         public final HtmlElement fullscreenButton = declareHtmlElement("#fullscreen");
     }
 
     @Before
     public void setUp() {
-        mPlayerFacility = new BigBuckPlayerPageFacility();
+        mPlayerPage = new BigBuckPlayerPage();
         mPage =
                 mActivityTestRule.startOnPage(
                         mActivityTestRule.getTestServer().getURL(TEST_PATH),
-                        WebPageStation.newBuilder().withFacility(mPlayerFacility));
+                        WebPageStation.newBuilder().withState(mPlayerPage));
         mActivity = mPage.getActivity();
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
@@ -168,17 +166,13 @@ public class FullscreenVideoPictureInPictureControllerTest {
     /** Tests that we can enter PiP. */
     @Test
     @MediumTest
-    @DisabledTest(message = "https://crbug.com/339501283")
     public void testEnterPip() throws Throwable {
         enterFullscreen();
         triggerAutoPiPAndWait();
+        Assert.assertTrue(ThreadUtils.runOnUiThreadBlocking(mActivity::isInPictureInPictureMode));
 
         // Exit Picture in Picture.
-        AsyncInitializationActivity.interceptMoveTaskToBackForTesting();
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> InstrumentationRegistry.getInstrumentation().callActivityOnStop(mActivity));
-        CriteriaHelper.pollUiThread(
-                AsyncInitializationActivity::wasMoveTaskToBackInterceptedForTesting);
+        exitPipAndFullscreenAndWait();
     }
 
     /** Tests that PiP is not entered when the feature is disabled. */
@@ -223,7 +217,6 @@ public class FullscreenVideoPictureInPictureControllerTest {
     /** Tests that PiP is left when the active Tab is closed. */
     @Test
     @MediumTest
-    @DisabledTest(message = "b/354013006")
     public void testExitOnCloseTab() throws Throwable {
         // We want 2 Tabs so we can close the first without any special behaviour.
         openTestPageInNewTab();
@@ -306,11 +299,11 @@ public class FullscreenVideoPictureInPictureControllerTest {
     }
 
     private void openTestPageInNewTab() {
-        mPlayerFacility = new BigBuckPlayerPageFacility();
+        mPlayerPage = new BigBuckPlayerPage();
         mPage =
                 mPage.openFakeLink(
                         mActivityTestRule.getTestServer().getURL(TEST_PATH),
-                        WebPageStation.newBuilder().withFacility(mPlayerFacility));
+                        WebPageStation.newBuilder().withState(mPlayerPage));
     }
 
     private void exitPipAndFullscreenAndWait() throws Throwable {
@@ -378,7 +371,7 @@ public class FullscreenVideoPictureInPictureControllerTest {
         DOMUtils.waitForMediaPlay(getWebContents(), VIDEO_ID);
 
         // Trigger requestFullscreen() via a click on a button.
-        mPlayerFacility
+        mPlayerPage
                 .fullscreenButton
                 .clickTo()
                 .withTimeout(PIP_TIMEOUT_MS)
@@ -464,8 +457,6 @@ public class FullscreenVideoPictureInPictureControllerTest {
 
     @Test
     @MediumTest
-    @DisableIf.Build(sdk_equals = Build.VERSION_CODES.S, message = "crbug.com/540400359")
-    @DisableIf.Build(sdk_equals = Build.VERSION_CODES.S_V2, message = "crbug.com/540400359")
     public void testMetricsRecorded() throws Throwable {
         HistogramWatcher enteredWatcher =
                 HistogramWatcher.newBuilder()

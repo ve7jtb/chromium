@@ -4,6 +4,7 @@
 
 #include "ui/views/widget/widget_delegate.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -37,10 +38,6 @@ std::unique_ptr<FrameView> CreateDefaultFrameView(Widget* widget) {
   return nullptr;
 }
 
-std::unique_ptr<View> CreateDefaultOverlayView() {
-  return nullptr;
-}
-
 }  // namespace
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -52,8 +49,7 @@ WidgetDelegate::Params::~Params() = default;
 WidgetDelegate::WidgetDelegate()
     : widget_initialized_callbacks_(std::make_unique<ClosureVector>()),
       client_view_factory_(base::BindOnce(&CreateDefaultClientView)),
-      frame_view_factory_(base::BindRepeating(&CreateDefaultFrameView)),
-      overlay_view_factory_(base::BindOnce(&CreateDefaultOverlayView)) {}
+      frame_view_factory_(base::BindRepeating(&CreateDefaultFrameView)) {}
 
 WidgetDelegate::~WidgetDelegate() {
   CHECK(can_delete_this_) << "A WidgetDelegate must outlive its Widget";
@@ -92,6 +88,10 @@ BubbleDialogDelegate* WidgetDelegate::AsBubbleDialogDelegate() {
 }
 
 DialogDelegate* WidgetDelegate::AsDialogDelegate() {
+  return nullptr;
+}
+
+const View* WidgetDelegate::AsView(AsViewPassKey) const {
   return nullptr;
 }
 
@@ -136,14 +136,6 @@ bool WidgetDelegate::ShouldShowWindowTitle() const {
   return params_.show_title;
 }
 
-bool WidgetDelegate::ShouldCenterWindowTitleText() const {
-#if defined(USE_AURA)
-  return params_.center_title;
-#else
-  return false;
-#endif
-}
-
 // TODO(ffred): refactor this method.
 bool WidgetDelegate::RotatePaneFocusFromView(View* focused_view,
                                              bool forward,
@@ -151,34 +143,47 @@ bool WidgetDelegate::RotatePaneFocusFromView(View* focused_view,
   // Get the list of all accessible panes.
   std::vector<View*> panes;
   GetAccessiblePanes(&panes);
+  return RotatePaneFocusFromIndex(
+      panes.size(), FindPaneContainingView(panes, focused_view), forward,
+      enable_wrapping,
+      [&panes](size_t index) { return TryFocusPane(panes[index]); });
+}
 
-  // Count the number of panes and set the default index if no pane
-  // is initially focused.
-  const size_t count = panes.size();
-  if (!count) {
+// static
+std::optional<size_t> WidgetDelegate::FindPaneContainingView(
+    const std::vector<View*>& panes,
+    const View* view) {
+  if (!view) {
+    return std::nullopt;
+  }
+  const auto it = std::ranges::find_if(
+      panes, [view](const View* pane) { return pane && pane->Contains(view); });
+  if (it == panes.cend()) {
+    return std::nullopt;
+  }
+  return static_cast<size_t>(it - panes.cbegin());
+}
+
+// static
+bool WidgetDelegate::RotatePaneFocusFromIndex(
+    size_t pane_count,
+    std::optional<size_t> focused_pane_index,
+    bool forward,
+    bool enable_wrapping,
+    base::FunctionRef<bool(size_t)> try_focus_pane) {
+  if (!pane_count) {
     return false;
   }
 
   // Initialize |index| to an appropriate starting index if nothing is
   // focused initially.
-  size_t index = forward ? (count - 1) : 0;
-
-  // Check to see if a pane already has focus and update the index accordingly.
-  if (focused_view) {
-    const auto i =
-        std::ranges::find_if(panes, [focused_view](const views::View* pane) {
-          return pane && pane->Contains(focused_view);
-        });
-    if (i != panes.cend()) {
-      index = static_cast<size_t>(i - panes.cbegin());
-    }
-  }
+  size_t index = focused_pane_index.value_or(forward ? (pane_count - 1) : 0);
 
   // Rotate focus.
   for (const size_t start_index = index;;) {
-    index = (!forward ? (index + count - 1) : (index + 1)) % count;
+    index = (!forward ? (index + pane_count - 1) : (index + 1)) % pane_count;
 
-    if (!enable_wrapping && (index == (forward ? 0 : (count - 1)))) {
+    if (!enable_wrapping && (index == (forward ? 0 : (pane_count - 1)))) {
       return false;
     }
 
@@ -187,18 +192,23 @@ bool WidgetDelegate::RotatePaneFocusFromView(View* focused_view,
       return false;
     }
 
-    views::View* pane = panes[index];
-    CHECK(pane, base::NotFatalUntil::M163);
-    if (pane->GetVisible()) {
-      pane->RequestFocus();
-      // |pane| may be in a different widget, so don't assume its focus manager
-      // is |this|.
-      focused_view = pane->GetWidget()->GetFocusManager()->GetFocusedView();
-      if (pane == focused_view || pane->Contains(focused_view)) {
-        return true;
-      }
+    if (try_focus_pane(index)) {
+      return true;
     }
   }
+}
+
+// static
+bool WidgetDelegate::TryFocusPane(View* pane) {
+  CHECK(pane, base::NotFatalUntil::M163);
+  if (!pane->GetVisible()) {
+    return false;
+  }
+  pane->RequestFocus();
+  // |pane| may be in a different widget, so use its widget's focus manager.
+  const View* const focused_view =
+      pane->GetWidget()->GetFocusManager()->GetFocusedView();
+  return pane == focused_view || pane->Contains(focused_view);
 }
 
 void WidgetDelegate::SetTitleChangedCallback(TitleChangedCallback callback) {
@@ -380,8 +390,7 @@ std::unique_ptr<FrameView> WidgetDelegate::CreateFrameView(Widget* widget) {
 }
 
 std::unique_ptr<View> WidgetDelegate::CreateOverlayView() {
-  CHECK(overlay_view_factory_, base::NotFatalUntil::M163);
-  return std::move(overlay_view_factory_).Run();
+  return nullptr;
 }
 
 bool WidgetDelegate::WidgetHasHitTestMask() const {
@@ -512,12 +521,6 @@ void WidgetDelegate::SetTitle(int title_message_id) {
   SetTitle(l10n_util::GetStringUTF16(title_message_id));
 }
 
-#if defined(USE_AURA)
-void WidgetDelegate::SetCenterTitle(bool center_title) {
-  params_.center_title = center_title;
-}
-#endif
-
 void WidgetDelegate::SetHasWindowSizeControls(bool has_controls) {
   SetCanFullscreen(has_controls);
   SetCanMaximize(has_controls);
@@ -557,11 +560,6 @@ void WidgetDelegate::SetFrameViewFactory(FrameViewFactory factory) {
   frame_view_factory_ = std::move(factory);
 }
 
-void WidgetDelegate::SetOverlayViewFactory(OverlayViewFactory factory) {
-  CHECK(!GetWidget(), base::NotFatalUntil::M163);
-  overlay_view_factory_ = std::move(factory);
-}
-
 void WidgetDelegate::SetContentsViewImpl(std::unique_ptr<View> contents) {
   CHECK(!contents->owned_by_client(), base::NotFatalUntil::M163);
   CHECK(!unowned_contents_view_, base::NotFatalUntil::M163);
@@ -572,7 +570,7 @@ void WidgetDelegate::SetContentsViewImpl(std::unique_ptr<View> contents) {
 gfx::Rect WidgetDelegate::GetDesiredWidgetBounds() {
   CHECK(GetWidget(), base::NotFatalUntil::M163);
 
-  if (has_desired_bounds_delegate()) {
+  if (params_.desired_bounds_delegate) {
     const gfx::Rect desired_bounds = params_.desired_bounds_delegate.Run();
     // This can for instance be empty during browser shutdown where the delegate
     // fails to find the appropriate Widget native view to generate bounds. See
@@ -605,6 +603,10 @@ const Widget* WidgetDelegateView::GetWidget() const {
 }
 
 views::View* WidgetDelegateView::GetContentsView() {
+  return this;
+}
+
+const View* WidgetDelegateView::AsView(AsViewPassKey) const {
   return this;
 }
 

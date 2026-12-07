@@ -24,7 +24,6 @@ import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.app.tabmodel.ArchivedTabModelOrchestrator;
 import org.chromium.chrome.browser.back_press.BackPressManager;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
@@ -37,7 +36,9 @@ import org.chromium.chrome.browser.multiwindow.MultiWindowModeStateDispatcher;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabId;
+import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncServiceFactory;
 import org.chromium.chrome.browser.tab_ui.OnTabSelectingListener;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
@@ -121,13 +122,31 @@ public class TabSwitcherMessageManager {
     private final TabModelObserver mTabModelObserver =
             new TabModelObserver() {
                 @Override
-                public void willCloseTabs(
-                        List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
+                public void willCloseTabs(List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
                     removeMessagesIfTabModelEmpty(/* numTabsToRemove= */ tabs.size());
                 }
 
                 @Override
                 public void tabClosureUndone(Tab tab) {
+                    restoreMessagesIfFirstTab();
+                }
+
+                @Override
+                public void didAddTab(
+                        Tab tab,
+                        @TabLaunchType int type,
+                        @TabCreationState int creationState,
+                        boolean markedForSelection) {
+                    // Undoing a closure that included hiding a synced tab group reopens the group
+                    // first with FROM_SYNC_BACKGROUND before restoring remaining tabs.
+                    if (type == TabLaunchType.FROM_UNDO_CLOSURE
+                            || (ChromeFeatureList.sUndoableTabClosureRework.isEnabled()
+                                    && type == TabLaunchType.FROM_SYNC_BACKGROUND)) {
+                        restoreMessagesIfFirstTab();
+                    }
+                }
+
+                private void restoreMessagesIfFirstTab() {
                     TabModel tabModel = mCurrentTabModelSupplier.get();
                     assumeNonNull(tabModel);
                     if (tabModel.getCount() == 1) {
@@ -308,7 +327,7 @@ public class TabSwitcherMessageManager {
         mArchivedTabsMessageService =
                 new ArchivedTabsMessageService(
                         mActivity,
-                        ArchivedTabModelOrchestrator.getForProfile(mProfile),
+                        mProfile,
                         mBrowserControlsStateProvider,
                         mTabContentManager,
                         mRootView,

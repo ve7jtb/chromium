@@ -52,6 +52,7 @@ interface OmniboxInputDelegate {
   handleDropFile(
       element: ReadonlyOmniboxElement, dragFile: OmniboxActionDropFile): void;
   handleDragStart(element: ReadonlyOmniboxElement): void;
+  handleTabSwitchRendered(version: number): void;
 }
 
 // Implementation of input handling that works by forwarding the relevant
@@ -195,6 +196,12 @@ class MojoOmniboxInputDelegate implements OmniboxInputDelegate {
       dragStart: {},
     });
   }
+
+  handleTabSwitchRendered(version: number): void {
+    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
+      tabSwitchPainted: version,
+    });
+  }
 }
 
 enum UnelisionGesture {
@@ -266,6 +273,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   accessor browserOmniboxState: OmniboxViewState = {
     browserVersion: 0,
     uiVersion: 0,
+    tabSwitchVersion: 0,
     formattedFullUrl: '',
     textPieces: [],
     placeholder: null,
@@ -352,6 +360,11 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     this.focusRequestHandle_ = this.browserProxy_.addFocusRequestListener(
         this.onFocusRequest.bind(this));
     document.addEventListener('selectionchange', this.onSelectionChangeBound_);
+    // super.connectedCallback() ensures the initial render has completed, so
+    // `this.$.textInput` is ready to track on both initial connect and
+    // reconnect.
+    this.trackedElementManager_.startTracking(
+        this.$.textInput, 'kOmniboxElementId');
   }
 
   override disconnectedCallback() {
@@ -414,8 +427,6 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     textInput.addEventListener(
         'compositionend', this.onInputCompositionend_.bind(this));
 
-    this.trackedElementManager_.startTracking(
-        this.$.textInput, 'kOmniboxElementId');
     textInput.role = 'textbox';
     textInput.ariaLabel = this.getAriaLabel_();
     textInput.ariaAutoComplete = 'both';
@@ -498,6 +509,14 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       } else {
         this.maybeClearAccessibilityPseudoFocus_();
       }
+
+      const currentTabVersion = this.omniboxViewState.tabSwitchVersion;
+      const oldViewState = changedProperties.get('omniboxViewState');
+      if (oldViewState && currentTabVersion !== oldViewState.tabSwitchVersion) {
+        this.updateComplete.then(() => {
+          this.inputDelegate_.handleTabSwitchRendered(currentTabVersion);
+        });
+      }
     } else if (
         changedProperties.has('isComposing') && !this.isComposing &&
         this.omniboxViewState.inlineAutocompletion.length > 0) {
@@ -544,9 +563,15 @@ export class ReadonlyOmniboxElement extends CrLitElement {
           activateDefaultSearch = true;
           break;
 
-        default:
+        case FocusRequestTarget.kUnspecified:
+        case FocusRequestTarget.kFirstFocusable:
+        case FocusRequestTarget.kAppMenu:
+        case FocusRequestTarget.kPermissionRequestChip:
           // Not relevant here.
           return;
+
+        default:
+          assertNotReachedCase(target);
       }
 
       const wasAlreadyFocused = this.hasFocus();
@@ -612,6 +637,16 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   private onInputBlur(): void {
     this.switchView_(/*hasFocus=*/ false);
     this.lastFocusAcquisition_ = null;
+
+    // If the document lost focus while `#textInput` remains this shadow root's
+    // active element, the blur came from the hosting WebView losing focus
+    // rather than an intra-toolbar focus move. `WebUIToolbarInternalWebView`
+    // already blurred the omnibox synchronously, so skip the async Mojo blur
+    // that could otherwise arrive after restored focus on rapid tab switches.
+    if (!document.hasFocus() &&
+        this.shadowRoot.activeElement === this.$.textInput) {
+      return;
+    }
 
     this.inputDelegate_.handleFocusChange(this, {
       browserVersion: this.omniboxViewState.browserVersion,
@@ -898,7 +933,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   private updateStateFromTextInput(): boolean {
     let changed = false;
     const inputState = this.$.textInput.lastInput();
-    const newUserText = inputState ? inputState.text : '';
+    const newUserText = inputState.text;
     const oldValue = this.userText;
     const oldInline = this.omniboxViewState.inlineAutocompletion;
     const oldAll = oldValue + oldInline;
@@ -908,7 +943,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       this.omniboxViewState.inlineAutocompletion =
           oldAll.substring(newUserText.length);
     } else {
-      const newInlineAutocompletion = inputState ? inputState.inline : '';
+      const newInlineAutocompletion = inputState.inline;
       if (this.userText !== newUserText ||
           this.omniboxViewState.inlineAutocompletion !==
               newInlineAutocompletion) {

@@ -53,7 +53,6 @@ import org.chromium.ui.test.util.BlankUiTestActivity;
 import org.chromium.ui.test.util.NightModeTestUtils;
 import org.chromium.ui.test.util.RenderTestRule;
 import org.chromium.ui.test.util.RenderTestRule.Component;
-import org.chromium.ui.test.util.ViewUtils;
 
 import java.io.IOException;
 import java.util.Arrays;
@@ -75,6 +74,7 @@ public class SecurePaymentConfirmationAdaptiveUiRenderTest {
     @Rule
     public final RenderTestRule mRenderTestRule =
             RenderTestRule.Builder.withPublicCorpus()
+                    .setRevision(1)
                     .setBugComponent(Component.BLINK_PAYMENTS)
                     .build();
 
@@ -211,7 +211,6 @@ public class SecurePaymentConfirmationAdaptiveUiRenderTest {
                             dialog.findViewById(android.R.id.content)
                                     .setLayoutDirection(View.LAYOUT_DIRECTION_RTL));
         }
-        ViewUtils.waitForStableView(dialogView);
         mRenderTestRule.render(dialogView, "spc_adaptive_ui_dialog");
     }
 

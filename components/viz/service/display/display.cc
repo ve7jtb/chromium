@@ -214,6 +214,7 @@ void Display::PresentationGroupTiming::OnDraw(
     base::TimeTicks draw_start_timestamp,
     base::flat_set<base::PlatformThreadId> animation_thread_ids,
     base::flat_set<base::PlatformThreadId> renderer_main_thread_ids,
+    base::flat_set<base::PlatformThreadId> excluded_renderer_main_thread_ids,
     HintSession::BoostType boost_type,
     int64_t choreographer_vsync_id,
     int64_t swap_trace_id,
@@ -223,6 +224,8 @@ void Display::PresentationGroupTiming::OnDraw(
   draw_start_timestamp_ = draw_start_timestamp;
   animation_thread_ids_ = std::move(animation_thread_ids);
   renderer_main_thread_ids_ = std::move(renderer_main_thread_ids);
+  excluded_renderer_main_thread_ids_ =
+      std::move(excluded_renderer_main_thread_ids);
   boost_type_ = boost_type;
   choreographer_vsync_id_ = choreographer_vsync_id;
   swap_trace_id_ = swap_trace_id;
@@ -246,6 +249,7 @@ void Display::PresentationGroupTiming::OnSwap(gfx::SwapTimings timings,
   if (scheduler) {
     scheduler->ReportFrameTime(frame_latency, std::move(animation_thread_ids_),
                                std::move(renderer_main_thread_ids_),
+                               std::move(excluded_renderer_main_thread_ids_),
                                draw_start_timestamp_, boost_type_);
   }
 }
@@ -988,8 +992,19 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
       }
     }
 
+    const bool exclude_renderer_main_for_scrolls =
+        IsScroll(frame.latency_info) &&
+        base::FeatureList::IsEnabled(features::kEnableADPFScrollNoRendererMain);
+    const bool keep_renderer_main_for_main_thread_scrolls =
+        exclude_renderer_main_for_scrolls &&
+        features::kADPFScrollNoRendererMainUnlessScrollsOnMain.Get();
+    const bool restore_renderer_main_on_wake_up =
+        exclude_renderer_main_for_scrolls &&
+        features::kADPFScrollNoRendererMainRestoreOnWakeUp.Get();
+
     base::flat_set<base::PlatformThreadId> animation_thread_ids;
     base::flat_set<base::PlatformThreadId> renderer_main_thread_ids;
+    base::flat_set<base::PlatformThreadId> excluded_renderer_main_thread_ids;
     for (const auto& surface_id : aggregator_->previous_contained_surfaces()) {
       surface = surface_manager_->GetSurfaceForId(surface_id);
       if (surface) {
@@ -1015,22 +1030,26 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
           }
         }
         std::vector<Thread> surface_threads = surface->GetThreads();
+        // Exclude renderer main thread(s) from the session during a scroll,
+        // unless the main thread is on the critical path of the scroll.
+        const bool include_renderer_main =
+            !exclude_renderer_main_for_scrolls ||
+            (keep_renderer_main_for_main_thread_scrolls &&
+             surface->HasActiveFrame() &&
+             surface->GetActiveFrameMetadata().is_main_thread_scroll);
         for (const auto& thread : surface_threads) {
           if (thread.type == Thread::Type::kMain &&
               surface_id != current_surface_id_) {
-            renderer_main_thread_ids.insert(thread.id);
+            if (include_renderer_main) {
+              renderer_main_thread_ids.insert(thread.id);
+            } else if (restore_renderer_main_on_wake_up) {
+              excluded_renderer_main_thread_ids.insert(thread.id);
+            }
           } else {
             animation_thread_ids.insert(thread.id);
           }
         }
       }
-    }
-
-    if (IsScroll(frame.latency_info) &&
-        base::FeatureList::IsEnabled(
-            features::kEnableADPFScrollNoRendererMain)) {
-      // Exclude renderer main thread(s) from the session during a scroll.
-      renderer_main_thread_ids.clear();
     }
 
     // Added after the scroll exclusion on purpose: a navigation may commit
@@ -1047,6 +1066,7 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
         params.begin_frame_args.frame_time, params.begin_frame_args.interval,
         draw_timer->start_time(), std::move(animation_thread_ids),
         std::move(renderer_main_thread_ids),
+        std::move(excluded_renderer_main_thread_ids),
         /*boost_type=*/HintSession::BoostType::kDefault,
         params.choreographer_vsync_id.value_or(0), display_trace_id,
         params.selected_deadline);

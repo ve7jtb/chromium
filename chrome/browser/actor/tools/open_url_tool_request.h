@@ -5,11 +5,12 @@
 #ifndef CHROME_BROWSER_ACTOR_TOOLS_OPEN_URL_TOOL_REQUEST_H_
 #define CHROME_BROWSER_ACTOR_TOOLS_OPEN_URL_TOOL_REQUEST_H_
 
+#include <memory>
 #include <optional>
 #include <string_view>
 
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/tools/tool_request.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "url/gurl.h"
 
 namespace actor {
@@ -49,6 +50,7 @@ class OpenUrlToolRequest : public TabToolRequest {
   bool ActsOnWebContents() const override;
   CreateToolResult CreateTool(TaskId task_id,
                               ToolDelegate& tool_delegate) const override;
+  std::unique_ptr<ExecutionEngineDispatcher> CreateDispatcher() const override;
   void Apply(ToolRequestVisitorFunctor& f) const override;
   std::string_view Name() const override;
 

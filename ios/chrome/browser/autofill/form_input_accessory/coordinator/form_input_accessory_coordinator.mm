@@ -82,7 +82,7 @@
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
-#import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
+#import "ios/chrome/browser/shared/public/commands/autofill_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/form_input_accessory_commands.h"
 #import "ios/chrome/browser/shared/public/commands/open_new_tab_command.h"
@@ -618,6 +618,7 @@ void UndoInSessionSuppressedEntity(
 
   web::WebState* activeWebState = [self activeWebState];
   if (!activeWebState) {
+    base::UmaHistogramBoolean("Autofill.Ai.AttributionSheet.Shown", false);
     return;
   }
   base::optional_ref<const autofill::EntityInstance> entity =
@@ -625,11 +626,22 @@ void UndoInSessionSuppressedEntity(
           ProfileIOS::FromBrowserState(activeWebState->GetBrowserState()),
           suggestion.payload);
   if (!entity.has_value() || !EntityHasValidSources(*entity)) {
+    base::UmaHistogramBoolean("Autofill.Ai.AttributionSheet.Shown", false);
     return;
   }
 
   NSArray<AutofillAiSourceGroup*>* groups = ExtractSourcesFromEntity(*entity);
   if (groups.count == 0) {
+    base::UmaHistogramBoolean("Autofill.Ai.AttributionSheet.Shown", false);
+    return;
+  }
+
+  UIViewController* presenter = self.baseViewController;
+  while (presenter.presentedViewController) {
+    presenter = presenter.presentedViewController;
+  }
+  if (!presenter) {
+    base::UmaHistogramBoolean("Autofill.Ai.AttributionSheet.Shown", false);
     return;
   }
 
@@ -651,13 +663,10 @@ void UndoInSessionSuppressedEntity(
     sheetPresentationController.prefersEdgeAttachedInCompactHeight = YES;
   }
 
-  UIViewController* presenter = self.baseViewController;
-  while (presenter.presentedViewController) {
-    presenter = presenter.presentedViewController;
-  }
   [presenter presentViewController:_sourcesNavigationController
                           animated:YES
                         completion:nil];
+  base::UmaHistogramBoolean("Autofill.Ai.AttributionSheet.Shown", true);
 }
 
 - (void)suppressPersonalContextSuggestion:(FormSuggestion*)suggestion {
@@ -716,6 +725,8 @@ void UndoInSessionSuppressedEntity(
   id<SceneCommands> sceneHandler =
       HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
   [sceneHandler openURLInNewTab:command];
+  base::UmaHistogramEnumeration("Autofill.Ai.AttributionSheet.SourceClicked",
+                                sourceItem.type);
 }
 
 - (void)sourcesViewControllerDidDismiss:
@@ -811,8 +822,8 @@ void UndoInSessionSuppressedEntity(
     (CardCoordinator*)cardCoordinator {
   [self reset];
   CommandDispatcher* dispatcher = self.browser->GetCommandDispatcher();
-  id<BrowserCoordinatorCommands> handler =
-      HandlerForProtocol(dispatcher, BrowserCoordinatorCommands);
+  id<AutofillCommands> handler =
+      HandlerForProtocol(dispatcher, AutofillCommands);
   [handler showAddCreditCard];
 }
 

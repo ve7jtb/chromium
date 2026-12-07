@@ -60,6 +60,7 @@
 #import "ios/chrome/browser/autofill/model/personal_data_manager_factory.h"
 #import "ios/chrome/browser/autofill/ui_bundled/chrome_autofill_client_ios.h"
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
 #import "ios/chrome/browser/passwords/model/ios_chrome_profile_password_store_factory.h"
 #import "ios/chrome/browser/passwords/model/password_controller.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
@@ -314,6 +315,10 @@ class AutofillControllerTest : public PlatformTest {
       size_t expected_number_of_forms,
       size_t expected_number_of_calls = 1);
 
+  // Returns saved Autocomplete entries for `name`.
+  std::vector<AutocompleteEntry> GetAutocompleteEntries(
+      const std::u16string& name);
+
   void LoadHtmlAndInitRendererIds(NSString* html);
 
   // Fails if the specified metric was not registered the given number of times.
@@ -422,6 +427,7 @@ void AutofillControllerTest::SetUp() {
   [accessory_mediator_ injectWebState:web_state()];
   [accessory_mediator_ injectProvider:suggestion_controller_];
 
+  ActorTabHelper::CreateForWebState(web_state());
   AutofillBottomSheetTabHelper::CreateForWebState(web_state());
   bottomsheet_tab_helper_ =
       AutofillBottomSheetTabHelper::FromWebState(web_state_.get());
@@ -479,6 +485,24 @@ bool AutofillControllerTest::LoadHtmlAndWaitForFormFetched(
   return autofill_manager->waiter().Wait(expected_number_of_calls) &&
          test_api(*autofill_manager).form_structures().size() ==
              expected_number_of_forms;
+}
+
+std::vector<AutocompleteEntry> AutofillControllerTest::GetAutocompleteEntries(
+    const std::u16string& name) {
+  scoped_refptr<AutofillWebDataService> web_data_service =
+      ios::WebDataServiceFactory::GetAutofillWebDataForProfile(
+          profile_.get(), ServiceAccessType::EXPLICIT_ACCESS);
+  base::test::TestFuture<WebDataServiceBase::Handle,
+                         std::unique_ptr<WDTypedResult>>
+      future;
+  web_data_service->GetFormValuesForElementName(name, std::u16string(),
+                                                /*limit=*/1,
+                                                future.GetCallback());
+  base::ThreadPoolInstance::Get()->FlushForTesting();
+  web::test::WaitForBackgroundTasks();
+  return static_cast<WDResult<std::vector<AutocompleteEntry>>&>(
+             *future.Get<1>())
+      .GetValue();
 }
 
 void AutofillControllerTest::ExpectMetric(const std::string& histogram_name,
@@ -1086,6 +1110,77 @@ TEST_F(AutofillControllerTest, KeyValueImport) {
                             &AutocompleteEntry::key,
                             Property(&AutocompleteKey::value, u"Hello"))));
   }
+}
+
+// Tests that a password field toggled to type='text' before submission is not
+// saved to Autocomplete.
+TEST_F(AutofillControllerTest, RevealedPasswordNotSavedToAutocomplete) {
+  NSString* const kLoginFormHtml =
+      @"<form action='/login' method='post'>"
+       "<input id='user' type='text' name='user'>"
+       "<input id='pass' type='password' name='pass'>"
+       "<input id='submit' type='submit' value='Log in'>"
+       "</form>";
+  ASSERT_TRUE(LoadHtmlAndWaitForFormFetched(kLoginFormHtml, 1));
+
+  // Enter credentials and reveal the password via type='text'.
+  web::test::ExecuteJavaScript(
+      @"document.getElementById('user').value = 'alice';"
+       "document.getElementById('pass').value = 'secret_password';"
+       "document.getElementById('pass').type = 'text';",
+      web_state());
+
+  // Rescan after revealing to ensure JS still reports the field as a password
+  // rather than relying on the pre-reveal cache.
+  BrowserAutofillManager* autofill_manager = autofill_manager_for_main_frame();
+  TestAutofillManagerWaiter waiter(*autofill_manager,
+                                   {AutofillManagerEvent::kFormsSeen});
+  static_cast<AutofillDriverIOS&>(autofill_manager->driver())
+      .ScanForms(/*immediately=*/true);
+  ASSERT_TRUE(waiter.Wait(1));
+
+  TestAutofillManagerWaiter submit_waiter(
+      *autofill_manager, {AutofillManagerEvent::kFormSubmitted});
+  web::test::ExecuteJavaScript(@"document.getElementById('submit').click();",
+                               web_state());
+  ASSERT_TRUE(submit_waiter.Wait(1));
+
+  EXPECT_THAT(
+      GetAutocompleteEntries(u"user"),
+      ElementsAre(Property(&AutocompleteEntry::key,
+                           Property(&AutocompleteKey::value, u"alice"))));
+  EXPECT_THAT(GetAutocompleteEntries(u"pass"), IsEmpty());
+}
+
+// Tests that a revealed password submitted via programmatic `form.submit()`
+// is not saved to Autocomplete.
+TEST_F(AutofillControllerTest,
+       RevealedPasswordNotSavedToAutocomplete_ProgrammaticSubmit) {
+  NSString* const kLoginFormHtml =
+      @"<form action='/login' method='post'>"
+       "<input id='user' type='text' name='user'>"
+       "<input id='pass' type='password' name='pass'>"
+       "</form>";
+  ASSERT_TRUE(LoadHtmlAndWaitForFormFetched(kLoginFormHtml, 1));
+
+  // Enter credentials, reveal the password via type='text', and submit via
+  // `form.submit()`.
+  TestAutofillManagerWaiter submit_waiter(
+      *autofill_manager_for_main_frame(),
+      {AutofillManagerEvent::kFormSubmitted});
+  web::test::ExecuteJavaScript(
+      @"document.getElementById('user').value = 'alice';"
+       "document.getElementById('pass').value = 'secret_password';"
+       "document.getElementById('pass').type = 'text';"
+       "document.forms[0].submit();",
+      web_state());
+  ASSERT_TRUE(submit_waiter.Wait(1));
+
+  EXPECT_THAT(
+      GetAutocompleteEntries(u"user"),
+      ElementsAre(Property(&AutocompleteEntry::key,
+                           Property(&AutocompleteKey::value, u"alice"))));
+  EXPECT_THAT(GetAutocompleteEntries(u"pass"), IsEmpty());
 }
 
 void AutofillControllerTest::SetUpKeyValueData() {

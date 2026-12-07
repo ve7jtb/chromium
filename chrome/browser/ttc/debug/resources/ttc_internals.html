@@ -1,0 +1,42 @@
+<!doctype html>
+<!--
+Copyright 2026 The Chromium Authors
+Use of this source code is governed by a BSD-style license that can be
+found in the LICENSE file.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>TTC internals</title>
+  <link rel="stylesheet" href="ttc_internals.css">
+  <script type="module" src="ttc_internals.js"></script>
+</head>
+<body>
+<main id="page">
+  <header>
+    <h1>TTC internals</h1>
+    <span id="transport-chip" class="chip idle"></span>
+    <span id="session-id" class="mono"></span>
+    <button id="copy-session-id" hidden>Copy</button>
+  </header>
+
+  <div id="empty-state" class="empty">
+    No TTC session recorded yet. Start a TTC session; it is recorded
+    automatically while the TTC debug tools flag is enabled, even if this page
+    is closed.
+  </div>
+
+  <section id="events-card" class="card">
+    <div class="card-header">
+      <h2>Events</h2>
+      <span class="spacer"></span>
+      <label>
+        <input type="checkbox" id="show-frames" checked> Server frames
+      </label>
+    </div>
+    <div id="events-empty" class="empty-message">No events yet.</div>
+    <div id="events" class="events mono" hidden></div>
+  </section>
+</main>
+</body>
+</html>

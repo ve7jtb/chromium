@@ -22,16 +22,25 @@
 #include "mojo/public/cpp/bindings/binder_map.h"
 #include "ui/webui/buildflags.h"
 
+#if BUILDFLAG(ENABLE_WEBUI_BOOKMARKS)
+// No `nogncheck` needed: `bookmarks_ui.h`'s target is excluded when disabled
+// (`assert(enable_webui_bookmarks)`), and `bookmarks_api.mojom.h` is reachable
+// via `//chrome/browser/bookmarks` public deps.
+#include "chrome/browser/ui/webui/bookmarks/bookmarks_ui.h"
+#include "components/browser_apis/bookmarks/bookmarks_api.mojom.h"
+#endif  // BUILDFLAG(ENABLE_WEBUI_BOOKMARKS)
+
 #if BUILDFLAG(ENABLE_WEBUI_HISTORY)
-// These headers and their corresponding Mojo targets are only added as
-// dependencies of //chrome/browser:core when `enable_webui_history` is true
-// (e.g. on desktop Android). Because this file is compiled for all Android
-// targets, `gn check` must ignore them when the buildflag is disabled.
-#include "chrome/browser/ui/webui/history/history_ui.h"  // nogncheck
+// The `nogncheck` Mojo targets below exist in the build graph on all Android
+// builds, but are only added as dependencies of `//chrome/browser:core` when
+// `enable_webui_history` is true (e.g. on desktop Android). Because this file
+// is compiled for all Android targets, `gn check` must ignore them when the
+// buildflag is disabled.
+#include "chrome/browser/ui/webui/history/history_ui.h"
 #include "components/page_image_service/mojom/page_image_service.mojom.h"  // nogncheck
 #include "components/user_education/webui/user_education.mojom.h"  // nogncheck
-#include "ui/webui/resources/cr_components/history/foreign_sessions.mojom.h"  // nogncheck
-#include "ui/webui/resources/cr_components/history/history.mojom.h"  // nogncheck
+#include "ui/webui/resources/cr_components/history/foreign_sessions.mojom.h"
+#include "ui/webui/resources/cr_components/history/history.mojom.h"
 #endif
 
 namespace chrome::internal {
@@ -44,6 +53,15 @@ void PopulateChromeWebUIFrameBindersPartsAndroid(
   RegisterWebUIControllerInterfaceBinder<
       chrome_finds_internals::mojom::PageHandlerFactory,
       chrome_finds_internals::ChromeFindsInternalsUI>(map);
+#if BUILDFLAG(ENABLE_WEBUI_BOOKMARKS)
+  // Gate runtime Mojo binding on the feature flag so the interface is only
+  // exposed when WebUI bookmarks is active.
+  if (base::FeatureList::IsEnabled(
+          chrome::android::kUseWebUiBookmarksAndroid)) {
+    RegisterWebUIControllerInterfaceBinder<
+        bookmarks_api::mojom::BookmarksService, BookmarksUI>(map);
+  }
+#endif  // BUILDFLAG(ENABLE_WEBUI_BOOKMARKS)
 #if BUILDFLAG(ENABLE_WEBUI_HISTORY)
   RegisterWebUIControllerInterfaceBinder<history::mojom::PageHandler,
                                          HistoryUI>(map);

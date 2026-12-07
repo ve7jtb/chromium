@@ -14,6 +14,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/run_loop.h"
+#include "base/scoped_environment_variable_override.h"
 #include "base/test/task_environment.h"
 #include "base/threading/thread.h"
 #include "base/types/expected.h"
@@ -42,12 +43,22 @@ class MockSelectFileDialogListener : public SelectFileDialog::Listener {
   void FileSelected(const ui::SelectedFileInfo& file, int index) override {}
   void MultiFilesSelected(
       const std::vector<ui::SelectedFileInfo>& files) override {}
-  void FileSelectionCanceled() override { cancellations_++; }
+  void FileSelectionCanceled() override {
+    cancellations_++;
+    if (on_canceled_) {
+      std::move(on_canceled_).Run();
+    }
+  }
+
+  void SetOnCanceledCallback(base::OnceClosure callback) {
+    on_canceled_ = std::move(callback);
+  }
 
   int cancellations() const { return cancellations_; }
 
  private:
   int cancellations_ = 0;
+  base::OnceClosure on_canceled_;
 };
 
 // A dialog that records the type of the SelectFile() calls it gets.
@@ -465,6 +476,77 @@ TEST_F(SelectFileDialogLinuxPortalTest,
       std::vector<SelectFileDialog::Type>{SelectFileDialog::SELECT_OPEN_FILE},
       linux_ui.fallback_calls());
   EXPECT_EQ(0, listener_->cancellations());
+
+  dialog->ListenerDestroyed();
+  LinuxUi::SetInstance(old_linux_ui);
+}
+
+// Tests that the fallback dialog is shown when the portal request ends with
+// response code 2 (non-user cancelled), e.g. when the portal backend fails to
+// start.
+TEST_F(SelectFileDialogLinuxPortalTest,
+       FallbackDialogShownOnNonUserCancellation) {
+  FallbackLinuxUi linux_ui;
+  LinuxUi* old_linux_ui = LinuxUi::SetInstance(&linux_ui);
+  auto dialog = base::MakeRefCounted<TestableSelectFileDialogLinuxPortal>(
+      listener_.get());
+  dialog->SelectFile(SelectFileDialog::SELECT_OPEN_FILE, std::u16string(),
+                     base::FilePath(), nullptr, 0, base::FilePath::StringType(),
+                     gfx::NativeWindow());
+
+  dialog->OnFileChooserResponse(
+      base::unexpected(dbus_xdg::ResponseError::kRequestCancelledOther));
+
+  EXPECT_EQ(
+      std::vector<SelectFileDialog::Type>{SelectFileDialog::SELECT_OPEN_FILE},
+      linux_ui.fallback_calls());
+  EXPECT_EQ(0, listener_->cancellations());
+
+  dialog->ListenerDestroyed();
+  LinuxUi::SetInstance(old_linux_ui);
+}
+
+// Tests that user cancellation does not trigger the fallback dialog.
+TEST_F(SelectFileDialogLinuxPortalTest, NoFallbackDialogOnUserCancellation) {
+  FallbackLinuxUi linux_ui;
+  LinuxUi* old_linux_ui = LinuxUi::SetInstance(&linux_ui);
+  auto dialog = base::MakeRefCounted<TestableSelectFileDialogLinuxPortal>(
+      listener_.get());
+  dialog->SelectFile(SelectFileDialog::SELECT_OPEN_FILE, std::u16string(),
+                     base::FilePath(), nullptr, 0, base::FilePath::StringType(),
+                     gfx::NativeWindow());
+
+  base::RunLoop run_loop;
+  listener_->SetOnCanceledCallback(run_loop.QuitClosure());
+  dialog->OnFileChooserResponse(
+      base::unexpected(dbus_xdg::ResponseError::kRequestCancelledByUser));
+  run_loop.Run();
+
+  EXPECT_TRUE(linux_ui.fallback_calls().empty());
+  EXPECT_EQ(1, listener_->cancellations());
+
+  dialog->ListenerDestroyed();
+  LinuxUi::SetInstance(old_linux_ui);
+}
+
+// Tests that NO_CHROME_XDG_PORTAL_FILE_DIALOG skips the portal and shows the
+// fallback dialog, for desktops with a broken portal (crbug.com/40947328).
+TEST_F(SelectFileDialogLinuxPortalTest, FallbackDialogShownWhenPortalDisabled) {
+  base::ScopedEnvironmentVariableOverride env_override(
+      "NO_CHROME_XDG_PORTAL_FILE_DIALOG", "1");
+  FallbackLinuxUi linux_ui;
+  LinuxUi* old_linux_ui = LinuxUi::SetInstance(&linux_ui);
+  auto dialog = base::MakeRefCounted<TestableSelectFileDialogLinuxPortal>(
+      listener_.get());
+
+  dialog->SelectFile(SelectFileDialog::SELECT_OPEN_FILE, std::u16string(),
+                     base::FilePath(), nullptr, 0, base::FilePath::StringType(),
+                     gfx::NativeWindow());
+
+  EXPECT_EQ(0, dialog->portal_requests());
+  EXPECT_EQ(
+      std::vector<SelectFileDialog::Type>{SelectFileDialog::SELECT_OPEN_FILE},
+      linux_ui.fallback_calls());
 
   dialog->ListenerDestroyed();
   LinuxUi::SetInstance(old_linux_ui);

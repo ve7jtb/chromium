@@ -104,14 +104,10 @@ bool SendTabToSelfDynamicMenu::ShouldShowSubmenu() const {
     }
     case send_tab_to_self::EntryPointDisplayReason::kOfferSignIn:
     case send_tab_to_self::EntryPointDisplayReason::kOfferReauth:
-      return base::FeatureList::IsEnabled(
-          send_tab_to_self::kSendTabToSelfSubmenuSigninPromos);
     case send_tab_to_self::EntryPointDisplayReason::kInformNoTargetDevice:
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
       return base::FeatureList::IsEnabled(
-                 send_tab_to_self::kSendTabToSelfSubmenuSigninPromos) &&
-             base::FeatureList::IsEnabled(
-                 switches::kCrossDeviceSigninFromDesktopFollowup);
+          switches::kCrossDeviceSigninFromDesktopFollowup);
 #else
       return false;
 #endif
@@ -263,6 +259,7 @@ void SendTabToSelfDynamicMenu::ExecuteDeviceSelection(
       target_device_guid, web_contents->GetLastCommittedURL(),
       base::UTF16ToUTF8(web_contents->GetTitle()), std::move(callback),
       send_tab_to_self::ShareEntryPoint::kShareMenu);
+  send_tab_to_self::NotifySendTabToSelfSent(web_contents);
 }
 
 void SendTabToSelfDynamicMenu::ExecuteManageDevices(

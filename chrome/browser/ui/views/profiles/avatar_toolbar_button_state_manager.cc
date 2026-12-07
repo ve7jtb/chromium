@@ -2112,6 +2112,25 @@ std::pair<ui::ImageModel, AvatarIconType> StateProvider::GetAvatarIcon(
   return {avatar_model, icon_type};
 }
 
+ui::ImageModel StateProvider::GetForcedColorsHoveredPlaceholderIcon(
+    int icon_size,
+    const ui::ColorProvider& color_provider) const {
+  const SkColor hovered_color =
+      color_provider.GetColor(kColorToolbarButtonIconHovered);
+  ui::ImageModel hovered_icon =
+      ui::ImageModel::FromImage(profiles::GetSizedAvatarIcon(
+          profiles::GetPlaceholderAvatarIconWithColors(
+              hovered_color, hovered_color, icon_size,
+              profiles::PlaceholderAvatarIconParams{.has_padding = false,
+                                                    .has_background = false}),
+          icon_size, icon_size, profiles::SHAPE_CIRCLE));
+  if (ShouldShowGradientAvatarRing()) {
+    hovered_icon = ui::ImageModel::FromImageSkia(
+        AddLinearGradientRingToAvatar(hovered_icon, color_provider, icon_size));
+  }
+  return hovered_icon;
+}
+
 bool StateProvider::ShouldShowGradientAvatarRing() const {
   if (!should_consider_avatar_ring_) {
     return false;
@@ -2264,6 +2283,15 @@ base::ScopedClosureRunner AvatarToolbarButtonStateManager::SetExplicitState(
 bool AvatarToolbarButtonStateManager::HasExplicitButtonState() const {
   CHECK(current_active_state_pair_);
   return current_active_state_pair_->first == ButtonState::kExplicitTextShowing;
+}
+
+bool AvatarToolbarButtonStateManager::HasActivePromo() const {
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  auto it = states_.find(ButtonState::kPromo);
+  return it != states_.end() && it->second->IsActive();
+#else
+  return false;
+#endif
 }
 
 gfx::Insets AvatarToolbarButtonStateManager::GetLayoutInsets(

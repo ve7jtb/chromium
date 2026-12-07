@@ -22,7 +22,6 @@
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/site_policy.h"
@@ -60,6 +59,7 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/actor_switches.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/javascript_dialogs/app_modal_dialog_controller.h"
@@ -101,7 +101,6 @@
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 #include "chrome/browser/safe_browsing/test_safe_browsing_service.h"
 #include "components/safe_browsing/core/browser/db/fake_database_manager.h"
-#include "components/safe_browsing/core/common/features.h"
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -910,7 +909,7 @@ IN_PROC_BROWSER_TEST_P(ExecutionEngineFileSystemAccessApiBrowserTest,
                        FilePickerForFileSystemAccessApiBlocked) {
   const base::FilePath test_file = CreateTestFile("");
 
-  ::ui::SelectFileDialog::SetFactory(
+  ::ui::ScopedSetSelectFileDialogFactory dialog_factory(
       std::make_unique<SelectPredeterminedFileDialogFactory>(
           std::vector<base::FilePath>{test_file}));
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
@@ -1414,27 +1413,10 @@ class ExecutionEngineUrlGatingSafeBrowsingBrowserTest
         dangerous_url, safe_browsing::SBThreatType::SB_THREAT_TYPE_URL_MALWARE);
   }
 
-  void AddPhishingUrl(const GURL& phishing_url) {
-    fake_safe_browsing_database_manager_->AddDangerousUrl(
-        phishing_url, safe_browsing::SBThreatType::SB_THREAT_TYPE_URL_PHISHING);
-  }
-
  private:
   scoped_refptr<safe_browsing::FakeSafeBrowsingDatabaseManager>
       fake_safe_browsing_database_manager_;
   safe_browsing::TestSafeBrowsingServiceFactory safe_browsing_factory_;
-};
-
-class ExecutionEngineUrlGatingDelayedWarningBrowserTest
-    : public ExecutionEngineUrlGatingSafeBrowsingBrowserTest {
- public:
-  ExecutionEngineUrlGatingDelayedWarningBrowserTest() {
-    scoped_feature_list_.InitAndEnableFeature(safe_browsing::kDelayedWarnings);
-  }
-  ~ExecutionEngineUrlGatingDelayedWarningBrowserTest() override = default;
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 class ExecutionEngineUrlGatingNoSafetyChecksBrowserTest
@@ -1453,14 +1435,6 @@ IN_PROC_BROWSER_TEST_F(ExecutionEngineUrlGatingSafeBrowsingBrowserTest,
       embedded_https_test_server().GetURL("c.com", "/title1.html");
   AddDangerousUrl(dangerous_url);
   CheckUrl(dangerous_url, false);
-}
-
-IN_PROC_BROWSER_TEST_F(ExecutionEngineUrlGatingDelayedWarningBrowserTest,
-                       BlockPhishingSiteWithDelayedWarning) {
-  const GURL phishing_url =
-      embedded_https_test_server().GetURL("c.com", "/title1.html");
-  AddPhishingUrl(phishing_url);
-  CheckUrl(phishing_url, false);
 }
 
 IN_PROC_BROWSER_TEST_F(ExecutionEngineUrlGatingSafeBrowsingBrowserTest,

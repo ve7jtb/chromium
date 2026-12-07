@@ -31,6 +31,7 @@
 <translation id="1321110954513621549">Dovoljeno • Približna</translation>
 <translation id="1323433172918577554">Pokaži več</translation>
 <translation id="1333965224356556482">Spletnim mestom ni dovoljen ogled vaše lokacije.</translation>
+<translation id="1352358548984352201">Dodajte zavihke, slike in drugo kot kontekst, da izboljšate iskanje</translation>
 <translation id="1369915414381695676">Spletno mesto <ph name="SITE_NAME" /> je bilo dodano</translation>
 <translation id="1371239764779356792">Omogočanje spletnemu mestu shranjevanje podatkov v napravi.</translation>
 <translation id="1383876407941801731">Išči</translation>
@@ -87,6 +88,7 @@
 <translation id="1848033246551405023">Pisava Sans Serif</translation>
 <translation id="1861244985839668297">Če je ta možnost vklopljena, spletna mesta lahko zahtevajo uporabo vnosnih naprav. Če je ta možnost izklopljena, spletna mesta ne smejo uporabljati vnosnih naprav.</translation>
 <translation id="1861262398884155592">Ta mapa je prazna</translation>
+<translation id="1871213582159462941">Vprašajte o strani ali fotografiji</translation>
 <translation id="1881806992065048905">Razdelek na dnu zaslona za videz strani »Nov zavihek«</translation>
 <translation id="1887786770086287077">Dostop do lokacije je izklopljen za to napravo. Vklopite ga lahko v <ph name="BEGIN_LINK" />nastavitvah za Android<ph name="END_LINK" />.</translation>
 <translation id="1906181697255754968">Spletna mesta običajno dostopajo do datotek in map v vaši napravi zaradi funkcij, kot je samodejno shranjevanje vašega dela.</translation>
@@ -238,7 +240,6 @@
 <translation id="3360338140203645771">Izbris shr. stop. pov.?</translation>
 <translation id="3362437373201486687">Iskanje naprav Bluetooth</translation>
 <translation id="3368138297038111198">Deljenje okna</translation>
-<translation id="3376322973772560482">{LOADED_COUNT,plural, =1{Zaradi pomanjkanja pomnilnika je prikazan 1 od toliko elementov: {TOTAL_COUNT}}one{Zaradi pomanjkanja pomnilnika je prikazan # od toliko elementov: {TOTAL_COUNT}}two{Zaradi pomanjkanja pomnilnik sta prikazana # od toliko elementov: {TOTAL_COUNT}}few{Zaradi pomanjkanja pomnilnika so prikazani # od toliko elementov: {TOTAL_COUNT}}other{Zaradi pomanjkanja pomnilnika je prikazanih # od toliko elementov: {TOTAL_COUNT}}}</translation>
 <translation id="3386292677130313581">Prikaži poziv, preden se spletnim mestom razkrije vaša lokacija (priporočeno)</translation>
 <translation id="3403537308306431953"><ph name="ZOOM_LEVEL" /> %%</translation>
 <translation id="344449859752187052">Piškotki tretjih oseb so blokirani</translation>

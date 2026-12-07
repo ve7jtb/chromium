@@ -40,7 +40,10 @@ static_library("net") {
     "xdr_manager.h",
   ]
 
+  public_deps = [ "//chrome/browser/extensions/api/settings_private" ]
+
   deps = [
+    "//ash/constants",
     "//ash/public/cpp",
     "//base",
     "//chrome/browser/ash/app_list/arc",

@@ -73,7 +73,8 @@ const char* ToString(UsedInstantLoadUma used_instant_load_uma) {
 
 // Returns the histogram suffix for the obsolete
 // `PreloadServingMetrics.PageLoad.Clients.PaintTiming.NavigationToFirstContentfulPaint.*`
-// histograms before the introduction of InitiatorLocation and SRP variants.
+// histograms before the introduction of the `{NavigationInitiator}` and SRP
+// variants.
 //
 // TODO(crbug.com/517725655): Remove this function and obsolete histograms once
 // the new histograms are fully rolled out.
@@ -148,6 +149,9 @@ void RecordPreloadServingMetricsByNavigationInitiator(
   UsedInstantLoadUma used_instant_load_uma =
       ToUsedInstantLoadUma(used_instant_load, is_served_by_disk_cache);
 
+  // TODO(crbug.com/517725655): Remove these obsolete histograms once
+  // `PreloadServingMetrics.UsedInstantLoad.InitiatedBy{NavigationInitiator}.`
+  // `To{NavigationDestinationSuffix}` are fully rolled out.
   base::UmaHistogramEnumeration(
       base::StrCat(
           {"PreloadServingMetrics.", navigation_initiator_string, ".All"}),
@@ -157,6 +161,23 @@ void RecordPreloadServingMetricsByNavigationInitiator(
         base::StrCat(
             {"PreloadServingMetrics.", navigation_initiator_string, ".SRP"}),
         used_instant_load_uma);
+  }
+
+  const std::array<std::string_view, 2> navigation_initiators = {
+      "All", navigation_initiator_string};
+  static constexpr std::string_view kToAllOnly[] = {"ToAll"};
+  static constexpr std::string_view kToAllAndToSrp[] = {"ToAll", "ToSRP"};
+  const base::span<const std::string_view> destinations =
+      is_url_srp ? base::span<const std::string_view>(kToAllAndToSrp)
+                 : base::span<const std::string_view>(kToAllOnly);
+
+  for (const auto navigation_initiator : navigation_initiators) {
+    for (const auto destination : destinations) {
+      base::UmaHistogramEnumeration(
+          base::StrCat({"PreloadServingMetrics.UsedInstantLoad.InitiatedBy",
+                        navigation_initiator, ".", destination}),
+          used_instant_load_uma);
+    }
   }
 }
 
@@ -354,13 +375,6 @@ PreloadServingMetricsPageLoadMetricsObserver::OnStart(
     const GURL& currently_committed_url,
     bool started_in_foreground) {
   return CONTINUE_OBSERVING;
-}
-
-page_load_metrics::PageLoadMetricsObserver::ObservePolicy
-PreloadServingMetricsPageLoadMetricsObserver::OnFencedFramesStart(
-    content::NavigationHandle* navigation_handle,
-    const GURL& currently_committed_url) {
-  return STOP_OBSERVING;
 }
 
 page_load_metrics::PageLoadMetricsObserver::ObservePolicy

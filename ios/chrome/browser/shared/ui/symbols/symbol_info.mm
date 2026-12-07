@@ -175,6 +175,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"laptopcomputer_and_phone", SymbolType::kCustom};
     case SymbolSafetyCheck:
       return {@"checkermark_shield", SymbolType::kCustom};
+    case SymbolScheduleAuto:
+      return {@"schedule_auto", SymbolType::kCustom};
     case SymbolSharedDrives:
       return {@"shared_drives", SymbolType::kCustom};
     case SymbolSquareNumber:
@@ -381,6 +383,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"exclamationmark.circle", SymbolType::kSystem};
     case SymbolErrorCircleFill:
       return {@"exclamationmark.circle.fill", SymbolType::kSystem};
+    case SymbolExclamationMark:
+      return {@"exclamationmark", SymbolType::kSystem};
     case SymbolExclamationMarkBubble:
       return {@"exclamationmark.bubble", SymbolType::kSystem};
     case SymbolExpand:
@@ -655,6 +659,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"lock.trianglebadge.exclamationmark.fill", SymbolType::kSystem};
     case SymbolSystemCamera:
       return {@"camera", SymbolType::kSystem};
+    case SymbolSystemLocation:
+      return {@"location", SymbolType::kSystem};
     case SymbolTabGroups:
       return {@"square.grid.2x2", SymbolType::kSystem};
     case SymbolTabs:

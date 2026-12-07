@@ -152,11 +152,13 @@
     </activity>  # DIFF-ANCHOR: 50c7105b
     <activity  # DIFF-ANCHOR: be2dce69
         android:name="org.chromium.chrome.browser.bookmarkswidget.BookmarkWidgetProxy"
+        android:configChanges="orientation|keyboardHidden|keyboard|screenSize|mcc|mnc|screenLayout|smallestScreenSize"
         android:excludeFromRecents="true"
         android:exported="false"
+        android:launchMode="singleTask"
         android:noHistory="true"
         android:taskAffinity=""
-        android:theme="@style/Theme.BrowserUI.NoDisplay">
+        android:theme="@style/Theme.BrowserUI.Translucent.NoTitleBar">
     </activity>  # DIFF-ANCHOR: be2dce69
     <activity  # DIFF-ANCHOR: 209b5ded
         android:name="org.chromium.chrome.browser.browserservices.ClearDataDialogActivity"
@@ -711,6 +713,12 @@
         android:exported="false"
         android:targetActivity="org.chromium.chrome.browser.app.download.home.DownloadActivity">
     </activity-alias>  # DIFF-ANCHOR: 5c83a464
+    <activity-alias  # DIFF-ANCHOR: 1e7c56e2
+        android:name="org.chromium.chrome.browser.handoff.HandoffIntentDispatcher"
+        android:exported="true"
+        android:permission="$PACKAGE.permission.HANDOFF"
+        android:targetActivity="org.chromium.chrome.browser.document.ChromeLauncherActivity">
+    </activity-alias>  # DIFF-ANCHOR: 1e7c56e2
     <activity-alias  # DIFF-ANCHOR: b4a6221b
         android:name="org.chromium.chrome.browser.media.AudioLauncherActivity"
         android:enabled="false"

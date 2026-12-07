@@ -226,7 +226,8 @@ using segmentation_platform::TipIdentifier;
     SetUpListDefaultBrowserPromoCoordinatorDelegate,
     SetUpListTapDelegate,
     ShopCardActionDelegate,
-    TipsNTPCustomizationCoordinatorDelegate>
+    TipsNTPCustomizationCoordinatorDelegate,
+    UIAdaptivePresentationControllerDelegate>
 
 @property(nonatomic, strong)
     ContentSuggestionsViewController* contentSuggestionsViewController;
@@ -528,7 +529,6 @@ using segmentation_platform::TipIdentifier;
                                          GetForProfile(profile)
                          authService:self.authService
                          prefService:prefs
-                          localState:GetApplicationContext()->GetLocalState()
                      moduleMediators:moduleMediators
                          tipsManager:TipsManagerIOSFactory::GetForProfile(
                                          profile)
@@ -627,6 +627,10 @@ using segmentation_platform::TipIdentifier;
   [self stopSigninCoordinator];
   [_tipsNTPCustomizationCoordinator stop];
   _tipsNTPCustomizationCoordinator = nil;
+  [_setUpListShowMoreViewController.presentingViewController
+      dismissViewControllerAnimated:NO
+                         completion:nil];
+  _setUpListShowMoreViewController = nil;
 }
 
 #pragma mark - Public methods
@@ -689,12 +693,13 @@ using segmentation_platform::TipIdentifier;
   NSArray<SetUpListItemViewData*>* items = [self.setUpListMediator allItems];
 
   _setUpListShowMoreViewController =
-      [[SetUpListShowMoreViewController alloc] initWithItems:items
-                                                 tapDelegate:self];
+      [[SetUpListShowMoreViewController alloc] initWithItems:items];
+  _setUpListShowMoreViewController.tapDelegate = self;
 
   UINavigationController* navController = [[UINavigationController alloc]
       initWithRootViewController:_setUpListShowMoreViewController];
   navController.modalPresentationStyle = UIModalPresentationPageSheet;
+  navController.presentationController.delegate = self;
 
   UISheetPresentationController* presentationController =
       navController.sheetPresentationController;
@@ -910,6 +915,10 @@ using segmentation_platform::TipIdentifier;
       }
       [self.delegate openMainCustomizationMenuWithIconBubbleOnDismiss:YES
                                                        scrollToBottom:YES];
+      break;
+    }
+    case TipIdentifier::kGemini: {
+      // TODO(crbug.com/590071937): Route tap to the Gemini entry flow.
       break;
     }
   }
@@ -1357,10 +1366,25 @@ using segmentation_platform::TipIdentifier;
   _setUpListShowMoreViewController = nil;
 }
 
+#pragma mark - UIAdaptivePresentationControllerDelegate
+
+- (void)presentationControllerDidDismiss:
+    (UIPresentationController*)presentationController {
+  UIViewController* dismissedViewController =
+      presentationController.presentedViewController;
+  if (dismissedViewController ==
+      _setUpListShowMoreViewController.navigationController) {
+    _setUpListShowMoreViewController = nil;
+  }
+}
+
 #pragma mark - SetUpList Helpers
 
 // Displays the UI for the given SetUpListItemType.
 - (void)showUIForSelectedSetUpListItem:(SetUpListItemType)type {
+  if (!_started) {
+    return;
+  }
   switch (type) {
     case SetUpListItemType::kDefaultBrowser:
       if (IsDefaultAppsDestinationAvailable()) {

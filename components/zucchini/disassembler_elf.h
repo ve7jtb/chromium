@@ -17,6 +17,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_span.h"
 #include "components/zucchini/address_translator.h"
+#include "components/zucchini/arm_utils.h"
 #include "components/zucchini/buffer_view.h"
 #include "components/zucchini/disassembler.h"
 #include "components/zucchini/image_utils.h"
@@ -93,7 +94,7 @@ struct ElfAArch32Traits : public Elf32Traits {
   static constexpr elf::MachineArchitecture kMachineValue = elf::EM_ARM;
   static constexpr uint32_t kRelType = elf::R_ARM_RELATIVE;
   enum : uint32_t { kVAWidth = 4 };
-  using ArmReferenceType = AArch32ReferenceType;
+  using Rel32Translator = AArch32Rel32Translator;
   using Rel32FinderUse = Rel32FinderAArch32;
 };
 
@@ -126,7 +127,7 @@ struct ElfAArch64Traits : public Elf64Traits {
   // used.
   static constexpr uint32_t kRelType = elf::R_AARCH64_RELATIVE;
   enum : uint32_t { kVAWidth = 8 };
-  using ArmReferenceType = AArch64ReferenceType;
+  using Rel32Translator = AArch64Rel32Translator;
   using Rel32FinderUse = Rel32FinderAArch64;
 };
 
@@ -162,7 +163,7 @@ class DisassemblerElf : public Disassembler {
   static bool QuickDetect(ConstBufferView image);
 
   DisassemblerElf(const DisassemblerElf&) = delete;
-  const DisassemblerElf& operator=(const DisassemblerElf&) = delete;
+  DisassemblerElf& operator=(const DisassemblerElf&) = delete;
   ~DisassemblerElf() override;
 
   // Disassembler:
@@ -175,6 +176,12 @@ class DisassemblerElf : public Disassembler {
   std::unique_ptr<ReferenceWriter> MakeWriteRelocs(MutableBufferView image);
 
   const AddressTranslator& translator() const { return translator_; }
+
+  bool has_parsed_section_headers_for_testing() const {
+    return has_parsed_section_headers_;
+  }
+  bool has_parsed_abs32_for_testing() const { return has_parsed_abs32_; }
+  bool has_parsed_rel32_for_testing() const { return has_parsed_rel32_; }
 
  protected:
   friend Disassembler;
@@ -204,13 +211,14 @@ class DisassemblerElf : public Disassembler {
   // Returns whether parsing was successful.
   bool ParseHeader();
 
-  // Extracts and stores section headers that we need.
-  void ExtractInterestingSectionHeaders();
+  // Lazily extracts and stores section headers that we need.
+  void ParseAndStoreInterestingSectionHeaders();
 
-  // Parsing functions that extract references from various sections.
-  void GetAbs32FromRelocSections();
-  void GetRel32FromCodeSections();
-  void ParseSections();
+  // Lazily extracts references from relocation and executable sections. These
+  // read |image_| on first call from MakeRead*(), so the underlying buffer must
+  // not be modified before the needed readers are created.
+  void ParseAndStoreAbs32();
+  void ParseAndStoreRel32();
 
   // Main ELF header.
   raw_ptr<const typename Traits::Elf_Ehdr> header_ = nullptr;
@@ -226,6 +234,11 @@ class DisassemblerElf : public Disassembler {
 
   // Identity translator for abs32 translation.
   AddressTranslator identity_translator_;
+
+  // Guards for lazy section and reference parsing.
+  bool has_parsed_section_headers_ = false;
+  bool has_parsed_abs32_ = false;
+  bool has_parsed_rel32_ = false;
 
   // Extracted relocation section dimensions data, sorted by file offsets.
   std::vector<SectionDimensionsElf> reloc_section_dims_;
@@ -247,7 +260,7 @@ class DisassemblerElfIntel : public DisassemblerElf<TRAITS> {
 
   DisassemblerElfIntel();
   DisassemblerElfIntel(const DisassemblerElfIntel&) = delete;
-  const DisassemblerElfIntel& operator=(const DisassemblerElfIntel&) = delete;
+  DisassemblerElfIntel& operator=(const DisassemblerElfIntel&) = delete;
   ~DisassemblerElfIntel() override;
 
   // Disassembler:
@@ -279,11 +292,8 @@ class DisassemblerElfArm : public DisassemblerElf<TRAITS> {
   using Traits = TRAITS;
   DisassemblerElfArm();
   DisassemblerElfArm(const DisassemblerElfArm&) = delete;
-  const DisassemblerElfArm& operator=(const DisassemblerElfArm&) = delete;
+  DisassemblerElfArm& operator=(const DisassemblerElfArm&) = delete;
   ~DisassemblerElfArm() override;
-
-  // Determines whether target |offset| is in an executable section.
-  bool IsTargetOffsetInExecSection(offset_t offset) const;
 
   // Creates an architecture-specific Rel32Finder for ParseExecSection.
   virtual std::unique_ptr<typename Traits::Rel32FinderUse> MakeRel32Finder(
@@ -309,8 +319,12 @@ class DisassemblerElfArm : public DisassemblerElf<TRAITS> {
                                                ConstBufferView new_image);
 
  protected:
+  // Determines whether target |offset| is in an executable section.
+  // Requires ParseAndStoreInterestingSectionHeaders() to have been called.
+  bool IsTargetOffsetInExecSection(offset_t offset) const;
+
   // Sorted file offsets of rel32 locations for each rel32 address type.
-  std::array<std::deque<offset_t>, Traits::ArmReferenceType::kTypeCount>
+  std::array<std::deque<offset_t>, Traits::Rel32Translator::NUM_ADDR_TYPE>
       rel32_locations_table_;
 };
 
@@ -319,8 +333,7 @@ class DisassemblerElfAArch32 : public DisassemblerElfArm<ElfAArch32Traits> {
  public:
   DisassemblerElfAArch32();
   DisassemblerElfAArch32(const DisassemblerElfAArch32&) = delete;
-  const DisassemblerElfAArch32& operator=(const DisassemblerElfAArch32&) =
-      delete;
+  DisassemblerElfAArch32& operator=(const DisassemblerElfAArch32&) = delete;
   ~DisassemblerElfAArch32() override;
 
   // Disassembler:
@@ -341,8 +354,7 @@ class DisassemblerElfAArch64 : public DisassemblerElfArm<ElfAArch64Traits> {
  public:
   DisassemblerElfAArch64();
   DisassemblerElfAArch64(const DisassemblerElfAArch64&) = delete;
-  const DisassemblerElfAArch64& operator=(const DisassemblerElfAArch64&) =
-      delete;
+  DisassemblerElfAArch64& operator=(const DisassemblerElfAArch64&) = delete;
   ~DisassemblerElfAArch64() override;
 
   // Disassembler:

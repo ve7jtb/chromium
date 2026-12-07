@@ -165,6 +165,10 @@ em::DevicePolicyRequest::Reason TranslateFetchReason(PolicyFetchReason reason) {
       return Request::EXTENSION_INSTALL;
     case PolicyFetchReason::kExtensionInstallInitialization:
       return Request::EXTENSION_INSTALL_INITIALIZATION;
+    case PolicyFetchReason::kDmTokenRenewal:
+      return Request::DM_TOKEN_RENEWAL;
+    case PolicyFetchReason::kRemoteCommandBadSignature:
+      return Request::REMOTE_COMMAND_BAD_SIGNATURE;
   }
   NOTREACHED();
 }
@@ -183,6 +187,8 @@ em::DeviceRemoteCommandRequest::Reason TranslateFetchReason(
       return Request::REASON_USER_REQUEST;
     case RemoteCommandsFetchReason::kInvalidation:
       return Request::REASON_INVALIDATION;
+    case RemoteCommandsFetchReason::kPolicyKeyChanged:
+      return Request::REASON_POLICY_KEY_CHANGED;
   }
 }
 

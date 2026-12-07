@@ -12,6 +12,7 @@
 #include "build/build_config.h"
 #include "chrome/common/buildflags.h"
 #include "chrome/common/request_header_integrity/buildflags.h"
+#include "components/on_device_translation/buildflags/buildflags.h"
 #include "net/net_buildflags.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
 
@@ -121,6 +122,10 @@ class PlatformRuntimeHost;
 #endif
 }
 #endif
+
+namespace enterprise_reporting {
+class BrowserHistogramReportingCoordinator;
+}  // namespace enterprise_reporting
 
 // This class owns the core controllers for features that are globally
 // scoped on desktop and Android. It can be subclassed by tests to perform
@@ -285,6 +290,11 @@ class GlobalFeatures {
 #endif
 #endif
 
+  enterprise_reporting::BrowserHistogramReportingCoordinator*
+  browser_histogram_reporting_coordinator() {
+    return browser_histogram_reporting_coordinator_.get();
+  }
+
  protected:
   GlobalFeatures();
 
@@ -378,10 +388,12 @@ class GlobalFeatures {
       unexportable_key_obsolete_profile_garbage_collector_;
 #endif  // BUILDFLAG(ENABLE_DEVICE_BOUND_SESSIONS)
 
-#if !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
   std::unique_ptr<on_device_translation::OnDeviceTranslationInstaller>
       on_device_translation_installer_;
+#endif  // BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
 
+#if !BUILDFLAG(IS_ANDROID)
   std::unique_ptr<ProfileLaunchObserver> profile_launch_observer_;
 
   std::unique_ptr<smart_restart::SmartRestartMetricsObserver>
@@ -410,6 +422,9 @@ class GlobalFeatures {
       platform_runtime_host_;
 #endif
 #endif
+
+  std::unique_ptr<enterprise_reporting::BrowserHistogramReportingCoordinator>
+      browser_histogram_reporting_coordinator_;
 };
 
 #endif  // CHROME_BROWSER_GLOBAL_FEATURES_H_

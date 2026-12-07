@@ -43,7 +43,6 @@ BASE_DECLARE_FEATURE_PARAM(
 BASE_DECLARE_FEATURE(kOnClobberSuggestIOS);
 BASE_DECLARE_FEATURE(kHideContextualGroupHeaders);
 BASE_DECLARE_FEATURE(kHideSuggestionGroupHeaders);
-BASE_DECLARE_FEATURE(kLocalHistoryZeroSuggestBeyondNTP);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchDebouncing);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchingForComposebox);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchingOnSRP);
@@ -113,7 +112,6 @@ BASE_DECLARE_FEATURE(kOmniboxWebUIPopupStabilizeStartupShow);
 BASE_DECLARE_FEATURE(kOmniboxAimDetachWebContentsOnHide);
 BASE_DECLARE_FEATURE(kOmniboxWebUIDetachWebContentsOnHide);
 BASE_DECLARE_FEATURE(kOmniboxFullWebUIDetachWebContentsOnHide);
-BASE_DECLARE_FEATURE(kOmniboxWebUIPopupMarkAsHidden);
 BASE_DECLARE_FEATURE(kOmniboxWebUIEvictOnHide);
 BASE_DECLARE_FEATURE(kOmniboxAimEvictOnHide);
 BASE_DECLARE_FEATURE(kOmniboxAimEvictOnHideWithFullWebUI);
@@ -173,9 +171,6 @@ BASE_DECLARE_FEATURE(kOmniboxFuseboxPopupVariations);
 
 // Enables Fusebox user education features on Android.
 BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdModelSubtitles);
-BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdPlusButtonIph);
-BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdTabPickerIph);
-BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdFakeboxAnimation);
 BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdGuidedTour);
 
 // Navigation experiments.
@@ -209,6 +204,10 @@ BASE_DECLARE_FEATURE(kOmniboxPrefetchSelectedSuggestionsOmtAndroid);
 // Enables simultaneous prefetch and navigation on Enter KeyDown in Omnibox.
 BASE_DECLARE_FEATURE(kOmniboxSearchPrefetchOnEnterKeyDown);
 
+// Enables search prefetch when the soft keyboard (IME) signals a touch-down on
+// its Search/Go action key, ahead of the key release.
+BASE_DECLARE_FEATURE(kOmniboxSearchPrefetchOnImeActionKeyDown);
+
 // Surfaces recent tabs, including tabs from other devices, as suggestions in
 // the Android Tab Search overlay.
 BASE_DECLARE_FEATURE(kAndroidTabSearchRecentTabs);
@@ -229,17 +228,17 @@ BASE_DECLARE_FEATURE(kReportApplicationLanguageInSearchRequest);
 BASE_DECLARE_FEATURE(kOmniboxAppendInvocationSource);
 BASE_DECLARE_FEATURE(kTruncateSearchUrlOq);
 inline constexpr base::FeatureParam<int> kTruncateSearchUrlOqLength{
-    &kTruncateSearchUrlOq, "truncate_search_url_oq_length", 2048};
+    &kTruncateSearchUrlOq, "truncate_search_url_oq_length", 1024};
 BASE_DECLARE_FEATURE(kTruncateSearchUrlQ);
 inline constexpr base::FeatureParam<int> kTruncateSearchUrlQLength{
-    &kTruncateSearchUrlQ, "truncate_search_url_q_length", 2048};
+    &kTruncateSearchUrlQ, "truncate_search_url_q_length", 52224};
 
 BASE_DECLARE_FEATURE(kOmniboxEarlyInflation);
 
 BASE_DECLARE_FEATURE(kOmniboxMobileParityUpdate);
 BASE_DECLARE_FEATURE(kOmniboxMobileParityUpdateV2);
 BASE_DECLARE_FEATURE(kOmniboxXGeoFailClosedOnPreciseLeak);
-BASE_DECLARE_FEATURE(kExactMatchFavicons);
+BASE_DECLARE_FEATURE(kOmniboxValidateDeletionUrl);
 BASE_DECLARE_FEATURE(kOmniboxAimImageDownscaling);
 
 // Omnibox suggestions tuning
@@ -356,6 +355,11 @@ BASE_DECLARE_FEATURE(kPlatformAgnosticXGeo);
 // matches for the same URL with different casing, so verbatim input casing is
 // preserved for URL paths, which may be case sensitive.
 BASE_DECLARE_FEATURE(kOmniboxPreserveVerbatimUrlCase);
+
+// If enabled, `ShortcutsBackend` uses `USER_VISIBLE` task priority instead of
+// `BEST_EFFORT` for its database task runner; and enables database loading
+// optimizations during startup.
+BASE_DECLARE_FEATURE(kShortcutsBackendFastStartup);
 
 // If enabled, Inline Location Signaling is enabled gating all development
 // and experimentation for the feature.

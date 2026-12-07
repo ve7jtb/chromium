@@ -5,6 +5,7 @@
 #import "ios/chrome/browser/intelligence/proto_wrappers/annotated_page_content_extraction_utils.h"
 
 #import <limits>
+#import <utility>
 
 #import "base/functional/bind.h"
 #import "base/functional/callback.h"
@@ -407,8 +408,10 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
                 IframeData_RedactedFrameMetadata_Reason_REASON_CROSS_SITE);
 }
 
-// Tests that when include_same_site_only is false, unresolved placeholders are
-// NOT stamped with REASON_CROSS_SITE redaction metadata.
+// Tests that when `include_same_site_only` is false, unresolved placeholders
+// without a committed `WebFrame` are NOT stamped with `REASON_CROSS_SITE`
+// redaction metadata, but still lose any DOM-derived `url` and
+// `security_origin`.
 TEST_F(AnnotatedPageContentExtractionUtilsTest,
        ResolveCrossSiteFrameContent_NoRedactionWhenSameSiteDisabled) {
   web::FakeWebState web_state;
@@ -434,12 +437,13 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
       cross_site_placeholder->mutable_content_attributes()
           ->mutable_iframe_data()
           ->mutable_frame_data();
-  cross_site_frame_data->set_url("https://different-domain.com/cross-site");
+  // A stale same-site DOM value must not survive, even though it would make
+  // the frame look same-site.
+  cross_site_frame_data->set_url("https://example.com/initial-same-site");
   auto* cross_site_security_origin =
       cross_site_frame_data->mutable_security_origin();
   cross_site_security_origin->set_opaque(false);
-  cross_site_security_origin->set_value(
-      "https://different-domain.com/cross-site");
+  cross_site_security_origin->set_value("https://example.com");
   grafter.RegisterPlaceholder(cross_site_token, cross_site_placeholder);
 
   ResolveCrossSiteFrameContent(
@@ -447,12 +451,179 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
       web_state.GetWebFramesManager(web::ContentWorld::kPageContentWorld));
 
   // Cross-site placeholder should NOT be redacted when same-site gating is off.
-  EXPECT_TRUE(cross_site_placeholder->content_attributes()
+  ASSERT_TRUE(cross_site_placeholder->content_attributes()
                   .iframe_data()
                   .has_frame_data());
   EXPECT_FALSE(cross_site_placeholder->content_attributes()
                    .iframe_data()
                    .has_redacted_frame_metadata());
+  const optimization_guide::proto::FrameData& frame_data =
+      cross_site_placeholder->content_attributes().iframe_data().frame_data();
+  EXPECT_FALSE(frame_data.has_url());
+  EXPECT_FALSE(frame_data.has_security_origin());
+  EXPECT_FALSE(apc.gemini_in_chrome_page_metadata().has_screenshot_info());
+}
+
+// Tests that when `include_same_site_only` is false, an unresolved placeholder
+// backed by a committed child `WebFrame` carries that frame's `url` and
+// `security_origin` instead of its DOM-derived values, and is not redacted.
+TEST_F(AnnotatedPageContentExtractionUtilsTest,
+       ResolveCrossSiteFrameContent_SameSiteDisabledUsesCommittedFrameOrigin) {
+  auto frames_manager = std::make_unique<web::FakeWebFramesManager>();
+  web::FakeWebFramesManager* frames_manager_ptr = frames_manager.get();
+  web::FakeWebState web_state;
+  web_state.SetWebFramesManager(web::ContentWorld::kPageContentWorld,
+                                std::move(frames_manager));
+  web_state.SetWebFramesManager(web::ContentWorld::kIsolatedWorld,
+                                std::make_unique<web::FakeWebFramesManager>());
+  autofill::ChildFrameRegistrar::CreateForWebState(&web_state);
+  autofill::ChildFrameRegistrar* registrar =
+      autofill::ChildFrameRegistrar::FromWebState(&web_state);
+  FrameGrafter grafter;
+  autofill::RemoteFrameToken remote_token(base::UnguessableToken::Create());
+  RegisterCommittedChildFrame(frames_manager_ptr, registrar, remote_token,
+                              GURL("https://different-domain.com/navigated"));
+
+  optimization_guide::proto::AnnotatedPageContent apc;
+  apc.mutable_main_frame_data()->set_url("https://example.com");
+
+  optimization_guide::proto::ContentNode* placeholder =
+      apc.mutable_root_node()->add_children_nodes();
+  placeholder->mutable_content_attributes()->set_attribute_type(
+      optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME);
+  auto* placeholder_frame_data = placeholder->mutable_content_attributes()
+                                     ->mutable_iframe_data()
+                                     ->mutable_frame_data();
+  placeholder_frame_data->set_url("https://example.com/initial");
+  placeholder_frame_data->mutable_security_origin()->set_opaque(false);
+  placeholder_frame_data->mutable_security_origin()->set_value(
+      "https://example.com");
+  grafter.RegisterPlaceholder(remote_token, placeholder);
+
+  ResolveCrossSiteFrameContent(
+      grafter, registrar, /*include_same_site_only=*/false, &apc,
+      web_state.GetWebFramesManager(web::ContentWorld::kPageContentWorld));
+
+  const optimization_guide::proto::IframeData& iframe_data =
+      placeholder->content_attributes().iframe_data();
+  EXPECT_FALSE(iframe_data.has_redacted_frame_metadata());
+  ASSERT_TRUE(iframe_data.has_frame_data());
+  EXPECT_EQ(iframe_data.frame_data().url(),
+            "https://different-domain.com/navigated");
+  EXPECT_FALSE(iframe_data.frame_data().security_origin().opaque());
+  EXPECT_EQ(iframe_data.frame_data().security_origin().value(),
+            "https://different-domain.com");
+  EXPECT_FALSE(apc.gemini_in_chrome_page_metadata().has_screenshot_info());
+}
+
+// Tests that `PopulateAPCNodeFromContentTree` registers a remote iframe
+// placeholder without the `url` or `security_origin` derived from its
+// page-controlled DOM `sourceUrl`, while keeping other frame metadata.
+TEST_F(AnnotatedPageContentExtractionUtilsTest,
+       PopulateAPCNodeFromContentTree_RemotePlaceholderHasNoDomUrlOrOrigin) {
+  base::Value root_json = base::test::ParseJson(R"(
+    {
+      "contentAttributes": {},
+      "childrenNodes": [
+        {
+          "contentAttributes": {
+            "iframeData": {
+              "remoteFrameToken": {"value": "00112233445566778899aabbccddeeff"},
+              "content": {
+                "localFrameData": {
+                  "sourceUrl": "https://example.com/stale",
+                  "title": "Stale"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  )");
+  ASSERT_TRUE(root_json.is_dict());
+  root_json.GetDict().SetByDottedPath(
+      "contentAttributes.attributeType",
+      static_cast<int>(optimization_guide::proto::CONTENT_ATTRIBUTE_ROOT));
+  root_json.GetDict()
+      .FindList("childrenNodes")
+      ->front()
+      .GetDict()
+      .SetByDottedPath(
+          "contentAttributes.attributeType",
+          static_cast<int>(
+              optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME));
+
+  // `root` must outlive `grafter`, which keeps a `raw_ptr` to the
+  // heap-allocated placeholder child of `root`.
+  optimization_guide::proto::ContentNode root;
+  FrameGrafter grafter;
+  PopulateAPCNodeFromContentTree(
+      root_json.GetDict(), url::Origin::Create(GURL("https://example.com")),
+      grafter, /*autofill_context=*/nullptr, &root, base::NullCallback());
+
+  ASSERT_EQ(root.children_nodes_size(), 1);
+  const optimization_guide::proto::IframeData& iframe_data =
+      root.children_nodes(0).content_attributes().iframe_data();
+  ASSERT_TRUE(iframe_data.has_frame_data());
+  EXPECT_FALSE(iframe_data.frame_data().has_url());
+  EXPECT_FALSE(iframe_data.frame_data().has_security_origin());
+  EXPECT_EQ(iframe_data.frame_data().title(), "Stale");
+  EXPECT_EQ(grafter.GetRemoteFrames().size(), 1u);
+}
+
+// Tests that `PopulateAPCNodeFromContentTree` keeps the parsed
+// `redacted_frame_metadata` of a remote iframe placeholder instead of flipping
+// the `IframeData.data` oneof to an empty `frame_data`.
+TEST_F(
+    AnnotatedPageContentExtractionUtilsTest,
+    PopulateAPCNodeFromContentTree_RemotePlaceholderKeepsRedactedFrameMetadata) {
+  base::Value root_json = base::test::ParseJson(R"(
+    {
+      "contentAttributes": {},
+      "childrenNodes": [
+        {
+          "contentAttributes": {
+            "iframeData": {
+              "remoteFrameToken": {"value": "00112233445566778899aabbccddeeff"},
+              "content": {
+                "redactedFrameMetadata": {"reason": 1}
+              }
+            }
+          }
+        }
+      ]
+    }
+  )");
+  ASSERT_TRUE(root_json.is_dict());
+  root_json.GetDict().SetByDottedPath(
+      "contentAttributes.attributeType",
+      static_cast<int>(optimization_guide::proto::CONTENT_ATTRIBUTE_ROOT));
+  root_json.GetDict()
+      .FindList("childrenNodes")
+      ->front()
+      .GetDict()
+      .SetByDottedPath(
+          "contentAttributes.attributeType",
+          static_cast<int>(
+              optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME));
+
+  // `root` must outlive `grafter`, which keeps a `raw_ptr` to the
+  // heap-allocated placeholder child of `root`.
+  optimization_guide::proto::ContentNode root;
+  FrameGrafter grafter;
+  PopulateAPCNodeFromContentTree(
+      root_json.GetDict(), url::Origin::Create(GURL("https://example.com")),
+      grafter, /*autofill_context=*/nullptr, &root, base::NullCallback());
+
+  ASSERT_EQ(root.children_nodes_size(), 1);
+  const optimization_guide::proto::IframeData& iframe_data =
+      root.children_nodes(0).content_attributes().iframe_data();
+  ASSERT_TRUE(iframe_data.has_redacted_frame_metadata());
+  EXPECT_FALSE(iframe_data.has_frame_data());
+  EXPECT_EQ(iframe_data.redacted_frame_metadata().reason(),
+            optimization_guide::proto::
+                IframeData_RedactedFrameMetadata_Reason_REASON_CROSS_SITE);
 }
 
 TEST_F(AnnotatedPageContentExtractionUtilsTest,
@@ -1838,4 +2009,269 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
       base::DoNothing());
   TranslateIframeNodeGeometries(/*apc=*/nullptr);
   EXPECT_TRUE(grafter.GetRemoteFrames().empty());
+}
+
+// Tests JSON-to-proto conversion for FormControlData's `hasDatalist` and
+// `ariaAutocomplete` fields, including valid enum values, UNSPECIFIED,
+// out-of-range ints, wrong JSON types, and missing fields.
+TEST_F(AnnotatedPageContentExtractionUtilsTest,
+       FormControlAutocompleteSignals) {
+  struct TestCase {
+    const char* name;
+    const char* form_control_json;
+    bool expected_has_datalist;
+    bool expected_has_aria_autocomplete;
+    optimization_guide::proto::AriaAutocomplete expected_aria_autocomplete;
+  };
+  static constexpr TestCase kTestCases[] = {
+      {"missing_fields", R"({})", false, false,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
+      {"datalist_true", R"({"hasDatalist": true})", true, false,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
+      {"datalist_wrong_type", R"({"hasDatalist": "true"})", false, false,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
+      {"aria_none", R"({"ariaAutocomplete": 1})", false, true,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_NONE},
+      {"aria_inline", R"({"ariaAutocomplete": 2})", false, true,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_INLINE},
+      {"aria_list", R"({"hasDatalist": true, "ariaAutocomplete": 3})", true,
+       true, optimization_guide::proto::ARIA_AUTOCOMPLETE_LIST},
+      {"aria_both", R"({"ariaAutocomplete": 4})", false, true,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_BOTH},
+      {"aria_unspecified_zero", R"({"ariaAutocomplete": 0})", false, false,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
+      {"aria_negative_out_of_range", R"({"ariaAutocomplete": -1})", false,
+       false, optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
+      {"aria_high_out_of_range", R"({"ariaAutocomplete": 99})", false, false,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
+      {"aria_wrong_type", R"({"ariaAutocomplete": "list"})", false, false,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
+  };
+
+  for (const auto& test_case : kTestCases) {
+    SCOPED_TRACE(test_case.name);
+    base::Value form_control_value =
+        base::test::ParseJson(test_case.form_control_json);
+    ASSERT_TRUE(form_control_value.is_dict());
+
+    base::DictValue content_attributes;
+    content_attributes.Set(
+        "attributeType",
+        static_cast<int>(
+            optimization_guide::proto::CONTENT_ATTRIBUTE_FORM_CONTROL));
+    content_attributes.Set("formControlData",
+                           std::move(form_control_value).TakeDict());
+
+    base::DictValue node_dict;
+    node_dict.Set("contentAttributes", std::move(content_attributes));
+
+    optimization_guide::proto::ContentNode destination_node;
+    FrameGrafter grafter;
+    PopulateAPCNodeFromContentTree(
+        node_dict, url::Origin::Create(GURL("https://example.com")), grafter,
+        /*context=*/nullptr, &destination_node, base::DoNothing());
+
+    ASSERT_TRUE(destination_node.content_attributes().has_form_control_data());
+    const auto& data =
+        destination_node.content_attributes().form_control_data();
+    EXPECT_TRUE(data.has_has_datalist());
+    EXPECT_EQ(data.has_datalist(), test_case.expected_has_datalist);
+    EXPECT_EQ(data.has_aria_autocomplete(),
+              test_case.expected_has_aria_autocomplete);
+    EXPECT_EQ(data.aria_autocomplete(), test_case.expected_aria_autocomplete);
+  }
+}
+
+// Verifies `PopulateRangeData` redacts `current_value` for password decisions
+// even when `autofill_context` is null, redacts `current_value` for Autofill
+// payment decisions when enabled, and clears empty `range_data`.
+TEST_F(AnnotatedPageContentExtractionUtilsTest, RangeDataRedaction) {
+  const url::Origin origin = url::Origin::Create(GURL("https://example.com"));
+
+  // 1. Password redaction with null `autofill_context` preserves bounds/step
+  // while omitting `current_value`.
+  {
+    base::DictValue form_control;
+    form_control.Set(
+        "redactionDecision",
+        static_cast<int>(optimization_guide::proto::
+                             REDACTION_DECISION_REDACTED_CUSTOM_PASSWORD_CSS));
+
+    base::DictValue range_data;
+    range_data.Set("minValue", 0.0);
+    range_data.Set("maxValue", 9999.0);
+    range_data.Set("step", 1.0);
+    range_data.Set("currentValue", 1234.0);
+
+    base::DictValue content_attributes;
+    content_attributes.Set(
+        "attributeType",
+        static_cast<int>(
+            optimization_guide::proto::CONTENT_ATTRIBUTE_FORM_CONTROL));
+    content_attributes.Set("formControlData", std::move(form_control));
+    content_attributes.Set("rangeData", std::move(range_data));
+
+    base::DictValue node_dict;
+    node_dict.Set("contentAttributes", std::move(content_attributes));
+
+    optimization_guide::proto::ContentNode destination_node;
+    FrameGrafter grafter;
+    PopulateAPCNodeFromContentTree(node_dict, origin, grafter,
+                                   /*context=*/nullptr, &destination_node,
+                                   base::DoNothing());
+
+    ASSERT_TRUE(destination_node.content_attributes().has_range_data());
+    const auto& proto_range =
+        destination_node.content_attributes().range_data();
+    EXPECT_TRUE(proto_range.has_min_value());
+    EXPECT_EQ(proto_range.min_value(), 0.0);
+    EXPECT_EQ(proto_range.max_value(), 9999.0);
+    EXPECT_EQ(proto_range.step(), 1.0);
+    EXPECT_FALSE(proto_range.has_current_value());
+  }
+
+  // 2. Redacting the only populated field (`current_value`) clears
+  // `range_data`.
+  {
+    base::DictValue form_control;
+    form_control.Set(
+        "redactionDecision",
+        static_cast<int>(optimization_guide::proto::
+                             REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD));
+
+    base::DictValue range_data;
+    range_data.Set("currentValue", 1234.0);
+
+    base::DictValue content_attributes;
+    content_attributes.Set(
+        "attributeType",
+        static_cast<int>(
+            optimization_guide::proto::CONTENT_ATTRIBUTE_FORM_CONTROL));
+    content_attributes.Set("formControlData", std::move(form_control));
+    content_attributes.Set("rangeData", std::move(range_data));
+
+    base::DictValue node_dict;
+    node_dict.Set("contentAttributes", std::move(content_attributes));
+
+    optimization_guide::proto::ContentNode destination_node;
+    FrameGrafter grafter;
+    PopulateAPCNodeFromContentTree(node_dict, origin, grafter,
+                                   /*context=*/nullptr, &destination_node,
+                                   base::DoNothing());
+
+    EXPECT_FALSE(destination_node.content_attributes().has_range_data());
+  }
+
+  // 3. Autofill redaction decisions — including empty payment/OTP fields —
+  // omit `current_value` while preserving structural bounds.
+  for (const auto decision : {
+           optimization_guide::proto::
+               REDACTION_DECISION_REDACTED_IS_SENSITIVE_PAYMENT_FIELD,
+           optimization_guide::proto::
+               REDACTION_DECISION_UNREDACTED_EMPTY_PAYMENT_FIELD,
+           optimization_guide::proto::
+               REDACTION_DECISION_UNREDACTED_EMPTY_OTP_FIELD,
+       }) {
+    base::DictValue form_control;
+    form_control.Set("redactionDecision", static_cast<int>(decision));
+
+    base::DictValue range_data;
+    range_data.Set("minValue", 1.0);
+    range_data.Set("maxValue", 12.0);
+    range_data.Set("currentValue", 6.0);
+
+    base::DictValue content_attributes;
+    content_attributes.Set(
+        "attributeType",
+        static_cast<int>(
+            optimization_guide::proto::CONTENT_ATTRIBUTE_FORM_CONTROL));
+    content_attributes.Set("formControlData", std::move(form_control));
+    content_attributes.Set("rangeData", std::move(range_data));
+
+    base::DictValue node_dict;
+    node_dict.Set("contentAttributes", std::move(content_attributes));
+
+    base::flat_map<std::string, uint32_t> section_numbers;
+    AutofillExtractionContext context(
+        /*web_state=*/nullptr, /*frame_token=*/std::nullopt,
+        /*extract_autofill_credit_card_redactions=*/true,
+        /*extract_autofill_otp_redactions=*/true, &section_numbers);
+
+    optimization_guide::proto::ContentNode destination_node;
+    FrameGrafter grafter;
+    PopulateAPCNodeFromContentTree(node_dict, origin, grafter, &context,
+                                   &destination_node, base::DoNothing());
+
+    ASSERT_TRUE(destination_node.content_attributes().has_range_data());
+    const auto& proto_range =
+        destination_node.content_attributes().range_data();
+    EXPECT_EQ(proto_range.min_value(), 1.0);
+    EXPECT_EQ(proto_range.max_value(), 12.0);
+    EXPECT_FALSE(proto_range.has_current_value());
+  }
+}
+
+// Verifies `PopulateRangeData` rejects inverted bounds (`maxValue < minValue`),
+// non-positive `step`, and empty `rangeData`, while allowing equal bounds.
+TEST_F(AnnotatedPageContentExtractionUtilsTest, RangeDataValidation) {
+  const url::Origin origin = url::Origin::Create(GURL("https://example.com"));
+
+  const char* kInvalidCases[] = {
+      R"({"minValue": 10.0, "maxValue": 5.0})",
+      R"({"minValue": 0.0, "step": 0.0})",
+      R"({"minValue": 0.0, "step": -1.0})",
+      R"({})",
+  };
+  for (const char* range_json : kInvalidCases) {
+    SCOPED_TRACE(range_json);
+    base::Value range_value = base::test::ParseJson(range_json);
+    ASSERT_TRUE(range_value.is_dict());
+
+    base::DictValue content_attributes;
+    content_attributes.Set(
+        "attributeType",
+        static_cast<int>(
+            optimization_guide::proto::CONTENT_ATTRIBUTE_CONTAINER));
+    content_attributes.Set("rangeData", std::move(range_value).TakeDict());
+
+    base::DictValue node_dict;
+    node_dict.Set("contentAttributes", std::move(content_attributes));
+
+    optimization_guide::proto::ContentNode destination_node;
+    FrameGrafter grafter;
+    PopulateAPCNodeFromContentTree(node_dict, origin, grafter,
+                                   /*context=*/nullptr, &destination_node,
+                                   base::DoNothing());
+    EXPECT_FALSE(destination_node.content_attributes().has_range_data());
+  }
+
+  // Equal bounds (`minValue == maxValue`) are valid.
+  {
+    base::DictValue range_data;
+    range_data.Set("minValue", 10.0);
+    range_data.Set("maxValue", 10.0);
+    range_data.Set("currentValue", 10.0);
+
+    base::DictValue content_attributes;
+    content_attributes.Set(
+        "attributeType",
+        static_cast<int>(
+            optimization_guide::proto::CONTENT_ATTRIBUTE_CONTAINER));
+    content_attributes.Set("rangeData", std::move(range_data));
+
+    base::DictValue node_dict;
+    node_dict.Set("contentAttributes", std::move(content_attributes));
+
+    optimization_guide::proto::ContentNode destination_node;
+    FrameGrafter grafter;
+    PopulateAPCNodeFromContentTree(node_dict, origin, grafter,
+                                   /*context=*/nullptr, &destination_node,
+                                   base::DoNothing());
+    ASSERT_TRUE(destination_node.content_attributes().has_range_data());
+    const auto& proto_range =
+        destination_node.content_attributes().range_data();
+    EXPECT_EQ(proto_range.min_value(), 10.0);
+    EXPECT_EQ(proto_range.max_value(), 10.0);
+    EXPECT_EQ(proto_range.current_value(), 10.0);
+  }
 }

@@ -6,7 +6,6 @@ package org.chromium.chrome.browser.autofill.email_verification;
 
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.ui.modelutil.PropertyKey;
-import org.chromium.ui.modelutil.PropertyModel.ReadableBooleanPropertyKey;
 import org.chromium.ui.modelutil.PropertyModel.ReadableObjectPropertyKey;
 import org.chromium.ui.modelutil.PropertyModel.WritableBooleanPropertyKey;
 
@@ -17,7 +16,7 @@ public class EmailVerificationBottomSheetProperties {
     public static final ReadableObjectPropertyKey<String> TITLE = new ReadableObjectPropertyKey<>();
 
     /** The description explaining that the email will be confirmed automatically. */
-    public static final ReadableObjectPropertyKey<String> DESCRIPTION =
+    public static final ReadableObjectPropertyKey<CharSequence> DESCRIPTION =
             new ReadableObjectPropertyKey<>();
 
     /** The label on the confirm ("Verify") button. */
@@ -27,10 +26,6 @@ public class EmailVerificationBottomSheetProperties {
     /** The label on the cancel ("Not now") button. */
     public static final ReadableObjectPropertyKey<String> CANCEL_BUTTON_LABEL =
             new ReadableObjectPropertyKey<>();
-
-    /** Whether the drag handle is visible. */
-    public static final ReadableBooleanPropertyKey DRAG_HANDLE_VISIBLE =
-            new ReadableBooleanPropertyKey();
 
     /** The callback when the confirm button is clicked. */
     public static final ReadableObjectPropertyKey<Runnable> ON_CONFIRM_CLICKED =
@@ -49,7 +44,6 @@ public class EmailVerificationBottomSheetProperties {
         DESCRIPTION,
         CONFIRM_BUTTON_LABEL,
         CANCEL_BUTTON_LABEL,
-        DRAG_HANDLE_VISIBLE,
         ON_CONFIRM_CLICKED,
         ON_CANCEL_CLICKED,
         SHOW_LOADING_STATE

@@ -55,4 +55,23 @@ void TestAsrResponseHolder::OnResponse(
 
 void TestAsrResponseHolder::OnComplete() {}
 
+TestContextClient::TestContextClient() = default;
+TestContextClient::~TestContextClient() = default;
+
+mojo::PendingRemote<mojom::ContextClient> TestContextClient::BindRemote() {
+  return receiver_.BindNewPipeAndPassRemote();
+}
+
+int TestContextClient::WaitForCompletion() {
+  run_loop_.Run();
+  return tokens_processed_;
+}
+
+void TestContextClient::OnComplete(
+    uint32_t tokens_processed,
+    std::optional<base::TimeDelta> execution_duration) {
+  tokens_processed_ = tokens_processed;
+  run_loop_.Quit();
+}
+
 }  // namespace on_device_model

@@ -7,10 +7,12 @@ package org.chromium.chrome.browser.multiwindow;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -21,7 +23,11 @@ import static org.chromium.chrome.browser.tabwindow.TabWindowManager.INVALID_WIN
 import static org.chromium.chrome.browser.url_constants.UrlConstantResolver.getOriginalNativeNtpUrl;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ActivityManager.AppTask;
+import android.app.ActivityManager.RecentTaskInfo;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.res.Resources;
 import android.os.Build.VERSION_CODES;
@@ -41,15 +47,19 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowBuild;
+import org.robolectric.shadows.ShadowContextImpl;
 import org.robolectric.shadows.ShadowToast;
 
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.FakeTimeTestRule;
+import org.chromium.base.ResettersForTesting;
 import org.chromium.base.SysUtils;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
@@ -71,6 +81,7 @@ import org.chromium.chrome.browser.tabmodel.SupportedProfileType;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabwindow.TabWindowManager;
+import org.chromium.chrome.browser.util.AndroidTaskUtils;
 import org.chromium.chrome.test.OverrideContextWrapperTestRule;
 import org.chromium.components.browser_ui.util.ConversionUtils;
 import org.chromium.components.messages.DismissReason;
@@ -84,7 +95,10 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Unit tests for {@link MultiWindowUtils}. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -96,12 +110,14 @@ public class MultiWindowUtilsUnitTest {
      */
     private static class TestChromeTabbedActivity extends ChromeTabbedActivity {
         int mWindowId;
+        int mGetTaskIdCallCount;
         boolean mIsIncognitoWindow;
         @SupportedProfileType int mSupportedProfileType = SupportedProfileType.UNSET;
         Intent mLastNewIntent;
 
         @Override
         public int getTaskId() {
+            mGetTaskIdCallCount++;
             return mWindowId;
         }
 
@@ -1580,24 +1596,183 @@ public class MultiWindowUtilsUnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
-    public void testIsNewStartupWindowPolicyEnabled_Desktop() {
-        DeviceInfo.setIsDesktopForTesting(/* isDesktop= */ true);
-        assertTrue(MultiWindowUtils.isNewStartupWindowPolicyEnabled());
+    public void testIsOnStartupWindowPolicySupported_Desktop() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        assertTrue(MultiWindowUtils.isOnStartupWindowPolicySupported());
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
-    public void testIsNewStartupWindowPolicyEnabled_NonDesktop() {
-        DeviceInfo.setIsDesktopForTesting(/* isDesktop= */ false);
-        assertFalse(MultiWindowUtils.isNewStartupWindowPolicyEnabled());
+    public void testIsOnStartupWindowPolicySupported_NonDesktop() {
+        DeviceInfo.setIsDesktopForTesting(false);
+        assertFalse(MultiWindowUtils.isOnStartupWindowPolicySupported());
     }
 
     @Test
-    @DisableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
-    public void testIsNewStartupWindowPolicyEnabled_FlagDisabled() {
-        DeviceInfo.setIsDesktopForTesting(/* isDesktop= */ true);
-        assertFalse(MultiWindowUtils.isNewStartupWindowPolicyEnabled());
+    public void testFinishPersistedAppTask_FinishesStaleTaskWhenNoActivity() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        writeInstanceInfo(
+                INSTANCE_ID_0, URL_1, /* tabCount= */ 1, /* incognitoTabCount= */ 0, TASK_ID_5);
+        AppTask appTask = mock(AppTask.class);
+        AndroidTaskUtils.setAppTaskForTesting(appTask);
+
+        MultiWindowUtils.finishPersistedAppTask(
+                ApplicationProvider.getApplicationContext(), INSTANCE_ID_0);
+
+        verify(appTask).finishAndRemoveTask();
+        assertEquals(INVALID_TASK_ID, ChromeMultiInstancePersistentStore.readTaskId(INSTANCE_ID_0));
+    }
+
+    @Test
+    public void testFinishPersistedAppTask_SkipsWhenActivityAlive() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        writeInstanceInfo(
+                INSTANCE_ID_0, URL_1, /* tabCount= */ 1, /* incognitoTabCount= */ 0, TASK_ID_5);
+        addRunningTabbedActivity(INSTANCE_ID_0);
+        AppTask appTask = mock(AppTask.class);
+        AndroidTaskUtils.setAppTaskForTesting(appTask);
+
+        MultiWindowUtils.finishPersistedAppTask(
+                ApplicationProvider.getApplicationContext(), INSTANCE_ID_0);
+
+        verify(appTask, never()).finishAndRemoveTask();
+        assertEquals(TASK_ID_5, ChromeMultiInstancePersistentStore.readTaskId(INSTANCE_ID_0));
+    }
+
+    @Test
+    public void testFinishPersistedAppTask_SkipsWhenTaskNotActive() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        writeInstanceInfo(
+                INSTANCE_ID_0, URL_1, /* tabCount= */ 1, /* incognitoTabCount= */ 0, TASK_ID_5);
+        MultiWindowUtils.setAppTaskIdsForTesting(Collections.emptySet());
+        AppTask appTask = mock(AppTask.class);
+        AndroidTaskUtils.setAppTaskForTesting(appTask);
+
+        MultiWindowUtils.finishPersistedAppTask(
+                ApplicationProvider.getApplicationContext(), INSTANCE_ID_0);
+
+        verify(appTask, never()).finishAndRemoveTask();
+        assertEquals(TASK_ID_5, ChromeMultiInstancePersistentStore.readTaskId(INSTANCE_ID_0));
+    }
+
+    @Test
+    public void testFinishPersistedAppTask_SkipsWhenCallerOwnsTask() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        writeInstanceInfo(
+                INSTANCE_ID_0, URL_1, /* tabCount= */ 1, /* incognitoTabCount= */ 0, TASK_ID_5);
+        TestChromeTabbedActivity caller = createActivity();
+        caller.mWindowId = TASK_ID_5;
+        AppTask appTask = mock(AppTask.class);
+        AndroidTaskUtils.setAppTaskForTesting(appTask);
+
+        MultiWindowUtils.finishPersistedAppTask(caller, INSTANCE_ID_0);
+        MultiWindowUtils.finishPersistedAppTask(new ContextWrapper(caller), INSTANCE_ID_0);
+
+        verify(appTask, never()).finishAndRemoveTask();
+        assertEquals(TASK_ID_5, ChromeMultiInstancePersistentStore.readTaskId(INSTANCE_ID_0));
+    }
+
+    @Test
+    public void testFinishPersistedAppTask_SkipsWhenDisabledOrInvalidIds() {
+        writeInstanceInfo(
+                INSTANCE_ID_0, URL_1, /* tabCount= */ 1, /* incognitoTabCount= */ 0, TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_1,
+                URL_2,
+                /* tabCount= */ 1,
+                /* incognitoTabCount= */ 0,
+                INVALID_TASK_ID);
+        AppTask appTask = mock(AppTask.class);
+        AndroidTaskUtils.setAppTaskForTesting(appTask);
+
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(false);
+        MultiWindowUtils.finishPersistedAppTask(
+                ApplicationProvider.getApplicationContext(), INSTANCE_ID_0);
+
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        MultiWindowUtils.finishPersistedAppTask(
+                ApplicationProvider.getApplicationContext(), INVALID_WINDOW_ID);
+        MultiWindowUtils.finishPersistedAppTask(
+                ApplicationProvider.getApplicationContext(), INSTANCE_ID_1);
+
+        verify(appTask, never()).finishAndRemoveTask();
+    }
+
+    @Test
+    public void testGetAllAppTaskInfos_usesCachedTaskIdFromApplicationStatus() {
+        // Set up a running tabbed activity and reset the Activity#getTaskId() call counter after
+        // ApplicationStatus caches its task ID during registration.
+        TestChromeTabbedActivity activity = addRunningTabbedActivity(TASK_ID_5);
+        activity.mGetTaskIdCallCount = 0;
+
+        // Verify repeated UI-thread lookups return the task using ApplicationStatus's cached ID
+        // without invoking Activity#getTaskId().
+        assertTrue(
+                MultiWindowUtils.getAllAppTaskInfos(ApplicationProvider.getApplicationContext())
+                        .containsKey(TASK_ID_5));
+        assertTrue(
+                MultiWindowUtils.getAllAppTaskInfos(ApplicationProvider.getApplicationContext())
+                        .containsKey(TASK_ID_5));
+        assertEquals(0, activity.mGetTaskIdCallCount);
+    }
+
+    @Test
+    public void testGetAllAppTaskInfos_offUiThreadFallsBackToActivityGetTaskId() throws Exception {
+        // Set up a running tabbed activity with an empty Recents list and reset the
+        // Activity#getTaskId() call counter after registration.
+        ActivityManager mockActivityManager = mock(ActivityManager.class);
+        setActivityManagerForTesting(mockActivityManager);
+        TestChromeTabbedActivity activity = addRunningTabbedActivity(TASK_ID_5);
+        activity.mGetTaskIdCallCount = 0;
+
+        // Run getAllAppTaskInfos() on a background thread.
+        Context context = ApplicationProvider.getApplicationContext();
+        AtomicBoolean containsTask = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread backgroundThread =
+                new Thread(
+                        () -> {
+                            try {
+                                containsTask.set(
+                                        MultiWindowUtils.getAllAppTaskInfos(context)
+                                                .containsKey(TASK_ID_5));
+                            } catch (Throwable t) {
+                                failure.set(t);
+                            }
+                        });
+        backgroundThread.start();
+        backgroundThread.join();
+
+        // Verify the off-UI-thread lookup succeeds by falling back to Activity#getTaskId().
+        assertNull(failure.get());
+        assertTrue(containsTask.get());
+        assertEquals(1, activity.mGetTaskIdCallCount);
+    }
+
+    @Test
+    public void testAppTaskMaps_excludeInvalidTaskId() {
+        // Set up Recents with one live AppTask and one AppTask reporting INVALID_TASK_ID.
+        ActivityManager mockActivityManager = mock(ActivityManager.class);
+        setActivityManagerForTesting(mockActivityManager);
+        AppTask liveAppTask = mock(AppTask.class);
+        RecentTaskInfo liveInfo = new RecentTaskInfo();
+        liveInfo.taskId = TASK_ID_6;
+        AppTask invalidAppTask = mock(AppTask.class);
+        RecentTaskInfo invalidInfo = new RecentTaskInfo();
+        invalidInfo.taskId = INVALID_TASK_ID;
+        when(mockActivityManager.getAppTasks()).thenReturn(List.of(liveAppTask, invalidAppTask));
+        AndroidTaskUtils.setTaskInfosForTesting(
+                Map.of(liveAppTask, liveInfo, invalidAppTask, invalidInfo));
+
+        // Verify getAllAppTaskInfos() includes only the valid task ID.
+        Context context = ApplicationProvider.getApplicationContext();
+        var taskInfos = MultiWindowUtils.getAllAppTaskInfos(context);
+        assertTrue(taskInfos.containsKey(TASK_ID_6));
+        assertFalse(taskInfos.containsKey(INVALID_TASK_ID));
+
+        // Verify getAppTasksById() includes only the valid task ID.
+        var appTasksById = MultiWindowUtils.getAppTasksById(context);
+        assertEquals(liveAppTask, appTasksById.get(TASK_ID_6));
+        assertFalse(appTasksById.containsKey(INVALID_TASK_ID));
     }
 
     private void testRecordTabCountForRelaunchWhenActivityPausedImpl(int windowId) {
@@ -1653,6 +1828,18 @@ public class MultiWindowUtilsUnitTest {
         Assert.assertEquals(
                 /* expected= */ 3,
                 ChromeMultiInstancePersistentStore.readTabCountForRelaunch(windowId));
+    }
+
+    private static void setActivityManagerForTesting(ActivityManager activityManager) {
+        ShadowContextImpl shadowAppContext =
+                Shadow.extract(RuntimeEnvironment.getApplication().getBaseContext());
+        Object originalActivityManager =
+                RuntimeEnvironment.getApplication().getSystemService(Context.ACTIVITY_SERVICE);
+        shadowAppContext.setSystemService(Context.ACTIVITY_SERVICE, activityManager);
+        ResettersForTesting.register(
+                () ->
+                        shadowAppContext.setSystemService(
+                                Context.ACTIVITY_SERVICE, originalActivityManager));
     }
 
     private void writeInstanceInfo(

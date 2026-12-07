@@ -287,10 +287,6 @@ bool GreaterThanOrEqualWithinTimeTolerance(const AnimationTimeDelta& a,
   return a_ms > b_ms;
 }
 
-constexpr const char* AnimationTraceCategories() {
-  return "blink.animations,devtools.timeline,benchmark,rail";
-}
-
 class ScopedCommitStylesTiming {
   STACK_ALLOCATED();
 
@@ -2655,7 +2651,7 @@ std::optional<base::TimeDelta> Animation::ComputeCompositorHoldTime() const {
 void AnimationCompositingDecisionState::Reset(
     bool force_enable_tracing_for_test) {
   disposition = CompositorAnimations::kUnchecked;
-  if (TRACE_EVENT_CATEGORY_ENABLED(AnimationTraceCategories()) ||
+  if (TRACE_EVENT_CATEGORY_ENABLED(Animation::AnimationTraceCategories()) ||
       force_enable_tracing_for_test) {
     specific_reasons = MakeGarbageCollected<CompositingDecisionDetailsMap>();
   } else {
@@ -2690,7 +2686,7 @@ void AnimationCompositingDecisionState::ReportHistogramsAndTracing(
 
   if (specific_reasons) {
     TRACE_EVENT_INSTANT(
-        AnimationTraceCategories(), "Animation",
+        Animation::AnimationTraceCategories(), "Animation",
         perfetto::NamedTrack::FromPointer("blink::Animation", &animation),
         "data", [&](perfetto::TracedValue context) {
           inspector_animation_compositor_event::Data(
@@ -2815,7 +2811,9 @@ Animation::NativePaintWorkletReasons Animation::GetNativePaintWorkletReasons()
     // TODO(kevers): There is room to optimize here as if in forced color mode
     // and forced colors are active for the element, we can optimize out the
     // animation as having no visual effect.
-    if (GetDocument() && !GetDocument()->InForcedColorsMode() &&
+    if (!RuntimeEnabledFeatures::
+            CompositeBackgroundColorAsDeferredPropertyEnabled() &&
+        GetDocument() && !GetDocument()->InForcedColorsMode() &&
         keyframe_effect->Affects(
             PropertyHandle(GetCSSPropertyBackgroundColor()))) {
       reasons |= kBackgroundColorPaintWorklet;
@@ -3778,21 +3776,21 @@ void Animation::NotifyProbe() {
 
     if (!was_active && is_active) {
       TRACE_EVENT_BEGIN(
-          AnimationTraceCategories(), "Animation",
+          Animation::AnimationTraceCategories(), "Animation",
           perfetto::NamedTrack::FromPointer("blink::Animation", this), "data",
           [&](perfetto::TracedValue context) {
             inspector_animation_event::Data(std::move(context), *this);
           });
     } else if (was_active && !is_active) {
       TRACE_EVENT_END(
-          AnimationTraceCategories(),
+          Animation::AnimationTraceCategories(),
           perfetto::NamedTrack::FromPointer("blink::Animation", this),
           "endData", [&](perfetto::TracedValue context) {
             inspector_animation_state_event::Data(std::move(context), *this);
           });
     } else {
       TRACE_EVENT_INSTANT(
-          AnimationTraceCategories(), "Animation",
+          Animation::AnimationTraceCategories(), "Animation",
           perfetto::NamedTrack::FromPointer("blink::Animation", this), "data",
           [&](perfetto::TracedValue context) {
             inspector_animation_state_event::Data(std::move(context), *this);

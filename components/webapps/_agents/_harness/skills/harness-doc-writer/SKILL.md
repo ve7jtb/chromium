@@ -68,7 +68,11 @@ ______________________________________________________________________
 1. **Invoke Design Reviewer:**
    - Spawn the `chromium_design_reviewer` subagent (or evaluate against the
      [review standards](../../REVIEWS.md)).
-   - Provide the complete draft proposal to the reviewer.
+   - Provide the complete draft proposal with an open-ended prompt so the
+     reviewer stays open to simpler alternatives. Include specific concerns or
+     prior feedback as secondary context without pre-answering them (see
+     [over-specific review prompts](../harness-project/SKILL.md#gotchas) for an
+     example).
 2. **Review Feedback:**
    - Inspect the findings across the 6 critique dimensions:
      1. **Requirements & Scope Completeness** (Functional/non-functional
@@ -92,7 +96,8 @@ ______________________________________________________________________
    - If you delegate an STE rewrite to a subagent, audit the diff to confirm no
      technical details changed.
    - After substantive edits or an STE rewrite, re-run
-     `chromium_design_reviewer` on the design or plan.
+     `chromium_design_reviewer` on the complete document. Keep the review open
+     to simpler or clearer architectural alternatives.
 
 ### Phase 3: Human Approval & Finalization
 

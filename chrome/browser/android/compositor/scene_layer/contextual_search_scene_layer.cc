@@ -18,7 +18,7 @@
 #include "net/url_request/referrer_policy.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "third_party/jni_zero/jni_zero.h"
-#include "ui/android/resources/resource_manager_impl.h"
+#include "ui/android/resources/resource_manager.h"
 #include "ui/android/view_android.h"
 #include "ui/gfx/android/java_bitmap.h"
 #include "ui/gfx/geometry/size_conversions.h"
@@ -50,10 +50,7 @@ ContextualSearchSceneLayer::ContextualSearchSceneLayer(
 }
 
 void ContextualSearchSceneLayer::CreateContextualSearchLayer(
-    JNIEnv* env,
-    const JavaRef<jobject>& jresource_manager) {
-  ui::ResourceManager* resource_manager =
-      ui::ResourceManagerImpl::FromJavaObject(jresource_manager);
+    ui::ResourceManager* resource_manager) {
   contextual_search_layer_ = ContextualSearchLayer::Create(resource_manager);
 
   // The Contextual Search layer is initially invisible.
@@ -65,7 +62,6 @@ void ContextualSearchSceneLayer::CreateContextualSearchLayer(
 ContextualSearchSceneLayer::~ContextualSearchSceneLayer() = default;
 
 void ContextualSearchSceneLayer::UpdateContextualSearchLayer(
-    JNIEnv* env,
     int32_t search_bar_background_resource_id,
     int32_t search_bar_background_color,
     int32_t search_context_resource_id,
@@ -213,6 +209,7 @@ void ContextualSearchSceneLayer::FetchThumbnail(Profile* profile) {
               data:
                 "The URL of the thumbnail."
               destination: GOOGLE_OWNED_SERVICE
+              static_content: true
             }
             policy {
               cookies_allowed: NO
@@ -251,10 +248,7 @@ void ContextualSearchSceneLayer::OnFetchComplete(const GURL& url,
   fetcher_.reset();
 }
 
-void ContextualSearchSceneLayer::SetContentTree(
-    JNIEnv* env,
-    const JavaRef<jobject>& jcontent_tree) {
-  SceneLayer* content_tree = FromJavaObject(env, jcontent_tree);
+void ContextualSearchSceneLayer::SetContentTree(SceneLayer* content_tree) {
   if (!content_tree || !content_tree->layer())
     return;
 
@@ -264,7 +258,7 @@ void ContextualSearchSceneLayer::SetContentTree(
   }
 }
 
-void ContextualSearchSceneLayer::HideTree(JNIEnv* env) {
+void ContextualSearchSceneLayer::HideTree() {
   // TODO(mdjones): Create super class for this logic.
   if (contextual_search_layer_) {
     contextual_search_layer_->layer()->SetHideLayerAndSubtree(true);

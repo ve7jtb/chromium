@@ -16,6 +16,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/memory/ptr_util.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram_functions.h"
@@ -257,15 +258,31 @@ bool HasInvalidOutputTypes(
   return false;
 }
 
+// Returns whether `expected` includes `type`.
+bool HasExpectedType(
+    base::optional_ref<
+        const std::vector<blink::mojom::AILanguageModelExpectedPtr>> expected,
+    blink::mojom::AILanguageModelPromptType type) {
+  return expected.has_value() &&
+         std::ranges::any_of(expected.value(), [type](const auto& entry) {
+           return entry->type == type;
+         });
+}
+
 // Returns whether `expected` includes thoughts.
 bool HasThoughtType(
     base::optional_ref<
         const std::vector<blink::mojom::AILanguageModelExpectedPtr>> expected) {
-  return expected.has_value() &&
-         std::ranges::any_of(expected.value(), [](const auto& entry) {
-           return entry->type ==
-                  blink::mojom::AILanguageModelPromptType::kThought;
-         });
+  return HasExpectedType(expected,
+                         blink::mojom::AILanguageModelPromptType::kThought);
+}
+
+// Returns whether `expected` includes tool calls.
+bool HasToolCallType(
+    base::optional_ref<
+        const std::vector<blink::mojom::AILanguageModelExpectedPtr>> expected) {
+  return HasExpectedType(expected,
+                         blink::mojom::AILanguageModelPromptType::kToolCall);
 }
 
 // Returns whether `options` use Thinking Mode, by setting a thinking effort
@@ -924,6 +941,13 @@ void AIManager::CanCreateLanguageModel(
       }
       input_capabilities.Put(on_device_model::CapabilityFlags::kToolUse);
     }
+    // Check if tool call outputs are used without the feature flag.
+    if (HasToolCallType(options->expected_outputs) &&
+        !base::FeatureList::IsEnabled(blink::features::kAIPromptAPIToolUse)) {
+      std::move(callback).Run(blink::mojom::ModelAvailabilityCheckResult::
+                                  kUnavailableModelAdaptationNotAvailable);
+      return;
+    }
     // Check if Thinking Mode or thought outputs are used without their flags.
     if ((UsesThinkingMode(*options) &&
          !base::FeatureList::IsEnabled(
@@ -976,6 +1000,11 @@ void AIManager::CreateLanguageModel(
           AILanguageModel::GetEnabledLanguageBaseCodes(),
           AILanguageModel::GetDefaultSupportedLanguageBaseCodes())) {
     receivers_.ReportBadMessage("Unsupported language options");
+    return;
+  }
+  if (auto error =
+          AILanguageModel::GetInvalidToolRoleError(options->initial_prompts)) {
+    receivers_.ReportBadMessage(*error);
     return;
   }
 
@@ -1129,12 +1158,15 @@ void AIManager::CreateLanguageModelInternal(
     receivers_.ReportBadMessage("Invalid output types");
     return;
   }
-  // Check if Thinking Mode or thought outputs are used without their flags.
+  // Check if Thinking Mode, thought outputs, or tool call outputs are used
+  // without their flags.
   if ((UsesThinkingMode(*options) &&
        !base::FeatureList::IsEnabled(
            blink::features::kAIPromptAPIThinkingMode)) ||
       (HasThoughtType(options->expected_outputs) &&
-       !IsThoughtOutputsEnabled())) {
+       !IsThoughtOutputsEnabled()) ||
+      (HasToolCallType(options->expected_outputs) &&
+       !base::FeatureList::IsEnabled(blink::features::kAIPromptAPIToolUse))) {
     mojo::Remote<blink::mojom::AIManagerCreateLanguageModelClient>
         client_remote(std::move(client));
     on_device_ai::SendClientRemoteError(
@@ -1785,6 +1817,57 @@ void AIManager::FinishCanCreateSession(
           reason, detailed_reason));
 }
 
+// Owns an `OnDeviceSession` in `AIContextBoundObjectSet` during initial token
+// counting and `SetInput()` prefill so document teardown, priority updates,
+// and client disconnects apply before the final `AIContextBoundObject` exists.
+class AIManager::PrefillingSession : public AIContextBoundObject {
+ public:
+  // Adds a `PrefillingSession` owning `session` to `context_bound_object_set`.
+  static base::WeakPtr<PrefillingSession> Create(
+      AIContextBoundObjectSet& context_bound_object_set,
+      std::unique_ptr<optimization_guide::OnDeviceSession> session) {
+    auto prefilling = base::WrapUnique(
+        new PrefillingSession(context_bound_object_set, std::move(session)));
+    base::WeakPtr<PrefillingSession> weak_prefilling =
+        prefilling->weak_ptr_factory_.GetWeakPtr();
+    context_bound_object_set.AddContextBoundObject(std::move(prefilling));
+    return weak_prefilling;
+  }
+
+  // Removes `prefilling` from its set, destroying it, and returns its session.
+  static std::unique_ptr<optimization_guide::OnDeviceSession> Take(
+      PrefillingSession& prefilling) {
+    std::unique_ptr<optimization_guide::OnDeviceSession> session =
+        std::move(prefilling.session_);
+    prefilling.RemoveFromSet();
+    return session;
+  }
+
+  ~PrefillingSession() override = default;
+
+  PrefillingSession(const PrefillingSession&) = delete;
+  PrefillingSession& operator=(const PrefillingSession&) = delete;
+
+  // AIContextBoundObject:
+  void SetPriority(on_device_model::mojom::Priority priority) override {
+    if (session_) {
+      session_->SetPriority(priority);
+    }
+  }
+
+  optimization_guide::OnDeviceSession* session() { return session_.get(); }
+
+ private:
+  PrefillingSession(
+      AIContextBoundObjectSet& context_bound_object_set,
+      std::unique_ptr<optimization_guide::OnDeviceSession> session)
+      : AIContextBoundObject(context_bound_object_set),
+        session_(std::move(session)) {}
+
+  std::unique_ptr<optimization_guide::OnDeviceSession> session_;
+  base::WeakPtrFactory<PrefillingSession> weak_ptr_factory_{this};
+};
+
 template <typename ContextBoundObjectType,
           typename ContextBoundObjectReceiverInterface,
           typename ClientRemoteInterface,
@@ -1806,8 +1889,14 @@ void AIManager::OnSessionCreated(
   OnModelSessionCreated(session->GetBaseModel());
 
   if (initial_request.has_value()) {
+    base::WeakPtr<PrefillingSession> prefilling_session =
+        PrefillingSession::Create(context_bound_object_set_,
+                                  std::move(session));
+    client_remote.set_disconnect_handler(base::BindOnce(
+        &AIContextBoundObject::RemoveFromSet, prefilling_session));
+
     auto initial_request_copy = initial_request.value().Clone();
-    session->GetInputSizeInTokens(
+    prefilling_session->session()->GetInputSizeInTokens(
         initial_request.value().read(),
         base::BindOnce(
             &AIManager::OnGotInitialInputSizeInTokens<
@@ -1815,7 +1904,7 @@ void AIManager::OnSessionCreated(
                 ClientRemoteInterface, CreateOptionsPtrType>,
             weak_factory_.GetWeakPtr(), std::move(options),
             std::move(initial_request_copy), std::move(client_remote),
-            std::move(session)));
+            prefilling_session));
     return;
   }
 
@@ -1836,9 +1925,13 @@ void AIManager::OnGotInitialInputSizeInTokens(
     CreateOptionsPtrType options,
     optimization_guide::MultimodalMessage initial_request,
     mojo::Remote<ClientRemoteInterface> client_remote,
-    std::unique_ptr<optimization_guide::OnDeviceSession> session,
+    base::WeakPtr<PrefillingSession> prefilling_session,
     std::optional<optimization_guide::InputSizeInTokens> initial_input_size) {
+  if (!prefilling_session) {
+    return;
+  }
   if (!initial_input_size.has_value()) {
+    prefilling_session->RemoveFromSet();
     on_device_ai::SendClientRemoteError(
         client_remote,
         blink::mojom::AIManagerCreateClientError::kUnableToCalculateTokenSize);
@@ -1848,8 +1941,10 @@ void AIManager::OnGotInitialInputSizeInTokens(
   // input known now (but sent with each execution later) count toward the
   // context window.
   const uint32_t initial_input_tokens = initial_input_size->total();
-  const uint32_t context_window = GetInputContextLimit(options, session.get());
+  const uint32_t context_window =
+      GetInputContextLimit(options, prefilling_session->session());
   if (initial_input_tokens > context_window) {
+    prefilling_session->RemoveFromSet();
     on_device_ai::SendClientRemoteError(
         client_remote,
         blink::mojom::AIManagerCreateClientError::kInitialInputTooLarge,
@@ -1860,15 +1955,14 @@ void AIManager::OnGotInitialInputSizeInTokens(
 
   // Pre-append the prompt template / shared context to initialize the backend
   // session and cache the static prefix in the KV cache.
-  auto* raw_session = session.get();
-  raw_session->SetInput(
+  prefilling_session->session()->SetInput(
       std::move(initial_request),
       base::BindOnce(
           &AIManager::OnInitialInputSet<
               ContextBoundObjectType, ContextBoundObjectReceiverInterface,
               ClientRemoteInterface, CreateOptionsPtrType>,
           weak_factory_.GetWeakPtr(), std::move(options),
-          std::move(client_remote), std::move(session)));
+          std::move(client_remote), prefilling_session));
 }
 
 template <typename ContextBoundObjectType,
@@ -1878,15 +1972,21 @@ template <typename ContextBoundObjectType,
 void AIManager::OnInitialInputSet(
     CreateOptionsPtrType options,
     mojo::Remote<ClientRemoteInterface> client_remote,
-    std::unique_ptr<optimization_guide::OnDeviceSession> session,
+    base::WeakPtr<PrefillingSession> prefilling_session,
     base::expected<size_t, optimization_guide::OnDeviceError> result) {
+  if (!prefilling_session) {
+    return;
+  }
   if (!result.has_value()) {
+    prefilling_session->RemoveFromSet();
     on_device_ai::SendClientRemoteError(
         client_remote,
         blink::mojom::AIManagerCreateClientError::kUnableToCreateSession);
     return;
   }
 
+  std::unique_ptr<optimization_guide::OnDeviceSession> session =
+      PrefillingSession::Take(*prefilling_session);
   mojo::PendingRemote<ContextBoundObjectReceiverInterface> pending_remote;
   const uint32_t context_window = GetInputContextLimit(options, session.get());
   context_bound_object_set_.AddContextBoundObject(

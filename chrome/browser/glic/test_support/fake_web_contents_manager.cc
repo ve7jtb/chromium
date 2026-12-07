@@ -16,6 +16,7 @@ FakeWebContentsManager::~FakeWebContentsManager() = default;
 
 void FakeWebContentsManager::AttachToHost(Host* host) {
   host_ = host;
+  web_client_manager_.AttachToHost(host);
 }
 
 void FakeWebContentsManager::AttachModalDialogManagerDelegate(
@@ -29,8 +30,8 @@ content::WebContents* FakeWebContentsManager::active_web_contents() const {
   return web_contents_;
 }
 
-content::WebContents* FakeWebContentsManager::webui_contents() const {
-  return web_contents_;
+content::WebContents* FakeWebContentsManager::overlay_contents() const {
+  return nullptr;
 }
 
 content::WebContents* FakeWebContentsManager::guest_contents() const {
@@ -66,6 +67,10 @@ bool FakeWebContentsManager::IsCrashed() const {
 
 void FakeWebContentsManager::SetErrorCallback(base::RepeatingClosure callback) {
   error_callback_ = std::move(callback);
+}
+
+std::optional<GuestState> FakeWebContentsManager::GetGuestState() const {
+  return guest_state_;
 }
 
 void FakeWebContentsManager::WaitForLoad(

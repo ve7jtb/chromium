@@ -4,6 +4,7 @@
 
 #import "ios/chrome/browser/intelligence/proto_wrappers/annotated_page_content_extraction_utils.h"
 
+#import <cmath>
 #import <cstdint>
 #import <string_view>
 
@@ -100,6 +101,8 @@ constexpr char kPlaceholderKey[] = "placeholder";
 constexpr char kIsCheckedKey[] = "isChecked";
 constexpr char kIsRequiredKey[] = "isRequired";
 constexpr char kIsReadonlyKey[] = "isReadonly";
+constexpr char kHasDatalistKey[] = "hasDatalist";
+constexpr char kAriaAutocompleteKey[] = "ariaAutocomplete";
 constexpr char kRedactionDecisionKey[] = "redactionDecision";
 constexpr char kFormDataKey[] = "formData";
 constexpr char kFormNameKey[] = "formName";
@@ -131,6 +134,11 @@ constexpr char kFragmentVisibleBoundingBoxesKey[] =
     "fragmentVisibleBoundingBoxes";
 constexpr char kCssPositionKey[] = "cssPosition";
 constexpr char kIsFocusedDocumentKey[] = "isFocusedDocument";
+constexpr char kRangeDataKey[] = "rangeData";
+constexpr char kMinValueKey[] = "minValue";
+constexpr char kMaxValueKey[] = "maxValue";
+constexpr char kCurrentValueKey[] = "currentValue";
+constexpr char kStepKey[] = "step";
 
 // Values matching the `RedactedFrameMetadata.Reason` enum in
 // page_content_types.ts.
@@ -584,16 +592,22 @@ void PopulateFormControlData(
   proto_form_control_data->set_is_required(
       form_control_data.FindBool(kIsRequiredKey).value_or(false));
 
-  bool is_readonly = form_control_data.FindBool(kIsReadonlyKey).value_or(false);
-  proto_form_control_data->set_is_readonly(is_readonly);
+  proto_form_control_data->set_is_readonly(
+      form_control_data.FindBool(kIsReadonlyKey).value_or(false));
 
-  if (is_readonly) {
-    // Temporarily map readonly to disabled. This is a lossy workaround that
-    // preserves "do not edit" intent for consumers that only read proto data.
-    // TODO(crbug.com/481361478): Add readonly field to FormControlData proto.
-    destination_node->mutable_content_attributes()
-        ->mutable_interaction_info()
-        ->set_is_disabled(true);
+  proto_form_control_data->set_has_datalist(
+      form_control_data.FindBool(kHasDatalistKey).value_or(false));
+
+  if (std::optional<int> aria_autocomplete =
+          ReadJsNumber(form_control_data, kAriaAutocompleteKey)) {
+    if (optimization_guide::proto::AriaAutocomplete_IsValid(
+            *aria_autocomplete) &&
+        *aria_autocomplete !=
+            optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED) {
+      proto_form_control_data->set_aria_autocomplete(
+          static_cast<optimization_guide::proto::AriaAutocomplete>(
+              *aria_autocomplete));
+    }
   }
 
   if (std::optional<int> redaction_decision =
@@ -634,6 +648,71 @@ void PopulateFormControlData(
     PopulateAutofillData(
         destination_node->content_attributes().common_ancestor_dom_node_id(),
         autofill_context, proto_form_control_data);
+  }
+}
+
+// Populates the range data of `destination_node` from `range_data`, validating
+// finite values, positive `step`, and `max_value >= min_value` and omitting
+// `current_value` unless `destination_node` has
+// `REDACTION_DECISION_NO_REDACTION_NECESSARY` (matching
+// `page_content_proto_util.cc`).
+void PopulateRangeData(
+    const base::DictValue& range_data,
+    optimization_guide::proto::ContentNode* destination_node) {
+  const std::optional<double> min_value =
+      ReadJsNumber<double>(range_data, kMinValueKey);
+  const std::optional<double> max_value =
+      ReadJsNumber<double>(range_data, kMaxValueKey);
+  const std::optional<double> current_value =
+      ReadJsNumber<double>(range_data, kCurrentValueKey);
+  const std::optional<double> step = ReadJsNumber<double>(range_data, kStepKey);
+
+  if ((min_value.has_value() && !std::isfinite(*min_value)) ||
+      (max_value.has_value() && !std::isfinite(*max_value)) ||
+      (current_value.has_value() && !std::isfinite(*current_value))) {
+    return;
+  }
+  if (step.has_value() && (!std::isfinite(*step) || *step <= 0.0)) {
+    return;
+  }
+  if (min_value.has_value() && max_value.has_value() &&
+      *max_value < *min_value) {
+    return;
+  }
+  if (!min_value.has_value() && !max_value.has_value() &&
+      !current_value.has_value() && !step.has_value()) {
+    return;
+  }
+
+  const auto redaction_decision =
+      destination_node->content_attributes().has_form_control_data()
+          ? destination_node->content_attributes()
+                .form_control_data()
+                .redaction_decision()
+          : optimization_guide::proto::
+                REDACTION_DECISION_NO_REDACTION_NECESSARY;
+  const bool allow_current_value =
+      redaction_decision ==
+      optimization_guide::proto::REDACTION_DECISION_NO_REDACTION_NECESSARY;
+
+  auto* proto_range_data =
+      destination_node->mutable_content_attributes()->mutable_range_data();
+  if (min_value.has_value()) {
+    proto_range_data->set_min_value(*min_value);
+  }
+  if (max_value.has_value()) {
+    proto_range_data->set_max_value(*max_value);
+  }
+  if (allow_current_value && current_value.has_value()) {
+    proto_range_data->set_current_value(*current_value);
+  }
+  if (step.has_value()) {
+    proto_range_data->set_step(*step);
+  }
+  if (!proto_range_data->has_min_value() &&
+      !proto_range_data->has_max_value() &&
+      !proto_range_data->has_current_value() && !proto_range_data->has_step()) {
+    destination_node->mutable_content_attributes()->clear_range_data();
   }
 }
 
@@ -819,31 +898,6 @@ void PopulateGeometry(const base::DictValue& geometry_dict,
       }
     }
   }
-}
-// Extracts the placeholder's initial security origin from its `sourceUrl`
-// attribute, falling back to `fallback_origin` if `sourceUrl` is not
-// valid (e.g. about:blank).
-url::Origin ExtractPlaceholderOrigin(const base::DictValue& iframe_data,
-                                     const url::Origin& fallback_origin) {
-  const base::DictValue* content_dict = iframe_data.FindDict(kContentKey);
-  if (!content_dict) {
-    return fallback_origin;
-  }
-  const base::DictValue* local_frame_data =
-      content_dict->FindDict(kLocalFrameDataKey);
-  if (!local_frame_data) {
-    return fallback_origin;
-  }
-  const std::string* url_ptr = local_frame_data->FindString(kSourceURLKey);
-  if (!url_ptr) {
-    return fallback_origin;
-  }
-  GURL source_gurl(*url_ptr);
-  if (source_gurl.is_valid() && !source_gurl.IsAboutBlank() &&
-      !source_gurl.SchemeIs(url::kAboutScheme)) {
-    return url::Origin::Create(source_gurl);
-  }
-  return fallback_origin;
 }
 
 // Maps a frame's local coordinates to main frame coordinates.
@@ -1090,23 +1144,32 @@ void PopulateAPCNodeFromContentTree(
                                             kRemoteFrameTokenKey)) {
           // If we have a remote token, it means the content is in another
           // frame (likely cross-origin) and we should register a placeholder.
-          // Populate best-effort placeholder `frame_data` for
-          // `include_same_site_only == false`; when `include_same_site_only` is
-          // true, `ResolveCrossSiteFrameContent` either replaces `url` and
-          // `security_origin` from an authoritative committed `WebFrame` or
-          // scrubs them and redacts the placeholder.
           if (std::optional<autofill::RemoteFrameToken> remote =
                   DeserializeFrameIdAsRemoteFrameToken(*token_string)) {
-            // Derive the placeholder's initial security origin from its own
-            // `sourceUrl` attribute, falling back to the parent frame's
-            // `origin`.
-            url::Origin placeholder_origin =
-                ExtractPlaceholderOrigin(*iframe_data, origin);
             // Populate iframe data before registering placeholder to ensure
-            // `frame_data` is marked present on the node, while preserving
-            // best-effort metadata when same-site gating is disabled.
-            PopulateIframeData(*iframe_data, destination_node,
-                               placeholder_origin, on_frame_extracted);
+            // `frame_data` is marked present on the node.
+            PopulateIframeData(*iframe_data, destination_node, origin,
+                               on_frame_extracted);
+            // The DOM `src` is page-controlled and stays stale after
+            // `contentWindow.location` navigations, so the placeholder never
+            // carries it as `url` or `security_origin`. Grafting swaps in the
+            // child frame's own `frame_data`, and
+            // `ResolveCrossSiteFrameContent` sets both from an authoritative
+            // committed `WebFrame` when one exists. Clearing here also covers
+            // placeholders that `FrameGrafter` skips without calling the
+            // unresolved handler (self-graft or cycle). Only touch
+            // `frame_data` when present, so that the `IframeData.data` oneof
+            // keeps any parsed `redacted_frame_metadata`.
+            if (destination_node->content_attributes()
+                    .iframe_data()
+                    .has_frame_data()) {
+              optimization_guide::proto::FrameData* placeholder_frame_data =
+                  destination_node->mutable_content_attributes()
+                      ->mutable_iframe_data()
+                      ->mutable_frame_data();
+              placeholder_frame_data->clear_url();
+              placeholder_frame_data->clear_security_origin();
+            }
             grafter.RegisterPlaceholder(*remote, destination_node);
             // Break rather than return so that the placeholder node's geometry
             // is populated below
@@ -1181,6 +1244,12 @@ void PopulateAPCNodeFromContentTree(
     }
     default:
       break;
+  }
+
+  // Handle Range Data (after `FormControlData` so Autofill redaction applies).
+  if (const base::DictValue* range_data =
+          content_attributes->FindDict(kRangeDataKey)) {
+    PopulateRangeData(*range_data, destination_node);
   }
 
   // Handle Interaction Info.
@@ -1361,7 +1430,7 @@ void ResolveCrossSiteFrameContent(
          net::SchemefulSite main_frame_site,
          const autofill::RemoteFrameToken& remote_token,
          optimization_guide::proto::ContentNode* placeholder) {
-        if (!placeholder || !include_same_site_only) {
+        if (!placeholder) {
           return;
         }
         const auto& content_attributes = placeholder->content_attributes();
@@ -1371,15 +1440,17 @@ void ResolveCrossSiteFrameContent(
           return;
         }
 
-        // Check for an authoritative committed child `WebFrame`. Never fall
-        // back to the placeholder's `frame_data.security_origin()`, which comes
-        // from the untrusted DOM `src` attribute (or parent origin) and stays
-        // stale across `contentWindow.location` or targeted navigations.
+        // Check for an authoritative committed child `WebFrame`, regardless of
+        // `include_same_site_only`. Never derive `url` or `security_origin`
+        // from the DOM `src` attribute, which stays stale across
+        // `contentWindow.location` or targeted navigations;
+        // `PopulateAPCNodeFromContentTree` leaves both unset on placeholders.
         web::WebFrame* child_frame =
             FindChildWebFrame(remote_token, registrar, web_frames_manager);
         auto* mutable_frame_data = placeholder->mutable_content_attributes()
                                        ->mutable_iframe_data()
                                        ->mutable_frame_data();
+        std::optional<url::Origin> committed_origin;
         if (child_frame) {
           // Enrich the placeholder's frame data with committed origin and URL
           // if available, preserving `data:` URL scrubbing.
@@ -1392,22 +1463,28 @@ void ResolveCrossSiteFrameContent(
           } else {
             mutable_frame_data->clear_url();
           }
-          url::Origin committed_origin = child_frame->GetSecurityOrigin();
+          committed_origin = child_frame->GetSecurityOrigin();
           optimization_guide::SecurityOriginSerializer::Serialize(
-              committed_origin, mutable_frame_data->mutable_security_origin());
-
-          // Only spare an un-grafted placeholder when backed by a committed
-          // same-site `WebFrame`. An opaque origin will not match.
-          if (main_frame_site == net::SchemefulSite(committed_origin)) {
-            return;
-          }
+              *committed_origin, mutable_frame_data->mutable_security_origin());
         } else {
-          // Without an authoritative child `WebFrame`, scrub untrusted
-          // DOM-derived metadata before `RecordCrossSiteIframePlaceholder`
-          // copies `frame_data` into `ScreenshotInfo::IframeInfo` (matching
-          // Desktop's unset URL and origin when `iframe_rfh` is null).
+          // Without an authoritative child `WebFrame`, leave `url` and
+          // `security_origin` unset (matching Desktop when `iframe_rfh` is
+          // null) before `RecordCrossSiteIframePlaceholder` copies
+          // `frame_data` into `ScreenshotInfo::IframeInfo`. The parser already
+          // leaves both unset; clearing again is defense in depth.
           mutable_frame_data->clear_url();
           mutable_frame_data->clear_security_origin();
+        }
+
+        if (!include_same_site_only) {
+          return;
+        }
+
+        // Only spare an un-grafted placeholder when backed by a committed
+        // same-site `WebFrame`. An opaque origin will not match.
+        if (committed_origin &&
+            main_frame_site == net::SchemefulSite(*committed_origin)) {
+          return;
         }
 
         // Record the cross-site iframe for screenshot redaction before clearing

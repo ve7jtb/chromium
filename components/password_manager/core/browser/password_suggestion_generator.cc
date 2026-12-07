@@ -16,6 +16,7 @@
 #include "base/containers/extend.h"
 #include "base/feature_list.h"
 #include "base/i18n/case_conversion.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "components/affiliations/core/browser/affiliation_utils.h"
@@ -30,6 +31,7 @@
 #include "components/password_manager/core/browser/password_manager_client.h"
 #include "components/password_manager/core/browser/password_manager_driver.h"
 #include "components/password_manager/core/browser/password_manager_util.h"
+#include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/password_sync_util.h"
 #include "components/password_manager/core/browser/password_ui_utils.h"
 #include "components/password_manager/core/browser/ui/credential_ui_entry.h"
@@ -102,9 +104,10 @@ Suggestion::PasswordSuggestionDetails GetSuggestionDetailsForRecoveryFlow(
   CHECK(credential.backup_password_value);
 
   return Suggestion::PasswordSuggestionDetails(
-      credential.username_value, credential.password_value,
-      credential.backup_password_value.value(), credential.realm,
-      credential.is_grouped_affiliation);
+      credential.username_value,
+      PasswordString(std::u16string(credential.password_value)),
+      PasswordString(std::u16string(credential.backup_password_value.value())),
+      credential.realm, credential.is_grouped_affiliation);
 }
 
 void AppendBackupSuggestion(const autofill::PasswordAndMetadata& credential,
@@ -257,7 +260,7 @@ Suggestion CreateFillPasswordChildSuggestion(
           IDS_PASSWORD_MANAGER_MANUAL_FALLBACK_FILL_PASSWORD_ENTRY),
       SuggestionType::kFillPassword);
   fill_password.payload = Suggestion::PasswordSuggestionDetails(
-      credential.username, credential.password.value(),
+      credential.username, credential.password,
       credential.GetFirstSignonRealm(),
       password_manager_util::GetHumanReadableRealm(
           credential.GetFirstSignonRealm()),
@@ -317,8 +320,7 @@ void AppendManualFallbackSuggestions(
         ReplaceEmptyUsername(credential.username, &replaced);
     suggestion.labels = {{autofill::Suggestion::Text(maybe_username)}};
     Suggestion::PasswordSuggestionDetails payload(
-        credential.username, credential.password.value(),
-        domain_info.signon_realm,
+        credential.username, credential.password, domain_info.signon_realm,
         /*display_signon_realm=*/base::UTF8ToUTF16(domain_info.name),
         is_cross_origin.value());
     suggestion.payload = payload;
@@ -393,6 +395,18 @@ void RecordPendingStatePromoHistogram(FillingReauthPromoShown sample) {
 }
 
 #endif
+
+void RecordTrustedVaultPromoHistogram(
+    [[maybe_unused]] FillingReauthPromoShown sample) {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
+  if (base::FeatureList::IsEnabled(
+          password_manager::features::
+              kPasswordSignInInContextErrorResolution)) {
+    base::UmaHistogramEnumeration(kTrustedVaultPromoHistogramName, sample);
+  }
+#endif
+}
 
 Suggestion CreateTrustedVaultUnlockEntry() {
   Suggestion suggestion(SuggestionType::kPendingStateTrustedVaultError);
@@ -564,10 +578,10 @@ std::vector<Suggestion> PasswordSuggestionGenerator::GetSuggestionsForDomain(
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
     if (CanShowPendingStatePromo(*password_client_)) {
       RecordPendingStatePromoHistogram(FillingReauthPromoShown::kShownAlone);
+      RecordTrustedVaultPromoHistogram(FillingReauthPromoShown::kNotShown);
       CreateEntryForPendingStateSignin(suggestions);
     }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
-
     return suggestions;
   }
 
@@ -596,7 +610,13 @@ std::vector<Suggestion> PasswordSuggestionGenerator::GetSuggestionsForDomain(
 #endif
 
   if (show_trusted_vault_error) {
+    RecordTrustedVaultPromoHistogram(
+        suggestions.empty()
+            ? FillingReauthPromoShown::kShownAlone
+            : FillingReauthPromoShown::kShownWithOtherSuggestions);
     CreateEntryForTrustedVaultUnlock(suggestions);
+  } else if (!suggestions.empty()) {
+    RecordTrustedVaultPromoHistogram(FillingReauthPromoShown::kNotShown);
   }
   // Add "Manage all passwords" link to settings.
   AppendOptionalFooterSection(&suggestions);

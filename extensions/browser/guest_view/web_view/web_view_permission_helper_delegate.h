@@ -11,11 +11,12 @@
 #include "base/memory/raw_ptr.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "extensions/browser/guest_view/web_view/web_view_permission_helper.h"
-#include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "third_party/blink/public/mojom/mediastream/media_stream.mojom-forward.h"
 
 namespace content {
-struct MediaStreamRequest;
+class RenderFrameHost;
 class WebContents;
+struct MediaStreamRequest;
 }  // namespace content
 
 namespace url {
@@ -120,6 +121,12 @@ class WebViewPermissionHelperDelegate {
   virtual std::optional<content::PermissionResult> OverridePermissionResult(
       ContentSettingsType type,
       const url::Origin& requesting_origin);
+
+  // Notifies the browser permission layer that an ephemeral media permission
+  // grant for `requesting_origin` inside this guest was added or revoked.
+  virtual void NotifyEphemeralMediaPermissionChanged(
+      ContentSettingsType type,
+      const url::Origin& requesting_origin) {}
 
   WebViewPermissionHelper* web_view_permission_helper() const {
     return web_view_permission_helper_;

@@ -19,6 +19,7 @@ sys.path.append(
 from pylib.base import base_test_result
 from pylib.base import mock_environment
 from pylib.base import mock_test_instance
+from pylib.instrumentation import test_result as instr_test_result
 from pylib.local.device import local_device_instrumentation_test_run
 
 
@@ -267,6 +268,92 @@ class LocalDeviceInstrumentationTestRunTest(unittest.TestCase):
         )
         # Must not raise.
         self._obj._ResetLeftoverCtsMockIme(device)
+
+    def test_DesktopSoftKeyboards_enabledPackagesAreRestored(self):
+        device = mock.MagicMock()
+        device.GetCurrentUser.return_value = 10
+        device.RunShellCommand.side_effect = [
+            ['package:com.google.android.inputmethod.latin'],
+            ['package:com.google.android.tts'],
+        ]
+        self._obj._DisableDesktopSoftKeyboards(device)
+        device.RunShellCommand.assert_called_with(
+            [
+                'pm',
+                'list',
+                'packages',
+                '-e',
+                '--user',
+                '10',
+                'com.google.android.tts',
+            ],
+            check_return=True,
+        )
+        self.assertListEqual(
+            device.SetAppEnabled.call_args_list,
+            [
+                mock.call(
+                    'com.google.android.inputmethod.latin', False, user_id=10
+                ),
+                mock.call('com.google.android.tts', False, user_id=10),
+            ],
+        )
+
+        device.SetAppEnabled.reset_mock()
+        self._obj._RestoreDesktopSoftKeyboards(device)
+        # Gboard first, so that it becomes the default keyboard again.
+        self.assertListEqual(
+            device.SetAppEnabled.call_args_list,
+            [
+                mock.call(
+                    'com.google.android.inputmethod.latin', True, user_id=10
+                ),
+                mock.call('com.google.android.tts', True, user_id=10),
+            ],
+        )
+
+        # Restoring a second time does nothing.
+        device.SetAppEnabled.reset_mock()
+        self._obj._RestoreDesktopSoftKeyboards(device)
+        device.SetAppEnabled.assert_not_called()
+
+    def test_DesktopSoftKeyboards_disabledPackageStaysDisabled(self):
+        device = mock.MagicMock()
+        device.GetCurrentUser.return_value = 10
+        device.RunShellCommand.side_effect = [
+            ['package:com.google.android.inputmethod.latin'],
+            # Speech Services is not enabled. The filter matches substrings,
+            # so another package can be listed.
+            ['package:com.google.android.tts.other'],
+        ]
+        self._obj._DisableDesktopSoftKeyboards(device)
+        device.SetAppEnabled.assert_called_once_with(
+            'com.google.android.inputmethod.latin', False, user_id=10
+        )
+
+        device.SetAppEnabled.reset_mock()
+        self._obj._RestoreDesktopSoftKeyboards(device)
+        device.SetAppEnabled.assert_called_once_with(
+            'com.google.android.inputmethod.latin', True, user_id=10
+        )
+
+    def test_DesktopSoftKeyboards_restoreFailureIsSwallowed(self):
+        device = mock.MagicMock()
+        device.GetCurrentUser.return_value = 10
+        device.RunShellCommand.side_effect = [
+            ['package:com.google.android.inputmethod.latin'],
+            ['package:com.google.android.tts'],
+        ]
+        self._obj._DisableDesktopSoftKeyboards(device)
+
+        device_errors = local_device_instrumentation_test_run.device_errors
+        device.SetAppEnabled.reset_mock()
+        device.SetAppEnabled.side_effect = device_errors.CommandFailedError(
+            'boom'
+        )
+        # Must not raise, and must still try the second package.
+        self._obj._RestoreDesktopSoftKeyboards(device)
+        self.assertEqual(device.SetAppEnabled.call_count, 2)
 
     def _SetUpRunTestMocks(self, test):
         self._ti = mock.MagicMock()
@@ -634,6 +721,72 @@ class LocalDeviceInstrumentationTestRunTest(unittest.TestCase):
             '/host/coverage/dir',
             'com.example.MyTest_testFoo',
             as_root=False,
+        )
+
+    def test_PackSkippedWhenListedTests(self):
+        self._ti.GetRunDisabledFlag.return_value = False
+        skip1 = dict(create_test({}, 'A', 't1'), ignored_when_listed=True)
+        skip2 = dict(create_test({}, 'B', 't2'), ignored_when_listed=True)
+        skip3 = dict(create_test({}, 'C', 't3'), ignored_when_listed=True)
+        runs = create_test({}, 'D', 't4')
+        flags = dict(skip1, flags=['--foo'])
+        tests = [skip1, [skip2, skip3], runs, flags, [runs, skip1]]
+        packed = self._obj._PackSkippedWhenListedTests(tests)
+        self.assertEqual(
+            packed, [runs, flags, [runs, skip1], [skip1, skip2, skip3]]
+        )
+        self.assertIsInstance(
+            packed[-1],
+            local_device_instrumentation_test_run._SkippedWhenListedTests,
+        )
+        # Listing does not evaluate DisableIf the way --run-disabled does.
+        self._ti.GetRunDisabledFlag.return_value = True
+        self.assertEqual(self._obj._PackSkippedWhenListedTests(tests), tests)
+
+    def test_RunSkippedWhenListedTests_rerunsTestsThatRan(self):
+        skipped = create_test({}, 'A', 'skipped')
+        ran = create_test({}, 'B', 'ran')
+        assumed = create_test({}, 'C', 'assumed')
+        group = local_device_instrumentation_test_run._SkippedWhenListedTests(
+            [skipped, ran, assumed]
+        )
+        result = instr_test_result.InstrumentationTestResult
+        types = base_test_result.ResultType
+        assumption = result('C#assumed', types.SKIP, 0)
+        assumption.skipped_by_assumption = True
+        solo = {
+            'ran': result('B#ran', types.PASS, 0),
+            'assumed': result('C#assumed', types.PASS, 0),
+        }
+        packed_results = [
+            result('A#skipped', types.SKIP, 0),
+            result('B#ran', types.FAIL, 0),
+            assumption,
+        ]
+        with mock.patch.object(self._obj, '_RunTest') as run_test:
+            run_test.side_effect = lambda d, t: (
+                (packed_results, None)
+                if isinstance(t, list)
+                else ([solo[t['method']]], [t] if t is ran else None)
+            )
+            results, rerun = self._obj._RunSkippedWhenListedTests(
+                'device', group
+            )
+        self.assertEqual(rerun, [ran])
+        # BaseTestResult.__eq__ only compares names.
+        self.assertEqual(
+            [(r.GetName(), r.GetType()) for r in results],
+            [
+                ('A#skipped', types.SKIP),
+                ('B#ran', types.PASS),
+                ('C#assumed', types.PASS),
+            ],
+        )
+        self.assertEqual(
+            self._obj._GetTestsToRetry(
+                [group], base_test_result.TestRunResults()
+            ),
+            [skipped, ran, assumed],
         )
 
 

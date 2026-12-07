@@ -17,6 +17,14 @@
 #include "components/ttc/app/public/tool_types.h"
 #include "testing/gmock/include/gmock/gmock.h"
 
+// Asserts that `response` (a `ttc::ToolResponse`) is an error and expects its
+// code to be `expected_code`. Must be used in a void-returning function.
+#define EXPECT_TOOL_ERROR(response, expected_code)       \
+  do {                                                   \
+    ASSERT_FALSE((response).Ok());                       \
+    EXPECT_EQ((response).error().code, (expected_code)); \
+  } while (0)
+
 namespace ttc {
 
 class MockConversation : public Conversation {
@@ -31,6 +39,7 @@ class MockConversation : public Conversation {
   MOCK_METHOD(void, OnPageContextInvalidated, (), (override));
   MOCK_METHOD(void, SetMicMuted, (bool), (override));
   MOCK_METHOD(void, SetHotlAudioSink, (HotlAudioSinkCallback), (override));
+  MOCK_METHOD(void, SetAudioCaptureTap, (AudioCaptureTapCallback), (override));
   MOCK_METHOD(SessionJournal&, GetJournal, (), (override));
 };
 
@@ -56,6 +65,8 @@ class FakeSessionViewDelegate : public SessionViewDelegate {
   Speaker GetSpeaker() const override;
   bool CanSaveDebugTrace() const override;
   void SaveDebugTrace() override;
+  void AnswerHotlConfirmationAsync(bool approved) override;
+  SessionJournal& GetJournal() override;
 
  private:
   raw_ptr<Profile> profile_ = nullptr;

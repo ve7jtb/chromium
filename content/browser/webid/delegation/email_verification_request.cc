@@ -79,7 +79,7 @@ std::string CreateMessageSignatureKey(const sdjwt::Jwk& public_key) {
       << "Missing alg for the hwk scheme: " << public_key.kty;
   net::structured_headers::Parameters params;
   for (auto [key, value] : public_key.ToDict()) {
-    if (key == "d") {
+    if (key == "d" || key == "priv") {
       continue;
     }
     std::string* str = value.GetIfString();
@@ -508,7 +508,7 @@ void EmailVerificationRequest::OnWebIdentityWellKnownFetched(
     return;
   }
 
-  if (!issuer.IsSameOriginWith(well_known.accounts)) {
+  if (!IsEndpointSameOrigin(issuer.GetURL(), well_known.accounts)) {
     accounts->data = base::unexpected(
         EmailVerificationRequestResult::kWellKnownAccountsEndpointCrossOrigin);
     barrier.Run();
@@ -563,7 +563,8 @@ void EmailVerificationRequest::OnAccountStatusFetched(
     return;
   }
 
-  if (!issuer_origin.IsSameOriginWith(well_known->data->issuance_endpoint)) {
+  if (!IsEndpointSameOrigin(issuer_origin.GetURL(),
+                            well_known->data->issuance_endpoint)) {
     CompleteIsVerifiableRequest(
         std::move(callback), std::nullopt,
         EmailVerificationRequestResult::kWellKnownIssuanceEndpointCrossOrigin);
@@ -636,6 +637,18 @@ void EmailVerificationRequest::Verify(
     } else if (supported_alg == "ES256") {
       private_key = std::make_unique<crypto::keypair::PrivateKey>(
           crypto::keypair::PrivateKey::GenerateEcP256());
+      break;
+    } else if (supported_alg == "ML-DSA-44") {
+      private_key = std::make_unique<crypto::keypair::PrivateKey>(
+          crypto::keypair::PrivateKey::GenerateMldsa44());
+      break;
+    } else if (supported_alg == "ML-DSA-65") {
+      private_key = std::make_unique<crypto::keypair::PrivateKey>(
+          crypto::keypair::PrivateKey::GenerateMldsa65());
+      break;
+    } else if (supported_alg == "ML-DSA-87") {
+      private_key = std::make_unique<crypto::keypair::PrivateKey>(
+          crypto::keypair::PrivateKey::GenerateMldsa87());
       break;
     }
     // TODO(crbug.com/380367784): figure out what to do if we get an unsupported

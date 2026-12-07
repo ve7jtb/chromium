@@ -156,8 +156,6 @@ export class OmniboxEverywhereAppElement extends
   protected accessor isPendingContextUpload_: boolean = false;
   protected accessor searchboxLayoutMode_: string =
       loadTimeData.getString('searchboxLayoutMode');
-  protected readonly usePecApi_: boolean =
-      loadTimeData.getBoolean('contextualMenuUsePecApi');
   protected readonly isOblongShape_: boolean =
       loadTimeData.getBoolean('contextButtonShapeIsOblong');
   protected readonly contextManagementInComposeboxEnabled_: boolean =
@@ -242,6 +240,7 @@ export class OmniboxEverywhereAppElement extends
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.clearActivationTimeout_();
+    this.isExpanded_ = true;
     this.eventTracker_.removeAll();
     this.removeListeners_();
   }
@@ -741,6 +740,7 @@ export class OmniboxEverywhereAppElement extends
     if (activeEl instanceof HTMLElement && activeEl !== document.body) {
       activeEl.blur();
     }
+    this.searchbox?.onDemoted();
     this.clearActivationTimeout_();
   }
 

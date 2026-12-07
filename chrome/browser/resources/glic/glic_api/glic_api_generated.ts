@@ -375,6 +375,23 @@ export enum CancelActionsResult {
   FAILED = 3,
 }
 
+// Reason for failure when sending a tab or URL via Send Tab to Self.
+export enum SendTabToSelfErrorReason {
+  UNKNOWN = 0,
+  // The Send Tab to Self sync model is not available or not ready.
+  MODEL_NOT_READY = 1,
+  // No target device matching `target_device_guid` was found.
+  TARGET_DEVICE_NOT_FOUND = 2,
+  // The requested `tab_id` was not found or belongs to a different profile.
+  TAB_NOT_FOUND = 3,
+  // The resolved URL is missing or not valid for Send Tab to Self (e.g.
+  // non-HTTP/HTTPS).
+  INVALID_URL = 4,
+  // The request parameters are invalid (e.g. both `url` and `tab_id` were
+  // specified, or neither was specified).
+  INVALID_REQUEST = 5,
+}
+
 // Types of multi-tab sharing tooltip impressions.
 export enum TooltipImpressionType {
   // Default value for unknown or unrecognized tooltip variants.
@@ -666,6 +683,18 @@ export enum SwitchAssistantResult {
   ERROR_NOT_ALLOWED = 2,
   // The requested assistant target is unknown or unsupported.
   ERROR_INVALID_TARGET = 3,
+}
+
+// Reason why a conversation requires user attention.
+export enum ConversationAttentionReason {
+  // Unspecified or unknown attention reason.
+  UNKNOWN = 0,
+  // Waiting for user confirmation or plan approval (e.g., Start task card).
+  CONFIRMATION = 1,
+  // Waiting for user clarification or structured elicitation input.
+  CLARIFICATION = 2,
+  // Waiting for user authorization or sign-in.
+  AUTHORIZATION = 3,
 }
 
 // Describes the duration of the actions in the task.  This is used by the actor
@@ -1355,6 +1384,24 @@ export declare interface SendTabToSelfDevice {
   lastUpdatedTime?: Date;
 }
 
+// Request parameters for `GlicBrowserHost#sendTabToSelf`.
+// Exactly one of `url` or `tab_id` must be specified.
+export declare interface SendTabToSelfRequest {
+  // The `deviceGuid` of the target device to send the tab or URL to.
+  targetDeviceGuid: string;
+  // Custom URL to send. Mutually exclusive with `tab_id`. Exactly one of `url`
+  // or `tab_id` must be specified.
+  url?: string;
+  // Optional title for the shared entry when sending a custom `url` (e.g. a
+  // link or citation title from the web client). Ignored when sending a tab
+  // (which uses the tab's title), and defaults to an empty string when `url`
+  // is provided without a `title`.
+  title?: string;
+  // ID of the tab to send. Mutually exclusive with `url`. Exactly one of `url`
+  // or `tab_id` must be specified.
+  tabId?: string;
+}
+
 // Information about a conversation.
 export declare interface ConversationInfo {
   // The unique ID of the conversation. This will be stored.
@@ -1729,6 +1776,8 @@ export declare interface DriveFileSelection {
   // Optional resource key required alongside `id` to access link-shared Drive
   // files.
   resourceKey?: string;
+  // Optional duration of a video file in seconds, when reported by Drive.
+  videoDurationSec?: number;
 }
 
 // Options for showing the Drive picker.
@@ -1751,6 +1800,11 @@ export declare interface SwitchAssistantOptions {
 export declare interface SwitchAssistantResponse {
   // The result of attempting to switch the active assistant provider.
   result: SwitchAssistantResult;
+}
+
+// Details for a conversation that requires user attention.
+export declare interface ConversationNeedsAttention {
+  reason?: ConversationAttentionReason;
 }
 
 // Contains information about the task.
@@ -1880,6 +1934,9 @@ export declare interface GmailOtpConfirmationRequest {
   taskId: number;
   // The verification code that the user needs to confirm.
   verificationCode: string;
+  // The sender address of the OTP email. The sender's domain has already been
+  // verified to match the target frame origin.
+  senderAddress?: string;
 }
 
 // Response for the Gmail OTP confirmation dialog.
@@ -1961,4 +2018,22 @@ export declare interface DrivePickerResult {
   files?: DriveFileSelection[];
   // The reason the picker could not be shown or failed.
   errorReason?: DrivePickerErrorReason;
+}
+
+// Live status of a Glic conversation.
+//
+// This is a union, only one arm is active. More arms may be added in future
+// versions.
+export declare interface ConversationStatus {
+  // No active turn or pending user action (initial, history-loaded, cancelled,
+  // or locally dismissed).
+  idle?: {};
+  // Model is actively working / streaming a response.
+  responding?: {};
+  // Conversation is blocked awaiting user input or confirmation.
+  needsAttention?: ConversationNeedsAttention;
+  // Turn completed with a response ready for the user.
+  responseReady?: {};
+  // Turn failed with an error.
+  error?: {};
 }

@@ -11,7 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include "ash/constants/web_app_id_constants.h"
 #include "base/containers/flat_set.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback_helpers.h"
@@ -25,7 +24,6 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "build/build_config.h"
-#include "chrome/browser/apps/link_capturing/link_capturing_feature_test_support.h"
 #include "chrome/browser/web_applications/commands/run_on_os_login_command.h"
 #include "chrome/browser/web_applications/commands/web_app_uninstall_command.h"
 #include "chrome/browser/web_applications/model/display_override.h"
@@ -64,6 +62,7 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_features.h"
+#include "ash/constants/web_app_id_constants.h"
 #include "chrome/browser/ash/login/users/fake_chrome_user_manager.h"
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "components/user_manager/scoped_user_manager.h"
@@ -1224,10 +1223,16 @@ TEST_F(WebAppRegistrarTest, WindowControlsOverlay) {
 
   EXPECT_EQ(false, registrar().GetWindowControlsOverlayEnabled(app_id));
 
-  sync_bridge().SetAppWindowControlsOverlayEnabled(app_id, true);
+  {
+    ScopedRegistryUpdate update = sync_bridge().BeginUpdate();
+    update->UpdateApp(app_id)->SetWindowControlsOverlayEnabled(true);
+  }
   EXPECT_EQ(true, registrar().GetWindowControlsOverlayEnabled(app_id));
 
-  sync_bridge().SetAppWindowControlsOverlayEnabled(app_id, false);
+  {
+    ScopedRegistryUpdate update = sync_bridge().BeginUpdate();
+    update->UpdateApp(app_id)->SetWindowControlsOverlayEnabled(false);
+  }
   EXPECT_EQ(false, registrar().GetWindowControlsOverlayEnabled(app_id));
 }
 
@@ -2094,25 +2099,11 @@ INSTANTIATE_TEST_SUITE_P(All,
                            }
                          });
 
-class WebAppRegistrarParameterizedTest
-    : public WebAppRegistrarTest,
-      public testing::WithParamInterface<
-          apps::test::LinkCapturingFeatureVersion> {
- public:
-  WebAppRegistrarParameterizedTest() {
-    link_capturing_feature_list_.InitWithFeaturesAndParameters(
-        apps::test::GetFeaturesToEnableLinkCapturingUX(GetParam()), {});
-  }
-
- private:
-  base::test::ScopedFeatureList link_capturing_feature_list_;
-};
-
 // These tests use SetLinkCapturingUserPreference, which is not appropriate for
 // ChromeOS because link capturing preferences & overlapping scopes have custom
 // behavior on CrOS.
 #if !BUILDFLAG(IS_CHROMEOS)
-TEST_P(WebAppRegistrarParameterizedTest, AppsOverlapIfSharesScope) {
+TEST_F(WebAppRegistrarTest, AppsOverlapIfSharesScope) {
   StartWebAppProvider();
 
   // Initialize 2 apps, both having the same scope, and set the second
@@ -2136,7 +2127,7 @@ TEST_P(WebAppRegistrarParameterizedTest, AppsOverlapIfSharesScope) {
               ElementsAre(app_id2));
 }
 
-TEST_P(WebAppRegistrarParameterizedTest, Filter_OpensInBrowserTab) {
+TEST_F(WebAppRegistrarTest, Filter_OpensInBrowserTab) {
   StartWebAppProvider();
 
   GURL app_url_1 = GURL("https://example.com/1/");
@@ -2186,7 +2177,7 @@ TEST_P(WebAppRegistrarParameterizedTest, Filter_OpensInBrowserTab) {
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
-TEST_P(WebAppRegistrarParameterizedTest, Filter_IsIsolatedApp) {
+TEST_F(WebAppRegistrarTest, Filter_IsIsolatedApp) {
   base::test::ScopedFeatureList scoped_feature_list(features::kIsolatedWebApps);
   StartWebAppProvider();
 
@@ -2211,7 +2202,7 @@ TEST_P(WebAppRegistrarParameterizedTest, Filter_IsIsolatedApp) {
                         app_url, WebAppFilter::IsIsolatedApp()));
 }
 
-TEST_P(WebAppRegistrarParameterizedTest, Filter_IsIsolatedSubApp) {
+TEST_F(WebAppRegistrarTest, Filter_IsIsolatedSubApp) {
   base::test::ScopedFeatureList scoped_feature_list(features::kIsolatedWebApps);
   StartWebAppProvider();
 
@@ -2249,7 +2240,7 @@ TEST_P(WebAppRegistrarParameterizedTest, Filter_IsIsolatedSubApp) {
                             sub_app_url, WebAppFilter::IsIsolatedSubApp()));
 }
 
-TEST_P(WebAppRegistrarParameterizedTest, Filter_IsDevModeIsolatedSubApp) {
+TEST_F(WebAppRegistrarTest, Filter_IsDevModeIsolatedSubApp) {
   base::test::ScopedFeatureList scoped_feature_list(features::kIsolatedWebApps);
   StartWebAppProvider();
 
@@ -2283,12 +2274,5 @@ TEST_P(WebAppRegistrarParameterizedTest, Filter_IsDevModeIsolatedSubApp) {
             registrar().FindBestAppWithUrlInScope(
                 sub_app_url, WebAppFilter::IsDevModeIsolatedSubApp()));
 }
-
-INSTANTIATE_TEST_SUITE_P(
-    ,
-    WebAppRegistrarParameterizedTest,
-    testing::Values(apps::test::LinkCapturingFeatureVersion::kV2DefaultOff,
-                    apps::test::LinkCapturingFeatureVersion::kV2DefaultOn),
-    apps::test::LinkCapturingVersionToString);
 
 }  // namespace web_app

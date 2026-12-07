@@ -99,10 +99,10 @@ void RecordAllocOrFree(uintptr_t addr, size_t size);
 // call to IsManagedByPartitionAllocBRPPool into the .cc file.
 #if PA_BUILDFLAG(DCHECKS_ARE_ON)
 PA_COMPONENT_EXPORT(PARTITION_ALLOC)
-void DCheckIfManagedByPartitionAllocBRPPool(uintptr_t address);
+void DCheckIfManagedByPartitionAllocBRPPool(tagging::UntaggedAddr address);
 #else
 PA_ALWAYS_INLINE void DCheckIfManagedByPartitionAllocBRPPool(
-    uintptr_t address) {}
+    tagging::UntaggedAddr address) {}
 #endif
 
 #if PA_BUILDFLAG(CHECKED_SPAN_HAS_METADATA_SUPPORT)
@@ -136,7 +136,8 @@ PA_ALWAYS_INLINE internal::CheckedSpanSmuggledRequestedSize GetSmuggledSize(
           // SAFETY: as long as preconditions are met, this is an
           // ordinary read from the usable space of the slot.
           PA_UNSAFE_BUFFERS(
-              static_cast<unsigned char*>(slot_start.Tag().ToObject()) +
+              static_cast<unsigned char*>(
+                  slot_start.LoadTagFromMemory().ToObject()) +
               usable_size -
               sizeof(internal::CheckedSpanSmuggledRequestedSize)));
   return requested_size;
@@ -296,11 +297,6 @@ PA_ALWAYS_INLINE bool PartitionRoot::brp_enabled() const {
 #endif  // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT) ||
         // PA_BUILDFLAG(USE_ASAN_BACKUP_REF_PTR)
 
-PA_ALWAYS_INLINE StraightenLargerSlotSpanFreeListsMode
-PartitionRoot::GetStraightenLargerSlotSpanFreeListsMode() {
-  return straighten_larger_slot_span_free_lists_;
-}
-
 #if PA_CONFIG(MOVE_METADATA_OUT_OF_GIGACAGE)
 PA_ALWAYS_INLINE std::ptrdiff_t PartitionRoot::MetadataOffset() const {
   return settings_.metadata_offset_;
@@ -383,8 +379,7 @@ PartitionRoot::AllocFromBucket(Bucket* bucket,
   PA_DCHECK(!slot_span->marked_full);
 
   // Should check validity, but later in this function.
-  UntaggedSlotStart slot_start =
-      SlotStart::Unchecked(slot_span->get_freelist_head()).Untag();
+  SlotStart slot_start = SlotStart::Unchecked(slot_span->get_freelist_head());
 
   RawAllocResult raw_alloc_result;
 
@@ -392,10 +387,10 @@ PartitionRoot::AllocFromBucket(Bucket* bucket,
   // first active slot span. However, fall back to the slow path if a
   // higher-order alignment is requested, because an inner slot of an existing
   // slot span is unlikely to satisfy it.
-  if (slot_span_alignment <= internal::PartitionPageSize() &&
-      slot_start.value()) [[likely]] {
-    raw_alloc_result.slot_and_size = {.slot_start = slot_start,
-                                      .size = bucket->slot_size};
+  if (slot_span_alignment <= internal::PartitionPageSize() && slot_start)
+      [[likely]] {
+    raw_alloc_result.slot_start = slot_start;
+    raw_alloc_result.slot_size = bucket->slot_size;
     // This is a fast path, avoid calling GetSlotUsableSize() in Release builds
     // as it is costlier. Copy its small bucket path instead.
     raw_alloc_result.usable_size =
@@ -412,27 +407,28 @@ PartitionRoot::AllocFromBucket(Bucket* bucket,
 
     void* entry = slot_span->PopForAlloc(bucket->slot_size, this);
 
-    PA_DCHECK(SlotStart::Unchecked(entry).Untag() == slot_start);
+    PA_DCHECK(SlotStart::Unchecked(entry) == slot_start);
 
     PA_DCHECK(slot_span->bucket == bucket);
   } else {
     // Should check validity, but later in this function.
-    slot_start = UntaggedSlotStart::Unchecked(
+    slot_start =
         bucket->SlowPathAlloc(this, flags, raw_size, slot_span_alignment,
                               &slot_span, &raw_alloc_result.is_already_zeroed,
-                              &raw_alloc_result.can_store_raw_size));
+                              &raw_alloc_result.can_store_raw_size);
     if (!slot_start) [[unlikely]] {
       return std::nullopt;
     }
-    PA_DCHECK(slot_span == SlotSpanMetadata::FromSlotStart(slot_start, this));
+    PA_DCHECK(slot_span ==
+              SlotSpanMetadata::FromSlotStart(slot_start.StripTag(), this));
     PA_CHECK(DeducedRootIsValid(slot_span));
     // For direct mapped allocations
     PA_DCHECK((slot_span->bucket == bucket) ||
               (slot_span->bucket->is_direct_mapped() &&
                (bucket == &SentinelBucket())));
 
-    raw_alloc_result.slot_and_size = {.slot_start = slot_start,
-                                      .size = slot_span->bucket->slot_size};
+    raw_alloc_result.slot_start = slot_start;
+    raw_alloc_result.slot_size = slot_span->bucket->slot_size;
     raw_alloc_result.usable_size = GetSlotUsableSize(slot_span);
   }
 
@@ -550,8 +546,7 @@ PartitionRoot::GetRootFromAddressInFirstSuperpage(void* object) {
   // *parallel* ones:
   // 1. object -> root
   // 2. object -> slot_span (inside FreeInline)
-  uintptr_t object_addr = SlotStart::Unchecked(object).Untag().value();
-  return FromAddrInFirstSuperpage(object_addr);
+  return FromAddrInFirstSuperpage(tagging::StripTag(object));
 }
 
 // static
@@ -586,8 +581,7 @@ PartitionRoot::GetSlotStartAndSlotSpanFromAddress(void* object) {
   // PartitionFree() in the shim.
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC) && \
     !PA_BUILDFLAG(ENABLE_SYSTEM_FREE_FALLBACK)
-  uintptr_t object_addr = SlotStart::Unchecked(object).Untag().value();
-  PA_CHECK(IsManagedByPartitionAlloc(object_addr));
+  PA_CHECK(IsManagedByPartitionAlloc(tagging::StripTag(object)));
 #endif
 
 #if PA_BUILDFLAG(EXPENSIVE_DCHECKS_ARE_ON)
@@ -596,7 +590,7 @@ PartitionRoot::GetSlotStartAndSlotSpanFromAddress(void* object) {
   SlotStart slot_start = SlotStart::Unchecked(object);
 #endif
   SlotSpanMetadata* slot_span =
-      SlotSpanMetadata::FromAddr(slot_start.Untag().value(), this);
+      SlotSpanMetadata::FromAddr(slot_start.StripTag().AsUntaggedAddr(), this);
   PA_DCHECK(PartitionRoot::FromSlotSpanMetadata(slot_span) == this);
 
   return {slot_start, slot_span};
@@ -679,8 +673,8 @@ PA_ALWAYS_INLINE void PartitionRoot::FreeNoHooksImmediateInternal(
 
 #if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
   if (brp_enabled()) [[likely]] {
-    auto* ref_count = internal::InSlotMetadata::From(
-        {slot_start.Untag(), size_details.slot_size()});
+    auto* ref_count =
+        internal::InSlotMetadataPointer(slot_start, size_details.slot_size());
     // If there are no more references to the allocation, it can be freed
     // immediately. Otherwise, defer the operation and zap the memory to turn
     // potential use-after-free issues into unexploitable crashes. Zapping must
@@ -691,17 +685,19 @@ PA_ALWAYS_INLINE void PartitionRoot::FreeNoHooksImmediateInternal(
     if (!ref_count->IsAliveWithNoKnownRefs()) [[unlikely]] {
       was_zapped = true;
       QuarantineForBrp(slot_span, slot_start);
+
+      if constexpr (ContainsFlags(flags, FreeFlags::kSchedulerLoopQuarantine)) {
+        // This flag is read in `FreeAfterBRPQuarantine()`, which only runs for
+        // slots that a raw_ptr still references at this point
+        // (`!ref_count->IsAliveWithNoKnownRefs()` above). It must be set before
+        // calling ReleaseFromAllocator(); once allocator ownership is released,
+        // concurrent raw_ptr destructors may trigger FreeAfterBRPQuarantine and
+        // re-tag or re-allocate the slot immediately.
+        ref_count->SetQuarantineRequest();
+      }
     }
 
-    if constexpr (ContainsFlags(flags, FreeFlags::kSchedulerLoopQuarantine)) {
-      // This flag is read in `FreeAfterBRPQuarantine()`. It must be set before
-      // calling ReleaseFromAllocator(); once allocator ownership is released,
-      // concurrent raw_ptr destructors may trigger FreeAfterBRPQuarantine and
-      // re-tag or re-allocate the slot immediately.
-      ref_count->SetQuarantineRequest();
-    }
-
-    if (!(ref_count->ReleaseFromAllocator(slot_start.Untag(), slot_span)))
+    if (!(ref_count->ReleaseFromAllocator(slot_start.StripTag(), slot_span)))
         [[unlikely]] {
       PA_CHECK(was_zapped);
       total_size_of_brp_quarantined_bytes.fetch_add(
@@ -753,7 +749,8 @@ PA_ALWAYS_INLINE void PartitionRoot::FreeNoHooksImmediateInternal(
                            FreeFlags::
                                kSchedulerLoopQuarantineForSanitizedObject)) {
     scheduler_loop_quarantine_for_sanitized_object_.Quarantine(
-        slot_start, slot_span, size_details);
+        internal::PartitionAllocQuarantineTraits::QuarantineUnit(
+            slot_start, slot_span, size_details));
     return;
   }
 
@@ -795,8 +792,15 @@ PA_ALWAYS_INLINE void PartitionRoot::FreeAfterBRPQuarantine(
       internal::SlotSpanMetadata::FromSlotStart(slot_and_size.slot_start);
   auto* root = PartitionRoot::FromSlotSpanMetadata(slot_span);
   // Currently, InSlotMetadata is allocated when BRP is used.
-  PA_DCHECK(root->brp_enabled());
-  PA_DCHECK(!internal::InSlotMetadata::From(slot_and_size)->IsAlive());
+  PA_CHECK(root->brp_enabled());
+  PA_CHECK(slot_and_size.size == slot_span->bucket->slot_size);
+  SlotStart tagged_slot_start =
+      root->ShouldTagSlotsOfSize(slot_and_size.size)
+          ? slot_and_size.slot_start.LoadTagFromMemory()
+          : slot_and_size.slot_start.WithoutTag();
+  internal::InSlotMetadata* metadata =
+      internal::InSlotMetadataPointer(tagged_slot_start, slot_and_size.size);
+  PA_CHECK(!metadata->IsAlive() && !metadata->HasNonZeroRefs());
 
   // Iterating over the entire slot can be really expensive.
 #if PA_BUILDFLAG(EXPENSIVE_DCHECKS_ARE_ON)
@@ -804,13 +808,13 @@ PA_ALWAYS_INLINE void PartitionRoot::FreeAfterBRPQuarantine(
   // If we have a hook the object segment is not necessarily filled
   // with |kQuarantinedByte|.
   if (!hook) [[likely]] {
-    unsigned char* object = slot_and_size.slot_start.Tag().ToObject();
+    unsigned char* object = tagged_slot_start.ToObject();
     for (size_t i = 0; i < root->GetSlotUsableSize(slot_span); ++i) {
       PA_UNSAFE_TODO(PA_DCHECK(object[i] == internal::kQuarantinedByte));
     }
   }
-  internal::DebugMemset(slot_and_size.slot_start.Tag().ToObject(),
-                        internal::kFreedByte, slot_span->GetUtilizedSlotSize());
+  internal::DebugMemset(tagged_slot_start.ToObject(), internal::kFreedByte,
+                        slot_span->GetUtilizedSlotSize());
 #endif  // PA_BUILDFLAG(EXPENSIVE_DCHECKS_ARE_ON)
 
   root->total_size_of_brp_quarantined_bytes.fetch_sub(
@@ -818,29 +822,24 @@ PA_ALWAYS_INLINE void PartitionRoot::FreeAfterBRPQuarantine(
   root->total_count_of_brp_quarantined_slots_.fetch_sub(
       1, std::memory_order_relaxed);
 
-  internal::InSlotMetadata* metadata =
-      internal::InSlotMetadata::From(slot_and_size);
   auto size_details = internal::BucketSizeDetails(
       SizeToBucketIndex(slot_and_size.size, root->GetBucketDistribution()),
       slot_and_size.size);
-  PA_DCHECK(slot_and_size.size == slot_span->bucket->slot_size);
 
   // `FreeFlags::kSchedulerLoopQuarantine` was used for the original `Free()`
   // call. Send the allocation to yet another quarantine.
   if (metadata->PopQuarantineRequest()) {
-    root->SchedulerLoopQuarantine(slot_and_size.slot_start.Tag(), slot_span,
-                                  size_details);
+    root->SchedulerLoopQuarantine(tagged_slot_start, slot_span, size_details);
   } else {
-    root->RawFreeWithThreadCache(slot_and_size.slot_start.Tag(), size_details,
-                                 slot_span);
+    root->RawFreeWithThreadCache(tagged_slot_start, size_details, slot_span);
   }
 }
 #endif  // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
 
 PA_ALWAYS_INLINE void PartitionRoot::FreeInSlotSpan(
-    UntaggedSlotStart slot_start,
+    SlotStart slot_start,
     SlotSpanMetadata* slot_span) {
-  return slot_span->Free(slot_start.value(), this);
+  return slot_span->Free(slot_start, this);
 }
 
 #if PA_CONFIG(IS_NONCLANG_MSVC)
@@ -903,36 +902,42 @@ PA_ALWAYS_INLINE void PartitionRoot::RawFree(SlotStart slot_start,
     internal::SecureMemset(ptr, 0, GetSlotUsableSize(slot_span));
   }
 
-  DecreaseTotalSizeOfAllocatedBytes(slot_start.value(),
+  UntaggedSlotStart untagged_slot_start = slot_start.StripTag();
+  DecreaseTotalSizeOfAllocatedBytes(untagged_slot_start.value(),
                                     slot_span->GetSlotSizeForBookkeeping());
 
   ::partition_alloc::internal::ScopedGuard guard{
       internal::PartitionRootLock(this)};
-  FreeInSlotSpan(slot_start.Untag(), slot_span);
+  FreeInSlotSpan(slot_start, slot_span);
 }
 #if PA_CONFIG(IS_NONCLANG_MSVC)
 #pragma optimize("", on)
 #endif
 
 #if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-PA_ALWAYS_INLINE void PartitionRoot::RetagSlotIfNeeded(
-    UntaggedSlotStart slot_start,
-    size_t slot_size) {
-  void* slot_start_ptr = slot_start.Tag().ToObject();
-  // This branch is |likely| because HAS_MEMORY_TAGGING build flag is true for
-  // arm64 Android devices and only a small portion of them will have memory
-  // tagging enabled.
-  if (!IsMemoryTaggingEnabled()) [[likely]] {
-    return;
+PA_ALWAYS_INLINE SlotStart
+PartitionRoot::RetagSlotIfNeeded(SlotStart slot_start, size_t slot_size) {
+  // This branch is `[[likely]]` because `HAS_MEMORY_TAGGING` is enabled on
+  // arm64 Android builds where most devices do not enable MTE at runtime.
+  const UntaggedSlotStart untagged_slot_start = slot_start.StripTag();
+  if (!ShouldTagSlotsOfSize(slot_size)) [[likely]] {
+    return untagged_slot_start.WithoutTag();
   }
 
-  if (slot_size <= internal::kMaxMemoryTaggingSize) [[likely]] {
-    // Exclude the previous tag so that immediate use after free is detected
-    // 100% of the time.
-    uint8_t previous_tag = internal::ExtractTagFromPtr(slot_start_ptr);
-    internal::TagMemoryRangeRandomly(slot_start_ptr, slot_size,
-                                     1 << previous_tag);
-  }
+  // Probe-load a byte through the caller's tagged pointer before `STG`
+  // overwrites tag RAM unchecked, so stale-tag frees fault even on
+  // page-aligned or non-BRP slots. Assign to a non-reference local (not
+  // `std::ignore =`, which binds a reference without loading) so the volatile
+  // lvalue-to-rvalue read emits a real tag-checked load (`ldrb`).
+  [[maybe_unused]] const uint8_t probe =
+      *slot_start.ToObject<volatile uint8_t>();
+
+  // Exclude the previous tag so that immediate use after free is detected
+  // 100% of the time.
+  const uint8_t previous_tag = slot_start.ExtractTag();
+  return SlotStart::Unchecked(tagging::AssignRandomTagToMemoryRange(
+      untagged_slot_start.AsUntaggedAddr(), slot_size,
+      tagging::TagExclusionMask::Excluding(previous_tag)));
 }
 #endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
 
@@ -940,41 +945,49 @@ PA_ALWAYS_INLINE void PartitionRoot::RawFreeWithThreadCache(
     SlotStart slot_start,
     internal::BucketSizeDetails size_details,
     SlotSpanMetadata* slot_span) {
+  // Keep `!settings_.with_thread_cache` early-exit while invoking the 5-arg
+  // `PA_ALWAYS_INLINE` overload only once so `RawFree()` is never duplicated
+  // at callsites (e.g. `FreeInline`,
+  // `SchedulerLoopQuarantineBranch::Quarantine`).
+  auto [thread_cache, active_bucket_count] = GetActiveThreadCache();
+  RawFreeWithThreadCache(slot_start, size_details, slot_span, thread_cache,
+                         active_bucket_count);
+}
+
+PA_ALWAYS_INLINE void PartitionRoot::RawFreeWithThreadCache(
+    SlotStart slot_start,
+    internal::BucketSizeDetails size_details,
+    SlotSpanMetadata* slot_span,
+    internal::ThreadCache* thread_cache,
+    uint16_t active_bucket_count) {
 #if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-  RetagSlotIfNeeded(slot_start.Untag(), size_details.slot_size());
-  slot_start = slot_start.Untag().Tag();
+  slot_start = RetagSlotIfNeeded(slot_start, size_details.slot_size());
 #endif
 
   // `[[likely]]`: performance-sensitive partitions have a thread cache,
   // direct-mapped allocations are uncommon.
-  internal::ThreadCache* thread_cache = GetThreadCache();
-  // TODO(crbug.com/467243745): Once
-  // `internal::ThreadCache::active_bucket_count_` becomes a per-class
-  // variable, remove the initialization check in `IsValid` and reuse the
-  // `bucket_index >= active_bucket_count_` within `MaybePutInCache`.
-  if (internal::ThreadCache::IsValid(thread_cache) &&
-      (size_details.slot_size() <= BucketIndexLookup::kMaxBucketSize))
-      [[likely]] {
-    PA_DCHECK(!IsDirectMappedBucket(slot_span->bucket));
-    std::optional<size_t> slot_size = thread_cache->MaybePutInCache(
-        slot_start.Untag(), size_details.bucket_index());
-    if (slot_size.has_value()) [[likely]] {
-      // This is a fast path, avoid calling GetSlotUsableSize() in Release
-      // builds as it is costlier. Copy its small bucket path instead.
-      PA_DCHECK(!slot_span->CanStoreRawSize());
-      size_t usable_size = AdjustSizeForExtrasSubtract(slot_size.value());
-      PA_DCHECK(usable_size == GetSlotUsableSize(slot_span));
-      thread_cache->RecordDeallocation(usable_size);
-      return;
+  if (thread_cache) [[likely]] {
+    if (size_details.slot_size() <= BucketIndexLookup::kMaxBucketSize)
+        [[likely]] {
+      PA_DCHECK(!IsDirectMappedBucket(slot_span->bucket));
+      std::optional<size_t> slot_size = thread_cache->MaybePutInCache(
+          slot_start, size_details.bucket_index(), active_bucket_count);
+      if (slot_size.has_value()) [[likely]] {
+        // This is a fast path, avoid calling GetSlotUsableSize() in Release
+        // builds as it is costlier. Copy its small bucket path instead.
+        PA_DCHECK(!slot_span->CanStoreRawSize());
+        size_t usable_size = AdjustSizeForExtrasSubtract(slot_size.value());
+        PA_DCHECK(usable_size == GetSlotUsableSize(slot_span));
+        thread_cache->RecordDeallocation(usable_size);
+        return;
+      }
     }
-  }
 
-  if (internal::ThreadCache::IsValid(thread_cache)) [[likely]] {
     // Accounting must be done outside `RawFree()`, as it's also called from
     // the thread cache. We would double-count otherwise.
     //
-    // GetSlotUsableSize() will always give the correct result, and we are in
-    // a slow path here (since the thread cache case returned earlier).
+    // GetSlotUsableSize() will always give the correct result, and we are
+    // in a slow path here (since the thread cache case returned earlier).
     size_t usable_size = GetSlotUsableSize(slot_span);
     thread_cache->RecordDeallocation(usable_size);
   }
@@ -1004,13 +1017,13 @@ PA_ALWAYS_INLINE void PartitionRoot::RawFreeWithThreadCache(
 }
 
 PA_ALWAYS_INLINE void PartitionRoot::RawFreeLocked(
-    UntaggedSlotStart slot_start,
+    SlotStart slot_start,
     SlotSpanMetadata* slot_span) {
   // Direct-mapped deallocation releases then re-acquires the lock. The caller
   // may not expect that, but we never call this function on direct-mapped
   // allocations.
   PA_DCHECK(!IsDirectMappedBucket(slot_span->bucket));
-  DecreaseTotalSizeOfAllocatedBytes(slot_start.value(),
+  DecreaseTotalSizeOfAllocatedBytes(slot_start.StripTag().value(),
                                     slot_span->GetSlotSizeForBookkeeping());
   FreeInSlotSpan(slot_start, slot_span);
 }
@@ -1024,10 +1037,13 @@ PA_ALWAYS_INLINE PartitionRoot* PartitionRoot::FromSlotSpanMetadata(
 
 PA_ALWAYS_INLINE PartitionRoot* PartitionRoot::FromFirstSuperPage(
     uintptr_t super_page) {
-  PA_DCHECK(internal::ReservationOffsetTable::Get(super_page)
-                .IsReservationStart(super_page));
+  const auto super_page_addr =
+      tagging::UntaggedAddr::FromUntaggedValue(super_page);
+  PA_DCHECK(internal::ReservationOffsetTable::Get(super_page_addr)
+                .IsReservationStart(super_page_addr));
   // Slow
-  const std::ptrdiff_t offset = internal::GetMetadataOffsetFromAddr(super_page);
+  const std::ptrdiff_t offset =
+      internal::GetMetadataOffsetFromAddr(super_page_addr);
   auto* extent_entry = internal::PartitionSuperPageToExtent(super_page, offset);
   PartitionRoot* root = extent_entry->root;
   PA_DCHECK(root->inverted_self_ == ~reinterpret_cast<uintptr_t>(root));
@@ -1035,10 +1051,12 @@ PA_ALWAYS_INLINE PartitionRoot* PartitionRoot::FromFirstSuperPage(
 }
 
 PA_ALWAYS_INLINE PartitionRoot* PartitionRoot::FromAddrInFirstSuperpage(
-    uintptr_t address) {
-  uintptr_t super_page = address & internal::kSuperPageBaseMask;
-  PA_DCHECK(internal::ReservationOffsetTable::Get(super_page)
-                .IsReservationStart(super_page));
+    tagging::UntaggedAddr address) {
+  uintptr_t super_page = address.value() & internal::kSuperPageBaseMask;
+  const auto super_page_addr =
+      tagging::UntaggedAddr::FromUntaggedValue(super_page);
+  PA_DCHECK(internal::ReservationOffsetTable::Get(super_page_addr)
+                .IsReservationStart(super_page_addr));
   return FromFirstSuperPage(super_page);
 }
 
@@ -1228,10 +1246,11 @@ PA_ALWAYS_INLINE size_t PartitionRoot::AllocationCapacityFromSlotStart(
 #if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
 PA_ALWAYS_INLINE internal::InSlotMetadata*
 PartitionRoot::InSlotMetadataPointerFromObjectForTesting(void* object) const {
-  auto slot_start = SlotStart::Unchecked(object).Untag();
-  auto* slot_span = SlotSpanMetadata::FromSlotStart(slot_start, this);
-  return internal::InSlotMetadata::From(
-      {slot_start, slot_span->bucket->slot_size});
+  SlotStart slot_start = SlotStart::Unchecked(object);
+  auto* slot_span =
+      SlotSpanMetadata::FromSlotStart(slot_start.StripTag(), this);
+  return internal::InSlotMetadataPointer(slot_start,
+                                         slot_span->bucket->slot_size);
 }
 #endif  // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
 
@@ -1465,60 +1484,63 @@ PartitionRoot::AllocInternalNoHooks(size_t requested_size,
       SizeToBucketIndex(raw_size, this->GetBucketDistribution());
   std::optional<RawAllocResult> raw_alloc_result;
 
-  auto* thread_cache = GetOrCreateThreadCache();
+  // `GetOrCreateActiveThreadCache()` keeps the `!settings_.with_thread_cache`
+  // early-exit so roots without a thread cache (e.g. Blink's BufferPartition)
+  // jump straight to `RawAlloc()` without touching TLS or loading a disabled
+  // sentinel cache.
+  auto [thread_cache, active_bucket_count] = GetOrCreateActiveThreadCache();
 
-  // Don't use thread cache if higher order alignment is requested, because the
-  // thread cache will not be able to satisfy it.
+  // Don't use thread cache if higher order alignment is requested, because
+  // the thread cache will not be able to satisfy it.
   //
   // `[[likely]]`: performance-sensitive partitions use the thread cache.
-  if (internal::ThreadCache::IsValid(thread_cache) &&
-      slot_span_alignment <= internal::PartitionPageSize()) [[likely]] {
+  if (thread_cache && slot_span_alignment <= internal::PartitionPageSize())
+      [[likely]] {
     // Note: getting slot_size from the thread cache rather than by
     // `buckets_[bucket_index].slot_size` to avoid touching `buckets_` on the
     // fast path.
-    std::optional<SlotAddressAndSize> maybe_slot_and_size =
-        thread_cache->GetFromCache(bucket_index);
+    std::optional<internal::ThreadCache::CachedSlot> maybe_cached_slot =
+        thread_cache->GetFromCache(bucket_index, active_bucket_count);
 
     // `[[likely]]`: median hit rate in the thread cache is 95%, from metrics.
-    if (maybe_slot_and_size.has_value()) [[likely]] {
+    if (maybe_cached_slot.has_value()) [[likely]] {
       raw_alloc_result = RawAllocResult{
-          .slot_and_size = *maybe_slot_and_size,
+          .slot_start = maybe_cached_slot->slot_start,
+          .slot_size = maybe_cached_slot->slot_size,
           // This follows the logic of SlotSpanMetadata::GetExternalUsableSize
-          // for small buckets_, which is too expensive to call here. Keep it in
-          // sync!
-          .usable_size = AdjustSizeForExtrasSubtract(maybe_slot_and_size->size),
+          // for small buckets_, which is too expensive to call here. Keep it
+          // in sync!
+          .usable_size =
+              AdjustSizeForExtrasSubtract(maybe_cached_slot->slot_size),
       };
 
 #if PA_BUILDFLAG(EXPENSIVE_DCHECKS_ARE_ON)
-      // Make sure that the allocated pointer comes from the same place it would
-      // for a non-thread cache allocation.
+      // Make sure that the allocated pointer comes from the same place it
+      // would for a non-thread cache allocation.
       SlotSpanMetadata* slot_span = SlotSpanMetadata::FromSlotStart(
-          raw_alloc_result->slot_and_size.slot_start, this);
+          raw_alloc_result->slot_start.StripTag(), this);
       PA_DCHECK(DeducedRootIsValid(slot_span));
       PA_DCHECK(slot_span->bucket == &buckets_[bucket_index]);
-      PA_DCHECK(slot_span->bucket->slot_size ==
-                raw_alloc_result->slot_and_size.size);
+      PA_DCHECK(slot_span->bucket->slot_size == raw_alloc_result->slot_size);
       PA_DCHECK(raw_alloc_result->usable_size == GetSlotUsableSize(slot_span));
       // All large allocations must go through the RawAlloc path to correctly
       // set |usable_size|.
       PA_DCHECK(!slot_span->CanStoreRawSize());
       PA_DCHECK(!slot_span->bucket->is_direct_mapped());
 #endif
-    } else {
-      raw_alloc_result = RawAlloc<flags>(&buckets_[bucket_index], raw_size,
-                                         slot_span_alignment);
+      thread_cache->RecordAllocation(raw_alloc_result->usable_size);
     }
-  } else {
-    raw_alloc_result =
-        RawAlloc<flags>(&buckets_[bucket_index], raw_size, slot_span_alignment);
   }
 
   if (!raw_alloc_result.has_value()) [[unlikely]] {
-    return {nullptr, std::nullopt};
-  }
-
-  if (internal::ThreadCache::IsValid(thread_cache)) [[likely]] {
-    thread_cache->RecordAllocation(raw_alloc_result->usable_size);
+    raw_alloc_result =
+        RawAlloc<flags>(&buckets_[bucket_index], raw_size, slot_span_alignment);
+    if (!raw_alloc_result.has_value()) [[unlikely]] {
+      return {nullptr, std::nullopt};
+    }
+    if (thread_cache) [[likely]] {
+      thread_cache->RecordAllocation(raw_alloc_result->usable_size);
+    }
   }
 
   // Layout inside the slot:
@@ -1560,7 +1582,7 @@ PartitionRoot::AllocInternalNoHooks(size_t requested_size,
   //   metadata. For simplicity, the space for in-slot metadata is still
   //   reserved at the end of the slot, even though redundant.
 
-  void* object = raw_alloc_result->slot_and_size.slot_start.Tag().ToObject();
+  void* object = raw_alloc_result->slot_start.ToObject();
 
   // Add the cookie after the allocation.
 #if PA_BUILDFLAG(USE_PARTITION_COOKIE)
@@ -1586,9 +1608,9 @@ PartitionRoot::AllocInternalNoHooks(size_t requested_size,
 
 #if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
   if (brp_enabled()) [[likely]] {
-    [[maybe_unused]] auto* ref_count =
-        new (internal::InSlotMetadata::From(raw_alloc_result->slot_and_size))
-            internal::InSlotMetadata();
+    [[maybe_unused]] auto* ref_count = new (internal::InSlotMetadataPointer(
+        raw_alloc_result->slot_start, raw_alloc_result->slot_size))
+        internal::InSlotMetadata();
 #if PA_CONFIG(IN_SLOT_METADATA_STORE_REQUESTED_SIZE)
     ref_count->SetRequestedSize(requested_size);
 #endif
@@ -1647,8 +1669,8 @@ PartitionRoot::RawAlloc(Bucket* bucket,
 
   if (raw_alloc_result.has_value()) [[likely]] {
     IncreaseTotalSizeOfAllocatedBytes(
-        raw_alloc_result->slot_and_size.slot_start.value(),
-        raw_alloc_result->slot_and_size.size, raw_size);
+        raw_alloc_result->slot_start.StripTag().value(),
+        raw_alloc_result->slot_size, raw_size);
   }
 
   return raw_alloc_result;
@@ -1793,6 +1815,7 @@ PA_ALWAYS_INLINE void* PartitionRoot::ReallocInPlaceOrMove(
   constexpr bool no_hooks = ContainsFlags(alloc_flags, AllocFlags::kNoHooks);
   bool overridden = false;
   size_t old_usable_size = 0;
+  PartitionRoot* old_root = nullptr;
   if (!no_hooks && PartitionAllocHooks::IsReallocOverrideHookEnabled())
       [[unlikely]] {
     overridden = PartitionAllocHooks::ReallocOverrideHookIfEnabled(
@@ -1803,8 +1826,8 @@ PA_ALWAYS_INLINE void* PartitionRoot::ReallocInPlaceOrMove(
   if (!overridden) [[likely]] {
     // |ptr| may have been allocated in another root.
     SlotSpanMetadata* slot_span =
-        SlotSpanMetadata::FromSlotStart(SlotStart::Unchecked(ptr).Untag());
-    auto* old_root = PartitionRoot::FromSlotSpanMetadata(slot_span);
+        SlotSpanMetadata::FromSlotStart(SlotStart::Unchecked(ptr).StripTag());
+    old_root = PartitionRoot::FromSlotSpanMetadata(slot_span);
     bool success = false;
     bool tried_in_place_for_direct_map = false;
     {
@@ -1857,7 +1880,9 @@ PA_ALWAYS_INLINE void* PartitionRoot::ReallocInPlaceOrMove(
 #endif  // !PA_BUILDFLAG(MEMORY_TOOL_REPLACES_ALLOCATOR)
 
   // This realloc cannot be resized in-place. Sadness.
-  void* ret = AllocForRealloc<alloc_flags>(this, new_size, type_name);
+  PartitionRoot* target_root =
+      (old_root && old_root->settings_.intended_leak) ? old_root : this;
+  void* ret = AllocForRealloc<alloc_flags>(target_root, new_size, type_name);
   if (!ret) {
     return nullptr;
   }
@@ -1896,12 +1921,40 @@ PA_ALWAYS_INLINE void* PartitionRoot::AllocForRealloc(PartitionRoot* root,
   return object;
 }
 
+PartitionRoot::ActiveThreadCache PartitionRoot::GetActiveThreadCache() const {
+  if (settings_.with_thread_cache) [[likely]] {
+    auto [thread_cache, active_bucket_count] =
+        internal::ThreadCache::GetWithActiveBucketCount(
+            settings_.thread_cache_index);
+    return {thread_cache, active_bucket_count};
+  }
+  return {};
+}
+
+PartitionRoot::ActiveThreadCache PartitionRoot::GetOrCreateActiveThreadCache()
+    PA_LOCKS_EXCLUDED(thread_cache_construction_lock_) {
+  if (settings_.with_thread_cache) [[likely]] {
+    auto [thread_cache, active_bucket_count] =
+        internal::ThreadCache::GetWithActiveBucketCount(
+            settings_.thread_cache_index);
+    if (!thread_cache) [[unlikely]] {
+      thread_cache = MaybeInitThreadCache();
+      active_bucket_count =
+          thread_cache
+              ? internal::ThreadCache::LoadActiveBucketCount(thread_cache)
+              : 0;
+    }
+    return {thread_cache, active_bucket_count};
+  }
+  return {};
+}
+
 internal::ThreadCache* PartitionRoot::GetOrCreateThreadCache()
     PA_LOCKS_EXCLUDED(thread_cache_construction_lock_) {
   internal::ThreadCache* thread_cache = nullptr;
   if (settings_.with_thread_cache) [[likely]] {
     thread_cache = internal::ThreadCache::Get(settings_.thread_cache_index);
-    if (!internal::ThreadCache::IsValid(thread_cache)) [[unlikely]] {
+    if (!thread_cache) [[unlikely]] {
       thread_cache = MaybeInitThreadCache();
     }
   }
@@ -1909,10 +1962,7 @@ internal::ThreadCache* PartitionRoot::GetOrCreateThreadCache()
 }
 
 internal::ThreadCache* PartitionRoot::GetThreadCache() {
-  if (settings_.with_thread_cache) [[likely]] {
-    return internal::ThreadCache::Get(settings_.thread_cache_index);
-  }
-  return nullptr;
+  return GetActiveThreadCache().thread_cache;
 }
 
 internal::ThreadCache* PartitionRoot::EnsureThreadCache()
@@ -1920,14 +1970,14 @@ internal::ThreadCache* PartitionRoot::EnsureThreadCache()
   internal::ThreadCache* thread_cache = nullptr;
   if (settings_.with_thread_cache) [[likely]] {
     thread_cache = internal::ThreadCache::Get(settings_.thread_cache_index);
-    if (!internal::ThreadCache::IsValid(thread_cache)) [[unlikely]] {
+    if (!thread_cache) [[unlikely]] {
       thread_cache = ForceInitThreadCache();
     }
   }
   return thread_cache;
 }
 
-internal::SchedulerLoopQuarantineRoot&
+internal::SchedulerLoopQuarantineRoot<internal::PartitionAllocQuarantineTraits>&
 PartitionRoot::GetSchedulerLoopQuarantineRoot() {
   return scheduler_loop_quarantine_root_;
 }
@@ -1935,7 +1985,7 @@ PartitionRoot::GetSchedulerLoopQuarantineRoot() {
 bool PartitionRoot::IsSchedulerLoopQuarantineTarget(
     internal::BucketSizeDetails size_details) {
   internal::ThreadCache* thread_cache = GetThreadCache();
-  if (internal::ThreadCache::IsValid(thread_cache)) [[likely]] {
+  if (thread_cache) [[likely]] {
     return thread_cache->GetSchedulerLoopQuarantineBranch().IsQuarantineTarget(
         size_details);
   } else {
@@ -1947,13 +1997,33 @@ void PartitionRoot::SchedulerLoopQuarantine(
     SlotStart slot_start,
     SlotSpanMetadata* slot_span,
     internal::BucketSizeDetails size_details) {
-  internal::ThreadCache* thread_cache = GetThreadCache();
-  if (internal::ThreadCache::IsValid(thread_cache)) [[likely]] {
-    thread_cache->GetSchedulerLoopQuarantineBranch().Quarantine(
-        slot_start, slot_span, size_details);
-  } else {
-    scheduler_loop_quarantine_.Quarantine(slot_start, slot_span, size_details);
+  auto [thread_cache, active_bucket_count] = GetActiveThreadCache();
+  if (thread_cache) [[likely]] {
+    auto& branch = thread_cache->GetSchedulerLoopQuarantineBranch();
+#if PA_BUILDFLAG(DCHECKS_ARE_ON)
+    PA_DCHECK(!branch.IsBeingDestructedForDCheck());
+#endif  // PA_BUILDFLAG(DCHECKS_ARE_ON)
+    if (branch.IsActive()) {
+      branch.Quarantine(
+          partition_alloc::internal::PartitionAllocQuarantineTraits::
+              QuarantineUnit(slot_start, slot_span, size_details));
+      return;
+    }
+    RawFreeWithThreadCache(slot_start, size_details, slot_span, thread_cache,
+                           active_bucket_count);
+    return;
   }
+
+#if PA_BUILDFLAG(DCHECKS_ARE_ON)
+  PA_DCHECK(!scheduler_loop_quarantine_.IsBeingDestructedForDCheck());
+#endif  // PA_BUILDFLAG(DCHECKS_ARE_ON)
+  if (scheduler_loop_quarantine_.IsActive()) {
+    scheduler_loop_quarantine_.Quarantine(
+        partition_alloc::internal::PartitionAllocQuarantineTraits::
+            QuarantineUnit(slot_start, slot_span, size_details));
+    return;
+  }
+  RawFreeWithThreadCache(slot_start, size_details, slot_span, nullptr, 0);
 }
 
 }  // namespace partition_alloc

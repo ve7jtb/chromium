@@ -79,6 +79,7 @@ import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
@@ -492,9 +493,8 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
     public void
-            testAllocInstanceId_onStartupWindowPolicy_createNew_refrainsFromUsingExistingInstanceState() {
+            testAllocInstanceId_sessionStartupPolicy_createNew_refrainsFromUsingExistingInstanceState() {
         DeviceInfo.setIsDesktopForTesting(true);
         // Allocate instance 0 and 1.
         assertEquals(0, allocInstanceIndex(PASSED_ID_INVALID, mActivityPool[0]));
@@ -516,7 +516,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.SYNC_RESTORE_ON_STARTUP_PREF)
     public void testAllocInstanceId_restoreOnStartup_newTabAllocatesNewId() {
         DeviceInfo.setIsDesktopForTesting(true);
 
@@ -540,7 +539,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.SYNC_RESTORE_ON_STARTUP_PREF)
     public void testAllocInstanceId_restoreOnStartup_UrlsAllocatesNewId() {
         DeviceInfo.setIsDesktopForTesting(true);
 
@@ -1288,15 +1286,13 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
-    public void testCloseWindows_KeyboardShortcut_StartupWindowPolicyEnabled() {
+    public void testCloseWindows_KeyboardShortcut_Desktop() {
         DeviceInfo.setIsDesktopForTesting(true);
         assertEquals(0, allocInstanceIndex(PASSED_ID_INVALID, mActivityTask56));
         assertEquals(1, allocInstanceIndex(PASSED_ID_INVALID, mActivityTask57));
 
-        // Soft closing an instance via keyboard shortcut when the startup window policy is enabled
-        // does not permanently delete persisted state for the entry and marks the instance for
-        // deletion.
+        // Soft closing an instance via keyboard shortcut on a desktop device does not permanently
+        // delete persisted state for the entry and marks the instance for deletion.
         mMultiInstanceManager.closeWindows(
                 Collections.singletonList(1), CloseWindowAppSource.KEYBOARD_SHORTCUT);
         List<InstanceInfo> instanceInfoList =
@@ -1307,33 +1303,14 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @DisableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
-    public void testCloseWindows_KeyboardShortcut_StartupWindowPolicyDisabled() {
-        DeviceInfo.setIsDesktopForTesting(true);
-        assertEquals(0, allocInstanceIndex(PASSED_ID_INVALID, mActivityTask56));
-        assertEquals(1, allocInstanceIndex(PASSED_ID_INVALID, mActivityTask57));
-
-        // Soft closing an instance via keyboard shortcut when the startup window policy is disabled
-        // does not permanently delete persisted state for the entry and does not mark the instance
-        // for deletion.
-        mMultiInstanceManager.closeWindows(
-                Collections.singletonList(1), CloseWindowAppSource.KEYBOARD_SHORTCUT);
-        List<InstanceInfo> instanceInfoList =
-                mMultiInstanceManager.getInstanceInfo(PersistedInstanceType.ANY);
-        assertEquals(2, instanceInfoList.size());
-        assertFalse(ChromeMultiInstancePersistentStore.readMarkedForDeletion(1));
-        assertFalse(ChromeMultiInstancePersistentStore.readMarkedForDeletion(0));
-    }
-
-    @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
-    public void testCloseWindows_KeyboardShortcut_StartupWindowPolicyEnabled_NonDesktop() {
+    public void testCloseWindows_KeyboardShortcut_NonDesktop() {
         DeviceInfo.setIsDesktopForTesting(false);
         assertEquals(0, allocInstanceIndex(PASSED_ID_INVALID, mActivityTask56));
         assertEquals(1, allocInstanceIndex(PASSED_ID_INVALID, mActivityTask57));
 
-        // Soft closing an instance via keyboard shortcut on a non-desktop device does not mark the
-        // instance for deletion even when the startup window policy feature is enabled.
+        // Soft closing an instance via keyboard shortcut on a non-desktop device does not
+        // permanently delete persisted state for the entry and does not mark the instance for
+        // deletion.
         mMultiInstanceManager.closeWindows(
                 Collections.singletonList(1), CloseWindowAppSource.KEYBOARD_SHORTCUT);
         List<InstanceInfo> instanceInfoList =
@@ -1344,15 +1321,13 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
-    public void testCloseWindows_Menu_StartupWindowPolicyEnabled() {
+    public void testCloseWindows_Menu_Desktop() {
         DeviceInfo.setIsDesktopForTesting(true);
         assertEquals(0, allocInstanceIndex(PASSED_ID_INVALID, mActivityTask56));
         assertEquals(1, allocInstanceIndex(PASSED_ID_INVALID, mActivityTask57));
 
-        // Soft closing an instance via menu option when the startup window policy is enabled does
-        // not permanently delete persisted state for the entry and marks the instance for
-        // deletion.
+        // Soft closing an instance via menu option on a desktop device does not permanently delete
+        // persisted state for the entry and marks the instance for deletion.
         mMultiInstanceManager.closeWindows(Collections.singletonList(1), CloseWindowAppSource.MENU);
         List<InstanceInfo> instanceInfoList =
                 mMultiInstanceManager.getInstanceInfo(PersistedInstanceType.ANY);
@@ -1450,7 +1425,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
     public void testCloseWindows_lastActiveWindowClosed_setsSessionStartupPolicy() {
         DeviceInfo.setIsDesktopForTesting(true);
         // Allocate instance 0.
@@ -1466,7 +1440,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
     public void
             testCloseWindows_lastActiveWindowClosed_withInactiveInstancesInList_setsSessionStartupPolicy() {
         DeviceInfo.setIsDesktopForTesting(true);
@@ -2565,6 +2538,9 @@ public class MultiInstanceManagerApi31UnitTest {
 
     @Test
     public void testOpenNewWindow() {
+        when(mTabModelOrchestrator.getTabModelSelector()).thenReturn(mTabModelSelector);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mNormalTabModel);
+
         mMultiInstanceManager.openNewWindow(false);
 
         ShadowActivity.IntentForResult started =
@@ -2573,6 +2549,61 @@ public class MultiInstanceManagerApi31UnitTest {
         assertNull(started.options);
         Intent intent = started.intent;
         assertNotNull(intent.getComponent());
+        assertFalse(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
+        assertEquals(
+                "New window source extra is incorrect.",
+                NewWindowAppSource.WINDOW_MANAGER,
+                intent.getIntExtra(
+                        IntentHandler.EXTRA_NEW_WINDOW_APP_SOURCE, NewWindowAppSource.UNKNOWN));
+        assertEquals(
+                "org.chromium.chrome.browser.ChromeTabbedActivity",
+                intent.getComponent().getClassName());
+    }
+
+    @Test
+    public void testOpenNewWindow_incognito() {
+        when(mTabModelOrchestrator.getTabModelSelector()).thenReturn(mTabModelSelector);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mNormalTabModel);
+        when(mProfile.getOrCreatePrimaryOtrProfile()).thenReturn(mIncognitoProfile);
+        when(mIncognitoProfile.isPrimaryOtrProfile()).thenReturn(true);
+
+        mMultiInstanceManager.openNewWindow(/* isIncognito= */ true);
+
+        verify(mProfile).getOrCreatePrimaryOtrProfile();
+        ShadowActivity.IntentForResult started =
+                Shadows.shadowOf(mCurrentActivity).getNextStartedActivityForResult();
+        assertNotNull(started);
+        assertNull(started.options);
+        Intent intent = started.intent;
+        assertNotNull(intent.getComponent());
+        assertTrue(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
+        assertEquals(
+                "New window source extra is incorrect.",
+                NewWindowAppSource.WINDOW_MANAGER,
+                intent.getIntExtra(
+                        IntentHandler.EXTRA_NEW_WINDOW_APP_SOURCE, NewWindowAppSource.UNKNOWN));
+        assertEquals(
+                "org.chromium.chrome.browser.ChromeTabbedActivity",
+                intent.getComponent().getClassName());
+    }
+
+    @Test
+    public void testOpenNewWindow_regularFromIncognitoModel() {
+        when(mTabModelOrchestrator.getTabModelSelector()).thenReturn(mTabModelSelector);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mIncognitoTabModel);
+        when(mIncognitoTabModel.getProfile()).thenReturn(mIncognitoProfile);
+        when(mIncognitoProfile.getOriginalProfile()).thenReturn(mProfile);
+
+        mMultiInstanceManager.openNewWindow(/* isIncognito= */ false);
+
+        verify(mIncognitoProfile).getOriginalProfile();
+        ShadowActivity.IntentForResult started =
+                Shadows.shadowOf(mCurrentActivity).getNextStartedActivityForResult();
+        assertNotNull(started);
+        assertNull(started.options);
+        Intent intent = started.intent;
+        assertNotNull(intent.getComponent());
+        assertFalse(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
         assertEquals(
                 "New window source extra is incorrect.",
                 NewWindowAppSource.WINDOW_MANAGER,
@@ -2981,7 +3012,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
     public void testOnDestroy_whenFinishing_restoreAll_keepsInstanceRecoverable() {
         // Setup.
         DeviceInfo.setIsDesktopForTesting(true);
@@ -3015,7 +3045,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
     public void testOnDestroy_whenFinishing_restoreAll_noNormalTabs_makesInstanceNonRecoverable() {
         // Setup.
         DeviceInfo.setIsDesktopForTesting(true);
@@ -3048,7 +3077,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
     public void
             testOnDestroy_whenFinishing_restoreAll_startupPrefIsNewTab_makesInstanceNonRecoverable() {
         // Setup.
@@ -3111,7 +3139,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
     public void testOnStopWithNative_whenFinishing_restoreAll_keepsInstanceRecoverable() {
         // Setup.
         DeviceInfo.setIsDesktopForTesting(true);
@@ -3145,7 +3172,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
     public void
             testOnStopWithNative_whenFinishing_restoreAll_noNormalTabs_makesInstanceNonRecoverable() {
         // Setup.
@@ -3180,7 +3206,6 @@ public class MultiInstanceManagerApi31UnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ON_STARTUP_WINDOW_POLICY)
     public void
             testOnStopWithNative_whenFinishing_restoreAll_startupPrefIsNewTab_makesInstanceNonRecoverable() {
         // Setup.
@@ -3287,6 +3312,16 @@ public class MultiInstanceManagerApi31UnitTest {
         assertFalse(
                 ChromeMultiInstancePersistentStore.readAllInstanceIds()
                         .contains(MultiInstanceManager.INVALID_WINDOW_ID));
+    }
+
+    @Test
+    public void testInstanceCountMetricsRecordedOnUiThread() {
+        assertEquals(0, ChromeMultiInstancePersistentStore.readMaxCountHistogramStartTime());
+
+        mMultiInstanceManager.onActivityStateChange(mCurrentActivity, ActivityState.RESUMED);
+        // The store asserts that it is written on the UI thread.
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertNotEquals(0, ChromeMultiInstancePersistentStore.readMaxCountHistogramStartTime());
     }
 
     @Test

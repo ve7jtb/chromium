@@ -4,6 +4,8 @@
 
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
 
+#include <string>
+
 #include "base/command_line.h"
 #include "base/hash/hash.h"
 #include "base/metrics/histogram_functions.h"
@@ -11,6 +13,8 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/global_features.h"
+#include "chrome/browser/launchpad/launchpad_service_factory.h"
 #include "chrome/browser/new_tab_page/modules/modules_constants.h"
 #include "chrome/browser/new_tab_page/modules/modules_switches.h"
 #include "chrome/browser/new_tab_page/prefs/ntp_pref_names.h"
@@ -18,6 +22,7 @@
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/common/pref_names.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/ntp_tiles/features.h"
 #include "components/ntp_tiles/most_visited_sites.h"
 #include "components/optimization_guide/core/optimization_guide_logger.h"
@@ -66,7 +71,10 @@ bool IsOsSupportedForDrive() {
 }
 
 bool IsInUS() {
-  return g_browser_process->GetApplicationLocale() == "en-US" &&
+  return g_browser_process->GetFeatures()
+                 ->application_locale_storage()
+                 ->GetTag()
+                 .tag_string() == "en-US" &&
          GetVariationsServiceCountryCode(
              g_browser_process->variations_service()) == "us";
 }
@@ -190,16 +198,30 @@ bool IsGoogleCalendarModuleEnabled(bool is_managed_profile, Profile* profile) {
   return IsFeatureEnabled(ntp_features::kNtpCalendarModule);
 }
 
-bool IsLaunchpadWidgetEnabled(Profile* profile) {
+bool IsLaunchpadWidgetEnabled(bool is_managed_profile, Profile* profile) {
   if (!IsProfileSignedIn(profile)) {
     LogModuleEnablement(ntp_features::kNtpLaunchpadWidget, false,
                         "not signed in");
     return false;
   }
 
-  // TODO(b/586620914): Check for pContext service availability.
+  if (is_managed_profile) {
+    LogModuleEnablement(ntp_features::kNtpLaunchpadWidget, false,
+                        "managed account");
+    return false;
+  }
 
-  return IsFeatureEnabled(ntp_features::kNtpLaunchpadWidget);
+  if (!IsFeatureEnabled(ntp_features::kNtpLaunchpadWidget)) {
+    return false;
+  }
+
+  if (!LaunchpadServiceFactory::GetForProfile(profile)) {
+    LogModuleEnablement(ntp_features::kNtpLaunchpadWidget, false,
+                        "launchpad service unavailable");
+    return false;
+  }
+
+  return true;
 }
 
 bool IsMostRelevantTabResumeModuleEnabled(Profile* profile) {
@@ -212,7 +234,10 @@ bool IsMostRelevantTabResumeModuleEnabled(Profile* profile) {
   return g_browser_process &&
          page_content_annotations::features::
              ShouldExecutePageVisibilityModelOnPageContent(
-                 g_browser_process->GetApplicationLocale()) &&
+                 std::string(g_browser_process->GetFeatures()
+                                 ->application_locale_storage()
+                                 ->GetTag()
+                                 .tag_string())) &&
          base::FeatureList::IsEnabled(
              ntp_features::kNtpMostRelevantTabResumptionModule);
 }

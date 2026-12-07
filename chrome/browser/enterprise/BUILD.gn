@@ -43,10 +43,10 @@ source_set("enterprise") {
     "net/enterprise_proxy_tab_helper_delegate.h",
     "net/proxy_error_utils.h",
     "profile_management/saml_response_parser.h",
+    "reporting/browser_histogram/browser_histogram_reporting_coordinator.h",
     "reporting/cloud_profile_reporting_service.h",
     "reporting/cloud_profile_reporting_service_factory.h",
     "reporting/legacy_tech/legacy_tech_report_generator.h",
-    "reporting/legacy_tech/legacy_tech_report_policy_handler.h",
     "reporting/legacy_tech/legacy_tech_service.h",
     "reporting/profile_report_generator_delegate_base.h",
     "reporting/real_time_report_controller_delegate.h",
@@ -71,11 +71,13 @@ source_set("enterprise") {
     "//chrome/browser/profiles",
     "//chrome/browser/profiles:profile_util",
     "//chrome/browser/signin",
+    "//components/certificate_matching",
     "//components/device_signals/core/browser",
     "//components/device_signals/core/common",
     "//components/enterprise",
     "//components/enterprise/browser/identifiers",
     "//components/enterprise/buildflags",
+    "//components/enterprise/client_certificates/core:profile_context_delegate",
     "//components/enterprise/common:files_scan_data",
     "//components/enterprise/common/proto:connectors_proto",
     "//components/enterprise/common/proto:legacy_tech_events_proto",
@@ -225,8 +227,10 @@ source_set("enterprise") {
 
   if (is_mac) {
     public += [
+      "platform_auth/extensible_enterprise_sso_auth_controller_delegate.h",
       "platform_auth/extensible_enterprise_sso_entra.h",
       "platform_auth/extensible_enterprise_sso_metadata.h",
+      "platform_auth/extensible_enterprise_sso_ping.h",
       "platform_auth/extensible_enterprise_sso_policy_handler.h",
       "platform_auth/extensible_enterprise_sso_prefs_handler.h",
       "platform_auth/extensible_enterprise_sso_provider_mac.h",
@@ -287,6 +291,14 @@ source_set("enterprise") {
     ]
   }
 
+  if (is_linux || is_win || is_mac || is_android) {
+    public += [
+      "reporting/legacy_tech/legacy_tech_report_policy_handler.h",
+      "signin/signals_disclaimer_metrics.h",
+      "signin/signals_disclaimer_metrics_provider.h",
+    ]
+    public_deps += [ "//components/metrics" ]
+  }
   if (is_linux || is_win || is_mac) {
     public += [
       "connectors/device_trust/signals/decorators/browser/browser_signals_decorator.h",
@@ -329,7 +341,7 @@ source_set("enterprise") {
   if (enterprise_cloud_content_analysis || is_android) {
     public += [
       "connectors/analysis/content_analysis_delegate.h",
-      "connectors/analysis/content_analysis_dialog_controller_base.h",
+      "connectors/analysis/content_analysis_dialog_delegate_base.h",
       "connectors/analysis/files_request_handler.h",
     ]
   }
@@ -450,10 +462,10 @@ source_set("impl") {
     "net/proxy_error_utils.cc",
     "profile_management/saml_response_parser.cc",
     "remote_commands/job_profile_picker.cc",
+    "reporting/browser_histogram/browser_histogram_reporting_coordinator.cc",
     "reporting/cloud_profile_reporting_service.cc",
     "reporting/cloud_profile_reporting_service_factory.cc",
     "reporting/legacy_tech/legacy_tech_report_generator.cc",
-    "reporting/legacy_tech/legacy_tech_report_policy_handler.cc",
     "reporting/legacy_tech/legacy_tech_service.cc",
     "reporting/profile_report_generator_delegate_base.cc",
     "reporting/real_time_report_controller_delegate.cc",
@@ -519,6 +531,7 @@ source_set("impl") {
     "//components/enterprise/client_certificates/core:cloud_management_delegate",
     "//components/enterprise/client_certificates/core:dm_server_client",
     "//components/enterprise/client_certificates/core:management_delegate",
+    "//components/enterprise/client_certificates/core:profile_context_delegate",
     "//components/enterprise/common:files_scan_data",
     "//components/enterprise/common/proto:connectors_proto",
     "//components/enterprise/common/proto:extensions_workflow_events_proto",
@@ -695,8 +708,10 @@ source_set("impl") {
 
   if (is_mac) {
     sources += [
+      "platform_auth/extensible_enterprise_sso_auth_controller_delegate.mm",
       "platform_auth/extensible_enterprise_sso_entra.mm",
       "platform_auth/extensible_enterprise_sso_metadata.cc",
+      "platform_auth/extensible_enterprise_sso_ping.mm",
       "platform_auth/extensible_enterprise_sso_policy_handler.cc",
       "platform_auth/extensible_enterprise_sso_prefs_handler.cc",
       "platform_auth/extensible_enterprise_sso_provider_mac.mm",
@@ -751,6 +766,7 @@ source_set("impl") {
   if (enterprise_cloud_content_analysis || is_android) {
     sources += [
       "connectors/analysis/content_analysis_delegate.cc",
+      "connectors/analysis/content_analysis_dialog_delegate_base.cc",
       "connectors/analysis/files_request_handler.cc",
     ]
     deps += [ "//components/enterprise/connectors/core:cloud_content_scanning" ]
@@ -794,6 +810,12 @@ source_set("impl") {
     deps += [ "//components/enterprise/device_trust/core:device_trust_service" ]
   }
 
+  if (is_linux || is_win || is_mac || is_android) {
+    sources += [
+      "reporting/legacy_tech/legacy_tech_report_policy_handler.cc",
+      "signin/signals_disclaimer_metrics_provider.cc",
+    ]
+  }
   if (is_linux || is_win || is_mac) {
     sources += [
       "connectors/device_trust/signals/decorators/browser/browser_signals_decorator.cc",
@@ -898,6 +920,10 @@ source_set("unit_tests") {
     "//url",
   ]
 
+  if (!is_android) {
+    deps += [ "//components/device_signals/core/browser:pref_names" ]
+  }
+
   if (is_android) {
     sources += [
       "net/enterprise_proxy_tab_helper_platform_delegate_android_unittest.cc",
@@ -928,6 +954,7 @@ if (!is_android) {
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/browser_window:create_browser_window",
+      "//components/device_signals/core/browser:pref_names",
       "//components/enterprise:test_support",
       "//components/policy/core/common:test_support",
       "//content/test:test_support",

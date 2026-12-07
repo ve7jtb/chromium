@@ -115,6 +115,10 @@ ContentPasswordManagerDriver::GetForRenderFrameHost(
 void ContentPasswordManagerDriver::BindPendingReceiver(
     mojo::PendingAssociatedReceiver<autofill::mojom::PasswordManagerDriver>
         pending_receiver) {
+  if (password_manager_receiver_.is_bound()) {
+    mojo::ReportBadMessage("PasswordManagerDriver is already bound.");
+    return;
+  }
   if (IsRenderFrameHostSupported()) {
     password_manager_receiver_.Bind(std::move(pending_receiver));
   }
@@ -319,20 +323,22 @@ void ContentPasswordManagerDriver::FillChangePasswordForm(
 
 void ContentPasswordManagerDriver::FillSuggestion(
     const std::u16string& username,
-    const std::u16string& password,
+    const PasswordString& password,
     base::OnceCallback<void(bool)> success_callback) {
+  // Mojo boundary: serialize the password as plaintext for the renderer.
   GetPasswordAutofillAgent()->FillPasswordSuggestion(
-      username, password, std::move(success_callback));
+      username, password.value(), std::move(success_callback));
 }
 
 void ContentPasswordManagerDriver::FillSuggestionById(
     autofill::FieldRendererId username_element_id,
     autofill::FieldRendererId password_element_id,
     const std::u16string& username,
-    const std::u16string& password,
+    const PasswordString& password,
     autofill::AutofillSuggestionTriggerSource suggestion_source) {
+  // Mojo boundary: serialize the password as plaintext for the renderer.
   GetPasswordAutofillAgent()->FillPasswordSuggestionById(
-      username_element_id, password_element_id, username, password,
+      username_element_id, password_element_id, username, password.value(),
       suggestion_source);
 }
 

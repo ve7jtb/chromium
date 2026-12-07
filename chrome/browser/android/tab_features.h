@@ -142,6 +142,10 @@ namespace site_protection {
 class SiteProtectionMetricsObserver;
 }  // namespace site_protection
 
+namespace supervised_user {
+class SupervisedUserGoogleSearchObserver;
+}  // namespace supervised_user
+
 namespace tasks {
 class TaskTabHelper;
 }  // namespace tasks
@@ -180,6 +184,7 @@ class OomInterventionTabHelper;
 class PluginObserverAndroid;
 class PolicyAuditorBridge;
 class PrewarmTabHelper;
+class ReaderModeEligibilityTabHelper;
 class RecentlyAudibleHelper;
 class RevokedPermissionsTabHelper;
 class SearchEngineTabHelper;
@@ -187,7 +192,6 @@ class SecurityStateEventObserver;
 class SoundContentSettingObserver;
 class StorageAccessAPITabHelper;
 class SupervisedUserNavigationObserver;
-class TabContextDecryptionTokenTabHelper;
 
 #if BUILDFLAG(ENABLE_WEBUI_NTP)
 class SearchTabHelper;
@@ -285,8 +289,6 @@ class TabFeatures {
       actor_ui_tab_controller_;
 
   std::unique_ptr<payments::WebPaymentsObserver> web_payments_observer_;
-  std::unique_ptr<TabContextDecryptionTokenTabHelper>
-      tab_context_decryption_token_tab_helper_;
   std::unique_ptr<v8_compile_hints::V8CompileHintsTabHelper>
       v8_compile_hints_tab_helper_;
   std::unique_ptr<StorageAccessAPITabHelper> storage_access_api_tab_helper_;
@@ -315,6 +317,8 @@ class TabFeatures {
       auto_fetch_navigation_observer_;
   std::unique_ptr<PluginObserverAndroid> plugin_observer_android_;
   std::unique_ptr<AboutThisSiteTabHelper> about_this_site_tab_helper_;
+  std::unique_ptr<ReaderModeEligibilityTabHelper>
+      reader_mode_eligibility_tab_helper_;
   std::unique_ptr<RecentlyAudibleHelper> recently_audible_helper_;
   std::unique_ptr<SoundContentSettingObserver> sound_content_setting_observer_;
   std::unique_ptr<tasks::TaskTabHelper> task_tab_helper_;
@@ -332,6 +336,8 @@ class TabFeatures {
   std::unique_ptr<chrome_browser_net::NetErrorTabHelper> net_error_tab_helper_;
   std::unique_ptr<SupervisedUserNavigationObserver>
       supervised_user_navigation_observer_;
+  std::unique_ptr<supervised_user::SupervisedUserGoogleSearchObserver>
+      supervised_user_google_search_observer_;
   std::unique_ptr<sync_sessions::SyncSessionsRouterTabHelper>
       sync_sessions_router_;
   std::unique_ptr<offline_pages::OfflinePageTabHelper> offline_page_tab_helper_;

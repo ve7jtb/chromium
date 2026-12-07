@@ -40,11 +40,11 @@ source_set("impl") {
 
   deps = [
     ":live_caption",
+    "//base/i18n:language_tag",
     "//chrome/browser:browser_process",
     "//chrome/browser/accessibility",
     "//chrome/browser/extensions",
     "//chrome/browser/on_device_translation",
-    "//chrome/browser/screen_ai:screen_ai_service_router_factory",
     "//chrome/browser/ui/browser_window",
     "//components/live_caption",
     "//components/live_caption:constants",

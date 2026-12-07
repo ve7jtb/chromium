@@ -19,6 +19,10 @@ BASE_FEATURE(kPdfBrotliDecode, base::FEATURE_ENABLED_BY_DEFAULT);
 // Enables Fontations as the font backend for PDFium.
 BASE_FEATURE(kPdfEnableFontations, base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Uses an exact float transform instead of rounding to whole points when
+// converting page coordinates to pixels.
+BASE_FEATURE(kPdfExactPageToPixelTransform, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // "Incremental loading" refers to loading the PDF as it arrives.
 // TODO(crbug.com/40123601): Remove this once incremental loading is fixed.
 BASE_FEATURE(kPdfIncrementalLoading, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -78,7 +82,7 @@ const base::FeatureParam<bool> kPdfInk2TextAnnotations{
 
 // Enables extra text styling (e.g. strikethrough, underline).
 const base::FeatureParam<bool> kPdfInk2TextAnnotationsExtraStyles{
-    &kPdfInk2, "text-annotations-extra-styles", false};
+    &kPdfInk2, "text-annotations-extra-styles", true};
 #endif  // BUILDFLAG(ENABLE_PDF_INK2)
 
 #if BUILDFLAG(ENABLE_PDF_SAVE_TO_DRIVE)

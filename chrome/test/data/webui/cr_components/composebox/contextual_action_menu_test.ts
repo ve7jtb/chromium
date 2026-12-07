@@ -907,7 +907,12 @@ suite('ContextualActionMenu', () => {
                   intId} and composebox:${stringName}`);
         }
 
-        const newToolIconIds = [108];
+        const newToolIconIds = [
+          108,
+          // <if expr="_google_chrome">
+          109,
+          // </if>
+        ];
         for (const intId of newToolIconIds) {
           const intIcon = searchboxConfigIconset.createIcon(`${intId}`);
           assertTrue(
@@ -1163,6 +1168,23 @@ suite('ContextualActionMenu', () => {
         !!$$(actionMenu, `[data-model="${ModelMode.kGeminiProAutoroute}"]`));
     assertFalse(
         !!$$(actionMenu, `[data-model="${ModelMode.kGeminiRegular}"]`));
+  });
+
+  test('Renders tools and models outside the Mojom enums', async () => {
+    loadTimeData.overrideValues({useSearchboxConfigIconIds: false});
+    const unknownTool: number = 999;
+    const unknownModel: number = 999;
+    actionMenu.inputState = new MockInputState({
+      allowedTools: [unknownTool],
+      toolConfigs: [],
+      allowedModels: [unknownModel],
+      modelConfigs: [],
+    });
+    actionMenu.showAt(actionMenu);
+    await microtasksFinished();
+
+    assertTrue(!!$$(actionMenu, `[data-mode="${unknownTool}"]`));
+    assertTrue(!!$$(actionMenu, `[data-model="${unknownModel}"]`));
   });
 
   test('Browser tab suggestions respect allowedInputTypes', async () => {
@@ -1782,8 +1804,11 @@ suite('ContextualActionMenu', () => {
     const dialog = actionMenu.$.menu.getDialog();
     assertTrue(actionMenu.$.menu.open);
 
-    const expectedMaxHeight =
-        Math.min(DEFAULT_MAX_MENU_HEIGHT_PX, window.innerHeight - VIEWPORT_BUFFER_PX);
+    const expectedMaxHeight = Math.max(
+        MIN_MENU_HEIGHT_PX,
+        Math.min(
+            DEFAULT_MAX_MENU_HEIGHT_PX,
+            window.innerHeight - VIEWPORT_BUFFER_PX * 2));
     assertEquals(expectedMaxHeight, dialog.offsetHeight);
 
     const style = window.getComputedStyle(dialog);
@@ -4546,6 +4571,9 @@ suite('ContextualActionMenu', () => {
             actionMenu.showAt(actionMenu);
             await microtasksFinished();
             assertTrue(actionMenu.$.menu.open);
+            assertEquals(
+                'default',
+                getComputedStyle(actionMenu.$.menu.getDialog()).cursor);
             assertTrue(!!actionMenu.$.menu.style.getPropertyValue(
                 '--contextual-menu-max-height'));
           } finally {
@@ -5226,6 +5254,28 @@ suite('ContextualActionMenu', () => {
               '.share-tabs-flyout');
           assertTrue(!!flyout);
           assertEquals('left', flyout.getAttribute('data-position'));
+
+          // When neither right nor left fits on the secondary monitor, the
+          // flyout falls back to 'bottom' and clamps within secondary bounds.
+          Object.defineProperty(window, 'screen', {
+            configurable: true,
+            value: {
+              availLeft: 1920,
+              availTop: 100,
+              availWidth: 100,
+              availHeight: 720,
+            },
+          });
+          Object.defineProperty(window, 'screenX', {
+            configurable: true,
+            value: 1800,
+          });
+          asInternal(actionMenu).updateFlyoutPosition_();
+          await microtasksFinished();
+          assertEquals('bottom', flyout.getAttribute('data-position'));
+          assertEquals(
+              '0px',
+              flyout.style.getPropertyValue('--share-tabs-flyout-indent'));
         } finally {
           actionMenu.close();
           anchor.remove();

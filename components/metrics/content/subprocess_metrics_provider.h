@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "base/compiler_specific.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
@@ -140,12 +141,13 @@ class SubprocessMetricsProvider
   // Re-creates |sequenced_task_runner_|. Used for testing.
   void RecreateTaskRunnerForTesting();
 
-  // Merges all histograms of |allocator| to the global StatisticsRecorder. This
-  // is called periodically during UMA metrics collection (if enabled) and
-  // possibly on-demand for other purposes. May be called on a background
-  // thread.
+  // Merges all histograms of |allocator| to the global StatisticsRecorder.
+  // Periodic merges (`!is_final_merge`) skip records with empty unlogged
+  // metadata; final exit merges (`is_final_merge`) visit all records via
+  // `GetNext()`. May be called on a background thread.
   static void MergeHistogramDeltasFromAllocator(content::ChildProcessId id,
-                                                RefCountedAllocator* allocator);
+                                                RefCountedAllocator* allocator,
+                                                bool is_final_merge);
 
   // Returns the histogram name to use for merging. If `is_webium_renderer` is
   // true and mapping is initialized, delegates to `webium_metrics_name_mapper_`
@@ -153,7 +155,7 @@ class SubprocessMetricsProvider
   // `histogram.histogram_name()`.
   static std::string_view GetHistogramNameForMerging(
       bool is_webium_renderer,
-      const base::HistogramBase& histogram);
+      const base::HistogramBase& histogram LIFETIME_BOUND);
 
   // Merges all histograms of the |allocators| to the global StatisticsRecorder.
   // Does not have any form of ownership on the allocators. May be called on a

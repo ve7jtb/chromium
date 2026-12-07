@@ -108,6 +108,14 @@ public class AccountMenuCoordinator {
                 ItemType.ERROR_CARD,
                 new LayoutViewBuilder<>(R.layout.signin_settings_card_view),
                 AccountMenuViewBinder::bindErrorCard);
+        mAdapter.registerType(
+                ItemType.PROFILE_ROW,
+                new LayoutViewBuilder<>(R.layout.account_menu_item),
+                AccountMenuViewBinder::bindProfileRow);
+        mAdapter.registerType(
+                ItemType.SECTION_HEADER,
+                new LayoutViewBuilder<>(R.layout.account_menu_section_header),
+                AccountMenuViewBinder::bindSectionHeader);
         // TODO(crbug.com/565733817): Remove DIVIDER registration and account_menu_divider.xml when
         // SigninButtonProfileMenuRefinements is launched.
         mAdapter.registerType(
@@ -127,8 +135,11 @@ public class AccountMenuCoordinator {
                         this::dismiss);
     }
 
-    /** Shows the account menu popup anchored to the provided signin button view. */
-    public void show(ListMenuButton anchorView) {
+    /**
+     * Shows the account menu popup anchored to the provided signin button view, or dismisses it if
+     * it is already showing.
+     */
+    public void toggleVisibility(ListMenuButton anchorView) {
         if (mPopupWindow != null && mPopupWindow.isShowing()) {
             dismiss();
             return;
@@ -147,18 +158,17 @@ public class AccountMenuCoordinator {
         anchorView.setIsPressed(true);
     }
 
-    /** Dismisses the popup window if it is currently showing. */
-    public void dismiss() {
-        if (mPopupWindow != null && mPopupWindow.isShowing()) {
-            mPopupWindow.dismiss();
-        }
-    }
-
     /** Destroys and cleans up the account menu coordinator. */
     public void destroy() {
         dismiss();
         mMediator.destroy();
         mAdapter.destroy();
+    }
+
+    private void dismiss() {
+        if (mPopupWindow != null && mPopupWindow.isShowing()) {
+            mPopupWindow.dismiss();
+        }
     }
 
     private AnchoredPopupWindow createPopupWindow(ListMenuButton anchorView) {

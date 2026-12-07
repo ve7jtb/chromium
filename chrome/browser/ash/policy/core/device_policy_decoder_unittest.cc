@@ -581,7 +581,7 @@ TEST_F(DevicePolicyDecoderTest, DecodeDeviceAutofillSAMLUsername) {
   base::Value autofill_saml_username_value("login_hint");
   device_policy.mutable_saml_username()
       ->set_url_parameter_to_autofill_saml_username(
-          autofill_saml_username_value.GetString());
+          autofill_saml_username_value.GetStr());
 
   DecodeDevicePolicyTestHelper(device_policy, key::kDeviceAutofillSAMLUsername,
                                std::move(autofill_saml_username_value));
@@ -750,7 +750,7 @@ TEST_F(DevicePolicyDecoderTest, DecodeDeviceAuthenticationURLBlocklist) {
       base::ListValue().Append("example.com").Append("*.example.com");
 
   for (auto& item : blocklist_items) {
-    blocklist->add_entries(item.GetString());
+    blocklist->add_entries(item.GetStr());
   }
 
   DecodeDevicePolicyTestHelper(device_policy,
@@ -773,7 +773,7 @@ TEST_F(DevicePolicyDecoderTest, DecodeDeviceAuthenticationURLAllowlist) {
                              .Append("*.allow.example.com");
 
   for (auto& item : allowlist_items) {
-    allowlist->add_entries(item.GetString());
+    allowlist->add_entries(item.GetStr());
   }
 
   DecodeDevicePolicyTestHelper(device_policy,
@@ -1005,7 +1005,7 @@ TEST_F(DevicePolicyDecoderTest, DeviceLoginScreenSecurityKeyPermitAttestation) {
   auto list_items = base::ListValue().Append("example.com").Append("foo.com");
 
   for (auto& item : list_items) {
-    list->add_entries(item.GetString());
+    list->add_entries(item.GetStr());
   }
 
   DecodeDevicePolicyTestHelper(
@@ -1022,7 +1022,7 @@ TEST_F(DevicePolicyDecoderTest,
 
   base::Value deviceloginscreenpreferslowkexalgorithms("cnsa2");
   device_policy.mutable_deviceloginscreenpreferslowkexalgorithms()->set_value(
-      deviceloginscreenpreferslowkexalgorithms.GetString());
+      deviceloginscreenpreferslowkexalgorithms.GetStr());
 
   DecodeDevicePolicyTestHelper(
       device_policy, key::kDeviceLoginScreenPreferSlowKexAlgorithms,
@@ -1037,7 +1037,7 @@ TEST_F(DevicePolicyDecoderTest, DecodeDeviceLoginScreenPreferSlowCiphers) {
 
   base::Value deviceloginscreenpreferslowciphers("cnsa");
   device_policy.mutable_deviceloginscreenpreferslowciphers()->set_value(
-      deviceloginscreenpreferslowciphers.GetString());
+      deviceloginscreenpreferslowciphers.GetStr());
 
   DecodeDevicePolicyTestHelper(device_policy,
                                key::kDeviceLoginScreenPreferSlowCiphers,
@@ -1109,6 +1109,112 @@ TEST_F(DevicePolicyDecoderTest, DeviceMetricsReportingEnabled) {
                                     base::Value(true), nullptr);
     EXPECT_TRUE(entry->Equals(expected_entry));
   }
+}
+
+TEST_F(DevicePolicyDecoderTest,
+       DecodeDeviceSystemNetworkRequestsAutoSelectCertificateForUrls) {
+  constexpr char kValidRulesJson[] = R"([
+    {
+      "pattern": "https://proxy.example.com",
+      "filter": {
+        "ISSUER": {
+          "CN": "Test CA"
+        }
+      }
+    }
+  ])";
+
+  em::ChromeDeviceSettingsProto device_policy;
+  DecodeUnsetDevicePolicyTestHelper(
+      device_policy,
+      key::kDeviceSystemNetworkRequestsAutoSelectCertificateForUrls);
+
+  auto decoding_result = DecodeJsonStringAndNormalize(
+      kValidRulesJson,
+      key::kDeviceSystemNetworkRequestsAutoSelectCertificateForUrls);
+  ASSERT_TRUE(decoding_result.has_value());
+  base::Value expected_rules(decoding_result->decoded_json.Clone());
+
+  device_policy
+      .mutable_devicesystemnetworkrequestsautoselectcertificateforurls()
+      ->set_value(kValidRulesJson);
+
+  DecodeDevicePolicyTestHelper(
+      device_policy,
+      key::kDeviceSystemNetworkRequestsAutoSelectCertificateForUrls,
+      std::move(expected_rules));
+}
+
+TEST_F(DevicePolicyDecoderTest,
+       DecodeDeviceSystemNetworkRequestsAutoSelectCertificateForUrlsError) {
+  em::ChromeDeviceSettingsProto device_policy;
+  device_policy
+      .mutable_devicesystemnetworkrequestsautoselectcertificateforurls()
+      ->set_value(kInvalidJson);
+
+  PolicyBundle bundle;
+  PolicyMap& policies = bundle.Get(PolicyNamespace(POLICY_DOMAIN_CHROME, ""));
+
+  base::WeakPtr<ExternalDataManager> external_data_manager;
+  DecodeDevicePolicy(device_policy, external_data_manager, &policies);
+
+  const PolicyMap::Entry* entry = policies.Get(
+      key::kDeviceSystemNetworkRequestsAutoSelectCertificateForUrls);
+  ASSERT_NE(entry, nullptr);
+  EXPECT_TRUE(entry->HasMessage(PolicyMap::MessageType::kError));
+  EXPECT_TRUE(base::StartsWith(
+      entry->GetLocalizedMessages(PolicyMap::MessageType::kError,
+                                  PolicyMap::Entry::L10nLookupFunction()),
+      kInvalidJsonParsingErrorPrefix));
+}
+
+TEST_F(
+    DevicePolicyDecoderTest,
+    DecodeDeviceSystemNetworkRequestsAutoSelectCertificateForUrlsDropsInvalidEntry) {
+  constexpr char kMixedRulesJson[] = R"([
+    {
+      "pattern": "https://proxy.example.com",
+      "filter": {
+        "ISSUER": {
+          "CN": "Test CA"
+        }
+      }
+    },
+    {
+      "pattern": "https://missing-filter.example.com"
+    }
+  ])";
+  constexpr char kExpectedValidRulesJson[] = R"([
+    {
+      "pattern": "https://proxy.example.com",
+      "filter": {
+        "ISSUER": {
+          "CN": "Test CA"
+        }
+      }
+    }
+  ])";
+
+  em::ChromeDeviceSettingsProto device_policy;
+  device_policy
+      .mutable_devicesystemnetworkrequestsautoselectcertificateforurls()
+      ->set_value(kMixedRulesJson);
+
+  PolicyBundle bundle;
+  PolicyMap& policies = bundle.Get(PolicyNamespace(POLICY_DOMAIN_CHROME, ""));
+  DecodeDevicePolicy(device_policy, /*external_data_manager=*/nullptr,
+                     &policies);
+
+  const PolicyMap::Entry* entry = policies.Get(
+      key::kDeviceSystemNetworkRequestsAutoSelectCertificateForUrls);
+  ASSERT_NE(entry, nullptr);
+  ASSERT_TRUE(entry->value_unsafe());
+  auto expected = DecodeJsonStringAndNormalize(
+      kExpectedValidRulesJson,
+      key::kDeviceSystemNetworkRequestsAutoSelectCertificateForUrls);
+  ASSERT_TRUE(expected.has_value());
+  EXPECT_EQ(*entry->value_unsafe(), expected->decoded_json);
+  EXPECT_TRUE(entry->HasMessage(PolicyMap::MessageType::kError));
 }
 
 }  // namespace policy

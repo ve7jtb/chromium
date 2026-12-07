@@ -3,20 +3,25 @@
 // found in the LICENSE file.
 
 #include "base/test/test_future.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/tools/tab_management_tool_request.h"
 #include "chrome/browser/actor/tools/tool_request.h"
+#include "chrome/browser/actor/tools/tool_result.h"
 #include "chrome/browser/actor/tools/tools_test_util.h"
 #include "chrome/browser/page_content_annotations/multi_source_page_context_fetcher.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/common/actor.mojom.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/sessions/core/session_id.h"
+#include "components/sessions/core/tab_restore_service.h"
+#include "components/sessions/core/tab_restore_types.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -102,6 +107,32 @@ IN_PROC_BROWSER_TEST_F(ActorTabManagementToolBrowserTest,
 
   EXPECT_EQ(initial_tab_count + 1, tab_list()->GetTabCount());
   EXPECT_EQ(start_tab_url, tab_list()->GetActiveTab()->GetContents()->GetURL());
+}
+
+IN_PROC_BROWSER_TEST_F(ActorTabManagementToolBrowserTest,
+                       TabManagementTool_CreateTabReturnsResultData) {
+  const tabs::TabHandle initial_tab_handle =
+      tab_list()->GetActiveTab()->GetHandle();
+
+  std::unique_ptr<ToolRequest> action = MakeCreateTabRequest(
+      browser_window()->GetSessionID(), /*foreground=*/true);
+  ActResultFuture result;
+  actor_task().Act(ToRequestList(action), result.GetCallback());
+  ExpectOkResult(result);
+
+  ASSERT_EQ(result.Get().size(), 1u);
+  const ToolResult& tool_result = result.Get()[0].tool_result;
+  ASSERT_NE(tool_result.data(), nullptr);
+
+  const CreateTabToolResult* create_tab_result =
+      tool_result.data()->As<CreateTabToolResult>();
+  ASSERT_NE(create_tab_result, nullptr);
+  const tabs::TabHandle expected_handle =
+      tab_list()->GetActiveTab()->GetHandle();
+  ASSERT_NE(expected_handle, initial_tab_handle);
+  EXPECT_EQ(create_tab_result->tab_handle, expected_handle);
+  EXPECT_EQ(create_tab_result->ToDict().FindInt("tab_id"),
+            expected_handle.raw_value());
 }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -312,6 +343,40 @@ IN_PROC_BROWSER_TEST_F(ActorTabManagementToolBrowserTest,
     // different.
     EXPECT_NE(closed_tab_handle, active_tab()->GetHandle());
   }
+}
+
+IN_PROC_BROWSER_TEST_F(ActorTabManagementToolBrowserTest,
+                       CloseTabRecordsHistoricalTabInTabRestoreService) {
+  const GURL start_url =
+      embedded_https_test_server().GetURL("example.com", "/title1.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), start_url));
+
+  const GURL closed_url =
+      embedded_https_test_server().GetURL("example.com", "/title2.html");
+  ASSERT_NO_FATAL_FAILURE(OpenForegroundTab(closed_url));
+  ASSERT_EQ(tab_list()->GetTabCount(), 2);
+
+  std::unique_ptr<ToolRequest> action =
+      MakeCloseTabRequest(active_tab()->GetHandle());
+  ActResultFuture act_result;
+  actor_task().Act(ToRequestList(action), act_result.GetCallback());
+  ASSERT_EQ(act_result.Get().size(), 1u);
+  ASSERT_TRUE(act_result.Get()[0].tool_result.Ok());
+
+  sessions::TabRestoreService* tab_restore_service =
+      TabRestoreServiceFactory::GetForProfile(GetProfile());
+  ASSERT_TRUE(tab_restore_service);
+  ASSERT_FALSE(tab_restore_service->entries().empty());
+
+  const sessions::tab_restore::Entry& front_entry =
+      *tab_restore_service->entries().front();
+  ASSERT_EQ(front_entry.type, sessions::tab_restore::Type::TAB);
+  const auto& tab_entry =
+      static_cast<const sessions::tab_restore::Tab&>(front_entry);
+  ASSERT_FALSE(tab_entry.navigations.empty());
+  EXPECT_EQ(tab_entry.navigations[tab_entry.normalized_navigation_index()]
+                .virtual_url(),
+            closed_url);
 }
 
 }  // namespace

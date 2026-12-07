@@ -120,6 +120,7 @@ source_set("authentication_service") {
   sources = [
     "authentication_service.h",
     "authentication_service.mm",
+    "authentication_service_observer.cc",
     "authentication_service_observer.h",
     "authentication_service_observer_bridge.h",
     "authentication_service_observer_bridge.mm",
@@ -493,6 +494,7 @@ source_set("unit_tests") {
     "//components/prefs:test_support",
     "//components/signin/internal/identity_manager",
     "//components/signin/ios/browser:features",
+    "//components/signin/public/base",
     "//components/signin/public/base:signin_switches",
     "//components/signin/public/base:test_support",
     "//components/signin/public/identity_manager",
@@ -513,7 +515,6 @@ source_set("unit_tests") {
     "//ios/chrome/browser/shared/coordinator/scene/test",
     "//ios/chrome/browser/shared/model/application_context",
     "//ios/chrome/browser/shared/model/browser/test:test_support",
-    "//ios/chrome/browser/shared/model/prefs:browser_prefs",
     "//ios/chrome/browser/shared/model/prefs:pref_names",
     "//ios/chrome/browser/shared/model/profile",
     "//ios/chrome/browser/shared/model/profile:utils",
@@ -535,6 +536,7 @@ source_set("unit_tests") {
     "//testing/gtest",
     "//third_party/ocmock",
     "//ui/base:test_support",
+    "//url",
   ]
 }
 

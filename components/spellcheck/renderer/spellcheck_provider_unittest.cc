@@ -2,9 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <memory>
+#include <utility>
 #include <vector>
 
+#include "base/containers/to_vector.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/logging.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -19,7 +25,6 @@
 #include "components/spellcheck/spellcheck_buildflags.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "third_party/blink/public/platform/web_runtime_features.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_text_checking_result.h"
 #include "third_party/blink/public/web/web_text_decoration_type.h"
@@ -143,9 +148,6 @@ TEST_F(SpellCheckProviderCacheTest, ResetCacheOnCustomDictionaryUpdate) {
 
 TEST_F(SpellCheckProviderCacheTest,
        ResetCacheOnSpellCheckCustomDictionaryUpdate) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   FakeTextCheckingResult result;
   FakeTextCheckingCompletion completion(&result);
 
@@ -632,9 +634,6 @@ TEST_P(CombineSpellCheckResultsTest, ShouldCorrectlyCombineHybridResults) {
 // Verifies that the per-document custom word set is applied on the Windows
 // hybrid path.
 TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryFiltersHybridResults) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   // Configure a hybrid check: one native locale and one Hunspell locale.
   provider_.spellcheck()->InitializeSpellCheckForLocale("en-US",
                                                         /*use_hunspell=*/false);
@@ -681,9 +680,6 @@ TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryFiltersHybridResults) {
 // effect on these platforms because the platform spell checker has no
 // knowledge of the per-document custom word set.
 TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryFiltersPlatformResults) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   // Push a custom word through the per-frame web API entry point.
   static_cast<blink::WebTextCheckClient*>(&provider_)
       ->SpellCheckCustomDictionaryChanged({"Pikachu"}, {});
@@ -719,9 +715,6 @@ TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryFiltersPlatformResults) {
 // through the web API must also suppress a platform-reported misspelling.
 TEST_F(SpellCheckProviderTest,
        DocumentCustomDictionaryFiltersPlatformResultsRtl) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   // "שלוס" (U+05E9 U+05DC U+05D5 U+05E1), a Hebrew nonsense word; each letter
   // is 2 bytes in UTF-8. The u"" text below spells the same code points.
   const std::string kHebrewUtf8 = "\xD7\xA9\xD7\x9C\xD7\x95\xD7\xA1";
@@ -763,9 +756,6 @@ TEST_F(SpellCheckProviderTest,
 // misspellings reported for the next document.
 TEST_F(SpellCheckProviderTest,
        DidCreateNewDocumentClearsDocumentCustomDictionary) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   // Push a custom word, then simulate the RenderFrame creating a new document.
   static_cast<blink::WebTextCheckClient*>(&provider_)
       ->SpellCheckCustomDictionaryChanged({"Pikachu"}, {});
@@ -802,9 +792,6 @@ TEST_F(SpellCheckProviderTest,
 // dropped from results returned via the enhanced spelling service path.
 TEST_F(SpellCheckProviderTest,
        DocumentCustomDictionaryFiltersSpellingServiceResults) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   // Push a custom word through the per-frame web API entry point.
   static_cast<blink::WebTextCheckClient*>(&provider_)
       ->SpellCheckCustomDictionaryChanged({"Pikachu"}, {});
@@ -831,9 +818,6 @@ TEST_F(SpellCheckProviderTest,
 // misspelling.
 TEST_F(SpellCheckProviderTest,
        DocumentCustomDictionaryKeepsNonCustomSpellingServiceResults) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   // Only "Pikachu" is in the document custom dictionary.
   static_cast<blink::WebTextCheckClient*>(&provider_)
       ->SpellCheckCustomDictionaryChanged({"Pikachu"}, {});
@@ -861,9 +845,6 @@ TEST_F(SpellCheckProviderTest,
 // Verifies the WordCount histogram is emitted with the count of accepted API
 // additions for the outgoing document when a new document is committed.
 TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryRecordsWordCountUma) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   base::HistogramTester histograms;
   static_cast<blink::WebTextCheckClient*>(&provider_)
       ->SpellCheckCustomDictionaryChanged({"alpha", "beta", "gamma"}, {});
@@ -887,9 +868,6 @@ TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryRecordsWordCountUma) {
 // tracks the resident set rather than lifetime additions, so removing words
 // later frees room and the recorded WordCount reflects adds minus removals.
 TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryRemovalDecrementsCount) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   base::HistogramTester histograms;
   auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
   client->SpellCheckCustomDictionaryChanged({"alpha", "beta", "gamma"}, {});
@@ -909,9 +887,6 @@ TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryRemovalDecrementsCount) {
 // for the SpellCheckProviders of other frames.
 TEST_F(SpellCheckProviderTest,
        DocumentCustomDictionaryDoesNotNotifyOtherFrames) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   class CountingObserver : public DictionaryUpdateObserver {
    public:
     void OnDictionaryUpdated(
@@ -938,9 +913,6 @@ TEST_F(SpellCheckProviderTest,
 
 // Verifies that the words DevTools reads back are the current set, sorted.
 TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryWordsAreSorted) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
   EXPECT_TRUE(client->GetSpellCheckCustomDictionaryWords().empty());
 
@@ -952,12 +924,27 @@ TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryWordsAreSorted) {
               testing::ElementsAre("Pikachu", "alpha"));
 }
 
+// Verifies that words are stored in NFC, and that canonically equivalent
+// spellings are treated as the same word on insert and on removal.
+TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryNormalizesWords) {
+  // "Pikachú" precomposed (U+00FA) and decomposed (u + U+0301).
+  const char kComposed[] = "Pikach\xC3\xBA";
+  const char kDecomposed[] = "Pikachu\xCC\x81";
+
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({kDecomposed, kComposed}, {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre(kComposed));
+
+  client->SpellCheckCustomDictionaryChanged({}, {kDecomposed});
+  EXPECT_TRUE(client->GetSpellCheckCustomDictionaryWords().empty());
+}
+
 // Verifies that additions beyond kMaxDocumentCustomDictionaryWords are dropped
 // on every platform.
 TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryEnforcesWordCountCap) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   // Supply one word beyond the cap; the last one is expected to be dropped.
   std::vector<std::string> words;
   words.reserve(spellcheck::kMaxDocumentCustomDictionaryWords + 1);
@@ -981,9 +968,6 @@ TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryEnforcesWordCountCap) {
 // Verifies that a word exceeding kMaxDocumentCustomDictionaryWordBytes is
 // dropped on insert even when there is room in the per-document set.
 TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryRejectsOverlongWord) {
-  blink::WebRuntimeFeatures::EnableFeatureFromString(
-      "SpellCheckCustomDictionaryAPI", true);
-
   const std::string overlong(
       spellcheck::kMaxDocumentCustomDictionaryWordBytes + 1, 'a');
   base::HistogramTester histograms;
@@ -995,6 +979,310 @@ TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryRejectsOverlongWord) {
   provider_.DidCreateNewDocument();
   histograms.ExpectUniqueSample("Spellcheck.DocumentCustomDictionary.WordCount",
                                 1, 1);
+}
+
+#if BUILDFLAG(USE_RENDERER_SPELLCHECKER)
+// Completion helper that invokes a callback inside `DidFinishCheckingText()`
+// to simulate synchronous frame detachment during spellcheck marker updates.
+class CallbackTextCheckingCompletion : public FakeTextCheckingCompletion {
+ public:
+  CallbackTextCheckingCompletion(FakeTextCheckingResult* result,
+                                 base::OnceClosure on_finish)
+      : FakeTextCheckingCompletion(result), on_finish_(std::move(on_finish)) {}
+
+  void DidFinishCheckingText(
+      const std::vector<blink::WebTextCheckingResult>& results) override {
+    FakeTextCheckingCompletion::DidFinishCheckingText(results);
+    if (on_finish_) {
+      std::move(on_finish_).Run();
+    }
+  }
+
+ private:
+  base::OnceClosure on_finish_;
+};
+
+// Verifies that `OnRespondSpellingService()` exits safely without mutating
+// cached members on `this` when `DidFinishCheckingText()` synchronously
+// destroys the provider.
+TEST_F(SpellCheckProviderTest,
+       OnRespondSpellingServiceProviderDestroyedDuringCompletion) {
+  auto owned_provider =
+      std::make_unique<TestingSpellCheckProvider>(&embedder_provider_);
+  FakeTextCheckingResult destroy_result;
+  base::WeakPtr<SpellCheckProvider> weak_provider =
+      owned_provider->GetWeakPtr();
+  int completion_id = owned_provider->AddCompletionForTest(
+      std::make_unique<CallbackTextCheckingCompletion>(
+          &destroy_result,
+          base::BindOnce(
+              [](std::unique_ptr<TestingSpellCheckProvider>* ptr) {
+                ptr->reset();
+              },
+              &owned_provider)));
+
+  TestingSpellCheckProvider* raw_provider = owned_provider.get();
+  raw_provider->OnRespondSpellingService(
+      completion_id, u"updated_checked_text_exceeding_short_string_buffer",
+      /*success=*/true, {});
+  EXPECT_EQ(1U, destroy_result.completion_count_);
+  EXPECT_FALSE(weak_provider);
+  EXPECT_EQ(nullptr, owned_provider);
+}
+#endif  // BUILDFLAG(USE_RENDERER_SPELLCHECKER)
+
+// Verifies that kMaxDocumentCustomDictionaryWordBytes applies to the NFC form
+// of a word, so a decomposed spelling longer than the limit is accepted when
+// its NFC form fits.
+TEST_F(SpellCheckProviderTest,
+       DocumentCustomDictionaryWordLengthLimitAppliesToNfc) {
+  // Fifteen Hangul syllables U+D55C, precomposed (3 bytes each) and spelled as
+  // the conjoining jamo U+1112 U+1161 U+11AB (9 bytes each).
+  std::string composed;
+  std::string decomposed;
+  for (int i = 0; i < 15; ++i) {
+    composed += "\xED\x95\x9C";
+    decomposed += "\xE1\x84\x92\xE1\x85\xA1\xE1\x86\xAB";
+  }
+  ASSERT_LE(composed.size(), spellcheck::kMaxDocumentCustomDictionaryWordBytes);
+  ASSERT_GT(decomposed.size(),
+            spellcheck::kMaxDocumentCustomDictionaryWordBytes);
+
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({decomposed}, {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre(composed));
+}
+
+// Verifies that the length limit doesn't reject a word with the largest known
+// NFC shrinkage when its NFC form fits.
+TEST_F(SpellCheckProviderTest,
+       DocumentCustomDictionaryAcceptsWorstCaseNfcShrinkage) {
+  // U+1FBE GREEK PROSGEGRAMMENI (canonically U+03B9) + U+0308 + U+0301 is
+  // 7 bytes and composes to U+0390 (2 bytes), a 3.5x shrinkage.
+  const size_t kRepeat = spellcheck::kMaxDocumentCustomDictionaryWordBytes / 2;
+  std::string decomposed;
+  std::string composed;
+  for (size_t i = 0; i < kRepeat; ++i) {
+    decomposed += "\xE1\xBE\xBE\xCC\x88\xCC\x81";
+    composed += "\xCE\x90";
+  }
+  ASSERT_EQ(composed.size(), spellcheck::kMaxDocumentCustomDictionaryWordBytes);
+  ASSERT_GT(decomposed.size(),
+            3 * spellcheck::kMaxDocumentCustomDictionaryWordBytes);
+
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({decomposed}, {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre(composed));
+}
+
+// Verifies that a word within kMaxDocumentCustomDictionaryWordBytes as supplied
+// is rejected when its NFC form exceeds the limit.
+TEST_F(SpellCheckProviderTest,
+       DocumentCustomDictionaryRejectsWordWhoseNfcExceedsLimit) {
+  // U+0958 DEVANAGARI LETTER QA (3 bytes) is a composition exclusion, so NFC
+  // keeps it decomposed as U+0915 U+093C (6 bytes).
+  std::string expanding;
+  for (size_t i = 0; i < spellcheck::kMaxDocumentCustomDictionaryWordBytes / 3;
+       ++i) {
+    expanding += "\xE0\xA5\x98";
+  }
+  ASSERT_LE(expanding.size(),
+            spellcheck::kMaxDocumentCustomDictionaryWordBytes);
+
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({expanding, "valid"}, {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre("valid"));
+}
+
+// Verifies that invisible characters are normalized away on insert and on
+// removal, and that a word with no visible characters is ignored.
+TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryNormalizesIgnorables) {
+  // "Wol" SOFT HYPHEN "vic", LRM + "Wolvic", and ZWSP + VS16.
+  const char kSoftHyphen[] = "Wol\xC2\xADvic";
+  const char kLeftToRightMark[] = "\xE2\x80\x8EWolvic";
+  const char kInvisible[] = "\xE2\x80\x8B\xEF\xB8\x8F";
+
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({kSoftHyphen, kInvisible}, {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre("Wolvic"));
+
+  client->SpellCheckCustomDictionaryChanged({}, {kLeftToRightMark});
+  EXPECT_TRUE(client->GetSpellCheckCustomDictionaryWords().empty());
+}
+
+// Verifies that width variants are folded on insert and on removal.
+TEST_F(SpellCheckProviderTest, DocumentCustomDictionaryNormalizesWidths) {
+  // Full-width "Wolvic".
+  const char kFullWidth[] =
+      "\xEF\xBC\xB7\xEF\xBD\x8F\xEF\xBD\x8C\xEF\xBD\x96\xEF\xBD\x89"
+      "\xEF\xBD\x83";
+
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({kFullWidth}, {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre("Wolvic"));
+
+  client->SpellCheckCustomDictionaryChanged({}, {kFullWidth});
+  EXPECT_TRUE(client->GetSpellCheckCustomDictionaryWords().empty());
+}
+
+// Verifies that the length limit applies after invisible characters are
+// removed, for an input up to kMaxDocumentCustomDictionaryInputWordBytes.
+TEST_F(SpellCheckProviderTest,
+       DocumentCustomDictionaryWordLengthLimitAppliesAfterRemovingIgnorables) {
+  // "Wolvic" followed by U+E0100 VARIATION SELECTOR-17 (4 bytes each) up to
+  // the input limit, so the input is several times the word limit.
+  std::string padded = "Wolvic";
+  while (padded.size() + 4 <=
+         spellcheck::kMaxDocumentCustomDictionaryInputWordBytes) {
+    padded += "\xF3\xA0\x84\x80";
+  }
+  ASSERT_GT(padded.size(),
+            4 * spellcheck::kMaxDocumentCustomDictionaryWordBytes);
+
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({padded}, {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre("Wolvic"));
+
+  // The same padded spelling removes the word.
+  client->SpellCheckCustomDictionaryChanged({}, {padded});
+  EXPECT_TRUE(client->GetSpellCheckCustomDictionaryWords().empty());
+}
+
+// Verifies that a word padded with whitespace once normalized is rejected,
+// although the word as supplied passes Blink's padding check because an
+// invisible character sits at the edge.
+TEST_F(SpellCheckProviderTest,
+       DocumentCustomDictionaryRejectsWordPaddedAfterNormalizing) {
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged(
+      {
+          // IDEOGRAPHIC SPACE, folded to U+0020, hidden by ZWSP.
+          "foo\xE3\x80\x80\xE2\x80\x8B",
+          // Ordinary space hidden by ZWSP.
+          "foo \xE2\x80\x8B",
+          // Leading space hidden by SOFT HYPHEN.
+          "\xC2\xAD foo",
+          // Whitespace only, between ZWSPs.
+          "\xE2\x80\x8B \xE2\x80\x8B",
+          "valid",
+      },
+      {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre("valid"));
+}
+
+// Verifies that a word padded with Unicode White_Space that isn't bidi
+// whitespace, which Blink's padding check lets through and normalization
+// leaves alone, is rejected: the provider's check is deliberately broader than
+// Blink's.
+TEST_F(SpellCheckProviderTest,
+       DocumentCustomDictionaryRejectsWordPaddedWithNonBidiWhitespace) {
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged(
+      {
+          "foo\xC2\xA0",  // U+00A0 NO-BREAK SPACE
+          "\xE2\x80\xAF"
+          "foo",              // U+202F NARROW NO-BREAK SPACE
+          "foo\xE2\x80\xA9",  // U+2029 PARAGRAPH SEPARATOR
+          "valid",
+      },
+      {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre("valid"));
+}
+
+// Verifies that an input over kMaxDocumentCustomDictionaryInputWordBytes is
+// skipped, on insert and on removal, even when it would normalize to a word
+// within the length limit.
+TEST_F(SpellCheckProviderTest,
+       DocumentCustomDictionarySkipsInputOverInputLimit) {
+  // "Wolvic" followed by enough U+E0100 VARIATION SELECTOR-17 (4 bytes each)
+  // to exceed the input limit; it would normalize to "Wolvic".
+  std::string padded = "Wolvic";
+  while (padded.size() <=
+         spellcheck::kMaxDocumentCustomDictionaryInputWordBytes) {
+    padded += "\xF3\xA0\x84\x80";
+  }
+
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({padded, "valid"}, {});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre("valid"));
+
+  // Removal skips the over-limit input too, so it doesn't remove "Wolvic".
+  client->SpellCheckCustomDictionaryChanged({"Wolvic"}, {});
+  client->SpellCheckCustomDictionaryChanged({}, {padded});
+  EXPECT_THAT(
+      base::ToVector(client->GetSpellCheckCustomDictionaryWords(),
+                     [](const blink::WebString& word) { return word.Utf8(); }),
+      testing::ElementsAre("Wolvic", "valid"));
+}
+
+// Verifies that adding a word removes the markers under every spelling of it
+// that normalizes the same way, and only those.
+TEST_F(SpellCheckProviderTest,
+       DocumentCustomDictionaryAddRemovesMarkersUnderEquivalentSpellings) {
+  provider_.marker_texts_ = {
+      u"Wolvic",
+      u"Wol\u00advic",                          // SOFT HYPHEN
+      u"\uff37\uff4f\uff4c\uff56\uff49\uff43",  // Full width
+      u"\u200eWolvic\ufe0f",                    // LRM and VS16
+      u"wolvic",                                // Different case
+      u"Wolvik",                                // Different word
+      u"Pikachu\u0301",                         // Decomposed
+  };
+
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({"Wolvic"}, {});
+  EXPECT_THAT(provider_.marker_texts_,
+              testing::ElementsAre(u"wolvic", u"Wolvik", u"Pikachu\u0301"));
+
+  // A word added in another form removes the markers under every form.
+  client->SpellCheckCustomDictionaryChanged({"Pikach\xC3\xBA"}, {});
+  EXPECT_THAT(provider_.marker_texts_,
+              testing::ElementsAre(u"wolvic", u"Wolvik"));
+}
+
+// Verifies that markers are left alone when nothing is added: on a
+// removal-only change, or when every added word is rejected or already present.
+TEST_F(SpellCheckProviderTest,
+       DocumentCustomDictionaryKeepsMarkersWhenNothingIsAdded) {
+  auto* client = static_cast<blink::WebTextCheckClient*>(&provider_);
+  client->SpellCheckCustomDictionaryChanged({"Wolvic"}, {});
+
+  // Markers that appear after the word was added, e.g. from a check that was
+  // already in flight.
+  provider_.marker_texts_ = {u"Wolvic", u"\u200b"};
+
+  client->SpellCheckCustomDictionaryChanged({}, {"other"});
+  // Already present, and only invisible characters.
+  client->SpellCheckCustomDictionaryChanged({"Wolvic", "\xE2\x80\x8B"}, {});
+  EXPECT_THAT(provider_.marker_texts_,
+              testing::ElementsAre(u"Wolvic", u"\u200b"));
 }
 
 }  // namespace

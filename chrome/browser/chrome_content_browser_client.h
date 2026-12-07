@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "base/containers/flat_map.h"
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
@@ -71,6 +72,12 @@ namespace base {
 class CommandLine;
 class ResponsivenessCalculatorDelegate;
 }  // namespace base
+
+#if BUILDFLAG(IS_WIN)
+namespace features {
+BASE_DECLARE_FEATURE(kSeparateRendererAlpfBucket);
+}  // namespace features
+#endif
 
 namespace blink {
 namespace mojom {
@@ -173,6 +180,13 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
   GetPopupNavigationDelegateFactoryForTesting();
 
   ChromeContentBrowserClient();
+#if BUILDFLAG(IS_WIN)
+  // `launched_from_main_dll_loader` is true when the process was launched via
+  // `MainDllLoader` (`ChromeMain()` in `chrome.dll`), where `chrome.dll`,
+  // `chrome_elf.dll`, and optionally `chrome_renderer.dll` exist as separate
+  // DLLs rather than a monolithic test/fuzzer binary.
+  explicit ChromeContentBrowserClient(bool launched_from_main_dll_loader);
+#endif
 
   ChromeContentBrowserClient(const ChromeContentBrowserClient&) = delete;
   ChromeContentBrowserClient& operator=(const ChromeContentBrowserClient&) =
@@ -598,6 +612,8 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
   std::optional<content::ContentBrowserClient::RendererSandboxPolicyExtension>
   GetRendererSandboxPolicyExtension(
       content::ChildProcessId render_process_id) override;
+  app_launch_prefetch::SubprocessType GetRendererSubprocessType(
+      const base::CommandLine& command_line) override;
   std::wstring GetAppContainerSidForSandboxType(
       sandbox::mojom::Sandbox sandbox_type,
       AppContainerFlags flags) override;
@@ -1469,6 +1485,11 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
   std::unique_ptr<MainThreadStackSamplingProfiler> sampling_profiler_;
 
 #if BUILDFLAG(IS_WIN)
+  // True when the process was launched via `MainDllLoader` (`ChromeMain()` in
+  // `chrome.dll`) rather than a monolithic test/fuzzer binary. Immutable after
+  // construction so `PreSpawnChild()` can safely read it on the
+  // PROCESS_LAUNCHER thread while UI-thread methods also read it.
+  const bool launched_from_main_dll_loader_ = false;
   std::unique_ptr<WindowsSystemTracingClient> windows_system_tracing_client_;
 #endif
 

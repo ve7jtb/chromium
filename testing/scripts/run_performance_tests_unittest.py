@@ -401,6 +401,26 @@ class TelemetryCommandGeneratorTest(unittest.TestCase):
     network_dict = json.loads(crosebench_test.network[0].split('=', 1)[1])
     self.assertDictEqual(network_dict, expected_dict)
 
+  @mock.patch.object(run_performance_tests.browser_finder, 'FindBrowser')
+  def testCrossbenchJetStream3UsesLocalFileServer(self, _):
+    src_dir = run_performance_tests.CHROMIUM_SRC_DIR
+    expected_dict = {
+      'type': 'local',
+      'path': str(src_dir / 'third_party/jetstream/v3.0'),
+      'url': 'http://localhost:0',
+    }
+    for benchmark in ('jetstream_3', 'jetstream_3.0'):
+      with self.subTest(benchmark=benchmark):
+        fake_args = _create_crossbench_args(
+          'android-chrome-bundle', benchmarks=benchmark
+        )
+        options = run_performance_tests.parse_arguments(fake_args)
+
+        crossbench_test = run_performance_tests.CrossbenchTest(options, 'dir')
+
+        network_dict = json.loads(crossbench_test.network[0].split('=', 1)[1])
+        self.assertDictEqual(network_dict, expected_dict)
+
   def testCrossbenchGetImplicitFileServerOnDarwin(self):
     fake_args = _create_crossbench_args()
     options = run_performance_tests.parse_arguments(fake_args)
@@ -1162,6 +1182,91 @@ class CrossbenchShardMapArgsMergeTest(unittest.TestCase):
         '-cnn',
       ],
     )
+
+  @mock.patch.object(sys, 'platform', 'linux')
+  @mock.patch.object(run_performance_tests, 'upload_simple_test_results')
+  @mock.patch.object(
+    run_performance_tests.crossbench_result_converter, 'convert'
+  )
+  @mock.patch.object(
+    run_performance_tests.test_env,
+    'run_command_output_to_handle',
+    return_value=0,
+  )
+  def testProfileSeedAndBrowserCacheConflictGroups(
+    self, mock_run_command, mock_convert, mock_upload
+  ):
+    del mock_convert, mock_upload
+    with tempfile.TemporaryDirectory() as tempdir:
+      _write_fake_shard_map(
+        tempdir,
+        'fake-bot',
+        'loading.crossbench',
+        [
+          '--browser-cache-dir=/tmp/bc',
+          '--keep-browser-cache',
+          '--repeat=5',
+        ],
+      )
+      cli_args = [
+        './cb.py',
+        f'--isolated-script-test-output={tempdir}/output.json',
+        '--benchmarks=loading',
+        '--benchmark-display-name=loading.crossbench',
+        '--bot=fake-bot',
+        '--browser=./chrome',
+        '--profile-seed=../../seeded_profile',
+        '--clear-browser-cache',
+      ]
+      options = run_performance_tests.parse_arguments(cli_args)
+
+      with mock.patch.object(
+        run_performance_tests, 'SHARD_MAPS_DIR', pathlib.Path(tempdir)
+      ):
+        rc = run_performance_tests.CrossbenchTest(options, tempdir).execute()
+
+    self.assertEqual(rc, 0)
+    executed_cmd = mock_run_command.call_args.args[0]
+    self.assertNotIn('--browser-cache-dir=/tmp/bc', executed_cmd)
+    self.assertNotIn('--keep-browser-cache', executed_cmd)
+    self.assertEqual(
+      executed_cmd[-3:],
+      [
+        '--repeat=5',
+        '--profile-seed=../../seeded_profile',
+        '--clear-browser-cache',
+      ],
+    )
+
+    for shard_args, job_args, expected in (
+      (
+        ['--profile-seed=../../a'],
+        ['--user-data-dir=/tmp/ud'],
+        ['--user-data-dir=/tmp/ud'],
+      ),
+      (
+        ['--browser-cache-dir', '/tmp/bc'],
+        ['--profile-seed', '../../b'],
+        ['--profile-seed', '../../b'],
+      ),
+      (
+        ['--browser-cache=/tmp/bc', '--keep-browser-cache'],
+        ['--user-data-dir=/tmp/ud'],
+        ['--keep-browser-cache', '--user-data-dir=/tmp/ud'],
+      ),
+      (
+        ['--browser-cache=/tmp/bc', '--no-clear-browser-cache'],
+        ['--clear-browser-cache-dir'],
+        ['--browser-cache=/tmp/bc', '--clear-browser-cache-dir'],
+      ),
+    ):
+      with self.subTest(shard_args=shard_args, job_args=job_args):
+        self.assertEqual(
+          run_performance_tests._merge_shard_and_passthrough_args(
+            shard_args, job_args
+          ),
+          expected,
+        )
 
   def testBoundaryInputsAndMultiValueFlagGroups(self):
     self.assertEqual(

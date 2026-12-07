@@ -204,6 +204,8 @@ class ChromeFileSystemAccessPermissionContext
     // hidden dot-entries (`.*`) directly under the home directory. On ChromeOS,
     // `profile_path` is used as the home directory instead.
     base::FilePath home_path_;
+    // Unnormalized `base::DIR_HOME` for pre-symlink dot-entry checks.
+    base::FilePath raw_home_path_;
   };
 
   struct BlockPath {
@@ -325,8 +327,8 @@ class ChromeFileSystemAccessPermissionContext
                         const content::PathInfo& new_path) override;
   void NotifyEntryModified(const url::Origin& origin,
                            const content::PathInfo& path) override;
-  void NotifyEntryRemoved(const url::Origin& origin,
-                          const content::PathInfo& path) override;
+  void NotifyEntryRemovalAttempted(const url::Origin& origin,
+                                   const content::PathInfo& path) override;
   void OnFileCreatedFromShowSaveFilePicker(
       const GURL& file_picker_binding_context,
       const storage::FileSystemURL& url) override;

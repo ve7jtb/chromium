@@ -9,6 +9,7 @@
 #include "ash/constants/ash_features.h"
 #include "ash/constants/ash_pref_names.h"
 #include "base/check.h"
+#include "base/check_deref.h"
 #include "base/command_line.h"
 #include "base/memory/raw_ptr.h"
 #include "base/system/sys_info.h"
@@ -24,7 +25,6 @@
 #include "chrome/browser/ash/policy/core/device_local_account.h"
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "chrome/browser/ash/settings/scoped_cros_settings_test_helper.h"
-#include "chrome/browser/browser_process.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/ash/login/fake_login_display_host.h"
@@ -269,7 +269,9 @@ TEST_F(ChromeArcUtilTest, IsArcBlockedDueToIncompatibleFileSystem_RegularUser) {
       profile()->GetProfileUserName(), kTestGaiaId));
   CHECK(user_session_test_environment()->AddRegularUser(user_id));
   user_session_test_environment()->LogIn(user_id);
-  EXPECT_TRUE(IsArcBlockedDueToIncompatibleFileSystem(profile()));
+  EXPECT_TRUE(IsArcBlockedDueToIncompatibleFileSystem(
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state()),
+      profile()));
 }
 
 TEST_F(ChromeArcUtilTest,
@@ -288,7 +290,9 @@ TEST_F(ChromeArcUtilTest,
       device_local_account.user_id));
   user_session_test_environment()->LogIn(
       AccountId::FromUserEmail(device_local_account.user_id));
-  EXPECT_FALSE(IsArcBlockedDueToIncompatibleFileSystem(profile()));
+  EXPECT_FALSE(IsArcBlockedDueToIncompatibleFileSystem(
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state()),
+      profile()));
 }
 
 TEST_F(ChromeArcUtilTest, IsArcCompatibleFileSystemUsedForProfile) {
@@ -303,24 +307,27 @@ TEST_F(ChromeArcUtilTest, IsArcCompatibleFileSystemUsedForProfile) {
   const user_manager::User* user =
       user_manager::UserManager::Get()->FindUser(id);
 
-  // Unconfirmed
-  EXPECT_TRUE(IsArcCompatibleFileSystemUsedForUser(user));
+  PrefService& local_state =
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state());
 
-  user_manager::KnownUser known_user(g_browser_process->local_state());
+  // Unconfirmed
+  EXPECT_TRUE(IsArcCompatibleFileSystemUsedForUser(local_state, user));
+
+  user_manager::KnownUser known_user(&local_state);
   // Old FS
   known_user.SetIntegerPref(id, prefs::kArcCompatibleFilesystemChosen,
                             kFileSystemIncompatible);
-  EXPECT_FALSE(IsArcCompatibleFileSystemUsedForUser(user));
+  EXPECT_FALSE(IsArcCompatibleFileSystemUsedForUser(local_state, user));
 
   // New FS
   known_user.SetIntegerPref(id, prefs::kArcCompatibleFilesystemChosen,
                             kFileSystemCompatible);
-  EXPECT_TRUE(IsArcCompatibleFileSystemUsedForUser(user));
+  EXPECT_TRUE(IsArcCompatibleFileSystemUsedForUser(local_state, user));
 
   // New FS (User notified)
   known_user.SetIntegerPref(id, prefs::kArcCompatibleFilesystemChosen,
                             kFileSystemCompatibleAndNotifiedDeprecated);
-  EXPECT_TRUE(IsArcCompatibleFileSystemUsedForUser(user));
+  EXPECT_TRUE(IsArcCompatibleFileSystemUsedForUser(local_state, user));
 }
 
 TEST_F(ChromeArcUtilTest, ArcPlayStoreEnabledForProfile) {
@@ -525,11 +532,13 @@ TEST_F(ChromeArcUtilTest, TermsOfServiceNegotiationNeededForAlreadyAccepted) {
       profile()->GetProfileUserName(), kTestGaiaId);
   CHECK(user_session_test_environment()->AddRegularUser(account_id));
   user_session_test_environment()->LogIn(account_id);
-  EXPECT_TRUE(IsArcTermsOfServiceNegotiationNeeded(profile()));
-  EXPECT_TRUE(IsArcTermsOfServiceOobeNegotiationNeeded());
+  PrefService& local_state =
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state());
+  EXPECT_TRUE(IsArcTermsOfServiceNegotiationNeeded(local_state, profile()));
+  EXPECT_TRUE(IsArcTermsOfServiceOobeNegotiationNeeded(local_state));
   profile()->GetPrefs()->SetBoolean(prefs::kArcTermsAccepted, true);
-  EXPECT_FALSE(IsArcTermsOfServiceNegotiationNeeded(profile()));
-  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded());
+  EXPECT_FALSE(IsArcTermsOfServiceNegotiationNeeded(local_state, profile()));
+  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded(local_state));
 }
 
 // For managed user, generally no opt-in dialog is shown.
@@ -544,19 +553,22 @@ TEST_F(ChromeArcUtilTest, TermsOfServiceNegotiationNeededForManagedUser) {
   CHECK(user_session_test_environment()->AddRegularUser(account_id));
   user_session_test_environment()->LogIn(account_id);
 
-  EXPECT_TRUE(IsArcTermsOfServiceNegotiationNeeded(profile()));
+  PrefService& local_state =
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state());
+  EXPECT_TRUE(IsArcTermsOfServiceNegotiationNeeded(local_state, profile()));
 
   SetProfileIsManagedForTesting(profile());
 
   profile()->GetTestingPrefService()->SetManagedPref(
       prefs::kArcEnabled, std::make_unique<base::Value>(true));
-  EXPECT_TRUE(ShouldStartArcSilentlyForManagedProfile(profile()));
-  EXPECT_FALSE(IsArcTermsOfServiceNegotiationNeeded(profile()));
+  EXPECT_TRUE(ShouldStartArcSilentlyForManagedProfile(local_state, profile()));
+  EXPECT_FALSE(IsArcTermsOfServiceNegotiationNeeded(local_state, profile()));
 }
 
 TEST_F(ChromeArcUtilTest, TermsOfServiceOobeNegotiationNeededNoLogin) {
   DisableDBusForProfileManager();
-  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded());
+  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded(
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state())));
 }
 
 TEST_F(ChromeArcUtilTest,
@@ -567,7 +579,8 @@ TEST_F(ChromeArcUtilTest,
       profile()->GetProfileUserName(), kTestGaiaId);
   CHECK(user_session_test_environment()->AddRegularUser(account_id));
   user_session_test_environment()->LogIn(account_id);
-  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded());
+  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded(
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state())));
 }
 
 TEST_F(ChromeArcUtilTest, TermsOfServiceOobeNegotiationNeededNoPlayStore) {
@@ -580,7 +593,8 @@ TEST_F(ChromeArcUtilTest, TermsOfServiceOobeNegotiationNeededNoPlayStore) {
       profile()->GetProfileUserName(), kTestGaiaId);
   CHECK(user_session_test_environment()->AddRegularUser(account_id));
   user_session_test_environment()->LogIn(account_id);
-  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded());
+  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded(
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state())));
 }
 
 TEST_F(ChromeArcUtilTest, IsArcStatsReportingEnabled) {
@@ -767,20 +781,22 @@ TEST_P(ArcOobeTest, TermsOfServiceOobeNegotiationNeededForManagedUser) {
   user_session_test_environment()->LogIn(account_id);
 
   CreateLoginDisplayHost();
-  EXPECT_TRUE(IsArcOobeOptInActive());
+  PrefService& local_state =
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state());
+  EXPECT_TRUE(IsArcOobeOptInActive(local_state));
 
   SetProfileIsManagedForTesting(profile());
   profile()->GetTestingPrefService()->SetManagedPref(
       prefs::kArcEnabled, std::make_unique<base::Value>(true));
-  EXPECT_TRUE(IsArcTermsOfServiceNegotiationNeeded(profile()));
-  EXPECT_TRUE(IsArcTermsOfServiceOobeNegotiationNeeded());
+  EXPECT_TRUE(IsArcTermsOfServiceNegotiationNeeded(local_state, profile()));
+  EXPECT_TRUE(IsArcTermsOfServiceOobeNegotiationNeeded(local_state));
 
   // Set `kArcBackupRestoreEnabled`as managed, this is not sufficient to skip
   // the negotiation, the location preference has to be set too.
   profile()->GetTestingPrefService()->SetManagedPref(
       prefs::kArcBackupRestoreEnabled, std::make_unique<base::Value>(false));
-  EXPECT_TRUE(IsArcTermsOfServiceOobeNegotiationNeeded());
-  EXPECT_TRUE(IsArcTermsOfServiceNegotiationNeeded(profile()));
+  EXPECT_TRUE(IsArcTermsOfServiceOobeNegotiationNeeded(local_state));
+  EXPECT_TRUE(IsArcTermsOfServiceNegotiationNeeded(local_state, profile()));
 
   if (ash::features::IsCrosPrivacyHubLocationEnabled()) {
     // When Privacy Hub is enabled, location setting is controlled by
@@ -788,16 +804,16 @@ TEST_P(ArcOobeTest, TermsOfServiceOobeNegotiationNeededForManagedUser) {
     profile()->GetTestingPrefService()->SetManagedPref(
         ash::prefs::kUserGeolocationAccessLevel,
         std::make_unique<base::Value>(1));
-    EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded());
-    EXPECT_FALSE(IsArcTermsOfServiceNegotiationNeeded(profile()));
+    EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded(local_state));
+    EXPECT_FALSE(IsArcTermsOfServiceNegotiationNeeded(local_state, profile()));
   } else {
     // When Privacy Hub is disabled, location setting is controlled by
     // `kArcLocationServiceEnabled`.
     profile()->GetTestingPrefService()->SetManagedPref(
         prefs::kArcLocationServiceEnabled,
         std::make_unique<base::Value>(false));
-    EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded());
-    EXPECT_FALSE(IsArcTermsOfServiceNegotiationNeeded(profile()));
+    EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded(local_state));
+    EXPECT_FALSE(IsArcTermsOfServiceNegotiationNeeded(local_state, profile()));
   }
 }
 
@@ -812,18 +828,20 @@ TEST_P(ArcOobeTest, ShouldStartArcSilentlyForManagedProfile) {
   user_session_test_environment()->LogIn(account_id);
 
   CreateLoginDisplayHost();
-  EXPECT_TRUE(IsArcOobeOptInActive());
+  PrefService& local_state =
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state());
+  EXPECT_TRUE(IsArcOobeOptInActive(local_state));
 
   SetProfileIsManagedForTesting(profile());
   profile()->GetTestingPrefService()->SetManagedPref(
       prefs::kArcEnabled, std::make_unique<base::Value>(true));
-  EXPECT_FALSE(ShouldStartArcSilentlyForManagedProfile(profile()));
+  EXPECT_FALSE(ShouldStartArcSilentlyForManagedProfile(local_state, profile()));
 
   // Set `kArcBackupRestoreEnabled`as managed. ARC++ should not start silently,
   // location preference has to be set first.
   profile()->GetTestingPrefService()->SetManagedPref(
       prefs::kArcBackupRestoreEnabled, std::make_unique<base::Value>(false));
-  EXPECT_FALSE(ShouldStartArcSilentlyForManagedProfile(profile()));
+  EXPECT_FALSE(ShouldStartArcSilentlyForManagedProfile(local_state, profile()));
 
   if (ash::features::IsCrosPrivacyHubLocationEnabled()) {
     // When Privacy Hub is enabled, location setting is controlled by
@@ -831,14 +849,16 @@ TEST_P(ArcOobeTest, ShouldStartArcSilentlyForManagedProfile) {
     profile()->GetTestingPrefService()->SetManagedPref(
         ash::prefs::kUserGeolocationAccessLevel,
         std::make_unique<base::Value>(1));
-    EXPECT_TRUE(ShouldStartArcSilentlyForManagedProfile(profile()));
+    EXPECT_TRUE(
+        ShouldStartArcSilentlyForManagedProfile(local_state, profile()));
   } else {
     // When Privacy Hub is disabled, location setting is controlled by
     // `kArcLocationServiceEnabled`.
     profile()->GetTestingPrefService()->SetManagedPref(
         prefs::kArcLocationServiceEnabled,
         std::make_unique<base::Value>(false));
-    EXPECT_TRUE(ShouldStartArcSilentlyForManagedProfile(profile()));
+    EXPECT_TRUE(
+        ShouldStartArcSilentlyForManagedProfile(local_state, profile()));
   }
 }
 
@@ -853,22 +873,24 @@ TEST_P(ArcOobeOptInActiveInTest, OobeOptInActive) {
       profile()->GetProfileUserName(), kTestGaiaId);
   CHECK(user_session_test_environment()->AddRegularUser(account_id));
   user_session_test_environment()->LogIn(account_id);
-  EXPECT_FALSE(IsArcOobeOptInActive());
+  PrefService& local_state =
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state());
+  EXPECT_FALSE(IsArcOobeOptInActive(local_state));
   CreateLoginDisplayHost();
 
   // OOBE OptIn can only start if Onboarding is not completed yet.
-  EXPECT_TRUE(IsArcOobeOptInActive());
+  EXPECT_TRUE(IsArcOobeOptInActive(local_state));
 
   // Set a version for the Onboarding to indicate that the user completed the
   // onboarding flow.
-  user_manager::KnownUser(g_browser_process->local_state())
+  user_manager::KnownUser(&local_state)
       .SetOnboardingCompletedVersion(account_id, version_info::GetVersion());
-  EXPECT_FALSE(IsArcOobeOptInActive());
+  EXPECT_FALSE(IsArcOobeOptInActive(local_state));
 
   // Consolidated Consent wizard but Onboarding flow completed.
   login_display_host()->StartWizard(
       ash::ConsolidatedConsentScreenView::kScreenId);
-  EXPECT_FALSE(IsArcOobeOptInActive());
+  EXPECT_FALSE(IsArcOobeOptInActive(local_state));
 }
 
 using DemoSetupFlowArcOptInTest = ArcOobeTest;
@@ -880,7 +902,8 @@ TEST_P(DemoSetupFlowArcOptInTest, NoTermsOfServiceOobeNegotiationNeeded) {
   DisableDBusForProfileManager();
   CreateLoginDisplayHost();
   EXPECT_FALSE(IsArcDemoModeSetupFlow());
-  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded());
+  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded(
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state())));
 }
 
 TEST_P(DemoSetupFlowArcOptInTest, TermsOfServiceOobeNegotiationNeeded) {
@@ -893,7 +916,8 @@ TEST_P(DemoSetupFlowArcOptInTest, TermsOfServiceOobeNegotiationNeeded) {
       ->GetWizardController()
       ->SimulateDemoModeSetupForTesting();
   EXPECT_TRUE(IsArcDemoModeSetupFlow());
-  EXPECT_TRUE(IsArcTermsOfServiceOobeNegotiationNeeded());
+  EXPECT_TRUE(IsArcTermsOfServiceOobeNegotiationNeeded(
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state())));
 }
 
 TEST_P(DemoSetupFlowArcOptInTest,
@@ -908,7 +932,8 @@ TEST_P(DemoSetupFlowArcOptInTest,
       ->GetWizardController()
       ->SimulateDemoModeSetupForTesting();
   EXPECT_TRUE(IsArcDemoModeSetupFlow());
-  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded());
+  EXPECT_FALSE(IsArcTermsOfServiceOobeNegotiationNeeded(
+      CHECK_DEREF(TestingBrowserProcess::GetGlobal()->local_state())));
 }
 
 using ChromeUnaffiliatedDevicesArcRestrictionTest = ChromeArcUtilTest;

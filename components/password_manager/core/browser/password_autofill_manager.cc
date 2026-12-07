@@ -60,6 +60,7 @@
 #include "components/password_manager/core/browser/password_manager_util.h"
 #include "components/password_manager/core/browser/password_manual_fallback_flow.h"
 #include "components/password_manager/core/browser/password_manual_fallback_metrics_recorder.h"
+#include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/password_suggestion_flow.h"
 #include "components/password_manager/core/browser/password_suggestion_generator.h"
 #include "components/password_manager/core/browser/password_ui_utils.h"
@@ -364,7 +365,7 @@ void PasswordAutofillManager::DidSelectSuggestion(
       // leaking sensitive data to the renderer without user confirmation.
       return;
     }
-    size_t password_length = payload.backup_password.value().length();
+    size_t password_length = payload.backup_password->size();
     password_manager_driver_->PreviewSuggestion(
         payload.username, std::u16string(password_length, '*'));
     return;
@@ -446,10 +447,12 @@ void PasswordAutofillManager::DidAcceptSuggestion(
           signin_metrics::AccessPoint::kAutofillDropdown);
       break;
     case autofill::SuggestionType::kPendingStateTrustedVaultError:
-      // TODO(crbug.com/570520925): Use kPasswordAutofillDropdown once added.
+      metrics_util::LogPasswordSuggestionSelected(
+          PasswordDropdownSelectedOption::kUnlockTrustedVault,
+          password_client_->IsOffTheRecord());
       password_client_->StartTrustedVaultKeyRetrieval(
           trusted_vault::TrustedVaultUserActionTriggerForUMA::
-              kPasswordManagerSettings);
+              kPasswordAutofillDropdown);
       break;
     case autofill::SuggestionType::kIdentityCredential: {
       if (const autofill::IdentityCredentialDelegate*
@@ -625,7 +628,10 @@ void PasswordAutofillManager::OnAddPasswordFillData(
         fill_data.preferred_login);
   }
 
-  if (!autofill_client_ || autofill_client_->GetAutofillSuggestions().empty()) {
+  if (!autofill_client_ || autofill_client_->GetAutofillSuggestions().empty() ||
+      !password_manager_driver_->CanShowAutofillUi() || !last_session_id_ ||
+      last_session_id_ !=
+          autofill_client_->GetSessionIdForCurrentAutofillSuggestions()) {
     return;
   }
   UpdatePopup(GetSuggestions(
@@ -891,9 +897,10 @@ void PasswordAutofillManager::FillSuggestion(
     metrics_util::LogFillSuggestionGroupedMatchAccepted(
         password_and_metadata.is_grouped_affiliation);
   }
-  password_manager_driver_->FillSuggestion(password_and_metadata.username_value,
-                                           password_and_metadata.password_value,
-                                           base::DoNothing());
+  password_manager_driver_->FillSuggestion(
+      password_and_metadata.username_value,
+      PasswordString(std::u16string(password_and_metadata.password_value)),
+      base::DoNothing());
   password_client_->GetUndoPasswordChangeController()->OnSuggestionSelected(
       password_and_metadata);
 }
@@ -907,7 +914,9 @@ void PasswordAutofillManager::FillBackupSuggestion(
 
   autofill::PasswordAndMetadata password_and_metadata;
   password_and_metadata.username_value = payload.username;
-  password_and_metadata.backup_password_value = payload.backup_password;
+  // OnSuggestionSelected() only checks whether `backup_password_value` is
+  // present, so avoid decrypting the password into an unzeroed string.
+  password_and_metadata.backup_password_value.emplace();
   password_client_->GetUndoPasswordChangeController()->OnSuggestionSelected(
       password_and_metadata);
 }
@@ -1090,8 +1099,9 @@ std::vector<autofill::Suggestion> PasswordAutofillManager::GetSuggestions(
 
     auto suggestion_details = Suggestion::PasswordSuggestionDetails(
         proactive_recovery_login->username_value,
-        proactive_recovery_login->password_value,
-        proactive_recovery_login->backup_password_value.value(),
+        PasswordString(std::move(proactive_recovery_login->password_value)),
+        PasswordString(
+            std::move(proactive_recovery_login->backup_password_value.value())),
         proactive_recovery_login->realm,
         proactive_recovery_login->is_grouped_affiliation);
     return suggestion_generator_.GetProactiveRecoverySuggestions(

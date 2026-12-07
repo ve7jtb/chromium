@@ -11,6 +11,7 @@ import '//resources/cr_elements/cr_radio_button/cr_radio_button.js';
 import '//resources/cr_elements/cr_radio_group/cr_radio_group.js';
 
 import type {CrDialogElement} from '//resources/cr_elements/cr_dialog/cr_dialog.js';
+import {assertNotReachedCase} from 'chrome://resources/js/assert.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
@@ -142,7 +143,8 @@ export class CastFeedbackUiElement extends CrLitElement {
     this.sufficientFeedback_ = this.computeSufficientFeedback_();
   }
 
-  override firstUpdated() {
+  override firstUpdated(changedProperties: PropertyValues<this>) {
+    super.firstUpdated(changedProperties);
     this.shadowRoot.querySelector('#send-logs a')!.addEventListener(
         'click', event => {
           event.preventDefault();
@@ -158,8 +160,12 @@ export class CastFeedbackUiElement extends CrLitElement {
             this.comments_);
       case FeedbackType.DISCOVERY:
         return Boolean(this.visibleInSetup_ || this.comments_);
-      default:
+      case FeedbackType.BUG:
+      case FeedbackType.FEATURE_REQUEST:
+      case FeedbackType.OTHER:
         return Boolean(this.comments_);
+      default:
+        assertNotReachedCase(this.feedbackType_);
     }
   }
 
@@ -168,8 +174,12 @@ export class CastFeedbackUiElement extends CrLitElement {
       case FeedbackType.MIRRORING_QUALITY:
       case FeedbackType.DISCOVERY:
         return false;
-      default:
+      case FeedbackType.BUG:
+      case FeedbackType.FEATURE_REQUEST:
+      case FeedbackType.OTHER:
         return true;
+      default:
+        assertNotReachedCase(this.feedbackType_);
     }
   }
 
@@ -205,9 +215,13 @@ export class CastFeedbackUiElement extends CrLitElement {
         append('Network Description', this.networkDescription_);
         append('Comments', this.comments_);
         break;
-      default:
+      case FeedbackType.BUG:
+      case FeedbackType.FEATURE_REQUEST:
+      case FeedbackType.OTHER:
         parts.push(this.comments_);
         break;
+      default:
+        assertNotReachedCase(this.feedbackType_);
     }
 
     const feedback: chrome.feedbackPrivate.FeedbackInfo = {

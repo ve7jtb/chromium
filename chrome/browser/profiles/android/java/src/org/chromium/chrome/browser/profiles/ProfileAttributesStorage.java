@@ -18,6 +18,7 @@ import org.chromium.google_apis.gaia.GaiaId;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Java counterpart of the C++ {@code ProfileAttributesStorage}, which includes the profiles that
@@ -25,6 +26,51 @@ import java.util.List;
  */
 @NullMarked
 public class ProfileAttributesStorage {
+    /** Summary of a profile in {@link ProfileAttributesStorage}. */
+    public static final class ProfileSummary {
+        private final String mBaseName;
+        private final String mProfileToken;
+        private final String mName;
+
+        public ProfileSummary(String baseName, String profileToken, String name) {
+            mBaseName = baseName;
+            mProfileToken = profileToken;
+            mName = name;
+        }
+
+        /** Returns the base name of the profile directory (e.g. "Default", "Profile 1"). */
+        public String getBaseName() {
+            return mBaseName;
+        }
+
+        /**
+         * Returns a string uniquely identifying the regular {@link Profile} that can be later used
+         * to retrieve the Profile.
+         */
+        public String getProfileToken() {
+            return mProfileToken;
+        }
+
+        /** Returns the name to display for the profile (e.g. "<given name>", "Person 1", etc.). */
+        public String getName() {
+            return mName;
+        }
+
+        @Override
+        public boolean equals(@Nullable Object other) {
+            if (this == other) return true;
+            if (!(other instanceof ProfileSummary that)) return false;
+            return mBaseName.equals(that.mBaseName)
+                    && mProfileToken.equals(that.mProfileToken)
+                    && mName.equals(that.mName);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(mBaseName, mProfileToken, mName);
+        }
+    }
+
     /** Observer of the profiles, mirroring C++ {@code ProfileAttributesStorageObserver}. */
     public interface Observer {
         default void onProfileAdded(String profilePath) {}
@@ -32,6 +78,9 @@ public class ProfileAttributesStorage {
         default void onProfileWasRemoved(String profilePath) {}
 
         default void onProfileAuthInfoChanged(String profilePath) {}
+
+        /** Called when the name returned by {@code ProfileAttributesEntry#getName()} changes. */
+        default void onProfileNameChanged(String profilePath) {}
 
         default void onProfileIsOmittedChanged(String profilePath) {}
     }
@@ -59,6 +108,29 @@ public class ProfileAttributesStorage {
     /** Returns one entry per known profile, in no particular order. */
     List<ProfileAttributesEntry> getAllProfilesAttributes() {
         return ProfileAttributesStorageJni.get().getAllProfilesAttributes();
+    }
+
+    /** Returns a unique name that can be assigned to a newly created profile. */
+    public String chooseNameForNewProfile() {
+        return ProfileAttributesStorageJni.get().chooseNameForNewProfile();
+    }
+
+    /**
+     * Returns a list of {@link ProfileSummary}, skipping omitted profiles. Each entry corresponds
+     * to a known profile.
+     */
+    public List<ProfileSummary> getSummariesForAllProfiles() {
+        List<ProfileSummary> summaries = new ArrayList<>();
+        for (ProfileAttributesEntry entry : getAllProfilesAttributes()) {
+            if (entry.isOmitted()) continue;
+            String baseName = entry.getBaseName();
+            String profileToken = entry.getProfileToken();
+            String name = entry.getName();
+            if (baseName != null && profileToken != null && name != null) {
+                summaries.add(new ProfileSummary(baseName, profileToken, name));
+            }
+        }
+        return summaries;
     }
 
     /**
@@ -115,6 +187,11 @@ public class ProfileAttributesStorage {
     }
 
     @CalledByNative
+    void onProfileNameChanged(@JniType("std::string") String profilePath) {
+        for (Observer observer : mObservers) observer.onProfileNameChanged(profilePath);
+    }
+
+    @CalledByNative
     void onProfileIsOmittedChanged(@JniType("std::string") String profilePath) {
         for (Observer observer : mObservers) observer.onProfileIsOmittedChanged(profilePath);
     }
@@ -123,5 +200,8 @@ public class ProfileAttributesStorage {
     interface Natives {
         @JniType("std::vector<jni_zero::ScopedJavaLocalRef<jobject>>")
         List<ProfileAttributesEntry> getAllProfilesAttributes();
+
+        @JniType("std::u16string")
+        String chooseNameForNewProfile();
     }
 }

@@ -64,7 +64,6 @@
 <translation id="1722488837206509557">Assim, você pode selecionar os dispositivos disponíveis e mostrar conteúdo neles.</translation>
 <translation id="1733725117201708356">O Chromium vai excluir os dados de navegação em breve</translation>
 <translation id="1736443181683099871">O Chromium vai tentar fazer upgrade das navegações para HTTPS</translation>
-<translation id="1736662517232558588">Dados do Chromium apagados</translation>
 <translation id="1745121272106313518">O Chromium será reiniciado em <ph name="REMAINING_TIME" /></translation>
 <translation id="1749104137266986751">Quando HTTPS não está disponível, o Chromium usa uma conexão sem segurança sem nenhum aviso</translation>
 <translation id="1774152462503052664">Permitir que o Chromium seja executado em segundo plano</translation>
@@ -75,6 +74,7 @@
 <translation id="1820835682567584003">O Chromium está tentando <ph name="AUTHENTICATION_PURPOSE" /></translation>
 <translation id="1828328511398219809">A conta <ph name="EXISTING_USER" /> já está conectada. Para manter a navegação separada, faça login no Chromium no seu perfil como <ph name="USER_EMAIL_ADDRESS" />. Você também terá acesso às suas extensões e muito mais do <ph name="DEVICE" />.</translation>
 <translation id="183031085822326697">Na próxima vez que você abrir o Chromium no seu <ph name="DEVICE_TYPE" />, vai aparecer uma mensagem para usar o Gerenciador de Senhas do Google.</translation>
+<translation id="1833464938462854539">Para voltar sempre aos sites que você adicionou aos favoritos, leia o QR code com a câmera do seu celular para fazer login no Chromium.</translation>
 <translation id="1838374766361614909">Limpar pesquisa</translation>
 <translation id="18552579716432081">Para excluir apenas os dados de navegação deste dispositivo e mantê-los na sua Conta do Google, <ph name="BEGIN_LINK" />saia do Chromium<ph name="END_LINK" />.</translation>
 <translation id="1857749206890802997">Baixe o Chromium no seu celular para abrir ou criar novos grupos de guias em qualquer lugar.</translation>
@@ -117,6 +117,7 @@
 <translation id="2174917724755363426">A instalação não foi concluída. Tem certeza de que quer cancelar?</translation>
 <translation id="2185166961232948079">Chromium - Login na rede - <ph name="PAGE_TITLE" /></translation>
 <translation id="2190166659037789668">Erro na verificação de atualização: <ph name="UPDATE_CHECK_ERROR" />.</translation>
+<translation id="2197044454642338662">Quando você usa a mesma conta do Chromium em todos os seus dispositivos, pode aproveitar mais seus dados e continuar de onde parou.</translation>
 <translation id="2199210295479376551">Remover conta do Chromium</translation>
 <translation id="2199625713624030299">Fechar a Pesquisa no Chrome</translation>
 <translation id="2209877494277346829">Isolar o Chromium de outros apps</translation>
@@ -142,6 +143,7 @@
 <translation id="2425157128016763890">Clique no botão Resumir para compartilhar este documento com o Gemini no Chromium, assim você recebe uma visão geral rápida e pode fazer perguntas complementares</translation>
 <translation id="2440750600860946460">Com as <ph name="BEGIN_LINK" />ferramentas do Chromium<ph name="END_LINK" />, você pode navegar com segurança e ficar no controle</translation>
 <translation id="2449487342837813167">A conta <ph name="EXISTING_USER" /> já está conectada. Para manter sua navegação separada, faça login no Chromium no seu perfil como <ph name="USER_EMAIL_ADDRESS" />. Você também terá acesso a senhas e muito mais em todos os seus dispositivos.</translation>
+<translation id="2450352156071813659">Para usar suas senhas salvas em vários dispositivos, leia o QR code com a câmera do seu celular para fazer login no Chromium.</translation>
 <translation id="2451727308784734061">Use o atalho para acessar rapidamente o Gerenciador de senhas. Você pode mover o atalho para a tela inicial ou para o Acesso rápido aos apps do seu computador.</translation>
 <translation id="2478295928299953161">O Chromium será fechado em breve</translation>
 <translation id="2483889755041906834">No Chromium</translation>
@@ -352,6 +354,7 @@
 <translation id="4746050847053251315">Sair do Chromium mesmo assim?</translation>
 <translation id="4748217263233248895">Uma atualização de segurança especial para o Chromium acabou de ser aplicada. Reinicie agora, e suas guias serão restauradas.</translation>
 <translation id="4771701986670315895">Você não visitou os sites recentemente. O Chromium removeu <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> e outras <ph name="COUNT" />.</translation>
+<translation id="4780594963498128279">Aproveite melhor as informações salvas no Chromium</translation>
 <translation id="4786083865378785874">Se o Gemini no Chromium estiver aberto, o painel lateral ficará aberto ao criar novas guias</translation>
 <translation id="479167709087336770">Esta opção usa o mesmo corretor ortográfico usado na Pesquisa Google. O texto digitado no navegador é enviado para o Google. É possível alterar esse comportamento nas configurações a qualquer momento.</translation>
 <translation id="4814736265800133385">Usar o Chromium sem uma conta</translation>
@@ -417,6 +420,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="5595526984151073167">{NUM_TABS,plural, =1{Compartilhar guia com a Pesquisa}one{Compartilhar # guia com a Pesquisa}other{Compartilhar # guias com a Pesquisa}}</translation>
 <translation id="5596063723521813107">{COUNT,plural, =1{O administrador exige que você reinicie o Chromium para que uma atualização seja feita. Sua janela isolada não será reaberta.}one{O administrador exige que você reinicie o Chromium para que uma atualização seja feita. # janela isolada não será reaberta.}other{O administrador exige que você reinicie o Chromium para que uma atualização seja feita. # janelas isoladas não serão reabertas.}}</translation>
 <translation id="5596627076506792578">Mais opções</translation>
+<translation id="5602727230429365683">Você está perdendo novos recursos e correções de segurança. Para atualizar o Chromium, use o gerenciador de pacotes.</translation>
 <translation id="5608863008645990586">Mudar para o Gemini Enterprise gerenciado por <ph name="DOMAIN" /></translation>
 <translation id="5614149501995591823">Uma <ph name="IMPORTANT_UPDATE" /> está pronta. Você pode reiniciar agora ou configurar o Chromium para atualizar na próxima vez que a tela ficar ligada e sem uso por <ph name="IDLE_DURATION" />.</translation>
 <translation id="5623402015214259806">{0,plural, =0{Uma atualização do Chromium está disponível}=1{Uma atualização do Chromium está disponível}one{Uma atualização do Chromium está disponível há # dia}other{Uma atualização do Chromium está disponível há # dias}}</translation>
@@ -449,6 +453,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="5924017743176219022">Conectando-se à Internet...</translation>
 <translation id="5941711191222866238">Minimizar</translation>
 <translation id="5953657885167112863">Deixe o Chromium do seu jeito</translation>
+<translation id="5959107183803051449">Você pode gerenciar sua conta no Chromium a qualquer momento usando este menu.</translation>
 <translation id="5960071705175224773">Suas configurações foram alteradas por um app desconhecido</translation>
 <translation id="5986585015444752010">{COUNT,plural, =1{A organização vai fechar o Chromium automaticamente se ele não for usado por 1 minuto.}one{A organização vai fechar o Chromium automaticamente se ele não for usado por # minuto.}other{A organização vai fechar o Chromium automaticamente se ele não for usado por # minutos.}}</translation>
 <translation id="5990360079535151574">O botão "Tarefas Contextuais" na barra de ferramentas reabre o painel para você fazer perguntas enquanto navega</translation>
@@ -600,7 +605,7 @@ Exclua alguns dos favoritos da sua conta para poder salvar novos. Se você sair 
 <translation id="7288567540154601580">Guias e extensões</translation>
 <translation id="7295544978856094497">{NUM_EXTENSIONS,plural, =1{O Chromium recomenda que você a remova}one{O Chromium recomenda que você a remova}other{O Chromium recomenda que você as remova}}</translation>
 <translation id="7296334833518879294">Para compartilhar o áudio, abra os Ajustes do Sistema e permita a opção "Somente gravação do áudio do sistema" para o Chromium. Depois, é necessário reiniciar o Chromium.</translation>
-<translation id="7299899569525778554">Pesquisar no computador</translation>
+<translation id="7299899569525778554">Pesquisa no computador</translation>
 <translation id="731795002583552498">Atualizando o Chromium</translation>
 <translation id="7318036098707714271">Seu arquivo de preferências foi corrompido ou não é válido. O Chromium não conseguiu recuperar suas configurações.</translation>
 <translation id="7324051657739063017">Você pode reabrir as Tarefas Contextuais para fazer perguntas enquanto navega</translation>

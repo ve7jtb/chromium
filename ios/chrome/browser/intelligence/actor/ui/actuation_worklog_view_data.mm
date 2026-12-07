@@ -125,6 +125,18 @@ constexpr NSUInteger kMaxColumnActionCount = 3;
       accessoryItem:nil];
 }
 
++ (instancetype)labeledFreeformItemWithTitle:(NSString*)title
+                                        text:(NSString*)text
+                                        icon:(UIImage*)icon {
+  CHECK(text.length);
+  return [[ActuationWorklogItem alloc]
+      initWithTitle:title
+           subtitle:text
+               icon:icon
+              style:ActuationWorklogItemStyle::kLabeledFreeform
+      accessoryItem:nil];
+}
+
 @end
 
 @implementation ActuationWorklogChip
@@ -175,17 +187,21 @@ constexpr NSUInteger kMaxColumnActionCount = 3;
                        title:(NSString*)title
                     subtitle:(NSString*)subtitle
                      actions:(NSArray<ActuationInterventionAction*>*)actions {
-  CHECK_GT(actions.count, 0u);
   switch (type) {
     case ActuationInterventionType::kCard:
       CHECK(title);
       CHECK_EQ(actions.count, 1u);
       break;
     case ActuationInterventionType::kRow:
+      CHECK_GT(actions.count, 0u);
       CHECK_LE(actions.count, kMaxRowActionCount);
       break;
     case ActuationInterventionType::kColumn:
+      CHECK_GT(actions.count, 0u);
       CHECK_LE(actions.count, kMaxColumnActionCount);
+      break;
+    case ActuationInterventionType::kInput:
+      CHECK_EQ(actions.count, 0u);
       break;
   }
 
@@ -230,20 +246,40 @@ constexpr NSUInteger kMaxColumnActionCount = 3;
            actions:actions];
 }
 
++ (instancetype)inputItem {
+  return [[ActuationInterventionData alloc]
+      initWithType:ActuationInterventionType::kInput
+             title:nil
+          subtitle:nil
+           actions:@[]];
+}
+
 @end
 
 @implementation ActuationHeaderContent
 
 - (instancetype)initWithTitle:(NSString*)title
                      subtitle:(NSString*)subtitle
-                  primaryItem:(IntelligenceHeaderItem*)primaryItem {
+                  primaryItem:(IntelligenceHeaderItem*)primaryItem
+               secondaryItems:
+                   (NSArray<IntelligenceHeaderItem*>*)secondaryItems {
   self = [super init];
   if (self) {
     _title = [title copy];
     _subtitle = [subtitle copy];
     _primaryItem = primaryItem;
+    _secondaryItems = [secondaryItems copy];
   }
   return self;
+}
+
+- (instancetype)initWithTitle:(NSString*)title
+                     subtitle:(NSString*)subtitle
+                  primaryItem:(IntelligenceHeaderItem*)primaryItem {
+  return [self initWithTitle:title
+                    subtitle:subtitle
+                 primaryItem:primaryItem
+              secondaryItems:nil];
 }
 
 @end

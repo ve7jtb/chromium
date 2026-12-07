@@ -34,7 +34,9 @@ void ExclusiveAccessContextAndroid::SetBubbleForTesting(  // IN-TEST
 }
 
 void ExclusiveAccessContextAndroid::Destroy(JNIEnv* env) {
-  Java_ExclusiveAccessContext_destroy(env, java_context_);
+  if (java_context_) {
+    Java_ExclusiveAccessContext_destroy(env, java_context_);
+  }
 }
 
 Profile* ExclusiveAccessContextAndroid::GetProfile() {
@@ -58,6 +60,10 @@ void ExclusiveAccessContextAndroid::EnterFullscreen(
       env, java_context_, fullscreen_tab_params.display_id,
       fullscreen_tab_params.prefers_navigation_bar,
       fullscreen_tab_params.prefers_status_bar);
+
+  if (suppress_bubble_updates_) {
+    return;
+  }
 
   auto params = ExclusiveAccessBubbleParams{origin, bubble_type};
   if (!exclusive_access_bubble_) {

@@ -386,7 +386,7 @@ packager_builder(
     name = "rts-model-packager",
     description_html = "Builds and packages the Regression Test Selection (RTS) model daily.",
     executable = "recipe:chromium_rts/create_model",
-    schedule = "0 9 * * *",  # at 1AM or 2AM PT (depending on DST), once a day.
+    schedule = "0 6 * * *",  # at 10PM or 11PM PT (depending on DST), once a day.
     triggered_by = [],
     builderless = False,
     cores = None,
@@ -395,7 +395,8 @@ packager_builder(
         short_name = "create-model",
     ),
     contact_team_email = "chrome-test-infra-mx@google.com",
-    execution_timeout = 10 * time.hour,
+    # TODO(crbug.com/586929050): Tighten back down once create-model is faster.
+    execution_timeout = 12 * time.hour,
     notifies = [
         luci.notifier(
             name = "rts-model-packager-notifier",
@@ -423,45 +424,66 @@ ci.builder(
 
 luci.bucket(
     name = "ssci",
-    acls = [
-        acl.entry(
+    bindings = [
+        luci.binding(
             roles = [
-                acl.BUILDBUCKET_READER,
-                acl.SCHEDULER_READER,
+                "role/buildbucket.reader",
+                "role/scheduler.reader",
             ],
             groups = "all",
         ),
-        acl.entry(
-            roles = [acl.SCHEDULER_OWNER],
+        luci.binding(
+            roles = "role/scheduler.owner",
             groups = ["mdb/chrome-troopers", "mdb/chops-security-oncallers"],
         ),
     ],
 )
 
-ci.builder(
-    name = "chromium-ssci-linux-amd64",
-    # TODO(b/464370790): Move this to CI bucket when recipe development is complete.
-    bucket = "ssci",
-    description_html = "Triggers Crowbar workflows on chromium/src.",
-    executable = "recipe:chromium/crowbar",
-    # TODO(b/464370790): Make this a routine job (regular update) and CI
-    # triggered job (after submitting a CL modifying Crowbar spec) in the prod
-    # pool when recipe development is complete.
-    schedule = "triggered",
-    triggered_by = [],
-    pool = "luci.chromium.provenance.ci",
-    builderless = False,
-    cores = None,
-    os = os.LINUX_ANY,
-    console_view_entry = consoles.console_view_entry(
-        category = "packager|crowbar",
-        short_name = "ssci",
-    ),
-    contact_team_email = "chops-security-core@google.com",
-    properties = {
-        "crowbar_role": "ROLE_CI_BUILDER",
-    },
-    service_account = "chromium-roller@chops-crowbar.iam.gserviceaccount.com",
-    shadow_pool = None,
-    shadow_service_account = None,
+def crowbar_ci_builder(*, crowbar_role, **kwargs):
+    return ci.builder(
+        bucket = "ssci",
+        executable = "recipe:chromium/crowbar",
+        # TODO(b/464370790): Enable poller / routine schedules after verifying
+        # end-to-end functionality.
+        schedule = "triggered",
+        triggered_by = [],
+        pool = "luci.chromium.provenance.ci",
+        builderless = False,
+        cores = None,
+        os = os.LINUX_ANY,
+        caches = [
+            swarming.cache(
+                name = "crowbar",
+                path = "crowbar",
+            ),
+        ],
+        console_view_entry = consoles.console_view_entry(
+            category = "packager|crowbar",
+        ),
+        contact_team_email = "chops-security-core@google.com",
+        properties = {
+            "crowbar_role": crowbar_role,
+        },
+        service_account = "chromium-roller@chops-crowbar.iam.gserviceaccount.com",
+        shadow_pool = None,
+        shadow_service_account = None,
+        **kwargs
+    )
+
+crowbar_ci_builder(
+    name = "crowbar-builder-linux-amd64",
+    description_html = "Builds Crowbar packages and reconciles checked-in third-party code on chromium/src.",
+    crowbar_role = "ROLE_CI_BUILDER",
+)
+
+crowbar_ci_builder(
+    name = "crowbar-resolver-linux-amd64",
+    description_html = "Resolves latest upstream releases of Crowbar packages on chromium/src.",
+    crowbar_role = "ROLE_CI_RESOLVER",
+)
+
+crowbar_ci_builder(
+    name = "crowbar-promoter-linux-amd64",
+    description_html = "Promotes mature upstreams of Crowbar packages on chromium/src.",
+    crowbar_role = "ROLE_CI_PROMOTER",
 )

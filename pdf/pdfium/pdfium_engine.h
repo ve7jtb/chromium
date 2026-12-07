@@ -78,6 +78,10 @@
 #include "services/screen_ai/public/mojom/screen_ai_service.mojom-forward.h"
 #endif
 
+namespace base::i18n {
+enum class StringSearchSensitivity;
+}  // namespace base::i18n
+
 namespace blink {
 class WebInputEvent;
 class WebKeyboardEvent;
@@ -159,6 +163,21 @@ class PDFiumEngine : public DocumentLoader::Client,
   // are done).
   // Exposed for testing.
   enum class FocusElementType { kNone, kDocument, kPage };
+
+  // A word in the document's text and where it is drawn on screen.
+  struct WordInfo {
+    std::u16string text;
+
+    // The PostScript name of the font the word starts in, without a subset
+    // tag. Can be empty, and need not name a font this system has.
+    std::string font_name;
+
+    // The size of that font on screen, in device pixels.
+    float font_size = 0;
+
+    // The left end of the word's baseline, in device coordinates.
+    gfx::PointF baseline_origin;
+  };
 
   // Named destination in a document.
   struct NamedDestination {
@@ -305,6 +324,12 @@ class PDFiumEngine : public DocumentLoader::Client,
   void HandleAccessibilityAction(const AccessibilityActionData& action_data);
 
   std::string GetLinkAtPosition(const gfx::PointF& point);
+
+  // Returns the word of the document's text at `point`, or nullopt if there is
+  // no word there. This is the word that a double click at `point` selects,
+  // but this does not change the selection. `point` must be in device
+  // coordinates. Virtual to support testing.
+  virtual std::optional<WordInfo> GetWordAtPoint(const gfx::PointF& point);
 
   // Checks the permissions associated with this document.
   virtual bool HasPermission(DocumentPermission permission) const;
@@ -954,7 +979,7 @@ class PDFiumEngine : public DocumentLoader::Client,
 
   // Search a page ourself using ICU.
   void SearchUsingICU(const std::u16string& term,
-                      bool case_sensitive,
+                      base::i18n::StringSearchSensitivity sensitivity,
                       bool first_search,
                       int char_to_start_searching_from,
                       int last_char_index_to_search,
@@ -1002,6 +1027,11 @@ class PDFiumEngine : public DocumentLoader::Client,
 
   void OnSingleClick(int page_index, int char_index);
   void OnMultipleClick(int click_count, int page_index, int char_index);
+  // Returns what OnMultipleClick() selects: the word around the character for
+  // a double click, and its line for more clicks.
+  PDFiumRange GetMultipleClickRange(int click_count,
+                                    int page_index,
+                                    int char_index);
   // Internal version of `OnTextOrLinkAreaClick()` that takes a PointData
   // instead of a point.
   void OnTextOrLinkAreaClickInternal(const PointData& point_data,

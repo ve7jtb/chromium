@@ -273,18 +273,17 @@ interface SmartCardConnection {
   BeginTransaction() => (SmartCardTransactionResult result);
 };
 
-// An interface for notifying that either:
-// - the connection has been just used to transfer data (via calling the method)
-// - the connection should be severed (via closing the pipe)
-interface SmartCardConnectionWatcher {
-  // Notifies the browser about smart card transmissions.
-  NotifyConnectionUsed();
+// Receives the result of a SmartCardContext.Release() call after the context's
+// pipe has closed.
+interface SmartCardContextReleaseObserver {
+  // Called once when releasing the context finishes.
+  DidRelease(SmartCardResult result);
 };
 
 // An interface to a valid context in a PC/SC (winscard.h) provider.
 //
-// Dropping a remote of this interface equates to calling SCardReleaseContext()
-// on the corresponding PC/SC provider.
+// Dropping an unreleased remote of this interface also releases the
+// underlying PC/SC context.
 interface SmartCardContext {
   // Returns a list of currently available readers on the system.
   ListReaders() => (SmartCardListReadersResult result);
@@ -302,9 +301,16 @@ interface SmartCardContext {
   // Establishes a connection to the specified reader.
   Connect(string reader,
           SmartCardShareMode share_mode,
-          SmartCardProtocols preferred_protocols,
-          pending_remote<SmartCardConnectionWatcher>? connection_watcher)
+          SmartCardProtocols preferred_protocols)
       => (SmartCardConnectResult result);
+
+  // Releases the context, invalidating its handle in the PC/SC provider, and
+  // notifies `observer` with the result. Closes this pipe immediately so no
+  // further methods can be invoked on this interface.
+  //
+  // Callers should disconnect open connections first. What happens to
+  // connections that are still open is backend-defined.
+  Release(pending_remote<SmartCardContextReleaseObserver> observer);
 };
 
 // An interface to establish contexts with a PC/SC (winscard.h) provider.

@@ -436,6 +436,8 @@
   E_CPONLY(kColorNewTabPageModuleIconContainerBackground) \
   E_CPONLY(kColorNewTabPageModuleItemBackground) \
   E_CPONLY(kColorNewTabPageModuleItemBackgroundHovered) \
+  E_CPONLY(kColorNewTabPageModuleLaunchpadSuccessBackground) \
+  E_CPONLY(kColorNewTabPageModuleLaunchpadSuccessForeground) \
   E_CPONLY(kColorNewTabPageModuleScrollButtonBackground) \
   E_CPONLY(kColorNewTabPageModuleScrollButtonBackgroundHovered) \
   E_CPONLY(kColorNewTabPageModuleTabGroupsGrey) \
@@ -569,6 +571,7 @@
   E_CPONLY(kColorOmniboxSecurityChipText) \
   E_CPONLY(kColorOmniboxSelectionBackground) \
   E_CPONLY(kColorOmniboxSelectionForeground) \
+  E_CPONLY(kColorOmniboxSuperGIconBackground) \
   E_CPONLY(kColorOmniboxText) \
   E_CPONLY(kColorOmniboxTextDimmed) \
   /* Organizer Panel colors. */ \
@@ -903,6 +906,10 @@
   E_CPONLY(kColorSettingsSectionBackground) \
   E_CPONLY(kColorSettingsRowBackgroundHovered) \
   E_CPONLY(kColorSettingsRowBackgroundActive) \
+  /* Related Settings button colors. */ \
+  E_CPONLY(kColorSettingsRelatedButtonBackground) \
+  E_CPONLY(kColorSettingsRelatedButtonBackgroundHovered) \
+  E_CPONLY(kColorSettingsRelatedButtonForeground) \
   /* Share-this-tab dialog colors. */ \
   E_CPONLY(kColorShareThisTabAudioToggleBackground) \
   E_CPONLY(kColorShareThisTabSourceViewBorder) \

@@ -220,13 +220,14 @@ void EmulationHandler::ResetWebContentsEmulation() {
   if (geolocation_overridden_) {
     ClearGeolocationOverride();
   }
+  if (focus_emulation_enabled_) {
+    SetFocusEmulationEnabled(false);
+  }
 }
 
 Response EmulationHandler::Disable() {
   ResetWebContentsEmulation();
   user_agent_ = std::string();
-  if (focus_emulation_enabled_)
-    SetFocusEmulationEnabled(false);
   prefers_color_scheme_ = "";
   prefers_reduced_motion_ = "";
   prefers_reduced_transparency_ = "";
@@ -787,6 +788,28 @@ Response EmulationHandler::SetDeviceMetricsOverride(
     }
   }
 
+  namespace ScrollbarTypeEnum =
+      Emulation::SetDeviceMetricsOverride::ScrollbarTypeEnum;
+  const std::string scrollbar_type_value =
+      scrollbar_type.value_or(ScrollbarTypeEnum::Default);
+  blink::mojom::ScrollbarTypeOverride scrollbar_type_override;
+  if (scrollbar_type_value == ScrollbarTypeEnum::Classic) {
+    scrollbar_type_override = blink::mojom::ScrollbarTypeOverride::kClassic;
+  } else if (scrollbar_type_value == ScrollbarTypeEnum::Overlay) {
+    scrollbar_type_override = blink::mojom::ScrollbarTypeOverride::kOverlay;
+  } else if (scrollbar_type_value == ScrollbarTypeEnum::Default) {
+    scrollbar_type_override =
+        mobile ? blink::mojom::ScrollbarTypeOverride::kOverlay
+               : blink::mojom::ScrollbarTypeOverride::kDefault;
+  } else {
+    return Response::InvalidParams("Invalid scrollbarType: " +
+                                   scrollbar_type_value);
+  }
+  if (!blink::IsScrollbarTypeOverrideSupported(scrollbar_type_override)) {
+    return Response::InvalidParams("scrollbarType '" + scrollbar_type_value +
+                                   "' is not supported on this platform");
+  }
+
   blink::DeviceEmulationParams params;
   params.screen_type = mobile ? blink::mojom::EmulatedScreenType::kMobile
                               : blink::mojom::EmulatedScreenType::kDesktop;
@@ -815,14 +838,7 @@ Response EmulationHandler::SetDeviceMetricsOverride(
     SetDevicePostureOverride(std::move(device_posture));
   }
 
-  if (mobile ||
-      (scrollbar_type &&
-       *scrollbar_type ==
-           Emulation::SetDeviceMetricsOverride::ScrollbarTypeEnum::Overlay)) {
-    params.force_android_overlay_scrollbar = true;
-  } else {
-    params.force_android_overlay_scrollbar = false;
-  }
+  params.scrollbar_type_override = scrollbar_type_override;
 
   params.force_viewport_meta =
       mobile ||
@@ -1049,9 +1065,10 @@ Response EmulationHandler::SetUserAgentOverride(
 }
 
 Response EmulationHandler::SetFocusEmulationEnabled(bool enabled) {
-  if (host_) {
-    host_->render_view_host()->GetWidget()->SetFocusEmulationEnabled(enabled);
+  if (!host_) {
+    return Response::InternalError();
   }
+  host_->render_view_host()->GetWidget()->SetFocusEmulationEnabled(enabled);
   if (enabled == focus_emulation_enabled_)
     return Response::FallThrough();
   focus_emulation_enabled_ = enabled;
@@ -1194,6 +1211,9 @@ Response EmulationHandler::SetDevicePostureOverride(
     std::unique_ptr<protocol::Emulation::DevicePosture> posture) {
   ASSIGN_OR_RETURN(blink::mojom::DevicePostureType posture_type,
                    DevicePostureTypeFromString(posture->GetType()));
+  if (!host_) {
+    return Response::InternalError();
+  }
   device_posture_emulation_enabled_ = true;
   GetWebContents()
       ->GetDevicePostureProvider()
@@ -1218,7 +1238,7 @@ Response EmulationHandler::ClearDevicePostureOverride() {
 Response EmulationHandler::SetDisplayFeaturesOverride(
     std::unique_ptr<protocol::Array<protocol::Emulation::DisplayFeature>>
         features) {
-  if (!host_->GetView()) {
+  if (!host_ || !host_->GetView()) {
     return Response::InternalError();
   }
 
@@ -1267,7 +1287,7 @@ Response EmulationHandler::SetDisplayFeaturesOverride(
 }
 
 Response EmulationHandler::ClearDisplayFeaturesOverride() {
-  if (!host_->GetView()) {
+  if (!host_ || !host_->GetView()) {
     return Response::InternalError();
   }
   host_->GetView()->DisableDisplayFeatureOverrideForEmulation();

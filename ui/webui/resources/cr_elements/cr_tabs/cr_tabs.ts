@@ -71,7 +71,8 @@ export class CrTabsElement extends CrLitElement {
     this.isRtl_ = this.matches(':host-context([dir=rtl]) cr-tabs');
   }
 
-  override firstUpdated() {
+  override firstUpdated(changedProperties: PropertyValues<this>) {
+    super.firstUpdated(changedProperties);
     this.setAttribute('role', 'tablist');
     this.addEventListener('keydown', this.onKeyDown_.bind(this));
   }
@@ -162,7 +163,7 @@ export class CrTabsElement extends CrLitElement {
   private onIndicatorTransitionEnd_(event: Event) {
     const indicator = event.target as HTMLElement;
     indicator.classList.replace('expand', 'contract');
-    indicator.style.transform = `translateX(0) scaleX(1)`;
+    indicator.style.transform = 'translateX(0) scaleX(1)';
   }
 
   protected onTabClick_(e: Event) {

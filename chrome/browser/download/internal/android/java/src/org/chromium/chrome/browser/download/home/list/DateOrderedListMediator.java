@@ -25,7 +25,6 @@ import org.chromium.chrome.browser.download.home.FaviconProvider;
 import org.chromium.chrome.browser.download.home.JustNowProvider;
 import org.chromium.chrome.browser.download.home.OfflineItemSource;
 import org.chromium.chrome.browser.download.home.filter.BlockedSensitiveOfflineItemFilter;
-import org.chromium.chrome.browser.download.home.filter.DangerousOfflineItemFilter;
 import org.chromium.chrome.browser.download.home.filter.DeleteUndoOfflineItemFilter;
 import org.chromium.chrome.browser.download.home.filter.Filters.FilterType;
 import org.chromium.chrome.browser.download.home.filter.InvalidStateOfflineItemFilter;
@@ -42,6 +41,7 @@ import org.chromium.chrome.browser.download.home.list.mutator.DateOrderedListMut
 import org.chromium.chrome.browser.download.home.list.mutator.ListMutationController;
 import org.chromium.chrome.browser.download.home.metrics.UmaUtils;
 import org.chromium.chrome.browser.profiles.OtrProfileId;
+import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.thumbnail.generator.ThumbnailProvider;
 import org.chromium.chrome.browser.thumbnail.generator.ThumbnailProvider.ThumbnailRequest;
 import org.chromium.chrome.browser.thumbnail.generator.ThumbnailProviderImpl;
@@ -135,7 +135,6 @@ class DateOrderedListMediator implements BackPressHandler {
     private final DownloadManagerUiConfig mUiConfig;
 
     private final BlockedSensitiveOfflineItemFilter mBlockedSensitiveFilter;
-    private final DangerousOfflineItemFilter mDangerousFilter;
     private final OffTheRecordOfflineItemFilter mOffTheRecordFilter;
     private final InvalidStateOfflineItemFilter mInvalidStateFilter;
     private final DeleteUndoOfflineItemFilter mDeleteUndoFilter;
@@ -176,6 +175,8 @@ class DateOrderedListMediator implements BackPressHandler {
      * Creates an instance of a DateOrderedListMediator that will push {@code provider} into {@code
      * model}.
      *
+     * @param originalProfile The original regular {@link Profile} (via {@link
+     *     Profile#getOriginalProfile()}) associated with the downloads.
      * @param provider The {@link OfflineContentProvider} to visually represent.
      * @param faviconProvider The {@link FaviconProvider} to handle favicon requests.
      * @param shareController A class responsible for sharing downloaded item {@link Intent}s.
@@ -191,6 +192,7 @@ class DateOrderedListMediator implements BackPressHandler {
      *     objects (e.g. bitmaps) in the UI.
      */
     public DateOrderedListMediator(
+            Profile originalProfile,
             OfflineContentProvider provider,
             FaviconProvider faviconProvider,
             ShareController shareController,
@@ -207,14 +209,13 @@ class DateOrderedListMediator implements BackPressHandler {
         // [OfflineContentProvider] ->
         //     [OfflineItemSource] ->
         //         [BlockedSensitiveOfflineItemFilter] ->
-        //             [DangerousOfflineItemFilter] ->
-        //                 [OffTheRecordOfflineItemFilter] ->
-        //                     [InvalidStateOfflineItemFilter] ->
-        //                         [DeleteUndoOfflineItemFilter] ->
-        //                             [SearchOfflineItemFilter] ->
-        //                             [TypeOfflineItemFilter] ->
-        //                                 [DateOrderedListMutator] ->
-        //                                     [ListItemModel]
+        //             [OffTheRecordOfflineItemFilter] ->
+        //                 [InvalidStateOfflineItemFilter] ->
+        //                     [DeleteUndoOfflineItemFilter] ->
+        //                         [SearchOfflineItemFilter] ->
+        //                         [TypeOfflineItemFilter] ->
+        //                             [DateOrderedListMutator] ->
+        //                                 [ListItemModel]
         // TODO(shaktisahu): Look into replacing mutator chain by
         // sorter -> label adder -> property setter -> paginator -> model
 
@@ -231,10 +232,11 @@ class DateOrderedListMediator implements BackPressHandler {
 
         mSource = new OfflineItemSource(mProvider);
         mBlockedSensitiveFilter = new BlockedSensitiveOfflineItemFilter(config, mSource);
-        mDangerousFilter = new DangerousOfflineItemFilter(config, mBlockedSensitiveFilter);
         mOffTheRecordFilter =
                 new OffTheRecordOfflineItemFilter(
-                        OtrProfileId.isOffTheRecord(config.otrProfileId), mDangerousFilter);
+                        originalProfile,
+                        OtrProfileId.isOffTheRecord(config.otrProfileId),
+                        mBlockedSensitiveFilter);
         mInvalidStateFilter = new InvalidStateOfflineItemFilter(config, mOffTheRecordFilter);
         mDeleteUndoFilter = new DeleteUndoOfflineItemFilter(mInvalidStateFilter);
         mSearchFilter = new SearchOfflineItemFilter(mDeleteUndoFilter);

@@ -46,6 +46,7 @@
 #include "net/quic/crypto_test_utils_chromium.h"
 #include "net/quic/quic_chromium_client_session.h"
 #include "net/quic/quic_context.h"
+#include "net/quic/quic_zero_rtt_no_ticket_reason.h"
 #include "net/socket/client_socket_factory.h"
 #include "net/ssl/ssl_config_service.h"
 #include "net/ssl/test_ssl_config_service.h"
@@ -65,6 +66,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "testing/platform_test.h"
+#include "third_party/boringssl/src/include/openssl/ssl.h"
 
 namespace net {
 
@@ -333,7 +335,20 @@ TEST_F(QuicEndToEndTest, UberTest) {
     CheckResponse(*consumer.get(), "HTTP/1.1 200", kResponseBody);
 }
 
-TEST_F(QuicEndToEndTest, EnableMLKEM) {
+class QuicEndToEndKeyExchangeTest : public QuicEndToEndTest,
+                                    public ::testing::WithParamInterface<bool> {
+ protected:
+  QuicEndToEndKeyExchangeTest() {
+    AddScopedFeatureList().InitWithFeatureState(
+        features::kTLSKeyExchangeECCPreferP384, PreferP384());
+  }
+
+  bool PreferP384() const { return GetParam(); }
+};
+
+INSTANTIATE_TEST_SUITE_P(All, QuicEndToEndKeyExchangeTest, ::testing::Bool());
+
+TEST_P(QuicEndToEndKeyExchangeTest, EnableMLKEM) {
   // Configure the server to only support ML-KEM.
   server_->crypto_config()->set_preferred_groups({SSL_GROUP_X25519_MLKEM768});
 
@@ -348,6 +363,25 @@ TEST_F(QuicEndToEndTest, EnableMLKEM) {
             SSL_GROUP_X25519_MLKEM768);
 }
 
+TEST_P(QuicEndToEndKeyExchangeTest, ClassicalECCPreference) {
+  // Configure the server to support only classical ECC groups with equal
+  // preference so the client's preference order determines the negotiated
+  // group.
+  server_->crypto_config()->set_preferred_groups({});
+  server_->crypto_config()->append_equally_preferred_groups(
+      {SSL_GROUP_X25519, SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1});
+
+  AddToCache(request_.url.PathForRequest(), 200, "OK", kResponseBody);
+
+  TestTransactionConsumer consumer(DEFAULT_PRIORITY,
+                                   transaction_factory_.get());
+  consumer.Start(&request_, NetLogWithSource());
+
+  CheckResponse(consumer, "HTTP/1.1 200", kResponseBody);
+  EXPECT_EQ(consumer.response_info()->ssl_info.key_exchange_group,
+            PreferP384() ? SSL_GROUP_SECP384R1 : SSL_GROUP_X25519);
+}
+
 TEST_F(QuicEndToEndTest, CryptoHandshakeCompleteMetrics) {
   AddToCache(request_.url.PathForRequest(), 200, "OK", kResponseBody);
 
@@ -360,6 +394,24 @@ TEST_F(QuicEndToEndTest, CryptoHandshakeCompleteMetrics) {
 
   // The Net.QuicSession.HandshakeConfirmedTime metric should be logged.
   histograms.ExpectTotalCount("Net.QuicSession.HandshakeConfirmedTime", 1);
+}
+
+// The first handshake with a server has no session ticket to offer, and reports
+// why.
+TEST_F(QuicEndToEndTest, ZeroRttNoTicketReasonMetrics) {
+  AddToCache(request_.url.PathForRequest(), 200, "OK", kResponseBody);
+
+  base::HistogramTester histograms;
+  TestTransactionConsumer consumer(DEFAULT_PRIORITY,
+                                   transaction_factory_.get());
+  consumer.Start(&request_, NetLogWithSource());
+  ASSERT_NO_FATAL_FAILURE(
+      CheckResponse(consumer, "HTTP/1.1 200", kResponseBody));
+
+  histograms.ExpectUniqueSample("Net.QuicSession.ZeroRttReason",
+                                ssl_early_data_no_session_offered, 1);
+  histograms.ExpectUniqueSample("Net.QuicSession.ZeroRttNoTicketReason",
+                                QuicZeroRttNoTicketReason::kColdStart, 1);
 }
 
 TEST_F(QuicEndToEndTest, ServerHandshakePaddingMetrics) {

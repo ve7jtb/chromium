@@ -13,18 +13,19 @@
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/time/time.h"
-#include "chrome/browser/actor/actor_surface.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/tools/navigate_tool.h"
 #include "chrome/browser/actor/tools/page_search_utils.h"
 #include "chrome/browser/actor/tools/tab_management_tool.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
 #include "chrome/browser/actor/tools/tool_delegate.h"
+#include "chrome/browser/actor/tools/tool_result.h"
 #include "chrome/browser/actor/tools/validate_url_util.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/actor/action_result.h"
+#include "components/actor/core/actor_surface.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
@@ -230,7 +231,10 @@ void OpenKnownPageTool::Invoke(DeprecatedToolCallback callback) {
     activate_tool_ = std::make_unique<TabManagementTool>(
         task_id(), tool_delegate(), TabManagementTool::kActivate,
         matched_tab_->handle);
-    activate_tool_->Invoke(std::move(callback));
+    activate_tool_->Invoke(base::BindOnce([](ToolResult result) {
+                             return std::move(
+                                 result.deprecated_action_result());
+                           }).Then(std::move(callback)));
     return;
   }
 

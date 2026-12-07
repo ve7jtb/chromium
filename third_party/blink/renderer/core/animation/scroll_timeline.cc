@@ -78,7 +78,12 @@ ScrollTimeline::ScrollTimeline(Document* document,
       reference_type_(reference_type),
       reference_element_(reference),
       axis_(axis),
-      tree_scope_(tree_scope) {}
+      tree_scope_(tree_scope) {
+  Element* sanitized = Sanitize(reference);
+  if (sanitized != reference) {
+    host_ = sanitized;
+  }
+}
 
 Element* ScrollTimeline::RetainingElement() const {
   return reference_element_.Get();
@@ -171,6 +176,7 @@ ScrollTimeline::TimelineState ScrollTimeline::ComputeTimelineState() const {
         duration_in_microseconds / 1000));
     state.current_time =
         base::Microseconds(offset * kScrollTimelineMicrosecondsPerPixel);
+    state.current_offset = current_offset;
   }
   return state;
 }
@@ -183,7 +189,14 @@ void ScrollTimeline::CalculateOffsets(PaintLayerScrollableArea* scrollable_area,
 }
 
 Element* ScrollTimeline::source() const {
-  return Sanitize(ComputeSource());
+  return SanitizeForExposure(ComputeSource());
+}
+
+Element* ScrollTimeline::SanitizeForExposure(Element* element) const {
+  if (element && element == reference_element_ && host_) {
+    return Sanitize(host_.Get());
+  }
+  return Sanitize(element);
 }
 
 /* static */
@@ -322,6 +335,7 @@ Node* ScrollTimeline::ComputeResolvedSource() const {
 
 void ScrollTimeline::Trace(Visitor* visitor) const {
   visitor->Trace(reference_element_);
+  visitor->Trace(host_);
   visitor->Trace(tree_scope_);
   ScrollSnapshotTimeline::Trace(visitor);
 }
@@ -340,26 +354,6 @@ bool ScrollTimeline::Matches(ReferenceType reference_type,
 
 ScrollAxis ScrollTimeline::GetAxis() const {
   return axis_;
-}
-
-std::optional<double> ScrollTimeline::GetCurrentScrollPosition() const {
-  std::optional<PhysicalDirection> direction = GetResolvedScrollDirection();
-  LayoutBox* scroll_container =
-      direction ? ScrollContainer(ToPhysicalAxis(*direction)) : nullptr;
-  if (!scroll_container) {
-    return std::nullopt;
-  }
-
-  PaintLayerScrollableArea* scrollable_area =
-      scroll_container->GetScrollableArea();
-  if (!scrollable_area) {
-    return std::nullopt;
-  }
-
-  ScrollOffset scroll_offset = scrollable_area->GetScrollOffset();
-  return ToPhysicalAxis(*direction) == PhysicalAxis::kHorizontal
-             ? scroll_offset.x()
-             : scroll_offset.y();
 }
 
 void ScrollTimeline::AddTrigger(TimelineTrigger* trigger) {

@@ -15,6 +15,7 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/web_apps/frame_toolbar/web_app_toolbar_button_container.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -144,15 +145,18 @@ void WebAppOriginText::OnTabStripModelChanged(
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
   if (selection.active_tab_changed() && !tab_strip_model->empty()) {
-    Observe(selection.new_contents);
+    tabs::TabInterface* const new_tab = selection.new_state.active_tab();
+    content::WebContents* const new_contents =
+        new_tab ? new_tab->GetContents() : nullptr;
+    Observe(new_contents);
     // Don't do anything if this is the original tab loading in. The text will
     // be shown on navigation complete.
-    const bool is_startup = !selection.old_contents;
+    const bool is_startup = !selection.old_state.active_tab();
     if (!is_startup) {
       // In tabbed PWAs, the new tab might be from a different origin, in which
       // case we don't want to accidentally show the previous tab's or the app's
       // origin in the label. Update the text appropriately.
-      MaybeUpdateAndShowText(selection.new_contents);
+      MaybeUpdateAndShowText(new_contents);
     }
   }
 }

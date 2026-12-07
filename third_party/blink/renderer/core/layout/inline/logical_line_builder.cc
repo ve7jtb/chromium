@@ -22,6 +22,7 @@
 #include "third_party/blink/renderer/core/layout/layout_text_combine.h"
 #include "third_party/blink/renderer/core/layout/logical_box_fragment.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/stable_sort.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/text/bidi_paragraph.h"
 
 namespace blink {
@@ -677,6 +678,9 @@ void LogicalLineBuilder::PlaceRubyAnnotation(
   }
   annotation_builder.CreateLine(&annotation_line, line_items,
                                 /* main_line_helper */ nullptr);
+  if (RuntimeEnabledFeatures::RubyDeferFloatsEnabled()) {
+    has_floating_items_ |= annotation_builder.HasFloatingItems();
+  }
   ApplyLeftAndRightExpansion(insets.first, insets.second,
                              base::span(*line_items));
 
@@ -764,7 +768,7 @@ void LogicalLineBuilder::BidiReorder(
   // Reorder to the visual order.
   LogicalLineItems& visual_items = context_->AcquireTempLogicalLineItems();
   visual_items.ReserveInitialCapacity(line_box->size());
-  for (unsigned logical_index : indices_in_visual_order) {
+  for (auto logical_index : indices_in_visual_order) {
     visual_items.AddChild(std::move((*line_box)[logical_index]));
   }
   DCHECK_EQ(line_box->size(), visual_items.size());
@@ -773,8 +777,8 @@ void LogicalLineBuilder::BidiReorder(
 
   // Adjust LogicalRubyColumn::start_index.
   if (column_list.size() > 0) {
-    Vector<unsigned, 32> logical_to_visual(line_box->size());
-    for (unsigned i = 0; i < indices_in_visual_order.size(); ++i) {
+    Vector<wtf_size_t, 32> logical_to_visual(line_box->size());
+    for (wtf_size_t i = 0; i < indices_in_visual_order.size(); ++i) {
       logical_to_visual[indices_in_visual_order[i]] = i;
     }
     for (auto& column : column_list) {

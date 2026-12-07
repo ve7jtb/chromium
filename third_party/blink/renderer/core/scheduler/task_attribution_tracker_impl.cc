@@ -69,7 +69,7 @@ perfetto::protos::pbzero::BlinkTaskScope::TaskScopeType ToProtoEnum(
 
 int64_t TaskStateIdForTracing(TaskAttributionTaskState* state) {
   TaskAttributionInfo* info = state ? state->GetTaskAttributionInfo() : nullptr;
-  return info ? info->Id().value() : 0;
+  return info ? static_cast<int64_t>(info->Id().value()) : 0;
 }
 
 void BeginBlinkTaskStateTrace(TaskAttributionTaskState* task_state,
@@ -282,7 +282,7 @@ TaskAttributionInfo* TaskAttributionTrackerImpl::CommitSameDocumentNavigation(
   // This pops all the same document navigation tasks that preceded the current
   // one, enabling them to be garbage collected.
   while (!same_document_navigation_tasks_.empty()) {
-    auto task = same_document_navigation_tasks_.front();
+    TaskAttributionInfo* task = same_document_navigation_tasks_.front();
     same_document_navigation_tasks_.pop_front();
     // TODO(https://crbug.com/1486774) - Investigate when |task| can be nullptr.
     if (task && task->Id() == task_id) {

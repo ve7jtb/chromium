@@ -120,8 +120,6 @@ using mojom::blink::Mediation;
 using mojom::blink::RequestTokenStatus;
 using payments::mojom::blink::PaymentCredentialStorageStatus;
 
-constexpr size_t kMaxLargeBlobSize = 2048;  // 2kb.
-
 void RecordWebAuthnCspMetric(ExecutionContext* context,
                              const String& rp_id,
                              const String& request_type) {
@@ -2349,7 +2347,7 @@ void AuthenticationCredentialsContainer::ForwardRequestToAuthenticator(
           const size_t write_size = AsSpan<SharedBufferPolicy::kDisallow>(
                                         *extensions->largeBlob()->write())
                                         .size();
-          if (write_size > kMaxLargeBlobSize) {
+          if (write_size > mojom::blink::kMaxLargeBlobWriteSize) {
             resolver->Reject(MakeGarbageCollected<DOMException>(
                 DOMExceptionCode::kNotSupportedError,
                 "The 'largeBlob' extension's 'write' parameter exceeds the "

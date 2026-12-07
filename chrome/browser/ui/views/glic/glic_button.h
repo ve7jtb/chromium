@@ -11,12 +11,17 @@
 #include <string>
 #include <variant>
 
+#include "base/auto_reset.h"
 #include "base/callback_list.h"
 #include "base/check.h"
+#include "base/feature_list.h"
 #include "base/memory/raw_ptr.h"
+#include "base/notreached.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/background/glic/glic_launcher_configuration.h"
+#include "chrome/browser/context_hub/record_replay/skill_recording_service.h"
+#include "chrome/browser/context_hub/record_replay/skill_recording_service_factory.h"
 #include "chrome/browser/glic/browser_ui/glic_vector_icon_manager.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
@@ -30,11 +35,13 @@
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/glic/glic_base_shim.h"
 #include "chrome/browser/ui/views/glic/glic_button_interface.h"
+#include "chrome/browser/ui/webui/context_hub/context_hub.mojom-features.h"
 #include "chrome/common/buildflags.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/prefs/pref_service.h"
+#include "components/vector_icons/vector_icons.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/resource/resource_bundle.h"
@@ -83,6 +90,12 @@ template <typename T>
 class GlicButton : public GlicBaseShim<T>,
                    public ui::SimpleMenuModel::Delegate {
  public:
+  // Local context menu command ID for toggling Record & Replay skill recording.
+  // TODO(crbug.com/582753237): Remove once Record & Replay has a dedicated
+  // entry point.
+  static constexpr int kRecordReplayToggleCommandId = 1;
+  static_assert(kRecordReplayToggleCommandId != IDC_GLIC_TOGGLE_PIN);
+
   // These states represent the button's width and label contents.
   enum class WidthState {
     // Spark icon and "Gemini".
@@ -100,6 +113,7 @@ class GlicButton : public GlicBaseShim<T>,
                              base::RepeatingClosure animation_done_callback)
         : button_(button),
           animation_done_callback_(std::move(animation_done_callback)) {}
+    ~WidthAnimationController() override { is_resetting_ = true; }
 
     void Start(WidthState old_state, WidthState new_state) {
       CHECK(old_state != new_state, base::NotFatalUntil::M162);
@@ -112,7 +126,10 @@ class GlicButton : public GlicBaseShim<T>,
       animation_.SetTweenType(to_or_from_nudge ? kNudgeTween : kCollapseTween);
       animation_.SetSlideDuration(duration);
       button_->SetWidthFactor(0.f);
-      animation_.Reset(0);
+      {
+        base::AutoReset<bool> resetting(&is_resetting_, true);
+        animation_.Reset(0);
+      }
       animation_.Show();
 
       if (to_or_from_nudge) {
@@ -121,21 +138,19 @@ class GlicButton : public GlicBaseShim<T>,
     }
 
     gfx::SlideAnimation* GetAnimationForTesting() { return &animation_; }
+    bool IsAnimating() const { return animation_.is_animating(); }
 
    private:
     static constexpr gfx::Tween::Type kNudgeTween = gfx::Tween::EASE_OUT_3;
     // TODO(crbug.com/460400955): Move this constant to a shared location.
-    // This should mirror the tween used for TabStripNudgeAnimationSession.
+    // This should mirror the tween used for TabStripGlicActorTaskIcon.
     static constexpr gfx::Tween::Type kCollapseTween =
         gfx::Tween::ACCEL_20_DECEL_100;
 
     static base::TimeDelta GetDuration(WidthState old_state,
                                        WidthState new_state) {
-      if (old_state == WidthState::kNormal) {
-        if (new_state == WidthState::kNudge) {
-          return DurationMs(667);
-        }
-        return DurationMs(250);
+      if (old_state == WidthState::kNormal && new_state == WidthState::kNudge) {
+        return DurationMs(667);
       }
       return DurationMs(500);
     }
@@ -172,11 +187,14 @@ class GlicButton : public GlicBaseShim<T>,
     }
 
     void AnimationCanceled(const gfx::Animation* animation) override {
-      AnimationEnded(animation);
+      if (!is_resetting_) {
+        AnimationEnded(animation);
+      }
     }
 
     raw_ref<GlicButton<T>> button_;
     base::RepeatingClosure animation_done_callback_;
+    bool is_resetting_ = false;
     gfx::SlideAnimation animation_{this};
   };
 
@@ -188,7 +206,6 @@ class GlicButton : public GlicBaseShim<T>,
                       BaseArgs&&... base_args)
       : GlicBaseShim<T>(std::move(base_args)...),
         browser_window_interface_(browser_window_interface),
-        menu_model_(CreateMenuModel()),
         profile_(browser_window_interface
                      ? browser_window_interface->GetProfile()
                      : nullptr) {
@@ -234,9 +251,17 @@ class GlicButton : public GlicBaseShim<T>,
     if (width_state_ == WidthState::kCollapsed) {
       return;
     }
+    if (!normal_width_ && width_state_ == WidthState::kNormal &&
+        !width_animation_controller_->IsAnimating()) {
+      normal_width_ = PreferredSize().width();
+    }
+    const int current_width = width_animation_controller_->IsAnimating()
+                                  ? CalculatePreferredSize({}).width()
+                                  : PreferredSize().width();
     SetWidthState(WidthState::kCollapsed);
+    SetCloseButtonVisible(false);
 
-    start_width_ = PreferredSize().width();
+    start_width_ = current_width;
     end_width_ = kCollapsedWidth;
 
     width_animation_controller_->Start(old_width_state, width_state_);
@@ -254,16 +279,19 @@ class GlicButton : public GlicBaseShim<T>,
     if (width_state_ != WidthState::kCollapsed) {
       return;
     }
+    const int current_width = width_animation_controller_->IsAnimating()
+                                  ? CalculatePreferredSize({}).width()
+                                  : kCollapsedWidth;
     WidthState old_width_state = width_state_;
     SetWidthState(WidthState::kNormal);
 
-    start_width_ = kCollapsedWidth;
+    start_width_ = current_width;
     end_width_ = normal_width_;
     width_animation_controller_->Start(old_width_state, width_state_);
 
     const base::TimeDelta kLabelFadeOutDuration = DurationMs(17);
-    const base::TimeDelta kNudgeFadeInStart = DurationMs(50);
-    const base::TimeDelta kNudgeFadeInDuration = DurationMs(50);
+    const base::TimeDelta kNudgeFadeInStart = DurationMs(240);
+    const base::TimeDelta kNudgeFadeInDuration = DurationMs(100);
     views::AnimationBuilder()
         .OnEnded(base::BindOnce(&GlicButton<T>::ApplyTextAndFadeIn,
                                 weak_ptr_factory_.GetWeakPtr(),
@@ -374,11 +402,13 @@ class GlicButton : public GlicBaseShim<T>,
     T::AddedToWidget();
     // Button starts in WidthState::kNormal. Measure that state's width and set
     // `start_width_` and `end_width_` for CalculatePreferredSize().
-    if (!normal_width_) {
-      normal_width_ = PreferredSize().width();
+    if (width_state_ == WidthState::kNormal) {
+      if (!normal_width_) {
+        normal_width_ = PreferredSize().width();
+      }
+      start_width_ = normal_width_;
+      end_width_ = normal_width_;
     }
-    start_width_ = normal_width_;
-    end_width_ = normal_width_;
 
     window_did_become_active_subscription_ =
         browser_window_interface_->RegisterDidBecomeActive(
@@ -406,6 +436,10 @@ class GlicButton : public GlicBaseShim<T>,
       return;
     }
 
+    menu_runner_.reset();
+    menu_model_adapter_.reset();
+    menu_model_ = CreateMenuModel();
+
     menu_anchor_higlight_ = this->AddAnchorHighlight();
 
     menu_model_adapter_ = std::make_unique<views::MenuModelAdapter>(
@@ -425,13 +459,38 @@ class GlicButton : public GlicBaseShim<T>,
 
   // ui::SimpleMenuModel::Delegate:
   void ExecuteCommand(int command_id, int event_flags) override {
-    CHECK(command_id == IDC_GLIC_TOGGLE_PIN);
-    this->GetPrefService()->SetBoolean(glic::prefs::kGlicPinnedToTabstrip,
-                                       false);
+    if (command_id == IDC_GLIC_TOGGLE_PIN) {
+      this->GetPrefService()->SetBoolean(glic::prefs::kGlicPinnedToTabstrip,
+                                         false);
+      return;
+    }
+    if (command_id == kRecordReplayToggleCommandId) {
+      // TODO(crbug.com/582753237): Remove once Record & Replay has a dedicated
+      // entry point.
+      if (!base::FeatureList::IsEnabled(
+              browser::context_hub::mojom::kRecordReplay) ||
+          !GlicEnabling::IsEnabledAndConsentForProfile(profile_)) {
+        return;
+      }
+      if (context_hub::SkillRecordingService* service =
+              SkillRecordingServiceFactory::GetForProfile(profile_)) {
+        if (service->is_recording()) {
+          service->StopRecording();
+        } else {
+          service->StartRecording();
+        }
+      }
+      return;
+    }
+    NOTREACHED();
   }
 
   bool IsContextMenuShowingForTest() {
     return menu_runner_ && menu_runner_->IsRunning();
+  }
+
+  const ui::MenuModel* GetMenuModelForTesting() const {
+    return menu_model_.get();
   }
 
   // Sets the button back to its default colors.
@@ -665,6 +724,28 @@ class GlicButton : public GlicBaseShim<T>,
         ui::ImageModel::FromVectorIcon(
             features::IsRoundedIconsEnabled() ? kKeepOffIcon : kKeepOffOldIcon,
             ui::kColorIcon, 16));
+    // TODO(crbug.com/582753237): Remove once Record & Replay has a dedicated
+    // entry point.
+    if (base::FeatureList::IsEnabled(
+            browser::context_hub::mojom::kRecordReplay) &&
+        GlicEnabling::IsEnabledAndConsentForProfile(profile_)) {
+      if (context_hub::SkillRecordingService* service =
+              SkillRecordingServiceFactory::GetForProfile(profile_)) {
+        model->AddSeparator(ui::NORMAL_SEPARATOR);
+        if (service->is_recording()) {
+          model->AddItemWithStringIdAndIcon(
+              kRecordReplayToggleCommandId,
+              IDS_GLIC_BUTTON_CXMENU_STOP_RECORDING,
+              ui::ImageModel::FromVectorIcon(vector_icons::kStopCircleIcon,
+                                             ui::kColorIcon, 16));
+        } else {
+          model->AddItemWithStringIdAndIcon(
+              kRecordReplayToggleCommandId, IDS_GLIC_BUTTON_CXMENU_RECORD_SKILL,
+              ui::ImageModel::FromVectorIcon(
+                  vector_icons::kRadioButtonCheckedIcon, ui::kColorIcon, 16));
+        }
+      }
+    }
     return model;
   }
 
@@ -790,6 +871,9 @@ class GlicButton : public GlicBaseShim<T>,
   void ApplyTextAndFadeIn(std::optional<std::u16string> text,
                           base::TimeDelta delay,
                           base::TimeDelta duration) {
+    if (width_state_ == WidthState::kCollapsed && text && !text->empty()) {
+      return;
+    }
     if (width_state_ == WidthState::kNudge && pending_text_) {
       SetText(*pending_text_);
     } else if (text) {

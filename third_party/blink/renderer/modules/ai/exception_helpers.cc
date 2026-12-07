@@ -4,6 +4,7 @@
 
 #include "third_party/blink/renderer/modules/ai/exception_helpers.h"
 
+#include "base/check.h"
 #include "base/debug/dump_without_crashing.h"
 #include "base/notreached.h"
 #include "third_party/blink/public/mojom/ai/ai_common.mojom-blink.h"
@@ -14,47 +15,65 @@
 #include "third_party/blink/renderer/core/dom/quota_exceeded_error.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+#include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/platform/bindings/exception_code.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/wtf/casting.h"
+#include "third_party/blink/renderer/platform/wtf/text/strcat.h"
 
 namespace blink {
 
-const char kExceptionMessageExecutionContextInvalid[] =
-    "The execution context is not valid.";
-const char kExceptionMessageServiceUnavailable[] =
-    "Model execution service is not available.";
-const char kExceptionMessageDocumentNotActive[] = "The document is not active.";
+namespace {
 
-const char kExceptionMessagePermissionDenied[] =
+constexpr char kExceptionMessageExecutionContextInvalid[] =
+    "The execution context is not valid.";
+constexpr char kExceptionMessageServiceUnavailable[] =
+    "Model execution service is not available.";
+constexpr char kExceptionMessageDocumentNotActive[] =
+    "The document is not active.";
+constexpr char kExceptionMessageUnknownError[] = "An unknown error occurred.";
+constexpr char kExceptionMessagePermissionDenied[] =
     "A user permission error occurred, such as not signed-in or not "
     "allowed to execute model.";
-const char kExceptionMessageGenericError[] = "Other generic failures occurred.";
-const char kExceptionMessageFiltered[] =
+constexpr char kExceptionMessageGenericError[] =
+    "Other generic failures occurred.";
+constexpr char kExceptionMessageRequestThrottled[] =
+    "The request was throttled.";
+constexpr char kExceptionMessageRetryableError[] =
+    "A temporary error occurred; retry the request.";
+constexpr char kExceptionMessageNonRetryableError[] =
+    "A non-retryable error occurred.";
+constexpr char kExceptionMessageFiltered[] =
     "The execution yielded an unsafe response.";
-const char kExceptionMessageOutputLanguageFiltered[] =
+constexpr char kExceptionMessageOutputLanguageFiltered[] =
     "The model attempted to output text in an untested language, and was "
     "prevented from doing so.";
-const char kExceptionMessageResponseLowQuality[] =
+constexpr char kExceptionMessageResponseLowQuality[] =
     "The model attempted to output text with low quality, and was prevented "
     "from doing so.";
-const char kExceptionMessageDisabled[] = "The response was disabled.";
-const char kExceptionMessageCancelled[] = "The request was cancelled.";
+constexpr char kExceptionMessageDisabled[] = "The response was disabled.";
+constexpr char kExceptionMessageCancelled[] = "The request was cancelled.";
+constexpr char kExceptionMessageResponseExceedsMaxTokens[] =
+    "The response exceeded output limits and was truncated.";
+constexpr char kExceptionMessageResponseExceedsRemainingContext[] =
+    "The response size exceeded the remaining available context.";
+constexpr char kExceptionMessageResponseParsingFailed[] =
+    "Failed to parse the response.";
+constexpr char kExceptionMessageFailedToRunSafety[] =
+    "Failed to run the safety checks.";
+constexpr char kExceptionMessageFailedToCountTokens[] =
+    "Failed to count tokens.";
+constexpr char kExceptionMessageInvalidRequest[] =
+    "The request is invalid - the input or options could not be processed.";
+
+}  // namespace
+
 const char kExceptionMessageSessionDestroyed[] =
     "The model execution session has been destroyed.";
 const char kExceptionMessageRequestAborted[] = "The request has been aborted.";
 const char kExceptionMessageInputTooLarge[] = "The input is too large.";
-const char kExceptionMessageResponseExceedsMaxTokens[] =
-    "The response exceeded output limits and was truncated.";
-const char kExceptionMessageResponseExceedsRemainingContext[] =
-    "The response size exceeded the remaining available context.";
-const char kExceptionMessageResponseParsingFailed[] =
-    "Failed to parse the response.";
-const char kExceptionMessageFailedToRunSafety[] =
-    "Failed to run the safety checks.";
-const char kExceptionMessageFailedToCountTokens[] = "Failed to count tokens.";
 const char kExceptionMessageInvalidTemperatureAndTopKFormat[] =
     "Initializing a new session must either specify both topK and temperature, "
     "or neither of them.";
@@ -76,8 +95,6 @@ const char kExceptionMessageUnsupportedLanguages[] =
 const char kExceptionMessageIncompatiblePreferenceOptions[] =
     "The specified options are not supported with the 'speed' performance "
     "preference.";
-const char kExceptionMessageInvalidRequest[] =
-    "The request is invalid - the input or options could not be processed.";
 const char kExceptionMessageInvalidResponseJsonSchema[] =
     "Response constraint is not a supported json schema.";
 const char kExceptionMessagePermissionPolicy[] =
@@ -85,6 +102,7 @@ const char kExceptionMessagePermissionPolicy[] =
 const char kExceptionMessageUserActivationRequired[] =
     "Requires a user gesture when availability is \"downloading\" or "
     "\"downloadable\".";
+const char kExceptionMessageModelNotAvailable[] = "The model is not available.";
 
 void ThrowInvalidContextException(ExceptionState& exception_state) {
   exception_state.ThrowDOMException(DOMExceptionCode::kInvalidStateError,
@@ -110,6 +128,20 @@ void RejectPromiseWithInternalError(ScriptPromiseResolverBase* resolver) {
   if (resolver) {
     resolver->Reject(CreateInternalErrorException());
   }
+}
+
+void RejectPromiseWithModelNotAvailable(
+    ScriptPromiseResolverBase* resolver,
+    mojom::blink::ModelAvailabilityCheckResult result) {
+  CHECK(resolver);
+  if (ExecutionContext* execution_context = resolver->GetExecutionContext()) {
+    execution_context->AddConsoleMessage(
+        mojom::blink::ConsoleMessageSource::kJavaScript,
+        mojom::blink::ConsoleMessageLevel::kWarning,
+        ConvertModelAvailabilityCheckResultToDebugString(result));
+  }
+  resolver->RejectWithDOMException(DOMExceptionCode::kNotSupportedError,
+                                   kExceptionMessageModelNotAvailable);
 }
 
 DOMException* CreateInternalErrorException() {
@@ -189,25 +221,15 @@ String ValidateAndStringifyObject(const ScriptValue& input,
                                kDoNotExternalize);
 }
 
-namespace {
-// Create an UnknownError exception, include `error` in the exception
-// message. This is intended for handling values of
-// `ModelStreamingResponseStatus` that we do not expect to ever see when
-// using an on-device model, e.g. errors related to servers.
-DOMException* CreateUnknown(const char* error) {
-  return DOMException::Create(
-      StrCat({"An unknown error occurred: ", error}),
-      DOMException::GetErrorName(DOMExceptionCode::kUnknownError));
-}
-}  // namespace
-
 DOMException* ConvertModelStreamingResponseErrorToDOMException(
     ModelStreamingResponseStatus error,
     mojom::blink::QuotaErrorInfoPtr quota_error_info) {
   switch (error) {
     case ModelStreamingResponseStatus::kErrorUnknown:
       base::debug::DumpWithoutCrashing();
-      return CreateUnknown("kErrorUnknown");
+      return DOMException::Create(
+          kExceptionMessageUnknownError,
+          DOMException::GetErrorName(DOMExceptionCode::kUnknownError));
     case ModelStreamingResponseStatus::kErrorInvalidRequest:
       base::debug::DumpWithoutCrashing();
       return DOMException::Create(
@@ -215,7 +237,9 @@ DOMException* ConvertModelStreamingResponseErrorToDOMException(
           DOMException::GetErrorName(DOMExceptionCode::kNotSupportedError));
     case ModelStreamingResponseStatus::kErrorRequestThrottled:
       base::debug::DumpWithoutCrashing();
-      return CreateUnknown("kErrorRequestThrottled");
+      return DOMException::Create(
+          kExceptionMessageRequestThrottled,
+          DOMException::GetErrorName(DOMExceptionCode::kUnknownError));
     case ModelStreamingResponseStatus::kErrorPermissionDenied:
       return DOMException::Create(
           kExceptionMessagePermissionDenied,
@@ -226,10 +250,14 @@ DOMException* ConvertModelStreamingResponseErrorToDOMException(
           DOMException::GetErrorName(DOMExceptionCode::kUnknownError));
     case ModelStreamingResponseStatus::kErrorRetryableError:
       base::debug::DumpWithoutCrashing();
-      return CreateUnknown("kErrorRetryableError");
+      return DOMException::Create(
+          kExceptionMessageRetryableError,
+          DOMException::GetErrorName(DOMExceptionCode::kUnknownError));
     case ModelStreamingResponseStatus::kErrorNonRetryableError:
       base::debug::DumpWithoutCrashing();
-      return CreateUnknown("kErrorNonRetryableError");
+      return DOMException::Create(
+          kExceptionMessageNonRetryableError,
+          DOMException::GetErrorName(DOMExceptionCode::kUnknownError));
     case ModelStreamingResponseStatus::kErrorUnsupportedLanguage:
       return DOMException::Create(
           kExceptionMessageOutputLanguageFiltered,
@@ -250,18 +278,22 @@ DOMException* ConvertModelStreamingResponseErrorToDOMException(
       return DOMException::Create(
           kExceptionMessageSessionDestroyed,
           DOMException::GetErrorName(DOMExceptionCode::kInvalidStateError));
-    case ModelStreamingResponseStatus::kErrorInputTooLarge:
+    case ModelStreamingResponseStatus::kErrorInputTooLarge: {
+      CHECK(quota_error_info);
+      String message =
+          StrCat({"The input (", String::Number(quota_error_info->requested),
+                  " tokens) exceeds the model's context window quota (",
+                  String::Number(quota_error_info->quota), " tokens)."});
       if (RuntimeEnabledFeatures::QuotaExceededErrorUpdateEnabled()) {
-        CHECK(quota_error_info);
         auto* options = MakeGarbageCollected<QuotaExceededErrorOptions>();
         options->setQuota(static_cast<double>(quota_error_info->quota));
         options->setRequested(static_cast<double>(quota_error_info->requested));
-        return QuotaExceededError::Create(kExceptionMessageInputTooLarge,
-                                          std::move(options));
+        return QuotaExceededError::Create(message, options);
       }
       return DOMException::Create(
-          kExceptionMessageInputTooLarge,
+          message,
           DOMException::GetErrorName(DOMExceptionCode::kQuotaExceededError));
+    }
     case ModelStreamingResponseStatus::kErrorResponseLowQuality:
       return DOMException::Create(
           kExceptionMessageResponseLowQuality,

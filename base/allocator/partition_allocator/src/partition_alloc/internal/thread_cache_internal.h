@@ -29,7 +29,7 @@
 #include "partition_alloc/partition_lock.h"
 #include "partition_alloc/partition_stats.h"
 #include "partition_alloc/partition_tls.h"
-#include "partition_alloc/scheduler_loop_quarantine.h"
+#include "partition_alloc/scheduler_loop_quarantine_impl.h"
 #include "partition_alloc/slot_address_and_size.h"
 #include "partition_alloc/slot_start.h"
 #include "partition_alloc/thread_cache.h"
@@ -47,24 +47,17 @@ class HeapDumper;
 
 namespace internal {
 
-
+enum class CacheFillPolicy {
+  // Insert up to `limit`, and call `ClearBucket(bucket, limit / 2)` on
+  // overflow (`bucket.count > limit`) to amortize `PartitionRootLock`.
+  kClearOnOverflow,
+  // Refuse insertion once `bucket.count >= (limit + 1) / 2` (the post-clear
+  // target) so synchronous bulk callers avoid `ClearBucket()` freelist walks.
+  kCapAtHalfLimit,
+};
 constexpr inline size_t kDefaultRootThreadCacheIndex = 0;
 
-#if PA_CONFIG(THREAD_CACHE_FAST_TLS)
-extern PA_COMPONENT_EXPORT(
-    PARTITION_ALLOC) thread_local ThreadCache* g_thread_caches
-    [kMaxThreadCacheIndex];
-#endif
-
-#if PA_CONFIG(THREAD_CACHE_FAST_TLS)
-// Represents a special index value within the thread-local `g_thread_caches`
-// array used to mark a "tombstone" state. Marking only at a specific index is
-// sufficient because all ThreadCaches for a single thread are deallocated
-// together when the thread terminates.
-constexpr inline size_t kThreadCacheTombstoneIndex = 0;
-#endif
-
-// Represents an index of the array (g_thread_caches, PartitionTls)
+// Represents an index of the array in PartitionTls
 // storing the thread cache for SchedulerLoopQuarantine.
 constexpr inline size_t kThreadCacheQuarantineIndex = 0;
 
@@ -143,55 +136,56 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) ThreadCache {
   // interactions.
   static void EnsureThreadSpecificDataInitialized();
 
-  PA_ALWAYS_INLINE static ThreadCache* Get(size_t index) {
+  struct ActiveCache {
+    ThreadCache* thread_cache = nullptr;
+    uint16_t active_bucket_count = 0;
+  };
+
+  PA_ALWAYS_INLINE static ActiveCache GetWithActiveBucketCount(size_t index) {
     PA_DCHECK(index < internal::kMaxThreadCacheIndex);
-#if PA_CONFIG(THREAD_CACHE_FAST_TLS)
-    return PA_UNSAFE_TODO(internal::g_thread_caches[index]);
-#else
     auto* tls = internal::GetTls();
+#if !PA_CONFIG(PARTITION_TLS_USE_STATIC_THREAD_LOCAL)
     if (!tls) [[unlikely]] {
-      return nullptr;
+      return {};
     }
-    auto* tcache = tls->GetThreadCache(index);
-    if (!IsValid(tcache)) [[unlikely]] {
-      return nullptr;
-    }
-    return tcache;
 #endif
+    auto* tcache = tls->GetThreadCache(index);
+    const uint16_t active_bucket_count = LoadActiveBucketCount(tcache);
+    if (active_bucket_count == 0) [[unlikely]] {
+      return {};
+    }
+    return {tcache, active_bucket_count};
+  }
+
+  PA_ALWAYS_INLINE static ThreadCache* Get(size_t index) {
+    return GetWithActiveBucketCount(index).thread_cache;
   }
 
   // Get ThreadCache for SchedulerLoopQurantine, which is stored in index 0.
   static ThreadCache* EnsureAndGetForQuarantine();
 
-  // Returns true if the given pointer is not nullptr or kTombstone.
-  static bool IsValidPtr(const ThreadCache* tcache) {
-    // Do not MTE-untag, as it'd mess up the sentinel value.
-    return reinterpret_cast<uintptr_t>(tcache) & kTombstoneMask;
+  // Loads `active_bucket_count_` from raw `PartitionTls` storage (safe even
+  // before placement new, where zero-initialized storage reads 0).
+  PA_ALWAYS_INLINE static uint16_t LoadActiveBucketCount(
+      const ThreadCache* tcache) {
+    // SAFETY: `tcache` points to `PartitionTls::thread_cache_storage[index]`,
+    // which is at least `sizeof(ThreadCache)` bytes and zero-initialized before
+    // placement new.
+    return PA_UNSAFE_BUFFERS(reinterpret_cast<const std::atomic<uint16_t>*>(
+                                 reinterpret_cast<const uint8_t*>(tcache) +
+                                 offsetof(ThreadCache, active_bucket_count_))
+                                 ->load(std::memory_order_relaxed));
   }
 
-  // Returns true if the ThreadCache* from ThreadCache::Get() is valid
-  // and initialized.
-  static bool IsValid(const ThreadCache* tcache) {
-    // Even if the array of ThreadCache is allocated, the ThreadCache object
-    // may not be initialized, and thus check `root_` to know if initialized.
-    // We use pointer arithmetic to directly inspect the memory for `root_`, as
-    // accessing `tcache->root_` is UB before the ThreadCache object's lifetime
-    // begins (i.e., between memset(0) and placement new).
-    return IsValidPtr(tcache) &&
-           PA_UNSAFE_TODO(*reinterpret_cast<const uintptr_t*>(
-               (reinterpret_cast<const uint8_t*>(tcache) +
-                offsetof(ThreadCache, root_))));
+  // Returns true if `tcache` is non-null and initialized.
+  PA_ALWAYS_INLINE static bool IsValid(const ThreadCache* tcache) {
+    // Even if `PartitionTls` is allocated, the `ThreadCache` slot may not be
+    // initialized yet. Check `active_bucket_count_` (offset 4, in the hot
+    // first cache line) rather than cold `root_`.
+    return tcache && LoadActiveBucketCount(tcache) != 0;
   }
 
-  static bool IsTombstone() {
-#if PA_CONFIG(THREAD_CACHE_FAST_TLS)
-    void* ptr = PA_UNSAFE_TODO(
-        internal::g_thread_caches[internal::kThreadCacheTombstoneIndex]);
-    return reinterpret_cast<uintptr_t>(ptr) == kTombstone;
-#else
-    return internal::IsTombstoneSlow();
-#endif
-  }
+  static bool IsTombstone() { return internal::IsTombstoneSlow(); }
 
   // Create a new ThreadCache associated with |root|.
   // Must be called without the partition locked, as this may allocate.
@@ -204,15 +198,6 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) ThreadCache {
   ThreadCache(const ThreadCache&&) = delete;
   ThreadCache& operator=(const ThreadCache&) = delete;
 
-  enum class CacheFillPolicy {
-    // Insert up to `limit`, and call `ClearBucket(bucket, limit / 2)` on
-    // overflow (`bucket.count > limit`) to amortize `PartitionRootLock`.
-    kClearOnOverflow,
-    // Refuse insertion once `bucket.count >= (limit + 1) / 2` (the post-clear
-    // target) so synchronous bulk callers avoid `ClearBucket()` freelist walks.
-    kCapAtHalfLimit,
-  };
-
   // Tries to put a slot at |slot_start| into the cache.
   // The slot comes from the bucket at index |bucket_index| from the partition
   // this cache is for. `poison` determines whether the slot will be poisoned,
@@ -224,18 +209,31 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) ThreadCache {
   // Returns the slot size if the insertion succeeds, `nullopt` otherwise.
   // Insertion can fail either because the cache is full or the
   // allocation was too large.
+  struct CachedSlot {
+    SlotStart slot_start = {};
+    size_t slot_size = 0;
+  };
+
+  template <CacheFillPolicy fill_policy = CacheFillPolicy::kClearOnOverflow,
+            bool poison = true>
+  PA_ALWAYS_INLINE std::optional<size_t> MaybePutInCache(SlotStart slot_start,
+                                                         size_t bucket_index);
   template <CacheFillPolicy fill_policy = CacheFillPolicy::kClearOnOverflow,
             bool poison = true>
   PA_ALWAYS_INLINE std::optional<size_t> MaybePutInCache(
-      UntaggedSlotStart slot_start,
-      size_t bucket_index);
+      SlotStart slot_start,
+      size_t bucket_index,
+      uint16_t active_bucket_count);
 
   // Tries to allocate a memory slot from the cache.
   //
   // Has the same behavior as RawAlloc(), that is: no cookie nor ref-count
   // handling.
-  PA_ALWAYS_INLINE std::optional<SlotAddressAndSize> GetFromCache(
+  [[nodiscard]] PA_ALWAYS_INLINE std::optional<CachedSlot> GetFromCache(
       size_t bucket_index);
+  [[nodiscard]] PA_ALWAYS_INLINE std::optional<CachedSlot> GetFromCache(
+      size_t bucket_index,
+      uint16_t active_bucket_count);
 
   // Asks this cache to trigger |Purge()| at a later point. Can be called from
   // any thread.
@@ -391,25 +389,11 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) ThreadCache {
   // `poison` determines whether the slot will be poisoned, which is not
   // necessary if it has already been poisoned.
   template <bool poison = true>
-  PA_ALWAYS_INLINE void PutInBucket(Bucket& bucket,
-                                    UntaggedSlotStart slot_start);
+  PA_ALWAYS_INLINE void PutInBucket(Bucket& bucket, SlotStart slot_start);
   void ResetForTesting();
   // Releases the entire freelist starting at |head| to the root.
   void FreeAfter(internal::FreelistEntry* head, size_t slot_size);
   static void SetGlobalLimits(PartitionRoot* root, float multiplier);
-
-  // On some architectures, ThreadCache::Get() can be called and return
-  // something after the thread cache has been destroyed. In this case, we set
-  // it to this value, to signal that the thread is being terminated, and the
-  // thread cache should not be used.
-  //
-  // This happens in particular on Windows, during program termination.
-  //
-  // We choose 0x1 as the value as it is an invalid pointer value, since it is
-  // not aligned, and too low. Also, checking !(ptr & kTombstoneMask) checks for
-  // nullptr and kTombstone at the same time.
-  static constexpr uintptr_t kTombstone = 0x1;
-  static constexpr uintptr_t kTombstoneMask = ~kTombstone;
 
   static std::array<uint8_t, kBucketCount> global_limits_;
 
@@ -419,7 +403,14 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) ThreadCache {
   // Number of active buckets in this thread cache. Not all processes/platforms
   // will use all buckets, as using larger buckets increases the memory
   // footprint.
-  uint16_t active_bucket_count_ = 0;
+  //
+  // Also serves as the hot-cache-line validity sentinel for `IsValid()`:
+  // zero-initialized storage has `active_bucket_count_ == 0`, and
+  // `ThreadCache::ThreadCache()` publishes a non-zero value under
+  // `PartitionTlsRegistry::GetLock()` only after `root_`, `buckets_`, and
+  // `scheduler_loop_quarantine_branch_` are fully initialized. Atomic to allow
+  // concurrent updates from `SetLargestCachedSize()`.
+  std::atomic<uint16_t> active_bucket_count_{0};
   std::atomic<bool> should_purge_;
 #if PA_BUILDFLAG(HAS_64_BIT_POINTERS)
   const internal::PoolOffsetLookup offset_lookup_;
@@ -430,10 +421,6 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) ThreadCache {
   std::array<Bucket, kBucketCount> buckets_;
 
   // Cold data below.
-  // Left uninitialized in the member initializer list so the zero-initialized
-  // bytes in `PartitionTls::thread_cache_storage` remain 0 (i.e. `!IsValid()`)
-  // until `PartitionTlsRegistry::GetLock()` is acquired in the constructor
-  // body.
   PartitionRoot* root_;
 
   const internal::base::PlatformThreadId thread_id_;
@@ -449,18 +436,30 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) ThreadCache {
   friend class tools::ThreadCacheInspector;
 };
 
-template <ThreadCache::CacheFillPolicy fill_policy, bool poison>
+template <CacheFillPolicy fill_policy, bool poison>
 PA_ALWAYS_INLINE std::optional<size_t> ThreadCache::MaybePutInCache(
-    UntaggedSlotStart slot_start,
+    SlotStart slot_start,
     size_t bucket_index) {
-  PA_REENTRANCY_GUARD(is_in_thread_cache_);
-  PA_INCREMENT_COUNTER(GetEnclosingTls()->thread_cache_stats.cache_fill_count);
+  return MaybePutInCache<fill_policy, poison>(
+      slot_start, bucket_index,
+      active_bucket_count_.load(std::memory_order_relaxed));
+}
 
-  if (bucket_index >= active_bucket_count_) [[unlikely]] {
+template <CacheFillPolicy fill_policy, bool poison>
+PA_ALWAYS_INLINE std::optional<size_t> ThreadCache::MaybePutInCache(
+    SlotStart slot_start,
+    size_t bucket_index,
+    uint16_t active_bucket_count) {
+  if (bucket_index >= active_bucket_count) [[unlikely]] {
+    PA_INCREMENT_COUNTER(
+        GetEnclosingTls()->thread_cache_stats.cache_fill_count);
     PA_INCREMENT_COUNTER(
         GetEnclosingTls()->thread_cache_stats.cache_fill_misses);
     return std::nullopt;
   }
+
+  PA_REENTRANCY_GUARD(is_in_thread_cache_);
+  PA_INCREMENT_COUNTER(GetEnclosingTls()->thread_cache_stats.cache_fill_count);
 
   auto& bucket = buckets_[bucket_index];
 
@@ -502,8 +501,26 @@ PA_ALWAYS_INLINE std::optional<size_t> ThreadCache::MaybePutInCache(
   return bucket.slot_size;
 }
 
-PA_ALWAYS_INLINE std::optional<SlotAddressAndSize> ThreadCache::GetFromCache(
-    size_t bucket_index) {
+PA_ALWAYS_INLINE std::optional<ThreadCache::CachedSlot>
+ThreadCache::GetFromCache(size_t bucket_index) {
+  return GetFromCache(bucket_index,
+                      active_bucket_count_.load(std::memory_order_relaxed));
+}
+
+PA_ALWAYS_INLINE std::optional<ThreadCache::CachedSlot>
+ThreadCache::GetFromCache(size_t bucket_index, uint16_t active_bucket_count) {
+  // Only handle "small" allocations.
+  if (bucket_index >= active_bucket_count) [[unlikely]] {
+#if PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
+    PA_INCREMENT_COUNTER(
+        GetEnclosingTls()->thread_cache_stats.allocs_per_bucket_[bucket_index]);
+#endif
+    PA_INCREMENT_COUNTER(GetEnclosingTls()->thread_cache_stats.alloc_count);
+    PA_INCREMENT_COUNTER(GetEnclosingTls()->thread_cache_stats.alloc_misses);
+    PA_INCREMENT_COUNTER(
+        GetEnclosingTls()->thread_cache_stats.alloc_miss_too_large);
+    return std::nullopt;
+  }
 #if PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
   PA_INCREMENT_COUNTER(
       GetEnclosingTls()->thread_cache_stats.allocs_per_bucket_[bucket_index]);
@@ -511,13 +528,6 @@ PA_ALWAYS_INLINE std::optional<SlotAddressAndSize> ThreadCache::GetFromCache(
 
   PA_REENTRANCY_GUARD(is_in_thread_cache_);
   PA_INCREMENT_COUNTER(GetEnclosingTls()->thread_cache_stats.alloc_count);
-  // Only handle "small" allocations.
-  if (bucket_index >= active_bucket_count_) [[unlikely]] {
-    PA_INCREMENT_COUNTER(GetEnclosingTls()->thread_cache_stats.alloc_misses);
-    PA_INCREMENT_COUNTER(
-        GetEnclosingTls()->thread_cache_stats.alloc_miss_too_large);
-    return std::nullopt;
-  }
 
   auto& bucket = buckets_[bucket_index];
   if (bucket.freelist_head) [[likely]] {
@@ -572,15 +582,15 @@ PA_ALWAYS_INLINE std::optional<SlotAddressAndSize> ThreadCache::GetFromCache(
   PA_DCHECK(cached_memory_ >= bucket.slot_size);
   cached_memory_ -= bucket.slot_size;
 
-  return SlotAddressAndSize{
-      .slot_start = SlotStart::Unchecked(entry).Untag(),
-      .size = bucket.slot_size,
+  return CachedSlot{
+      .slot_start = SlotStart::Unchecked(entry),
+      .slot_size = bucket.slot_size,
   };
 }
 
 template <bool poison>
 PA_ALWAYS_INLINE void ThreadCache::PutInBucket(Bucket& bucket,
-                                               UntaggedSlotStart slot_start) {
+                                               SlotStart slot_start) {
 #if PA_CONFIG(HAS_FREELIST_SHADOW_ENTRY) && \
     PA_BUILDFLAG(PA_ARCH_CPU_X86_64) && PA_BUILDFLAG(HAS_64_BIT_POINTERS)
   if constexpr (poison) {
@@ -606,7 +616,7 @@ PA_ALWAYS_INLINE void ThreadCache::PutInBucket(Bucket& bucket,
         internal::kPartitionCachelineSize == 64,
         "The computation below assumes that cache lines are 64 bytes long.");
     int distance_to_next_cacheline_in_16_bytes =
-        4 - ((slot_start.value() >> 4) & 3);
+        4 - ((slot_start.StripTag().value() >> 4) & 3);
     int slot_size_remaining_in_16_bytes = bucket.slot_size / 16;
     slot_size_remaining_in_16_bytes =
         std::min(slot_size_remaining_in_16_bytes,
@@ -617,13 +627,13 @@ PA_ALWAYS_INLINE void ThreadCache::PutInBucket(Bucket& bucket,
 
 #if !(PA_BUILDFLAG(IS_WIN) && PA_BUILDFLAG(IS_COMPONENT_BUILD)) && \
     PA_HAS_BUILTIN(__builtin_assume_aligned)
-    void* slot_start_tagged = __builtin_assume_aligned(
-        slot_start.Tag().ToObject(), internal::kAlignment);
+    void* slot_start_tagged =
+        __builtin_assume_aligned(slot_start.ToObject(), internal::kAlignment);
 #else
     // TODO(crbug.com/40262684): std::assume_aligned introduce an additional
     // dependency: _libcpp_verbose_abort(const char*, ...).  It will cause
     // "undefined symbol" error when linking allocator_shim.dll.
-    void* slot_start_tagged = slot_start.Tag().ToObject();
+    void* slot_start_tagged = slot_start.ToObject();
 #endif
 
     uint32_t* address_aligned = static_cast<uint32_t*>(slot_start_tagged);

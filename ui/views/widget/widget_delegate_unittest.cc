@@ -100,20 +100,6 @@ TEST_F(WidgetDelegateTest, FrameViewFactoryCanReplaceFrameView) {
   EXPECT_EQ(tracker.view(), nonclient.get());
 }
 
-TEST_F(WidgetDelegateTest, OverlayViewFactoryCanReplaceOverlayView) {
-  ViewTracker tracker;
-
-  auto delegate = std::make_unique<WidgetDelegate>();
-  delegate->SetOverlayViewFactory(base::BindLambdaForTesting([&tracker]() {
-    auto view = std::make_unique<View>();
-    tracker.SetView(view.get());
-    return view;
-  }));
-
-  auto overlay = delegate->CreateOverlayView();
-  EXPECT_EQ(tracker.view(), overlay.get());
-}
-
 TEST_F(WidgetDelegateTest, AppIconCanDifferFromWindowIcon) {
   auto delegate = std::make_unique<WidgetDelegate>();
 
@@ -188,7 +174,7 @@ TEST_F(WidgetDelegateTest, RotatePaneFocusFromView) {
   auto* v4 = pane2->AddChildView(std::make_unique<View>());
   v4->SetFocusBehavior(View::FocusBehavior::ALWAYS);
 
-  std::vector<raw_ptr<views::View, DanglingUntriaged>> panes;
+  View::Views panes;
   panes.push_back(pane1);
   panes.push_back(pane2);
   delegate.SetAccessiblePanes(panes);
@@ -352,4 +338,12 @@ TEST_F(WidgetDelegateTest, CanMinimize) {
 }
 
 }  // namespace
+
+using WidgetDelegateAsViewTest = views::ViewsTestBase;
+
+TEST_F(WidgetDelegateAsViewTest, AsViewReturnsNullForPlainDelegate) {
+  WidgetDelegate delegate;
+  EXPECT_EQ(delegate.AsView(WidgetDelegate::AsViewPassKey()), nullptr);
+}
+
 }  // namespace views

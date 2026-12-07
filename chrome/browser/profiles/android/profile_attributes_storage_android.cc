@@ -11,11 +11,13 @@
 #include "base/android/jni_string.h"
 #include "base/files/file_path.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/android/profile_resolver.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "content/public/browser/browser_thread.h"
 #include "google_apis/gaia/gaia_id.h"
+#include "third_party/jni_zero/default_conversions.h"
 
 // Must come after all headers that specialize `FromJniType()` / `ToJniType()`.
 #include "chrome/browser/profiles/android/jni_headers/ProfileAttributesEntry_jni.h"
@@ -70,6 +72,13 @@ void ProfileAttributesStorageAndroid::OnProfileAuthInfoChanged(
       jni_zero::AttachCurrentThread(), java_object_, profile_path.value());
 }
 
+void ProfileAttributesStorageAndroid::OnProfileNameChanged(
+    const base::FilePath& profile_path,
+    const std::u16string& old_profile_name) {
+  Java_ProfileAttributesStorage_onProfileNameChanged(
+      jni_zero::AttachCurrentThread(), java_object_, profile_path.value());
+}
+
 void ProfileAttributesStorageAndroid::OnProfileIsOmittedChanged(
     const base::FilePath& profile_path) {
   Java_ProfileAttributesStorage_onProfileIsOmittedChanged(
@@ -91,6 +100,36 @@ JNI_ProfileAttributesStorage_GetAllProfilesAttributes(JNIEnv* env) {
   return entries;
 }
 
+static std::u16string JNI_ProfileAttributesStorage_ChooseNameForNewProfile(
+    JNIEnv* env) {
+  ProfileAttributesStorage* storage = GetStorage();
+  if (!storage) {
+    return std::u16string();
+  }
+  return storage->ChooseNameForNewProfile();
+}
+
+static std::optional<std::string> JNI_ProfileAttributesEntry_GetBaseName(
+    JNIEnv* env,
+    const std::string& profile_path) {
+  ProfileAttributesEntry* entry = GetEntry(profile_path);
+  if (!entry) {
+    return std::nullopt;
+  }
+  return entry->GetPath().BaseName().value();
+}
+
+static std::vector<uint8_t> JNI_ProfileAttributesEntry_GetProfileTokenBytes(
+    JNIEnv* env,
+    const std::string& profile_path) {
+  ProfileAttributesEntry* entry = GetEntry(profile_path);
+  if (!entry) {
+    return {};
+  }
+  std::string token = profile_resolver::TokenizeProfilePath(entry->GetPath());
+  return std::vector<uint8_t>(token.begin(), token.end());
+}
+
 static std::optional<GaiaId> JNI_ProfileAttributesEntry_GetGaiaId(
     JNIEnv* env,
     const std::string& profile_path) {
@@ -103,6 +142,16 @@ static std::optional<GaiaId> JNI_ProfileAttributesEntry_GetGaiaId(
     return std::nullopt;
   }
   return gaia_id;
+}
+
+static std::optional<std::u16string> JNI_ProfileAttributesEntry_GetName(
+    JNIEnv* env,
+    const std::string& profile_path) {
+  ProfileAttributesEntry* entry = GetEntry(profile_path);
+  if (!entry) {
+    return std::nullopt;
+  }
+  return entry->GetName();
 }
 
 static jboolean JNI_ProfileAttributesEntry_IsOmitted(

@@ -56,7 +56,11 @@ enum class TrustedVaultUserActionTriggerForUMA {
   kPasswordSavePrompt = 10,
   // From the passkey unlock promo card in Password Manager (Desktop).
   kGpmSettingsPasskeyPromoCard = 11,
-  kMaxValue = kGpmSettingsPasskeyPromoCard
+  // From the passkey unlock error UI in the app menu (Desktop).
+  kPasskeyUnlockAppMenu = 12,
+  // From the password autofill dropdown unlock suggestion (Desktop).
+  kPasswordAutofillDropdown = 13,
+  kMaxValue = kPasswordAutofillDropdown
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/sync/enums.xml:TrustedVaultUserActionTrigger)
 

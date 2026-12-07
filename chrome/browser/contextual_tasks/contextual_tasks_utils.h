@@ -18,10 +18,9 @@
 #include "components/contextual_search/contextual_search_context_controller.h"
 #include "components/contextual_search/contextual_search_types.h"
 #include "components/lens/lens_bitmap_processing.h"
+#include "components/omnibox/common/input_state.h"
 #include "components/sessions/core/session_id.h"
 #include "mojo/public/cpp/bindings/remote.h"
-#include "third_party/omnibox_proto/model_mode.pb.h"
-#include "third_party/omnibox_proto/tool_mode.pb.h"
 #include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 #include "url/gurl.h"
 
@@ -187,8 +186,8 @@ PrepareClientToAimRequestInfo(
     const std::string& query,
     contextual_search::ContextualSearchSessionHandle* session_handle,
     AimMessagePoster* message_poster,
-    omnibox::ToolMode active_tool,
-    omnibox::ModelMode active_model,
+    omnibox::ToolKey active_tool,
+    omnibox::ModelKey active_model,
     std::optional<int64_t> active_tab_context_id,
     std::optional<base::UnguessableToken> overlay_token,
     bool is_voice_search,
@@ -220,11 +219,15 @@ bool IsContextualTasksUrl(const GURL& url);
 std::optional<std::string> GetAiModeThreadId(const GURL& url);
 
 // Adds the AI Mode thread `thread_id` to `task_id`, along with the thread's
-// latest turn (`mstk`) and title (`q`) from `url`, the thread's AI Mode URL.
-void UpdateAiModeThreadForTask(ContextualTasksService& service,
-                               const base::Uuid& task_id,
-                               const std::string& thread_id,
-                               const GURL& url);
+// latest turn (`mstk`) from `url` and its title (preferring `synced_title`,
+// preserving an existing thread title in `service`, and falling back to `q`
+// from `url`).
+void UpdateAiModeThreadForTask(
+    ContextualTasksService& service,
+    const base::Uuid& task_id,
+    const std::string& thread_id,
+    const GURL& url,
+    std::optional<std::string> synced_title = std::nullopt);
 
 // Returns true if the given URL is valid for sharing as tab context with AI
 // Mode (matches the composebox '+' menu tab picker eligibility).

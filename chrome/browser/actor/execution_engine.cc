@@ -46,7 +46,6 @@
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_metrics.h"
 #include "chrome/browser/actor/actor_proto_conversion.h"
-#include "chrome/browser/actor/actor_surface.h"
 #include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_util.h"
@@ -54,6 +53,7 @@
 #include "chrome/browser/actor/execution_engine_dispatcher.h"
 #include "chrome/browser/actor/javascript_dialog_interceptor.h"
 #include "chrome/browser/actor/site_policy.h"
+#include "chrome/browser/actor/tools/file_picker_interceptor.h"
 #include "chrome/browser/actor/tools/page_target_util.h"
 #include "chrome/browser/actor/tools/page_tool_request.h"
 #include "chrome/browser/actor/tools/password_manager/attempt_login/attempt_login_tool.h"
@@ -76,6 +76,7 @@
 #include "chrome/common/chrome_features.h"
 #include "components/actor/core/actor_features.h"
 #include "components/actor/core/actor_metrics.h"
+#include "components/actor/core/actor_surface.h"
 #include "components/actor/core/actor_switches.h"
 #include "components/actor/core/actor_util.h"
 #include "components/actor/core/aggregated_journal.h"
@@ -107,6 +108,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "net/base/schemeful_site.h"
@@ -122,7 +124,6 @@
 #include "url/origin.h"
 
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
-#include "chrome/browser/safe_browsing/interstitials/user_interaction_observer.h"
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #endif
 
@@ -149,7 +150,6 @@ enum class ActorCustomPredicate {
   kSafeBrowsing,
   kSafetyChecksDisabled,
   kTabErrorDocument,
-  kTabSafeBrowsingObserver,
   kDangerousMimeType,
   kRequireHttpsOrHttpOrNtp,
 };
@@ -178,8 +178,6 @@ constexpr std::string_view ActorCustomPredicateToString(
       return "actor_safety_checks_disabled";
     case ActorCustomPredicate::kTabErrorDocument:
       return "actor_tab_error_document_check";
-    case ActorCustomPredicate::kTabSafeBrowsingObserver:
-      return "actor_tab_safe_browsing_observer_check";
     case ActorCustomPredicate::kDangerousMimeType:
       return "actor_dangerous_mime_type_check";
     case ActorCustomPredicate::kRequireHttpsOrHttpOrNtp:
@@ -276,9 +274,8 @@ struct NavigationResponseContext : public OriginGatingDecisionContext {
   std::optional<std::string> response_mime_type;
 };
 
-// Context for page-action gating. Carries the tab's WebContents so that the
-// tab-specific predicates (error document, SafeBrowsing observer) can inspect
-// it.
+// Context for page-action gating. Carries the tab's `WebContents` so that
+// tab-specific predicates (e.g., error document) can inspect it.
 struct PageActionGatingContext : public OriginGatingDecisionContext {
   explicit PageActionGatingContext(
       base::WeakPtr<content::WebContents> web_contents,
@@ -314,25 +311,6 @@ origin_gating::Decision RequireHttpsOrHttpOrNtp(
     return origin_gating::Decision::kNoDecision;
   }
   return origin_gating::Decision::kBlocked;
-}
-
-// Blocks acting on a tab that has a pending SafeBrowsing delayed warning. The
-// SafeBrowsing Delayed Warnings experiment can delay some SafeBrowsing warnings
-// until user interaction; such a page has a user interaction observer attached.
-origin_gating::Decision BlockSafeBrowsingWarningIfSafetyChecksEnabled(
-    origin_gating::GatingDecisionContext* context,
-    const GateableEvent& event) {
-#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
-  content::WebContents* web_contents =
-      static_cast<const PageActionGatingContext*>(context)->web_contents.get();
-  if (web_contents &&
-      safe_browsing::SafeBrowsingUserInteractionObserver::FromWebContents(
-          web_contents) &&
-      !IsActorSafetyCheckDisabled()) {
-    return origin_gating::Decision::kBlocked;
-  }
-#endif
-  return origin_gating::Decision::kNoDecision;
 }
 
 bool IsDangerousMimeType(std::string_view mime_type) {
@@ -604,7 +582,7 @@ class BaseDispatcher : public ExecutionEngineDispatcher {
       // results inside the ToolResult's data.
       return ToolResultWithLatencyInfo(
           start, end,
-          ToolResult::Success(BaseDispatcherToolResult(std::move(results_))));
+          ToolResult(BaseDispatcherToolResult(std::move(results_))));
     }
     std::unique_ptr<ToolRequest> next = std::move(requests_[next_index_++]);
     last_request_was_followup_ = next->IsFollowup();
@@ -724,9 +702,6 @@ ExecutionEngine::GatingDecision MapGatingDecisionToEngineDecision(
           return ExecutionEngine::GatingDecision::kAllowBySafetyChecksDisabled;
         case ActorCustomPredicate::kTabErrorDocument:
           return ExecutionEngine::GatingDecision::kBlockByTabErrorDocument;
-        case ActorCustomPredicate::kTabSafeBrowsingObserver:
-          return ExecutionEngine::GatingDecision::
-              kBlockByTabSafeBrowsingObserver;
         case ActorCustomPredicate::kRequireHttpsOrHttpOrNtp:
           // Unreachable because `MapGatingDecisionToEngineDecision` is only
           // called for navigation response events, while
@@ -786,8 +761,6 @@ MayActOnUrlBlockReason MapGatingDecisionToBlockReason(
           return MayActOnUrlBlockReason::kSafeBrowsing;
         case ActorCustomPredicate::kTabErrorDocument:
           return MayActOnUrlBlockReason::kTabIsErrorDocument;
-        case ActorCustomPredicate::kTabSafeBrowsingObserver:
-          return MayActOnUrlBlockReason::kSafeBrowsing;
         case ActorCustomPredicate::kRequireHttpsOrHttpOrNtp:
           return ProfileIOData::IsHandledURL(url)
                      ? MayActOnUrlBlockReason::kWrongScheme
@@ -895,10 +868,6 @@ std::vector<origin_gating::PredicateConfiguration> CreateOriginGatingPredicates(
   std::vector<origin_gating::PredicateConfiguration> predicates({
       {CustomPredicate(base::BindRepeating(&BlockTabErrorDocument),
                        ActorCustomPredicate::kTabErrorDocument),
-       {GateableEvent::kPageAction}},
-      {CustomPredicate(
-           base::BindRepeating(&BlockSafeBrowsingWarningIfSafetyChecksEnabled),
-           ActorCustomPredicate::kTabSafeBrowsingObserver),
        {GateableEvent::kPageAction}},
       // If localhost should be treated as sensitive, only
       // auto-allow for navigation requests.
@@ -1450,6 +1419,7 @@ base::WeakPtr<ExecutionEngine> ExecutionEngine::GetWeakPtr() {
 void ExecutionEngine::CancelOngoingAct(mojom::ActionResultCode reason) {
   TRACE_EVENT0("actor", "ExecutionEngine::CancelOngoingAct");
   deferred_finish_tool_invoke_.Reset();
+  inter_action_delay_timer_.Stop();
   is_settling_pending_observation_ = false;
   CHECK(tool_controller_);
   tool_controller_->Cancel();
@@ -1464,7 +1434,6 @@ void ExecutionEngine::CancelOngoingAct(mojom::ActionResultCode reason) {
 
   ToolResultWithLatencyInfo cancel_result(start, std::max(start, now),
                                           MakeResult(reason));
-  MaybeRecordActionResultCodeAfterSkippedWait(cancel_result.tool_result);
   // We might have already completed the dispatcher but be waiting on a pending
   // observation. ToolController::Cancel above will have reset that observation,
   // so re-call CompleteActCall with the cancel result added.
@@ -1484,6 +1453,9 @@ void ExecutionEngine::CancelOngoingAct(mojom::ActionResultCode reason) {
     CompleteActCall(std::move(results));
     return;
   }
+
+  // A ToolRequest was in progress, so its result is the cancellation.
+  RecordToolRequestResultMetrics(cancel_result.tool_result);
 
   // Unwind any nested dispatchers so cancellation terminates on the base
   // dispatcher rather than allowing a composite dispatcher to recover.
@@ -1571,6 +1543,9 @@ void ExecutionEngine::Act(std::vector<std::unique_ptr<ToolRequest>>&& requests,
 
   act_callback_ = std::move(callback);
   observation_strategy_ = TabObservationStrategy();
+  act_action_count_ = requests.size();
+  tool_controller_->ResetSkippedWaitsCount();
+  tool_controller_->ResetTotalStabilizationWait();
 
   dispatchers_.push(std::make_unique<BaseDispatcher>(std::move(requests)));
   ProcessNextFromDispatcher();
@@ -1640,17 +1615,6 @@ void ExecutionEngine::StartExecutingNewRequest() {
   TRACE_EVENT0("actor", "ExecutionEngine::StartExecutingNewRequest");
   CHECK(executing_request_);
 
-  // TODO(b/555808355): Consider how observation deferral should work with
-  // followup/composite tools.
-  if (tool_controller_->HasPendingObservation() &&
-      (GetInProgressToolRequest().IsFollowup() ||
-       IsExecutingNestedDispatcher() ||
-       tool_controller_->ShouldSettlePendingObservationBefore(
-           GetInProgressToolRequest()))) {
-    tool_controller_->SettlePendingObservation(base::BindOnce(
-        &ExecutionEngine::StartExecutingNewRequest, GetActSequenceWeakPtr()));
-    return;
-  }
   // Captured at ToolRequest start: by the time the ToolRequest finishes, the
   // pending wait may have been settled (early termination) or run (bundle end).
   tool_request_started_after_skipped_wait_ =
@@ -1701,7 +1665,7 @@ void ExecutionEngine::ReportResultAndStartNext(
     std::vector<InterceptedJavaScriptDialog> javascript_dialogs) {
   CHECK(executing_request_);
 
-  MaybeRecordActionResultCodeAfterSkippedWait(tool_result);
+  RecordToolRequestResultMetrics(tool_result);
 
   // Clear the tool controller so the next request starts with a fresh state.
   tool_controller_->ResetActiveTool();
@@ -1880,6 +1844,12 @@ void ExecutionEngine::PostDelegateToolValidation(
     return;
   }
   SetState(State::kUiPreInvoke);
+  if (GetInProgressToolRequest().SkipsSideEffects()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ExecutionEngine::FinishedUiPreInvoke,
+                                  GetActSequenceWeakPtr(), MakeOkResult()));
+    return;
+  }
   GetUiEventDispatcher().OnPreTool(
       GetInProgressToolRequest(),
       base::BindOnce(&ExecutionEngine::FinishedUiPreInvoke,
@@ -1918,7 +1888,7 @@ void ExecutionEngine::FinishedUiPreInvoke(mojom::ActionResultPtr result) {
   SetState(State::kToolInvoke);
   tool_controller_->Invoke(base::BindOnce(&ExecutionEngine::FinishedToolInvoke,
                                           GetActSequenceWeakPtr()),
-                           GetDeferredObservationConfig());
+                           GetDeferredObservation());
 
   if (tool_invoke_callback_for_testing_) {
     std::move(tool_invoke_callback_for_testing_).Run();
@@ -1982,9 +1952,11 @@ void ExecutionEngine::FinishToolInvokeWithDialogs(
     return;
   }
 
-  ActorCriticalActionLogger::MaybeLogAction(*task_, &GetProfile(),
-                                            current_action, *result,
-                                            pre_invoke_navigation_id_);
+  if (!current_action.SkipsSideEffects()) {
+    ActorCriticalActionLogger::MaybeLogAction(*task_, &GetProfile(),
+                                              current_action, *result,
+                                              pre_invoke_navigation_id_);
+  }
   pre_invoke_navigation_id_ = 0;
 
   // TODO(bokan): If tool completion is deferred due to interruption (e.g.
@@ -2004,21 +1976,23 @@ void ExecutionEngine::FinishToolInvokeWithDialogs(
       base::FeatureList::IsEnabled(kActorStabilizeOncePerBundle) &&
       current_action.AsPageToolRequest() &&
       tool_controller_->HasPendingObservation();
-  RecordToolTimings(
-      current_action.Name(), end_time - current_request_start_time_,
-      deferred_page_stabilization
-          ? std::nullopt
-          : std::make_optional(end_time - *result->execution_end_time));
+  if (!current_action.SkipsSideEffects()) {
+    RecordToolTimings(
+        current_action.Name(), end_time - current_request_start_time_,
+        deferred_page_stabilization
+            ? std::nullopt
+            : std::make_optional(end_time - *result->execution_end_time));
 
-  if (ActorSurfaceHandle actor_surface_handle =
-          GetInProgressToolRequest().GetActorSurfaceForValidation();
-      !actor_surface_handle.is_null()) {
-    observation_strategy_.VoteForScreenshot(
-        actor_surface_handle,
-        static_cast<ScreenshotPolicy>(result->screenshot_policy));
-    observation_strategy_.VoteForPageContentExtraction(
-        actor_surface_handle,
-        static_cast<PageContentExtractionPolicy>(result->page_content_policy));
+    if (ActorSurfaceHandle actor_surface_handle =
+            GetInProgressToolRequest().GetActorSurfaceForValidation();
+        !actor_surface_handle.is_null()) {
+      observation_strategy_.VoteForScreenshot(
+          actor_surface_handle,
+          static_cast<ScreenshotPolicy>(result->screenshot_policy));
+      observation_strategy_.VoteForPageContentExtraction(
+          actor_surface_handle, static_cast<PageContentExtractionPolicy>(
+                                    result->page_content_policy));
+    }
   }
 
   ToolResultWithLatencyInfo execute_result(
@@ -2026,6 +2000,13 @@ void ExecutionEngine::FinishToolInvokeWithDialogs(
       current_action.Name(), std::move(javascript_dialogs));
 
   SetState(State::kUiPostInvoke);
+  if (current_action.SkipsSideEffects()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ExecutionEngine::FinishedUiPostInvoke,
+                                  GetActSequenceWeakPtr(),
+                                  std::move(execute_result), MakeOkResult()));
+    return;
+  }
   GetUiEventDispatcher().OnPostTool(
       GetInProgressToolRequest(),
       base::BindOnce(&ExecutionEngine::FinishedUiPostInvoke,
@@ -2047,21 +2028,62 @@ void ExecutionEngine::FinishedUiPostInvoke(
     execute_result.end_time = base::TimeTicks::Now();
   }
 
-  MaybeRecordActionResultCodeAfterSkippedWait(execute_result.tool_result);
+  RecordToolRequestResultMetrics(execute_result.tool_result);
+
+  // A pending observation means the next request continues the bundle.
+  const base::TimeDelta inter_action_delay = kActorBundleInterActionDelay.Get();
+  if (base::FeatureList::IsEnabled(kActorStabilizeOncePerBundle) &&
+      inter_action_delay.is_positive() && execute_result.tool_result.Ok() &&
+      tool_controller_->HasPendingObservation()) {
+    journal_->Log(
+        GetInProgressToolRequest().GetURLForJournal(), task_->id(),
+        "ExecutionEngine::InterActionDelay",
+        JournalDetailsBuilder().Add("delay", inter_action_delay).Build());
+    inter_action_delay_timer_.Start(
+        FROM_HERE, inter_action_delay,
+        base::BindOnce(&ExecutionEngine::FinishedInterActionDelay,
+                       base::Unretained(this), std::move(execute_result)));
+    return;
+  }
+
   CurrentDispatcher().OnToolCompleted(std::move(execute_result));
   ProcessNextFromDispatcher();
 }
 
-void ExecutionEngine::MaybeRecordActionResultCodeAfterSkippedWait(
-    const ToolResult& tool_result) {
-  if (!std::exchange(tool_request_started_after_skipped_wait_, false) ||
-      !base::FeatureList::IsEnabled(kActorStabilizeOncePerBundle)) {
+void ExecutionEngine::FinishedInterActionDelay(
+    ToolResultWithLatencyInfo execute_result) {
+  // Like a tool finishing while the task is interrupted, hold off the next
+  // request until the task is resumed.
+  if (base::FeatureList::IsEnabled(kGlicDeferActUntilUninterrupted) &&
+      task_->GetState() == ActorTask::State::kWaitingOnUser) {
+    CHECK(deferred_finish_tool_invoke_.is_null());
+    deferred_finish_tool_invoke_ =
+        base::BindOnce(&ExecutionEngine::FinishedInterActionDelay,
+                       base::Unretained(this), std::move(execute_result));
     return;
   }
+
+  CurrentDispatcher().OnToolCompleted(std::move(execute_result));
+  ProcessNextFromDispatcher();
+}
+
+void ExecutionEngine::RecordToolRequestResultMetrics(
+    const ToolResult& tool_result) {
   const mojom::ActionResultPtr& action_result =
       tool_result.deprecated_action_result();
-  RecordActionResultCodeAfterSkippedWait(
-      action_result ? action_result->code : mojom::ActionResultCode::kOk);
+  const mojom::ActionResultCode result_code =
+      action_result ? action_result->code : mojom::ActionResultCode::kOk;
+  RecordActionResultCodePerAction(result_code);
+  if (std::exchange(tool_request_started_after_skipped_wait_, false) &&
+      base::FeatureList::IsEnabled(kActorStabilizeOncePerBundle)) {
+    RecordActionResultCodeAfterSkippedWait(result_code);
+    // Don't record a second reason for a request that already ended the bundle.
+    if (!tool_result.Ok() &&
+        !tool_controller_->DidRecordBundleBoundaryReason()) {
+      RecordActorBundleBoundaryReason(
+          ActorBundleBoundaryReason::kEarlyTermination);
+    }
+  }
 }
 
 void ExecutionEngine::CompleteActCall(
@@ -2099,6 +2121,13 @@ void ExecutionEngine::CompleteActCall(
   }
 
   RecordActionResultCode(result_code);
+  RecordActorActActionCount(act_action_count_);
+  const size_t skipped_waits = tool_controller_->TakeSkippedWaitsCount();
+  if (base::FeatureList::IsEnabled(kActorStabilizeOncePerBundle)) {
+    RecordActorBundleSkippedWaits(skipped_waits);
+  }
+  RecordActTotalStabilizationWait(
+      tool_controller_->TakeTotalStabilizationWait());
   observation_strategy_.Lock();
   PostTaskForActCallback(std::move(act_callback_),
                          std::move(*completed_results_),
@@ -2294,6 +2323,7 @@ void ExecutionEngine::RequestToShowGmailOtpOptInDialog(
 
 void ExecutionEngine::RequestToShowGmailOtpConfirmationDialog(
     const std::string& verification_code,
+    const std::string& sender_address,
     GmailOtpConfirmationCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   TRACE_EVENT0("actor",
@@ -2305,7 +2335,11 @@ void ExecutionEngine::RequestToShowGmailOtpConfirmationDialog(
     return;
   }
   task_->delegate()->RequestToShowGmailOtpConfirmationDialog(
-      task_->id(), verification_code, std::move(callback));
+      task_->id(), verification_code, sender_address, std::move(callback));
+}
+
+bool ExecutionEngine::CanInterruptForFocus() const {
+  return task_->can_interrupt_for_focus();
 }
 
 void ExecutionEngine::InterruptFromTool() {
@@ -2328,6 +2362,7 @@ void ExecutionEngine::EnqueueFollowupAction(
   // of ToolRequests).
   CHECK(IsExecutingBaseDispatcher());
   action->SetAsFollowup(base::PassKey<ExecutionEngine>());
+  ++act_action_count_;
   // Follow-ups act on behalf of the in-progress action, so they inherit its
   // observation delay behavior.
   action->SetSkipObservationDelay(
@@ -2361,6 +2396,20 @@ ExecutionEngine::GetActionSequenceDelegate() {
 void ExecutionEngine::OnActionTargetFrameResolved(
     RenderFrameHost& target_frame) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // A dry run resolves its target frame during validation but never acts on
+  // it, so it must not unstage the file picker interceptor or be counted in
+  // the target frame metrics.
+  if (GetInProgressToolRequest().SkipsSideEffects()) {
+    return;
+  }
+  if (WebContents* web_contents =
+          WebContents::FromRenderFrameHost(&target_frame)) {
+    if (FilePickerInterceptor* interceptor =
+            FilePickerInterceptor::FromWebContents(web_contents);
+        interceptor && !interceptor->IsStagedForDocument(target_frame)) {
+      FilePickerInterceptor::Remove(*web_contents);
+    }
+  }
   if (!base::FeatureList::IsEnabled(kGlicActorSubframeGatingDryRun)) {
     return;
   }
@@ -2474,11 +2523,6 @@ void ExecutionEngine::AddWritableMainframeOrigins(
   GetOriginGatingChecker().AllowNavigationTo(added_writable_mainframe_origins);
 }
 
-void ExecutionEngine::SetActorLoginService(
-    std::unique_ptr<actor_login::ActorLoginService> actor_login_service) {
-  actor_login_service_ = std::move(actor_login_service);
-}
-
 const ToolRequest& ExecutionEngine::GetInProgressToolRequest() const {
   CHECK(executing_request_);
   return *executing_request_;
@@ -2510,8 +2554,46 @@ ExecutionEngine::TakeInterceptedJavaScriptDialogs(const ToolRequest& request) {
   return JavaScriptDialogInterceptor::TakeInterceptedDialogs(*web_contents);
 }
 
-std::optional<ObservationDelayController::PageStabilityConfig>
-ExecutionEngine::GetDeferredObservationConfig() const {
+namespace {
+
+// Returns why `request` can't join the observation bundle of page actions on
+// `target_document` in `actor_surface`, or `std::nullopt` if it can.
+std::optional<ActorBundleBoundaryReason> GetObservationBundleBoundaryReason(
+    const ToolRequest& request,
+    ActorSurfaceHandle actor_surface,
+    const content::WeakDocumentPtr& target_document) {
+  if (request.IsFollowup()) {
+    return ActorBundleBoundaryReason::kFollowupAction;
+  }
+  const PageToolRequest* page_request = request.AsPageToolRequest();
+  if (!page_request) {
+    return ActorBundleBoundaryReason::kNonPageTool;
+  }
+  if (request.ShouldSkipObservationDelay()) {
+    return ActorBundleBoundaryReason::kSkipObservationDelay;
+  }
+  content::RenderFrameHost* target_frame =
+      target_document.AsRenderFrameHostIfValid();
+  if (page_request->GetActorSurfaceHandle() != actor_surface || !target_frame ||
+      FindTargetLocalRootFrame(actor_surface, page_request->GetTarget()) !=
+          target_frame) {
+    return ActorBundleBoundaryReason::kTabOrFrameChange;
+  }
+  return std::nullopt;
+}
+
+bool IsRequestInObservationBundle(
+    const ToolRequest& request,
+    ActorSurfaceHandle actor_surface,
+    const content::WeakDocumentPtr& target_document) {
+  return !GetObservationBundleBoundaryReason(request, actor_surface,
+                                             target_document);
+}
+
+}  // namespace
+
+std::optional<ToolController::DeferredObservation>
+ExecutionEngine::GetDeferredObservation() const {
   if (!base::FeatureList::IsEnabled(kActorStabilizeOncePerBundle)) {
     return std::nullopt;
   }
@@ -2538,33 +2620,58 @@ ExecutionEngine::GetDeferredObservationConfig() const {
   if (!target_frame) {
     return std::nullopt;
   }
-  auto is_in_bundle = [&](const ToolRequest& request) {
-    const PageToolRequest* page_request = request.AsPageToolRequest();
-    return page_request && !request.IsFollowup() &&
-           !request.ShouldSkipObservationDelay() &&
-           page_request->GetActorSurfaceHandle() == actor_surface &&
-           FindTargetLocalRootFrame(actor_surface, page_request->GetTarget()) ==
-               target_frame;
-  };
+  const content::WeakDocumentPtr target_document =
+      target_frame->GetWeakDocumentPtr();
 
   base::span<const std::unique_ptr<ToolRequest>> remaining =
       static_cast<const BaseDispatcher&>(CurrentDispatcher())
           .PeekRemainingRequests();
 
-  if (remaining.empty() || !is_in_bundle(*remaining[0])) {
+  if (remaining.empty()) {
     return std::nullopt;
   }
+  // If the next request can't join the bundle now, the tool still waits when
+  // it finishes; the reason is recorded then.
+  const std::optional<ActorBundleBoundaryReason> invoke_boundary_reason =
+      GetObservationBundleBoundaryReason(*remaining[0], actor_surface,
+                                         target_document);
 
   ObservationDelayController::PageStabilityConfig config =
       current_action.GetObservationPageStabilityConfig();
   for (const std::unique_ptr<ToolRequest>& req : remaining) {
-    if (!is_in_bundle(*req)) {
+    if (!IsRequestInObservationBundle(*req, actor_surface, target_document)) {
       break;
     }
     config.supports_paint_stability &=
         req->GetObservationPageStabilityConfig().supports_paint_stability;
   }
-  return config;
+
+  return ToolController::DeferredObservation(
+      config,
+      base::BindOnce(&ExecutionEngine::GetNextRequestBundleBoundaryReason,
+                     base::Unretained(this), actor_surface, target_document,
+                     invoke_boundary_reason));
+}
+
+std::optional<ActorBundleBoundaryReason>
+ExecutionEngine::GetNextRequestBundleBoundaryReason(
+    ActorSurfaceHandle actor_surface,
+    content::WeakDocumentPtr target_document,
+    std::optional<ActorBundleBoundaryReason> invoke_boundary_reason) const {
+  // A next request that couldn't join when the tool was invoked keeps ending
+  // the bundle, even if it could join now.
+  if (invoke_boundary_reason) {
+    return invoke_boundary_reason;
+  }
+  // `GetDeferredObservation()` checked both before invoking the tool, and
+  // neither changes while it runs.
+  CHECK(IsExecutingBaseDispatcher());
+  base::span<const std::unique_ptr<ToolRequest>> remaining =
+      static_cast<const BaseDispatcher&>(CurrentDispatcher())
+          .PeekRemainingRequests();
+  CHECK(!remaining.empty());
+  return GetObservationBundleBoundaryReason(*remaining[0], actor_surface,
+                                            target_document);
 }
 
 ui::UiEventDispatcher& ExecutionEngine::GetUiEventDispatcher() {

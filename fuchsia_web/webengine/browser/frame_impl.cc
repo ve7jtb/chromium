@@ -49,6 +49,8 @@
 #include "content/public/browser/permission_controller.h"
 #include "content/public/browser/permission_descriptor_util.h"
 #include "content/public/browser/permission_result.h"
+#include "content/public/browser/preloading.h"
+#include "content/public/browser/preloading_trigger_type.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host.h"
@@ -56,6 +58,7 @@
 #include "content/public/browser/renderer_preferences_util.h"
 #include "content/public/browser/scoped_accessibility_mode.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/child_process_id.h"
 #include "fuchsia_web/webengine/browser/context_impl.h"
 #include "fuchsia_web/webengine/browser/event_filter.h"
 #include "fuchsia_web/webengine/browser/frame_layout_manager.h"
@@ -331,7 +334,7 @@ class AudioStreamBrokerFactory final
 
   // contents::AudioStreamBrokerFactory implementation.
   std::unique_ptr<content::AudioStreamBroker> CreateAudioInputStreamBroker(
-      int render_process_id,
+      content::ChildProcessId render_process_id,
       int render_frame_id,
       const std::string& device_id,
       const media::AudioParameters& params,
@@ -349,7 +352,7 @@ class AudioStreamBrokerFactory final
   }
 
   std::unique_ptr<content::AudioStreamBroker> CreateAudioLoopbackStreamBroker(
-      int render_process_id,
+      content::ChildProcessId render_process_id,
       int render_frame_id,
       content::AudioStreamBroker::LoopbackSource* source,
       const media::AudioParameters& params,
@@ -364,7 +367,7 @@ class AudioStreamBrokerFactory final
   }
 
   std::unique_ptr<content::AudioStreamBroker> CreateAudioOutputStreamBroker(
-      int render_process_id,
+      content::ChildProcessId render_process_id,
       int render_frame_id,
       const content::GlobalRenderFrameHostToken& main_frame_token,
       int stream_id,
@@ -1587,6 +1590,16 @@ bool FrameImpl::CanOverscrollContent() {
   // swipe forward).
   // TODO(crbug.com/40748448): Add overscroll toggle to Frame API.
   return false;
+}
+
+content::PreloadingEligibility FrameImpl::IsPrerender2Supported(
+    content::WebContents& web_contents,
+    content::PreloadingTriggerType trigger_type) {
+  // Prerendering is not supported by WebEngine: speculative main-frame
+  // navigations cannot be represented in fuchsia.web.NavigationPolicyProvider,
+  // and prerender activations bypass NavigationThrottles. Stated explicitly
+  // rather than relying on the WebContentsDelegate base default.
+  return content::PreloadingEligibility::kPreloadingUnsupportedByWebContents;
 }
 
 void FrameImpl::ReadyToCommitNavigation(

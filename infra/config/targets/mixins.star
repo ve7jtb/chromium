@@ -1329,18 +1329,6 @@ targets.mixin(
     ),
 )
 
-# Restricts Linux GPU High Tier Gemma 4 AI WPT tasks to NVIDIA and AMD discrete
-# GPUs to prevent VK_ERROR_DEVICE_LOST failures on Intel integrated graphics
-# (see https://crbug.com/547936735).
-targets.mixin(
-    name = "linux_gpu_high_tier_gemma4_ai_wpt_dimensions",
-    swarming = targets.swarming(
-        dimensions = {
-            "gpu": "10de|1002",
-        },
-    ),
-)
-
 # Expands Windows CPU AI WPT tasks across all x86-64 Windows 10 and Windows 11
 # hosts (both GCE VMs and physical machines) so CPU WPT shards do not saturate
 # the 11 Windows GCE VMs in chrome.tests.intelligence.
@@ -1927,7 +1915,7 @@ targets.mixin(
             targets.cipd_package(
                 package = "infra/tools/mac_toolchain/${platform}",
                 location = ".",
-                revision = "git_revision:bc2eb815d4eb1d66007cc1f19dcbe57f59a76b2d",
+                revision = "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d",
             ),
         ],
     ),
@@ -2250,6 +2238,15 @@ targets.mixin(
                 revision = "oW6-jyOPGwPJeLlaldYwrxZoYqzXpjO1OZUdyF3Qq7sC",
             ),
         ],
+    ),
+)
+
+targets.mixin(
+    name = "win-any",
+    swarming = targets.swarming(
+        dimensions = {
+            "os": "Windows",
+        },
     ),
 )
 

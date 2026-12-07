@@ -59,6 +59,7 @@
 <translation id="1183189057400844278">आफ्नो Google खातामा सेभ गरिएका पासवर्डहरू सधैँ प्रयोग गर्न सकियोस् भन्नाका लागि आफ्नो पहिचान पुष्टि गर्नुहोस्</translation>
 <translation id="1187810343066461819">यो कारबाट बुकमार्क, हिस्ट्री र अन्य डेटा पनि मेटाउनुहोस्</translation>
 <translation id="1191987227666124897">अप्ट-आउट गर्ने अनुरोध</translation>
+<translation id="119220636935771414">निष्क्रिय ट्याबहरू, अन्य डिभाइसका समूहहरू</translation>
 <translation id="1193729455103054076">भरपर्दो पासवर्ड प्रयोग गर्ने हो?</translation>
 <translation id="11947597112837849">इमेल ठेगाना</translation>
 <translation id="1197267115302279827">बुकमार्कहरू सार्नुहोस्</translation>
@@ -115,6 +116,7 @@
 Chrome मा तपाईंलाई अझ राम्रो ब्राउजिङ सुविधा दिने प्रयोजनका लागि जानकारी प्रयोग गर्ने अन्य सेटिङ मिलाउन <ph name="BEGIN_LINK2" />Google का सेवाहरू<ph name="END_LINK2" />मा जानुहोस्।</translation>
 <translation id="1407069428457324124">अँध्यारो थिम</translation>
 <translation id="1407135791313364759">सबै खोल्नुहोस्</translation>
+<translation id="1408135466133328510">डिफल्ट जुम, क्याप्सनहरू</translation>
 <translation id="1409879593029778104"><ph name="FILE_NAME" /> फाइल पहिल्यै अवस्थित भएकाले डाउनलोड रोकियो।</translation>
 <translation id="1413446866325418126">आफ्नो Google खातामा डेटा सेभ गर्नुहोस्</translation>
 <translation id="1414919006379339073">हालको विन्डो बन्द गर्नुहोस्</translation>
@@ -166,6 +168,7 @@ Chrome मा तपाईंलाई अझ राम्रो ब्राउ
 <translation id="1600756129506222718"><ph name="TAB_TITLE" />, सेयरिङ ट्याब</translation>
 <translation id="1601378265092360672">ब्राउजिङ डेटामा तपाईंको ब्राउजिङ हिस्ट्री, कुकी तथा अन्य साइट डेटा, क्यास गरिएका फोटो तथा फाइल र खुला ट्याबहरू समावेश हुन्छन्</translation>
 <translation id="160275202205869636">यो सुविधा अन हुँदा आफ्नो Google खातामा डेटा प्रयोग र सेभ गर्नुहोस्। यो सुविधा अफ हुँदा उक्त डेटा यो डिभाइसमा मात्र सेभ गरिन्छ।</translation>
+<translation id="1620510694547887537">क्यामेरा</translation>
 <translation id="1628019612362412531">{NUM_SELECTED,plural, =1{चयन गरिएको १ वस्तु हटाउनुहोस्}other{चयन गरिएका # वस्तुहरू हटाउनुहोस्}}</translation>
 <translation id="1639239467298939599">लोड गर्दै</translation>
 <translation id="1641113438599504367">सुरक्षित ब्राउजिङ</translation>
@@ -177,6 +180,7 @@ Chrome मा तपाईंलाई अझ राम्रो ब्राउ
 <translation id="1672586136351118594">फेरि नदेखाउनुहोस्</translation>
 <translation id="1683774088349393383">\u0020र <ph name="MONTHS_ARCHIVED" /> महिनापछि बन्द गरिन्छन्</translation>
 <translation id="1689333818294560261">उपनाम</translation>
+<translation id="1692712537475336402">ब्राउजिङ डेटा, सुरक्षा जाँच</translation>
 <translation id="1696555181932908973">तपाईं <ph name="SITE_ETLD_PLUS_ONE" /> मा जाने अन्य तरिका अपनाई हेर्न सक्नुहुन्छ।</translation>
 <translation id="1702543251015153180">अँध्यारो थिमसम्बन्धी सेटिङ बदल्ने हो?</translation>
 <translation id="1702907158640575240">व्यवस्थापन गरिएको ब्राउजर</translation>
@@ -576,6 +580,7 @@ Chrome मा तपाईंलाई अझ राम्रो ब्राउ
 <translation id="3232754137068452469">वेब एप</translation>
 <translation id="3236059992281584593">१ मिनेट बाँकी छ</translation>
 <translation id="3237087289225714896">पेज प्रिलोड गर्ने डिफल्ट मोड:</translation>
+<translation id="3242123554343253302">Chrome प्रोफाइल हाल्नुहोस्</translation>
 <translation id="3243650379537999343">चित्र बनाउनुहोस्</translation>
 <translation id="3244271242291266297">MM</translation>
 <translation id="3245429137663807393">तपाईंले Chrome को प्रयोगसम्बन्धी रिपोर्टहरू पनि सेयर गर्नुभयो भने ती रिपोर्टमा तपाईंले खोलेका URL हरू समावेश हुन्छन्</translation>
@@ -1400,6 +1405,7 @@ Chrome मा तपाईंलाई अझ राम्रो ब्राउ
 <translation id="6411219469806822692">योभन्दा माथि जान मिल्दैन। यो पेजको अझै माथिल्लो भागबाट ड्रयाग गरी हेर्नुहोस्।</translation>
 <translation id="6412215853589222273"><ph name="TAB_TITLE" />, एकभन्दा बढी विकल्प चयन गरिएको ट्याब</translation>
 <translation id="641643625718530986">प्रिन्ट गर्नुहोस्...</translation>
+<translation id="6421842534761702437">कुनै साइटले तपाईंको डेटा एक्सेस गर्ने तरिका परिवर्तन गर्न यो मेनुमा रहेको <ph name="EXTENSION_NAME" /> अन्तर्गत “तपाईंले क्लिक गरेपछि मात्र” चयन गर्नुहोस्।</translation>
 <translation id="6433501201775827830">आफ्नो सर्च इन्जिन छनौट गर्नुहोस्</translation>
 <translation id="6434309073475700221">त्याग्नुहोस्</translation>
 <translation id="6435307030888827407">साइन आउट अवस्थामा रहिरहनुहोस्</translation>
@@ -2084,6 +2090,7 @@ Chrome मा तपाईंलाई अझ राम्रो ब्राउ
 <translation id="8863714995118816041"><ph name="SITE_NAME" /> लाई फेरि अनुमतिहरू दिइएका छन्</translation>
 <translation id="8864055848767439877"><ph name="APP_NAME" /> सँग <ph name="TAB_NAME" /> आदान प्रदान गर्दै</translation>
 <translation id="8865415417596392024">तपाईंको खातामा रहेको Chrome को डेटा</translation>
+<translation id="8866771569205959287">रुचाइएका भाषाहरू, अनुवादहरू</translation>
 <translation id="886968456388055613">ब्राउज गर्ने व्यक्तिअनुसार फिल्टर गर्नुहोस्</translation>
 <translation id="8872506776304248286">एपमा खोल्नुहोस्</translation>
 <translation id="8876112961028111440">आफ्ना सबै डिभाइसमा आफ्ना बुकमार्क, पासवर्ड, अटोफिलसम्बन्धी जानकारी र थप कुराहरू प्राप्त गर्न साइन इन गर्नुहोस्।</translation>
@@ -2129,6 +2136,7 @@ Chrome मा तपाईंलाई अझ राम्रो ब्राउ
 <translation id="9027728231343310283"><ph name="SITE" /> अन्डू गर्नुहोस्</translation>
 <translation id="9035378196785279980">सारेर यहाँ ल्याउनुहोस्\u2026</translation>
 <translation id="9038316201889095704">सेभ नगरिएका परिवर्तनहरू भएकाले पेजमा खोज्ने सुविधा अफ गरिएको छ।</translation>
+<translation id="9038940927403120310">फुल स्क्रिन मोड खोल्नुहोस् वा त्यसबाट बाहिरिनुहोस्</translation>
 <translation id="904146253922032365">ट्याबहरू ठाडो रूपमा देखाउन टच गरिराख्नुहोस्</translation>
 <translation id="9042893549633094279">गोपनीयता र सुरक्षा</translation>
 <translation id="9047347135558855162">Chrome मा तुरुन्तै खोज्न थाल्नुहोस्</translation>
@@ -2158,6 +2166,7 @@ Chrome मा तपाईंलाई अझ राम्रो ब्राउ
 <translation id="9106148373857059373">बुकमार्क सेभ गर्ने फ्लो बन्द गरिएको छ</translation>
 <translation id="9108808586816295166">सुरक्षित DNS सधैँ उपलब्ध नहुन सक्छ</translation>
 <translation id="9112483451228487295">ब्राउजिङ डेटा तुरुन्तै मेटाउनुहोस्</translation>
+<translation id="9114157328827328761">थिम, होमपेज, टुलबारको सर्टकट</translation>
 <translation id="9124978074365039456">आफ्नो डिभाइसको क्यामेरा र फोटो ग्यालेरी प्रयोग गरी आफूले फोटोमा देखेका कुराहरू किनमेल, अनुवाद तथा पहिचान गर्नुहोस्</translation>
 <translation id="9130135798965366513"><ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> ले जारी राख्ने प्रयोजनका लागि तपाईंको <ph name="FIELDS_STRING" /> यो साइटसँग सेयर गर्ने छ। यो साइटको <ph name="BEGIN_LINK1" />गोपनीयता नीति<ph name="END_LINK1" /> र <ph name="BEGIN_LINK2" />सेवाका सर्तहरू<ph name="END_LINK2" /> हेर्नुहोस्।</translation>
 <translation id="9133397713400217035">अफलाइनमा अन्वेषण गर्नुहोस्</translation>

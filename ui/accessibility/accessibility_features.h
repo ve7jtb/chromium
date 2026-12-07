@@ -102,12 +102,6 @@ AX_BASE_EXPORT bool IsAccessibilityExposeSummaryAsHeadingEnabled();
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kExtensionManifestV3NetworkSpeechSynthesis);
 AX_BASE_EXPORT bool IsExtensionManifestV3NetworkSpeechSynthesisEnabled();
 
-// Expose document markers on inline text boxes in addition to
-// static nodes. (Note: This will make it possible for AXPosition in the browser
-// process to handle document markers, which will be platform agnositc)
-AX_BASE_EXPORT BASE_DECLARE_FEATURE(kUseAXPositionForDocumentMarkers);
-AX_BASE_EXPORT bool IsUseAXPositionForDocumentMarkersEnabled();
-
 // Randomly turn the accessibility engine on based on certain conditions. We do
 // not put this flag in chrome://flags so we can get the cleanest data possible.
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAXRandomizedStressTests);
@@ -138,6 +132,12 @@ AX_BASE_EXPORT CanvasAccessibilityMode GetCanvasAccessibilityMode();
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(
     kEnableCollectAccessibilityHeuristicInCanvasUkm);
 AX_BASE_EXPORT bool IsCollectAccessibilityHeuristicInCanvasUkmEnabled();
+
+// Defers renderer accessibility actions, hit tests, image annotations,
+// Canvas2D, Autofill, and PDF accessibility updates until Blink layout, paint
+// properties, and accessibility state are clean.
+AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityAsyncActions);
+AX_BASE_EXPORT bool IsAccessibilityAsyncActionsEnabled();
 
 #if BUILDFLAG(IS_WIN)
 // This is a killswitch. Controls whether
@@ -217,6 +217,11 @@ AX_BASE_EXPORT bool IsAccessibilityHoverTextEnabled();
 
 #if BUILDFLAG(IS_ANDROID)
 
+// Clear `AccessibilityNodeInfo` cache on cross-document navigation to mitigate
+// memory leakage.
+AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityClearCacheOnCrossDocumentNav);
+AX_BASE_EXPORT bool IsAccessibilityClearCacheOnCrossDocumentNavEnabled();
+
 // When populating the AccessibilityNodeInfo on Android, Clank will insert Line
 // Separator U+2028 characters in the text to denote soft line breaks.
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityInlineLineSeparators);
@@ -252,6 +257,14 @@ AX_BASE_EXPORT bool IsAccessibilityAndroidBackgroundThreadEnabled();
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilitySelectionOffsetTypes);
 AX_BASE_EXPORT bool IsAccessibilitySelectionOffsetTypesEnabled();
 
+// Defers firing `TYPE_VIEW_TEXT_SELECTION_CHANGED` until the end of the
+// accessibility event batch on Android so `TYPE_VIEW_TEXT_CHANGED` is emitted
+// first, matching native Android `EditText` ordering.
+// TODO(crbug.com/535319660): Remove in M162 once verified on Stable.
+AX_BASE_EXPORT BASE_DECLARE_FEATURE(
+    kAccessibilityDeferDocumentSelectionChanged);
+AX_BASE_EXPORT bool IsAccessibilityDeferDocumentSelectionChangedEnabled();
+
 #endif  // BUILDFLAG(IS_ANDROID)
 
 // Controls the new native C++ implementation for Read Aloud,
@@ -274,11 +287,6 @@ AX_BASE_EXPORT bool IsReadAloudServerSynthesizerEnabled();
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kPageColorsSettings);
 AX_BASE_EXPORT bool IsPageColorsSettingsEnabled();
 #endif  // !BUILDFLAG(IS_CHROMEOS)
-
-// Identify and annotate the main node of the AXTree where one was not already
-// provided.
-AX_BASE_EXPORT BASE_DECLARE_FEATURE(kMainNodeAnnotations);
-AX_BASE_EXPORT bool IsMainNodeAnnotationsEnabled();
 
 // Enable Improved Read Aloud.
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kImprovedReadAloud);
@@ -310,8 +318,7 @@ AX_BASE_EXPORT BASE_DECLARE_FEATURE(kReadAnythingMenuShuffleExperiment);
 AX_BASE_EXPORT bool IsReadAnythingMenuShuffleExperimentEnabled();
 
 // Enable the experimental playback UI for Read Anything Read Aloud.
-AX_BASE_EXPORT BASE_DECLARE_FEATURE(
-    kReadAnythingReadAloudExperimentalPlaybackUi);
+using ax::mojom::features::kReadAnythingReadAloudExperimentalPlaybackUi;
 AX_BASE_EXPORT bool IsReadAnythingReadAloudExperimentalPlaybackUiEnabled();
 
 // Enable phrase highlighting in Read Anything Read Aloud.

@@ -420,6 +420,10 @@ void RenderWidgetHostInputEventRouter::OnRenderWidgetHostViewInputDestroyed(
     mouse_capture_target_ = nullptr;
   }
 
+  if (view == additional_mouse_up_target_) {
+    additional_mouse_up_target_ = nullptr;
+  }
+
   if (view == touchpad_gesture_target_) {
     touchpad_gesture_target_ = nullptr;
   }
@@ -691,7 +695,17 @@ void RenderWidgetHostInputEventRouter::DispatchMouseEvent(
     return;
   }
 
-  ScopedInputDispatchPin pin(target);
+  base::WeakPtr<RenderWidgetHostInputEventRouter> weak_this = GetWeakPtr();
+  base::WeakPtr<RenderWidgetHostViewInput> weak_root_view =
+      root_view->GetInputWeakPtr();
+  base::WeakPtr<RenderWidgetHostViewInput> weak_target =
+      target->GetInputWeakPtr();
+  const bool target_is_root_view = (target == root_view);
+
+  const bool should_dispatch_additional_mouse_up_to_root =
+      mouse_event.GetType() == blink::WebInputEvent::Type::kMouseUp &&
+      !target_is_root_view && additional_mouse_up_target_ == root_view &&
+      last_mouse_down_target_ == root_view;
 
   // Implicitly release any capture when a MouseUp arrives, so that if any
   // events arrive before the renderer can explicitly release capture, we can
@@ -703,6 +717,8 @@ void RenderWidgetHostInputEventRouter::DispatchMouseEvent(
   if (mouse_event.GetType() == blink::WebInputEvent::Type::kMouseUp ||
       (mouse_event.GetType() != blink::WebInputEvent::Type::kMouseDown &&
        !IsMouseButtonDown(mouse_event))) {
+    last_mouse_down_target_ = nullptr;
+    additional_mouse_up_target_ = nullptr;
     if (mouse_capture_target_) {
       mouse_capture_target_ = nullptr;
 
@@ -722,16 +738,30 @@ void RenderWidgetHostInputEventRouter::DispatchMouseEvent(
       // problem.
       if (hit_test_result.view != target &&
           !hit_test_result.should_query_view) {
+        RenderWidgetHostViewInput* hit_test_view = hit_test_result.view;
+        base::WeakPtr<RenderWidgetHostViewInput> weak_hit_test_view =
+            hit_test_view ? hit_test_view->GetInputWeakPtr() : nullptr;
+        // Clear `hit_test_result.view` before dispatching so the stack-local
+        // `raw_ptr` cannot dangle if `SendMouseEnterOrLeaveEvents` destroys
+        // `hit_test_view`.
+        hit_test_result.view = nullptr;
         SendMouseEnterOrLeaveEvents(
-            mouse_event, hit_test_result.view, root_view,
+            mouse_event, hit_test_view, root_view,
             blink::WebInputEvent::Modifiers::kRelativeMotionEvent, true);
-        if (root_view->GetCursorManager()) {
-          root_view->GetCursorManager()->UpdateViewUnderCursor(
-              hit_test_result.view);
+        if (!weak_this) {
+          return;
+        }
+        if (weak_root_view && weak_hit_test_view &&
+            weak_root_view->GetCursorManager()) {
+          weak_root_view->GetCursorManager()->UpdateViewUnderCursor(
+              weak_hit_test_view.get());
         }
       }
     }
-    last_mouse_down_target_ = nullptr;
+  }
+
+  if (!weak_target || !weak_root_view) {
+    return;
   }
 
   // When touch emulation is active, mouse events have to act like touch
@@ -744,7 +774,7 @@ void RenderWidgetHostInputEventRouter::DispatchMouseEvent(
     mouse_capture_target_ = target;
   }
 
-  if (target) {
+  {
     ui::EventType type = mouse_event.GetTypeAsUiEventType();
     bool hovering = (type != ui::EventType::kMouseDragged) &&
                     (type != ui::EventType::kMousePressed);
@@ -764,15 +794,26 @@ void RenderWidgetHostInputEventRouter::DispatchMouseEvent(
        event.GetType() == blink::WebInputEvent::Type::kMouseMove) &&
       target != last_mouse_move_target_ && !root_view->IsPointerLocked()) {
     SendMouseEnterOrLeaveEvents(mouse_event, target, root_view);
-    if (root_view->GetCursorManager())
-      root_view->GetCursorManager()->UpdateViewUnderCursor(target);
+    if (!weak_this) {
+      return;
+    }
+    if (weak_root_view && weak_target && weak_root_view->GetCursorManager()) {
+      weak_root_view->GetCursorManager()->UpdateViewUnderCursor(target);
+    }
+    if (!weak_target || !weak_root_view) {
+      return;
+    }
   }
 
-  target->ProcessMouseEvent(event, latency);
+  {
+    ScopedInputDispatchPin pin(target);
+    target->ProcessMouseEvent(event, latency);
+  }
 
-  if (root_view_receive_additional_mouse_up_ && target != root_view &&
-      mouse_event.GetType() == blink::WebInputEvent::Type::kMouseUp) {
-    root_view->ProcessMouseEvent(mouse_event, latency);
+  if (weak_this && should_dispatch_additional_mouse_up_to_root &&
+      weak_root_view && IsViewInMap(weak_root_view.get())) {
+    ScopedInputDispatchPin root_pin(weak_root_view.get());
+    weak_root_view->ProcessMouseEvent(mouse_event, latency);
   }
 }
 
@@ -1062,17 +1103,23 @@ void RenderWidgetHostInputEventRouter::SendMouseEnterOrLeaveEvents(
   if (root_view != last_mouse_move_root_view_)
     last_mouse_move_target_ = nullptr;
 
+  base::WeakPtr<RenderWidgetHostInputEventRouter> weak_this = GetWeakPtr();
+  base::WeakPtr<RenderWidgetHostViewInput> weak_root_view =
+      root_view->GetInputWeakPtr();
+  base::WeakPtr<RenderWidgetHostViewInput> weak_target =
+      target->GetInputWeakPtr();
+
   // Finding the LCA uses a standard approach. We build vectors of the
   // ancestors of each node up to the root, and then remove common ancestors.
-  std::vector<RenderWidgetHostViewInput*> entered_views;
-  std::vector<RenderWidgetHostViewInput*> exited_views;
+  std::vector<base::WeakPtr<RenderWidgetHostViewInput>> entered_views;
+  std::vector<base::WeakPtr<RenderWidgetHostViewInput>> exited_views;
   RenderWidgetHostViewInput* cur_view = target;
-  entered_views.push_back(cur_view);
+  entered_views.push_back(cur_view->GetInputWeakPtr());
   // Non-root RWHVs are guaranteed to be RenderWidgetHostViewChildFrames,
   // as long as they are the only embeddable RWHVs.
   while (cur_view->GetParentViewInput()) {
     cur_view = cur_view->GetParentViewInput();
-    entered_views.push_back(cur_view);
+    entered_views.push_back(cur_view->GetInputWeakPtr());
   }
   // There are two cases where cur_view != root_view :
   // 1. On Windows, render widget targeting could produce a target that is
@@ -1089,10 +1136,10 @@ void RenderWidgetHostInputEventRouter::SendMouseEnterOrLeaveEvents(
 
   cur_view = last_mouse_move_target_;
   if (cur_view) {
-    exited_views.push_back(cur_view);
+    exited_views.push_back(cur_view->GetInputWeakPtr());
     while (cur_view->GetParentViewInput()) {
       cur_view = cur_view->GetParentViewInput();
-      exited_views.push_back(cur_view);
+      exited_views.push_back(cur_view->GetInputWeakPtr());
     }
     if (cur_view != root_view) {
       return;
@@ -1101,9 +1148,9 @@ void RenderWidgetHostInputEventRouter::SendMouseEnterOrLeaveEvents(
   }
 
   // This removes common ancestors from the root downward.
-  RenderWidgetHostViewInput* common_ancestor = nullptr;
+  base::WeakPtr<RenderWidgetHostViewInput> common_ancestor;
   while (entered_views.size() > 0 && exited_views.size() > 0 &&
-         entered_views.back() == exited_views.back()) {
+         entered_views.back().get() == exited_views.back().get()) {
     common_ancestor = entered_views.back();
     entered_views.pop_back();
     exited_views.pop_back();
@@ -1111,7 +1158,13 @@ void RenderWidgetHostInputEventRouter::SendMouseEnterOrLeaveEvents(
 
   gfx::PointF transformed_point;
   // Send MouseLeaves.
-  for (auto* view : exited_views) {
+  for (const auto& view : exited_views) {
+    if (!weak_this || !weak_root_view) {
+      return;
+    }
+    if (!view) {
+      continue;
+    }
     blink::WebMouseEvent mouse_leave(event);
     mouse_leave.SetType(blink::WebInputEvent::Type::kMouseLeave);
     mouse_leave.SetModifiers(mouse_leave.GetModifiers() | extra_modifiers);
@@ -1119,47 +1172,65 @@ void RenderWidgetHostInputEventRouter::SendMouseEnterOrLeaveEvents(
     // new compositor surface. The SurfaceID for that might not have
     // propagated to its embedding surface, which makes it impossible to
     // compute the transformation for it
-    if (!root_view->TransformPointToCoordSpaceForView(
-            event.PositionInWidget(), view, &transformed_point)) {
+    if (!weak_root_view->TransformPointToCoordSpaceForView(
+            event.PositionInWidget(), view.get(), &transformed_point)) {
       transformed_point = gfx::PointF();
     }
     mouse_leave.SetPositionInWidget(transformed_point.x(),
                                     transformed_point.y());
+    ScopedInputDispatchPin pin(view.get());
     view->ProcessMouseEvent(mouse_leave, ui::LatencyInfo());
   }
 
+  if (!weak_this || !weak_root_view) {
+    return;
+  }
+
   // The ancestor might need to trigger MouseOut handlers.
-  if (common_ancestor && (include_target_view || common_ancestor != target)) {
+  if (common_ancestor &&
+      (include_target_view || common_ancestor.get() != weak_target.get())) {
     blink::WebMouseEvent mouse_move(event);
     mouse_move.SetModifiers(mouse_move.GetModifiers() | extra_modifiers);
     mouse_move.SetType(blink::WebInputEvent::Type::kMouseMove);
-    if (!root_view->TransformPointToCoordSpaceForView(
-            event.PositionInWidget(), common_ancestor, &transformed_point)) {
+    if (!weak_root_view->TransformPointToCoordSpaceForView(
+            event.PositionInWidget(), common_ancestor.get(),
+            &transformed_point)) {
       transformed_point = gfx::PointF();
     }
     mouse_move.SetPositionInWidget(transformed_point.x(),
                                    transformed_point.y());
+    ScopedInputDispatchPin pin(common_ancestor.get());
     common_ancestor->ProcessMouseEvent(mouse_move, ui::LatencyInfo());
   }
 
   // Send MouseMoves to trigger MouseEnter handlers.
-  for (auto* view : entered_views) {
-    if (view == target && !include_target_view)
+  for (const auto& view : entered_views) {
+    if (!weak_this || !weak_root_view) {
+      return;
+    }
+    if (!view || (view.get() == weak_target.get() && !include_target_view)) {
       continue;
+    }
     blink::WebMouseEvent mouse_enter(event);
     mouse_enter.SetModifiers(mouse_enter.GetModifiers() | extra_modifiers);
     mouse_enter.SetType(blink::WebInputEvent::Type::kMouseMove);
-    if (!root_view->TransformPointToCoordSpaceForView(
-            event.PositionInWidget(), view, &transformed_point)) {
+    if (!weak_root_view->TransformPointToCoordSpaceForView(
+            event.PositionInWidget(), view.get(), &transformed_point)) {
       transformed_point = gfx::PointF();
     }
     mouse_enter.SetPositionInWidget(transformed_point.x(),
                                     transformed_point.y());
+    ScopedInputDispatchPin pin(view.get());
     view->ProcessMouseEvent(mouse_enter, ui::LatencyInfo());
   }
 
-  last_mouse_move_target_ = target;
-  last_mouse_move_root_view_ = root_view;
+  if (!weak_this || !weak_root_view || !weak_target ||
+      !IsViewInMap(weak_target.get()) || !IsViewInMap(weak_root_view.get())) {
+    return;
+  }
+
+  last_mouse_move_target_ = weak_target.get();
+  last_mouse_move_root_view_ = weak_root_view.get();
 }
 
 void RenderWidgetHostInputEventRouter::ReportBubblingScrollToSameView(
@@ -1761,11 +1832,10 @@ void RenderWidgetHostInputEventRouter::DispatchTouchscreenGestureEvent(
   if (gesture_event.unique_touch_event_id == 0) {
     // On Android it is possible for touchscreen gesture events to arrive that
     // are not associated with touch events, because non-synthetic events can be
-    // created by ContentView. These will use the target found by the
-    // RenderWidgetTargeter. These gesture events should always have a
-    // unique_touch_event_id of 0. They must have a non-null target in order
-    // to get the coordinate transform.
-    DCHECK(target);
+    // created by ContentView. These use the target (if still valid) and
+    // transformed location found by RenderWidgetTargeter; if the target went
+    // away during async hit testing, |target| is null and the event is acked
+    // below with kNoConsumerExists.
     fallback_target_location = target_location;
   } else if (no_matching_id && is_gesture_start) {
     // A long-standing Windows issues where occasionally a GestureStart is
@@ -2131,10 +2201,14 @@ void RenderWidgetHostInputEventRouter::DispatchEventToTarget(
   if (target && target->ScreenRectIsUnstableFor(*event))
     event->SetTargetFrameMovedRecently();
   if (blink::WebInputEvent::IsMouseEventType(event->GetType())) {
-    if (target && event->GetType() == blink::WebInputEvent::Type::kMouseDown) {
-      mouse_down_post_transformed_coordinate_.SetPoint(target_location->x(),
-                                                       target_location->y());
-      last_mouse_down_target_ = target;
+    if (event->GetType() == blink::WebInputEvent::Type::kMouseDown) {
+      additional_mouse_up_target_ = nullptr;
+      last_mouse_down_target_ = nullptr;
+      if (target) {
+        mouse_down_post_transformed_coordinate_.SetPoint(target_location->x(),
+                                                         target_location->y());
+        last_mouse_down_target_ = target;
+      }
     }
     DispatchMouseEvent(root_view, target,
                        *static_cast<blink::WebMouseEvent*>(event), latency,
@@ -2283,8 +2357,29 @@ void RenderWidgetHostInputEventRouter::SetMouseCaptureTarget(
 }
 
 void RenderWidgetHostInputEventRouter::RootViewReceivesMouseUpIfNecessary(
+    RenderWidgetHostViewInput* target,
     bool root_view_receives_mouse_up) {
-  root_view_receive_additional_mouse_up_ = root_view_receives_mouse_up;
+  if (root_view_receives_mouse_up) {
+    // Only a root view that was the target of the last mouse down event may
+    // receive an additional mouse up. This prevents a renderer from
+    // intercepting mouse up events intended for other frames.
+    if (!target || target->GetParentViewInput() ||
+        target != last_mouse_down_target_) {
+      return;
+    }
+    additional_mouse_up_target_ = target;
+    return;
+  }
+
+  if (additional_mouse_up_target_ == target) {
+    additional_mouse_up_target_ = nullptr;
+  }
+}
+
+void RenderWidgetHostInputEventRouter::ResetMouseTargets() {
+  mouse_capture_target_ = nullptr;
+  last_mouse_down_target_ = nullptr;
+  additional_mouse_up_target_ = nullptr;
 }
 
 RenderWidgetTargeter::AutoscrollStatus
@@ -2293,6 +2388,12 @@ RenderWidgetHostInputEventRouter::SetAutoScrollInProgress(
     bool is_autoscroll_in_progress) {
   return event_targeter_->SetIsAutoScrollInProgress(view,
                                                     is_autoscroll_in_progress);
+}
+
+std::optional<gfx::PointF>
+RenderWidgetHostInputEventRouter::GetMiddleClickTargetLocation(
+    RenderWidgetHostViewInput* view) const {
+  return event_targeter_->GetMiddleClickTargetLocation(view);
 }
 
 void RenderWidgetHostInputEventRouter::CancelAutoscroll(

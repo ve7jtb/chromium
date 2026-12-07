@@ -20,6 +20,7 @@
 #import "ios/chrome/browser/google_one/shared/google_one_deep_link_util.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/passwords/model/remote_actor/remote_actor_constants.h"
+#import "ios/chrome/browser/passwords/model/remote_actor/remote_actor_metrics.h"
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/common/app_group/app_group_constants.h"
@@ -329,8 +330,7 @@ TabOpeningPostOpeningAction XCallbackPoaToPostOpeningAction(
     }
     GURL urlToOpen = externalURL;
     GURL googleOneURL;
-    BOOL isGoogleOneDeepLink = IsGoogleOneDeepLinkEnabled() &&
-                               IsGoogleOneDeepLinkURL(parsedURL, &googleOneURL);
+    BOOL isGoogleOneDeepLink = IsGoogleOneDeepLinkURL(parsedURL, &googleOneURL);
     if (isGoogleOneDeepLink) {
       urlToOpen = GURL();
       completeURL = net::NSURLWithGURL(googleOneURL);
@@ -372,6 +372,7 @@ TabOpeningPostOpeningAction XCallbackPoaToPostOpeningAction(
   std::optional<RemoteActorRequest> request =
       ExtractRemoteActorRequestFromURL(net::GURLWithNSURL(completeURL));
   if (!request.has_value()) {
+    RecordRemoteActorMissingQueryParameters();
     return nil;
   }
 

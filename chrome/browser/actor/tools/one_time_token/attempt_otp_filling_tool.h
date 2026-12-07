@@ -13,14 +13,16 @@
 
 #include "base/memory/weak_ptr.h"
 #include "base/types/expected.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/tools/one_time_token/actor_login_flow_verifier.h"
 #include "chrome/browser/actor/tools/one_time_token/attempt_otp_filling_metrics.h"
 #include "chrome/browser/actor/tools/one_time_token/attempt_otp_filling_tool_request.h"
 #include "chrome/browser/actor/tools/tool.h"
+#include "chrome/browser/actor/tools/tool_callbacks.h"
 #include "chrome/browser/actor/tools/tool_delegate.h"
+#include "chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service.h"
 #include "chrome/common/actor.mojom-forward.h"
 #include "chrome/common/actor_webui.mojom-forward.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/shared_types.h"
 #include "components/actor/core/task_id.h"
 #include "components/actor/public/mojom/actor_types.mojom-forward.h"
@@ -56,7 +58,7 @@ class AttemptOtpFillingTool : public Tool {
   mojom::ActionResultPtr TimeOfUseValidation(
       const optimization_guide::proto::AnnotatedPageContent* last_observation)
       override;
-  void Invoke(DeprecatedToolCallback callback) override;
+  void Invoke(ToolResultCallback callback) override;
 
   std::string DebugString() const override;
   std::string JournalEvent() const override;
@@ -76,15 +78,15 @@ class AttemptOtpFillingTool : public Tool {
   void OnGmailOtpOptInResponse(DeprecatedToolCallback callback,
                                webui::mojom::GmailOtpOptInResultPtr response);
   void OnGmailOtpConfirmationResponse(
-      DeprecatedToolCallback callback,
+      ToolResultCallback callback,
       std::string otp,
       webui::mojom::GmailOtpConfirmationResultPtr response);
   void OnOtpRetrieved(
-      DeprecatedToolCallback callback,
-      base::expected<std::string, one_time_tokens::OneTimeTokenRetrievalError>
-          result);
-  void OnOtpFilled(DeprecatedToolCallback callback, bool success);
-  void OnActorLoginFlowChecked(DeprecatedToolCallback callback,
+      ToolResultCallback callback,
+      base::expected<autofill::ActorOneTimeTokenFillingService::RetrievedOtp,
+                     one_time_tokens::OneTimeTokenRetrievalError> result);
+  void OnOtpFilled(ToolResultCallback callback, bool success);
+  void OnActorLoginFlowChecked(ToolResultCallback callback,
                                ActorLoginFlowVerifier::Result result);
 
   void LogJournalEvent(std::string_view event_name,

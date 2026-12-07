@@ -256,6 +256,11 @@ class BLINK_EXPORT WebLocalFrameClient {
   // `DocumentToken`, `BrowserInterfaceBroker` and `sandbox_origin_token` to use
   // for the initial empty document.
   //
+  // `name` is the browsing context name and `unique_name` is the pre-computed
+  // quasi-stable frame unique name. `is_created_by_script` indicates whether
+  // the new child frame was created via script (in which case `unique_name`
+  // includes a random token and is immediately frozen).
+  //
   // `document_ukm_source_id` is the UKM source id to be used for the new
   // document in the frame. If `ukm::kInvalidSourceId` is passed, a new UKM
   // source id will be generated.
@@ -268,7 +273,8 @@ class BLINK_EXPORT WebLocalFrameClient {
   virtual WebLocalFrame* CreateChildFrame(
       mojom::TreeScopeType,
       const WebString& name,
-      const WebString& fallback_name,
+      const WebString& unique_name,
+      bool is_created_by_script,
       const FramePolicy&,
       const WebFrameOwnerProperties&,
       FrameOwnerElementType,
@@ -300,11 +306,6 @@ class BLINK_EXPORT WebLocalFrameClient {
 
   // This frame's name has changed.
   virtual void DidChangeName(const WebString& name) {}
-
-  // Called when a watched CSS selector matches or stops matching.
-  virtual void DidMatchCSS(
-      const std::vector<WebString>& newly_matching_selectors,
-      const std::vector<WebString>& stopped_matching_selectors) {}
 
   // Navigational queries ------------------------------------------------
 

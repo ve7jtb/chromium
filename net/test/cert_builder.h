@@ -65,7 +65,8 @@ class CertBuilder {
     SctConfig();
     SctConfig(std::string log_id,
               bssl::UniquePtr<EVP_PKEY> log_key,
-              base::Time timestamp);
+              base::Time timestamp,
+              std::string extensions = std::string());
     SctConfig(const SctConfig&);
     SctConfig(SctConfig&&);
     ~SctConfig();
@@ -76,6 +77,9 @@ class CertBuilder {
     // Only EC keys are supported currently.
     bssl::UniquePtr<EVP_PKEY> log_key;
     base::Time timestamp;
+    // The serialized CtExtensions of the SCT, without the length prefix. This
+    // is covered by the SCT signature. Empty by default.
+    std::string extensions;
   };
 
   // Initializes the CertBuilder, if |orig_cert| is non-null it will be used as
@@ -575,7 +579,7 @@ class MtcLogBuilder {
   // Like `GetLandmarkSubtreeHashes`, but returns the result in a vector of
   // LogTrustedSubtrees. Since MtcLogBuilder is a per-log object, the result
   // will only have one entry in the vector. This is a convenience helper
-  // that returns the data format the boringssl MTCAnchor constructor wants.
+  // that returns the data format bssl::TrustedSubtreeSet::Create wants.
   std::vector<bssl::LogTrustedSubtrees> GetPerLogLandmarkSubtreeHashes() const;
 
   // Add entry to the log and return the index of the entry.

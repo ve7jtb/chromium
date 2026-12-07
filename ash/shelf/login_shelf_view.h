@@ -66,6 +66,7 @@ class ASH_EXPORT LoginShelfView : public views::View,
     kSignIn,                // Start signin.
     kOsInstall,             // Start OS Install flow.
     kSchoolEnrollment,      // Start enterprise enrollment flow for child setup.
+    kOsMigration,           // Start OS migration flow.
   };
 
   // Stores and notifies UiUpdate test callbacks.
@@ -104,6 +105,9 @@ class ASH_EXPORT LoginShelfView : public views::View,
 
   // Sets whether parent access button can be shown on the login shelf.
   void ShowParentAccessButton(bool show);
+
+  // Sets whether OS migration button can be shown on the login shelf.
+  void ShowOsMigrationButton(bool show);
 
   // Sets if the guest button and apps button on the login shelf can be
   // shown during gaia signin screen.
@@ -220,6 +224,8 @@ class ASH_EXPORT LoginShelfView : public views::View,
 
   bool ShouldShowOsInstallButton() const;
 
+  bool ShouldShowOsMigrationButton() const;
+
   void SetButtonVisible(ButtonId id, bool visible);
 
   // Helper function which calls `closure` when device display is on. Or if the
@@ -236,6 +242,7 @@ class ASH_EXPORT LoginShelfView : public views::View,
   bool allow_guest_ = true;
   bool is_first_signin_step_ = false;
   bool show_parent_access_ = false;
+  bool show_os_migration_ = false;
   // TODO(crbug.com/1307303): Determine if this is a kiosk license device.
   bool kiosk_license_mode_ = false;
   // When the Gaia screen is active during Login, the guest-login button should
@@ -271,8 +278,7 @@ class ASH_EXPORT LoginShelfView : public views::View,
   std::unique_ptr<TestUiUpdateDelegate> test_ui_update_delegate_;
 
   // Maintains a list of LoginShelfButton children of LoginShelfView.
-  std::vector<raw_ptr<LoginShelfButton, DanglingUntriaged>>
-      login_shelf_buttons_;
+  std::vector<raw_ptr<LoginShelfButton>> login_shelf_buttons_;
 
   // Number of active scoped Guest button blockers.
   int scoped_guest_button_blockers_ = 0;
@@ -286,8 +292,7 @@ class ASH_EXPORT LoginShelfView : public views::View,
   // Set of the tray buttons which are in disabled state. It is used to record
   // and recover the states of tray buttons after temporarily disable of the
   // buttons.
-  std::set<raw_ptr<TrayBackgroundView, DanglingUntriaged>>
-      disabled_tray_buttons_;
+  std::set<raw_ptr<TrayBackgroundView>> disabled_tray_buttons_;
 
   base::WeakPtrFactory<LoginShelfView> weak_ptr_factory_{this};
 };

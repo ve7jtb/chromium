@@ -253,6 +253,7 @@ static_library("devtools") {
       "//chrome/browser/ui/hats",
       "//chrome/browser/ui/prefs",
       "//chrome/browser/ui/webui/top_chrome",
+      "//chrome/common:channel_info",
       "//components/infobars/content",
       "//components/infobars/core",
       "//components/javascript_dialogs",
@@ -634,6 +635,7 @@ source_set("unit_tests") {
     "//chrome/test:test_support",
     "//chrome/test/base:chrome_render_view_host_test_harness",
     "//chrome/test/base:testing_browser_process",
+    "//components/metrics/structured:test_support",
     "//components/policy/core/browser",
     "//content/test:test_support",
     "//testing/gmock",
@@ -656,6 +658,7 @@ source_set("unit_tests") {
       "devtools_select_file_dialog_unittest.cc",
       "devtools_settings_unittest.cc",
       "devtools_ui_bindings_unittest.cc",
+      "gca_service_handler_unittest.cc",
     ]
 
     if (!is_android) {
@@ -770,11 +773,13 @@ if (enable_devtools_frontend) {
       "//chrome/test:test_support",
       "//chrome/test/base:browser_test_waiters",
       "//chrome/test/base:chrome_test_utils",
+      "//chrome/test/base:profile_lifecycle_test_utils",
       "//components/autofill/content/browser:test_support",
       "//components/autofill/core/browser:test_support",
       "//components/infobars/content",
       "//components/javascript_dialogs",
       "//components/language/core/browser",
+      "//components/media_router/browser",
       "//components/prefs",
       "//components/private_verification_tokens/common:private_verification_tokens_token",
       "//components/subresource_filter/content/browser:test_support",
@@ -907,8 +912,8 @@ if (!is_android) {
     if (enable_bidi_mapper) {
       sources += [ "bidi_mapper_host_browsertest.cc" ]
       deps += [
+        "//components/bidi_mapper:features",
         "//components/bidi_mapper/host",
-        "//components/bidi_mapper/host:features",
       ]
     }
 

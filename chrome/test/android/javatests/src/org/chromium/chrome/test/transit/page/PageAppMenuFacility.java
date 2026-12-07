@@ -48,6 +48,7 @@ import java.util.Set;
  */
 public class PageAppMenuFacility<HostPageStationT extends CtaPageStation>
         extends CtaAppMenuFacility<HostPageStationT> {
+    private static final long DISTILLATION_TIMEOUT_MS = 10000L;
 
     protected @Nullable Item mNewTab;
     protected @Nullable Item mNewIncognitoTab;
@@ -87,7 +88,8 @@ public class PageAppMenuFacility<HostPageStationT extends CtaPageStation>
     /** Select "New tab" from the app menu. If this doesn't exist, select "New window". */
     public RegularNewTabPageStation openNewTab() {
         if (mNewTab != null) {
-            return mNewTab.scrollToAndSelectTo().arriveAt(createNewTabPageStation());
+            return mNewTab.scrollToAndSelectTo()
+                    .reach(RegularNewTabPageStation.newBuilder().inNewTab());
         } else {
             assert mNewWindow != null : "App menu does not have 'New tab' or 'New window'";
             return openNewWindow();
@@ -102,7 +104,7 @@ public class PageAppMenuFacility<HostPageStationT extends CtaPageStation>
         if (mNewIncognitoTab != null) {
             return mNewIncognitoTab
                     .scrollToAndSelectTo()
-                    .arriveAt(createNewIncognitoTabPageStation());
+                    .reach(IncognitoNewTabPageStation.newBuilder().inNewTab());
         } else {
             assert mNewIncognitoWindow != null
                     : "App menu does not have 'New Incognito tab' or 'New Incognito window'";
@@ -194,11 +196,11 @@ public class PageAppMenuFacility<HostPageStationT extends CtaPageStation>
             return submenu.getBookmarksItem()
                     .scrollToAndSelectTo()
                     .exitFacilityAnd(this)
-                    .arriveAt(BookmarksTabletStation.newBuilder().initOpeningNewTab().build());
+                    .reach(BookmarksTabletStation.newBuilder().inNewTab());
         }
         return mBookmarks
                 .scrollToAndSelectTo()
-                .arriveAt(BookmarksTabletStation.newBuilder().initOpeningNewTab().build());
+                .reach(BookmarksTabletStation.newBuilder().inNewTab());
     }
 
     /** Select "Bookmarks" from the app menu in phones. */
@@ -216,13 +218,14 @@ public class PageAppMenuFacility<HostPageStationT extends CtaPageStation>
         return mSettings.scrollToAndSelectTo().arriveAt(createSettingsStation());
     }
 
-    /** Select "Show Reading Mode" from the app menu. */
-    public WebPageStation enterReaderMode() {
+    /** Select "Show Reading Mode" from the app menu and wait for the distilled title. */
+    public WebPageStation enterReaderMode(String expectedTitle) {
         return mReaderMode
                 .scrollToAndSelectTo()
-                .arriveAt(
-                        WebPageStation.newBuilder()
-                                .initForLoadingUrlOnSameTab("chrome-distiller://", mHostStation)
-                                .build());
+                .withTimeout(DISTILLATION_TIMEOUT_MS)
+                .reach(
+                        WebPageStation.at("chrome-distiller://")
+                                .withExpectedTitle(expectedTitle)
+                                .inSameTab(mHostStation));
     }
 }

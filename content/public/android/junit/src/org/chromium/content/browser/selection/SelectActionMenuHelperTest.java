@@ -16,14 +16,18 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import static org.chromium.content_public.browser.test.util.SelectionTestUtils.assertIdsAreEqual;
+import static org.chromium.content_public.browser.test.util.SelectionTestUtils.createResolveInfoWithActivityInfo;
+
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ActivityInfo;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.TypedArray;
 import android.graphics.drawable.Drawable;
+import android.view.Menu;
+import android.view.View;
+import android.widget.PopupMenu;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -32,6 +36,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.robolectric.RuntimeEnvironment;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.base.SelectionActionMenuClientWrapper.DefaultItem;
@@ -39,15 +44,14 @@ import org.chromium.base.SelectionActionMenuClientWrapper.MenuType;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Feature;
 import org.chromium.content.R;
-import org.chromium.content_public.browser.PendingSelectionMenu;
-import org.chromium.content_public.browser.SelectionMenuItem;
+import org.chromium.content_public.browser.selection.PendingSelectionMenu;
 import org.chromium.content_public.browser.selection.SelectionActionMenuDelegate;
+import org.chromium.content_public.browser.selection.SelectionMenuItem;
+import org.chromium.content_public.browser.test.util.TestSelectionActionMenuDelegate;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 /** Unit tests for {@link SelectActionMenuHelper}. */
@@ -64,62 +68,6 @@ public class SelectActionMenuHelperTest {
     private final SelectActionMenuHelper.ItemBuilder mBuilder =
             new SelectActionMenuHelper.ItemBuilder(
                     new TestSelectionActionMenuDelegate(), MenuType.DROPDOWN, false, "");
-
-    private static final Map<Integer, String> ID_MAPPING =
-            Map.of(
-                    R.id.select_action_menu_cut, "select_action_menu_cut",
-                    R.id.select_action_menu_copy, "select_action_menu_copy",
-                    android.R.id.paste, "paste",
-                    android.R.id.pasteAsPlainText, "pasteAsPlainText",
-                    R.id.select_action_menu_share, "select_action_menu_share",
-                    R.id.select_action_menu_select_all, "select_action_menu_select_all",
-                    R.id.select_action_menu_web_search, "select_action_menu_web_search");
-
-    private static class TestSelectionActionMenuDelegate implements SelectionActionMenuDelegate {
-
-        @Override
-        public @DefaultItem int[] getDefaultMenuItemOrder(@MenuType int menuType) {
-            return new @DefaultItem int[] {
-                DefaultItem.CUT,
-                DefaultItem.COPY,
-                DefaultItem.PASTE,
-                DefaultItem.PASTE_AS_PLAIN_TEXT,
-                DefaultItem.SELECT_ALL,
-                DefaultItem.SHARE,
-                DefaultItem.WEB_SEARCH
-            };
-        }
-
-        @Override
-        public List<SelectionMenuItem> getAdditionalMenuItems(
-                @MenuType int menuType,
-                boolean isSelectionPassword,
-                boolean isSelectionReadOnly,
-                String selectedText) {
-            return new ArrayList<>();
-        }
-
-        @Override
-        public List<ResolveInfo> filterTextProcessingActivities(
-                @MenuType int menuType, List<ResolveInfo> activities) {
-            List<ResolveInfo> updatedSupportedItems = new ArrayList<>();
-            List<String> splitTextManagerApps = Arrays.asList("ProcessTextActivity2");
-            for (int i = 0; i < activities.size(); i++) {
-                ResolveInfo resolveInfo = activities.get(i);
-                if (resolveInfo.activityInfo == null
-                        || !splitTextManagerApps.contains(resolveInfo.activityInfo.packageName)) {
-                    continue;
-                }
-                updatedSupportedItems.add(resolveInfo);
-            }
-            return updatedSupportedItems;
-        }
-
-        @Override
-        public boolean canReuseCachedSelectionMenu(@MenuType int menuType) {
-            return true;
-        }
-    }
 
     @Before
     public void setUp() {
@@ -236,7 +184,20 @@ public class SelectActionMenuHelperTest {
     @Feature({"TextInput"})
     public void testDefaultMenuItemsOrderUsingSelectionActionMenuDelegate_dropdown() {
         SelectionActionMenuDelegate selectionActionMenuDelegate =
-                new TestSelectionActionMenuDelegate();
+                new TestSelectionActionMenuDelegate() {
+                    @Override
+                    public @DefaultItem int[] getDefaultMenuItemOrder(int menuType) {
+                        return new @DefaultItem int[] {
+                            DefaultItem.CUT,
+                            DefaultItem.COPY,
+                            DefaultItem.PASTE,
+                            DefaultItem.PASTE_AS_PLAIN_TEXT,
+                            DefaultItem.SELECT_ALL,
+                            DefaultItem.SHARE,
+                            DefaultItem.WEB_SEARCH
+                        };
+                    }
+                };
         PendingSelectionMenu pendingMenu = new PendingSelectionMenu(mContext);
 
         SelectActionMenuHelper.addDefaultItems(
@@ -261,7 +222,20 @@ public class SelectActionMenuHelperTest {
     @Feature({"TextInput"})
     public void testDefaultMenuItemsOrderUsingSelectionActionMenuDelegate_floating() {
         SelectionActionMenuDelegate selectionActionMenuDelegate =
-                new TestSelectionActionMenuDelegate();
+                new TestSelectionActionMenuDelegate() {
+                    @Override
+                    public @DefaultItem int[] getDefaultMenuItemOrder(int menuType) {
+                        return new @DefaultItem int[] {
+                            DefaultItem.CUT,
+                            DefaultItem.COPY,
+                            DefaultItem.PASTE,
+                            DefaultItem.PASTE_AS_PLAIN_TEXT,
+                            DefaultItem.SELECT_ALL,
+                            DefaultItem.SHARE,
+                            DefaultItem.WEB_SEARCH
+                        };
+                    }
+                };
         PendingSelectionMenu pendingMenu = new PendingSelectionMenu(mContext);
 
         SelectActionMenuHelper.addDefaultItems(
@@ -288,12 +262,29 @@ public class SelectActionMenuHelperTest {
         ContextUtils.initApplicationContextForTests(mContext);
         List<ResolveInfo> list2 = new ArrayList<>();
         ResolveInfo resolveInfo2 =
-                spy(createResolveInfoWithActivityInfo("ProcessTextActivity2", true));
+                spy(createResolveInfoWithActivityInfo("ProcessTextActivity2", true, mDrawable));
         list2.add(resolveInfo2);
         doReturn(mPackageManager).when(mContext).getPackageManager();
         when(mPackageManager.queryIntentActivities(any(Intent.class), anyInt())).thenReturn(list2);
         SelectionActionMenuDelegate selectionActionMenuDelegate =
-                new TestSelectionActionMenuDelegate();
+                new TestSelectionActionMenuDelegate() {
+                    @Override
+                    public List<ResolveInfo> filterTextProcessingActivities(
+                            @MenuType int menuType, List<ResolveInfo> activities) {
+                        List<ResolveInfo> updatedSupportedItems = new ArrayList<>();
+                        List<String> splitTextManagerApps = Arrays.asList("ProcessTextActivity2");
+                        for (int i = 0; i < activities.size(); i++) {
+                            ResolveInfo resolveInfo = activities.get(i);
+                            if (resolveInfo.activityInfo == null
+                                    || !splitTextManagerApps.contains(
+                                            resolveInfo.activityInfo.packageName)) {
+                                continue;
+                            }
+                            updatedSupportedItems.add(resolveInfo);
+                        }
+                        return updatedSupportedItems;
+                    }
+                };
         PendingSelectionMenu pendingMenu = new PendingSelectionMenu(mContext);
         SelectActionMenuHelper.addTextProcessingItems(
                 pendingMenu,
@@ -370,7 +361,7 @@ public class SelectActionMenuHelperTest {
         ContextUtils.initApplicationContextForTests(mContext);
         List<ResolveInfo> resolveInfoList = new ArrayList<>();
         ResolveInfo resolveInfo =
-                spy(createResolveInfoWithActivityInfo("ProcessTextActivity2", true));
+                spy(createResolveInfoWithActivityInfo("ProcessTextActivity2", true, mDrawable));
         resolveInfo.activityInfo.packageName = "ProcessTextActivity2";
         resolveInfoList.add(resolveInfo);
         doReturn(mPackageManager).when(mContext).getPackageManager();
@@ -407,7 +398,7 @@ public class SelectActionMenuHelperTest {
         ContextUtils.initApplicationContextForTests(mContext);
         List<ResolveInfo> resolveInfoList = new ArrayList<>();
         ResolveInfo resolveInfo =
-                spy(createResolveInfoWithActivityInfo("ProcessTextActivity2", true));
+                spy(createResolveInfoWithActivityInfo("ProcessTextActivity2", true, mDrawable));
         resolveInfo.activityInfo.packageName = "ProcessTextActivity2";
         resolveInfoList.add(resolveInfo);
         doReturn(mPackageManager).when(mContext).getPackageManager();
@@ -438,30 +429,27 @@ public class SelectActionMenuHelperTest {
         verify(resolveInfo).loadIcon(any());
     }
 
-    private ResolveInfo createResolveInfoWithActivityInfo(String activityName, boolean exported) {
-        String packageName = "org.chromium.content.browser.selection.SelectActionMenuHelperTest";
+    @Test
+    @Feature({"TextInput"})
+    public void testGetMenuAsActionMode_noDuplicateEntries() {
+        Context context = RuntimeEnvironment.getApplication();
+        Menu menu = new PopupMenu(context, new View(context)).getMenu();
+        menu.add(Menu.NONE, 1, Menu.NONE, "HostAppItem");
 
-        ActivityInfo activityInfo = new ActivityInfo();
-        activityInfo.packageName = packageName;
-        activityInfo.name = activityName;
-        activityInfo.exported = exported;
-        activityInfo.applicationInfo = new ApplicationInfo();
-        activityInfo.applicationInfo.flags = ApplicationInfo.FLAG_SYSTEM;
+        PendingSelectionMenu pendingMenu = new PendingSelectionMenu(mContext);
+        pendingMenu.addMenuItem(
+                new SelectionMenuItem.Builder("DelegateItem")
+                        .setId(100)
+                        .setGroupId(R.id.select_action_menu_delegate_items)
+                        .setOrderAndCategory(0, SelectionMenuItem.ItemGroupOffset.ASSIST_ITEMS)
+                        .build());
 
-        ResolveInfo resolveInfo =
-                new ResolveInfo() {
-                    @Override
-                    public CharSequence loadLabel(PackageManager pm) {
-                        return "TEST_LABEL";
-                    }
+        pendingMenu.getMenuAsActionMode(menu);
+        pendingMenu.getMenuAsActionMode(menu);
 
-                    @Override
-                    public Drawable loadIcon(PackageManager pm) {
-                        return mDrawable;
-                    }
-                };
-        resolveInfo.activityInfo = activityInfo;
-        return resolveInfo;
+        assertEquals(2, menu.size());
+        assertNotNull("Host app menu item should be preserved", menu.findItem(1));
+        assertNotNull("Delegate menu item should be present", menu.findItem(100));
     }
 
     private void setCapabilities(Set<@DefaultItem Integer> capabilities) {
@@ -475,17 +463,5 @@ public class SelectActionMenuHelperTest {
         when(mDelegate.canPasteAsPlainText())
                 .thenReturn(capabilities.contains(DefaultItem.PASTE_AS_PLAIN_TEXT));
         when(mDelegate.canShare(anyInt())).thenReturn(capabilities.contains(DefaultItem.SHARE));
-    }
-
-    /** Helper method for asserting IDs with more useful error messages. */
-    private void assertIdsAreEqual(int expectedId, int actualId) {
-        assertEquals(
-                String.format(
-                        Locale.ENGLISH,
-                        "Expected %s but was actually %s",
-                        ID_MAPPING.getOrDefault(expectedId, String.valueOf(expectedId)),
-                        ID_MAPPING.getOrDefault(actualId, String.valueOf(actualId))),
-                expectedId,
-                actualId);
     }
 }

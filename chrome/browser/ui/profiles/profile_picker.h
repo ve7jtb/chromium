@@ -185,11 +185,6 @@ class ProfilePicker {
     static Params ForOmniboxEverywhere(
         base::OnceCallback<void(Profile*)> picked_profile_callback);
 
-    // Builds parameters for testing purposes, allowing any entry point and
-    // profile path to be specified.
-    static Params ForTesting(EntryPoint entry_point,
-                             const base::FilePath& profile_path);
-
     // Calls `first_run_exited_callback_`, forwarding `exit_status` and
     // `finish_reason`. See `ForFirstRun()` for more details.
     //
@@ -291,8 +286,9 @@ class ProfilePicker {
       std::optional<SkColor> profile_color);
 
   struct ProfilePickingArgs {
-    // Opens the settings page of the profile once it is first picked.
-    bool open_settings = false;
+    // Opens the UI to edit the profile once it is first picked, see
+    // `chrome::ShowEditProfile()`.
+    bool open_edit_profile = false;
     // Whether we are recording timing metrics about loading the profile and
     // opening the first web content.
     bool should_record_startup_metrics = false;

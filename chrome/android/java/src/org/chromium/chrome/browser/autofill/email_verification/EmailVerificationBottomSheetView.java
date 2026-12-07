@@ -15,15 +15,13 @@ import android.widget.TextView;
 
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.R;
+import org.chromium.ui.widget.TextViewWithClickableSpans;
 
 /** View component for the email verification bottom sheet. */
 @NullMarked
 /*package*/ class EmailVerificationBottomSheetView {
     /** The view that contains all other views. */
     final ViewGroup mContentView;
-
-    /** The drag handler of the bottom sheet. */
-    final ImageView mDragHandler;
 
     /** The view that optionally scrolls the contents on smaller screens. */
     final ScrollView mScrollView;
@@ -34,8 +32,8 @@ import org.chromium.chrome.R;
     /** The title of the bottom sheet UI. */
     final TextView mTitle;
 
-    /** The text that describes what email verification does. */
-    final TextView mDescription;
+    /** The text that describes what email verification does, including a link to settings. */
+    final TextViewWithClickableSpans mDescription;
 
     /** The button that confirms/accepts email verification. */
     final Button mConfirmButton;
@@ -47,13 +45,12 @@ import org.chromium.chrome.R;
     final ProgressBar mConfirmButtonSpinner;
 
     EmailVerificationBottomSheetView(Context context) {
-        mContentView =
-                (ViewGroup)
+        mScrollView =
+                (ScrollView)
                         LayoutInflater.from(context)
                                 .inflate(
                                         R.layout.email_verification_bottom_sheet, /* root= */ null);
-        mDragHandler = mContentView.findViewById(R.id.email_verification_drag_handler);
-        mScrollView = mContentView.findViewById(R.id.email_verification_scroll_view);
+        mContentView = mScrollView;
         mIcon = mContentView.findViewById(R.id.email_verification_icon);
         mTitle = mContentView.findViewById(R.id.email_verification_title_text);
         mDescription = mContentView.findViewById(R.id.email_verification_description_text);

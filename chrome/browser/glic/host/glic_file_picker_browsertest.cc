@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -11,11 +12,9 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/test/gmock_expected_support.h"
 #include "base/test/metrics/histogram_tester.h"
-#include "base/test/scoped_feature_list.h"
 #include "base/threading/thread_restrictions.h"
 #include "build/build_config.h"
 #include "chrome/browser/glic/host/host.h"
-#include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/service/glic_instance_impl.h"
 #include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "content/public/browser/render_frame_host.h"
@@ -30,18 +29,9 @@
 namespace glic {
 namespace {
 
-class GlicFilePickerBrowserTest : public GlicBrowserTest,
-                                  public testing::WithParamInterface<bool> {
+class GlicFilePickerBrowserTest : public GlicBrowserTest {
  public:
-  GlicFilePickerBrowserTest() {
-    if (IsNoWebview()) {
-      scoped_feature_list_.InitAndEnableFeature(features::kGlicNoWebview);
-    } else {
-      scoped_feature_list_.InitAndDisableFeature(features::kGlicNoWebview);
-    }
-  }
-
-  bool IsNoWebview() const { return GetParam(); }
+  GlicFilePickerBrowserTest() = default;
 
   TestResult<content::RenderFrameHost*> WaitForVisibleGuestMainFrame(
       GlicInstanceImpl* instance) {
@@ -72,13 +62,11 @@ class GlicFilePickerBrowserTest : public GlicBrowserTest,
     test_file_ = temp_dir_.GetPath().AppendASCII("test.txt");
     ASSERT_TRUE(base::WriteFile(test_file_, "hello from file picker"));
 
-    ui::SelectFileDialog::SetFactory(
-        std::make_unique<content::FakeSelectFileDialogFactory>(
-            std::vector<base::FilePath>{test_file_}));
+    dialog_factory_.emplace(std::vector<base::FilePath>{test_file_});
   }
 
   void TearDownOnMainThread() override {
-    ui::SelectFileDialog::SetFactory(nullptr);
+    dialog_factory_.reset();
     {
       base::ScopedAllowBlockingForTesting allow_blocking;
       EXPECT_TRUE(temp_dir_.Delete());
@@ -89,11 +77,13 @@ class GlicFilePickerBrowserTest : public GlicBrowserTest,
  protected:
   base::ScopedTempDir temp_dir_;
   base::FilePath test_file_;
-  base::test::ScopedFeatureList scoped_feature_list_;
+
+ private:
+  std::optional<content::ScopedSelectFileDialogFactory> dialog_factory_;
 };
 
 #if !BUILDFLAG(IS_ANDROID)
-IN_PROC_BROWSER_TEST_P(GlicFilePickerBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicFilePickerBrowserTest,
                        ShowOpenFilePickerInNarrowSidePanel) {
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   ASSERT_OK_AND_ASSIGN(content::RenderFrameHost * guest_rfh,
@@ -118,7 +108,7 @@ IN_PROC_BROWSER_TEST_P(GlicFilePickerBrowserTest,
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
-IN_PROC_BROWSER_TEST_P(GlicFilePickerBrowserTest, InputFilePickerInSidePanel) {
+IN_PROC_BROWSER_TEST_F(GlicFilePickerBrowserTest, InputFilePickerInSidePanel) {
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   ASSERT_OK_AND_ASSIGN(content::RenderFrameHost * guest_rfh,
                        WaitForVisibleGuestMainFrame(instance));
@@ -144,13 +134,6 @@ IN_PROC_BROWSER_TEST_P(GlicFilePickerBrowserTest, InputFilePickerInSidePanel) {
   EXPECT_EQ("test.txt:hello from file picker",
             content::EvalJs(guest_rfh, kInputFilePickerScript));
 }
-
-INSTANTIATE_TEST_SUITE_P(All,
-                         GlicFilePickerBrowserTest,
-                         testing::Bool(),
-                         [](const testing::TestParamInfo<bool>& info) {
-                           return info.param ? "NoWebview" : "Webview";
-                         });
 
 }  // namespace
 }  // namespace glic

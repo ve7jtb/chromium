@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_GLIC_HOST_GLIC_WEB_CONTENTS_MANAGER_H_
 #define CHROME_BROWSER_GLIC_HOST_GLIC_WEB_CONTENTS_MANAGER_H_
 
+#include <optional>
+
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "chrome/browser/glic/glic_enums.h"
@@ -36,7 +38,10 @@ class GlicWebContentsManager {
       base::RepeatingCallback<void(content::WebContents*)>;
   using NativeLoadingChangedCallback = base::RepeatingCallback<void(bool)>;
 
-  virtual ~GlicWebContentsManager() = default;
+  GlicWebContentsManager();
+  GlicWebContentsManager(const GlicWebContentsManager&) = delete;
+  GlicWebContentsManager& operator=(const GlicWebContentsManager&) = delete;
+  virtual ~GlicWebContentsManager();
 
   // Attaches this manager's WebContents to the provided Host. This must be
   // called exactly once when the manager is connected to a live panel host.
@@ -66,19 +71,19 @@ class GlicWebContentsManager {
   virtual base::CallbackListSubscription RegisterNativeLoadingChangedCallback(
       NativeLoadingChangedCallback callback);
 
-  // Notifies the manager when `Host::IsShowingNativeLoading()` changes so it
-  // can synchronize `active_web_contents()` and guest mount state.
-  virtual void OnHostNativeLoadingChanged(bool is_showing);
-
-  // Returns the WebUI WebContents owned by this manager (e.g. `chrome://glic`
-  // in `<webview>` mode, or `chrome://glic/overlay` while allocated in
-  // NoWebview mode), or nullptr if no WebUI WebContents currently exists.
-  // Unlike `active_web_contents()`, never returns the guest WebContents.
-  virtual content::WebContents* webui_contents() const = 0;
+  // Returns the overlay WebUI WebContents owned by this manager
+  // (`chrome://glic/overlay`) while allocated, or nullptr if none currently
+  // exists. Unlike `active_web_contents()`, never returns the guest
+  // WebContents.
+  virtual content::WebContents* overlay_contents() const = 0;
 
   // Returns the WebClient (guest) WebContents, or nullptr if none exists (e.g.
   // before the guest is attached in WebUI mode).
   virtual content::WebContents* guest_contents() const = 0;
+
+  // What the guest is showing, or `std::nullopt` if this manager does not track
+  // it (the `<webview>` manager).
+  virtual std::optional<GuestState> GetGuestState() const;
 
   // Notifies the manager when actuation state changes.
   virtual void OnActuatingChanged(bool actuating) = 0;
@@ -127,6 +132,13 @@ class GlicWebContentsManager {
   // Called when the host's provider switch notice is cleared without the user
   // continuing from it here, e.g. because they did in another instance.
   virtual void OnProviderSwitchNoticeCleared();
+
+  // Registers a callback invoked when this manager is being destroyed.
+  base::CallbackListSubscription AddWillDestroyCallback(
+      base::OnceClosure callback);
+
+ private:
+  base::OnceClosureList will_destroy_callbacks_;
 };
 
 }  // namespace glic

@@ -10,6 +10,7 @@
 #include "third_party/blink/renderer/core/layout/inline/inline_cursor.h"
 #include "third_party/blink/renderer/core/layout/physical_box_fragment.h"
 #include "third_party/blink/renderer/core/layout/svg/svg_text_layout_algorithm.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 
 namespace blink {
 
@@ -52,12 +53,12 @@ FragmentItemsBuilder::~FragmentItemsBuilder() {
   // Delete leftovers that were associated, but were not added. Clear() is
   // explicitly called here for memory performance.
   DCHECK(line_container_pool_);
-  line_container_pool_->Clear();
   for (const auto& i : line_container_map_) {
     if (i.value != line_container_pool_) {
       i.value->Clear();
     }
   }
+  LogicalLineContainer::ReleaseScratch(line_container_pool_);
 }
 
 void FragmentItemsBuilder::ReleaseCurrentLogicalLineContainer() {
@@ -149,6 +150,14 @@ void FragmentItemsBuilder::AddLine(const PhysicalLineBoxFragment& line_fragment,
     const wtf_size_t annotation_line_start_index = items_.size();
     const LayoutUnit line_height = annotation_line.metrics.LineHeight();
     if (!annotation_line->FirstInFlowChild()) {
+      if (RuntimeEnabledFeatures::RubyDeferFloatsEnabled()) {
+        if (line_fragment.IsHiddenDueToLayout()) {
+          for (auto& item : *annotation_line.line_items) {
+            item.is_hidden_due_to_layout = true;
+          }
+        }
+        AddItems(base::span(*annotation_line.line_items));
+      }
       continue;
     }
 
@@ -301,7 +310,10 @@ FragmentItemsBuilder::AddPreviousItems(const PhysicalBoxFragment& container,
         To<InlineBreakToken>(line_fragment->GetBreakToken());
     DCHECK(break_token);
     const InlineItemsData* current_items_data;
-    if (break_token->UseFirstLineStyle()) [[unlikely]] {
+    if (break_token->UseFirstLineStyle() &&
+        (!break_token->IsPastFirstFormattedLine() ||
+         !RuntimeEnabledFeatures::FirstLineBreakTokenOffsetMappingEnabled()))
+        [[unlikely]] {
       current_items_data = &node_.ItemsData(true);
     } else if (items_data) {
       current_items_data = items_data;

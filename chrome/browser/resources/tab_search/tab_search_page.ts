@@ -594,17 +594,14 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
         this.recordMetricsForAction(
             itemData.inActiveWindow ? 'SwitchTab' : 'SwitchTabOtherWindow',
             tabIndex);
-        this.apiProxy_.handler.switchToTab(
-            {tabId: (itemData as TabData).tab.tabId});
+        this.switchToTab_((itemData as TabData).tab.tabId);
         action = 'SwitchTab';
         break;
       case TabItemType.OPEN_SPLIT:
         this.recordMetricsForAction(
             itemData.inActiveWindow ? 'SwitchTab' : 'SwitchTabOtherWindow',
             tabIndex);
-        this.apiProxy_.handler.switchToTab({
-          tabId: (itemData as SplitViewData).tabs![0].tabId,
-        });
+        this.switchToTab_((itemData as SplitViewData).tabs![0].tabId);
         action = 'SwitchTab';
         break;
       case TabItemType.RECENTLY_CLOSED_TAB:
@@ -628,17 +625,23 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
         action = 'OpenRecentlyClosedEntry';
         break;
       default:
-        throw new Error('ItemData is of invalid type.');
+        assertNotReachedCase(itemData.type, 'ItemData is of invalid type.');
     }
     chrome.metricsPrivate.recordTime(
         `Tabs.TabSearch.WebUI.TimeTo${action}In${state}List`,
         Math.round(Date.now() - this.windowShownTimestamp_));
   }
 
+  private switchToTab_(tabId: number) {
+    // Ignore rejections if the pipe closes before the reply arrives.
+    this.apiProxy_.handler.switchToTab({tabId}).catch(() => {});
+  }
+
   private openRecentlyClosedEntry_(id: number, isTab: boolean) {
     this.tabSearchApiProxy_.recordRecentlyClosedItemOpenAction(
         !!this.searchText_, isTab);
-    this.apiProxy_.handler.openRecentlyClosedEntry(id);
+    // Ignore rejections if the pipe closes before the reply arrives.
+    this.apiProxy_.handler.openRecentlyClosedEntry(id).catch(() => {});
   }
 
   protected onItemClose_(e: Event) {

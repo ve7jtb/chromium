@@ -296,16 +296,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="DevTools.ExtensionEvalTarget"
-    enum="DevToolsExtensionEvalTarget" expires_after="2026-12-16">
-  <owner>danilsomsikov@google.com</owner>
-  <owner>devtools-dev@chromium.org</owner>
-  <summary>
-    Tracks the target page type of chrome.devtools.inspectedWindow.eval calls.
-    Used to measure cross-extension debugging frequency for crbug.com/375959766.
-  </summary>
-</histogram>
-
 <histogram name="DevTools.Freestyler.EvalResponseSize" units="count"
     expires_after="2026-11-11">
   <owner>ergunsh@google.com</owner>
@@ -494,7 +484,6 @@ chromium-metrics-reviews@google.com.
 <histogram name="DevTools.KeybindSetSettingChanged" enum="DevToolsKeybindSets"
     expires_after="M160">
   <owner>bmeurer@google.com</owner>
-  <owner>jalyn@microsoft.com</owner>
   <owner>leo.lee@microsoft.com</owner>
   <summary>
     Recorded when the user changes which keyboard shortcut presets they are
@@ -505,7 +494,6 @@ chromium-metrics-reviews@google.com.
 <histogram name="DevTools.KeyboardShortcutFired"
     enum="DevToolsKeyboardShortcutAction" expires_after="M160">
   <owner>bmeurer@google.com</owner>
-  <owner>jalyn@microsoft.com</owner>
   <owner>leo.lee@microsoft.com</owner>
   <summary>
     Recorded when a DevTools keyboard shortcut has been processed and
@@ -744,7 +732,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="DevTools.VisualLogging.ProcessingTime" units="ms"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>danilsomsikov@google.com</owner>
   <owner>hablich@google.com</owner>
   <summary>

@@ -85,7 +85,6 @@
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
-#import "ios/chrome/browser/snapshots/model/snapshot_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/public/provider/chrome/browser/bwg/gemini_api.h"
@@ -387,7 +386,6 @@ GeminiBrowserAgent::GeminiBrowserAgent(
   shared_tabs_manager_ = std::make_unique<GeminiSharedTabsManagerImpl>(
       browser_->GetWebStateList(), profile.GetPrefs(),
       PersistTabContextBrowserAgent::FromBrowser(browser_),
-      SnapshotBrowserAgent::FromBrowser(browser_),
       base::BindRepeating(&GeminiBrowserAgent::is_floaty_invoked,
                           base::Unretained(this)),
       base::BindRepeating(&GeminiBrowserAgent::IsTabGridVisible,
@@ -493,6 +491,10 @@ void GeminiBrowserAgent::BrowserDestroyed(Browser* browser) {
 
 GeminiSharedTabsManager* GeminiBrowserAgent::GetSharedTabsManager() {
   return shared_tabs_manager_.get();
+}
+
+base::WeakPtr<GeminiBrowserAgent> GeminiBrowserAgent::AsWeakPtr() {
+  return weak_factory_.GetWeakPtr();
 }
 
 void GeminiBrowserAgent::AddObserver(Observer* observer) {

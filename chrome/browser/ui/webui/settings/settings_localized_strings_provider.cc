@@ -44,12 +44,10 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_shortcut_manager.h"
 #include "chrome/browser/regional_capabilities/regional_capabilities_service_factory.h"
-#include "chrome/browser/signin/account_consistency_mode_manager.h"
 #include "chrome/browser/signin/account_consistency_mode_manager_factory.h"
 #include "chrome/browser/signin/account_preview_data_service_factory.h"
 #include "chrome/browser/signin/chrome_signin_client_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
-#include "chrome/browser/signin/signin_ui_util.h"
 #include "chrome/browser/skills/skills_service_factory.h"
 #include "chrome/browser/subscription_eligibility/subscription_eligibility_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
@@ -103,6 +101,7 @@
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #include "components/saved_tab_groups/public/features.h"
 #include "components/search/ntp_features.h"
+#include "components/signin/core/browser/account_list_utils.h"
 #include "components/signin/core/browser/account_preview_data_service.h"
 #include "components/signin/public/base/signin_buildflags.h"
 #include "components/signin/public/base/signin_switches.h"
@@ -137,6 +136,7 @@
 #include "ui/base/webui/web_ui_util.h"
 #include "ui/strings/grit/ui_strings.h"
 #include "ui/webui/webui_util.h"
+#include "url/gurl.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_features.h"
@@ -175,10 +175,6 @@
 #include "extensions/common/extension_urls.h"
 #endif
 
-#if BUILDFLAG(ENABLE_VR)
-#include "device/vr/public/cpp/features.h"
-#endif
-
 namespace settings {
 namespace {
 
@@ -213,6 +209,7 @@ void AddCommonStrings(content::WebUIDataSource* html_source, Profile* profile) {
       {"columnHeadingWhenOn", IDS_SETTINGS_COLUMN_HEADING_WHEN_ON},
       {"columnHeadingConsider", IDS_SETTINGS_COLUMN_HEADING_CONSIDER},
       {"columnHeadingWhenUsed", IDS_SETTINGS_COLUMN_HEADING_WHEN_USED},
+      {"relatedSettingsTitle", IDS_SETTINGS_RELATED_SETTINGS_TITLE},
 #if !BUILDFLAG(IS_CHROMEOS)
       {"relaunchConfirmationDialogTitle",
        IDS_RELAUNCH_CONFIRMATION_DIALOG_TITLE},
@@ -256,6 +253,7 @@ void AddCommonStrings(content::WebUIDataSource* html_source, Profile* profile) {
 
 void AddA11yStrings(content::WebUIDataSource* html_source) {
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
+      {"a11yPageContentTitle", IDS_SETTINGS_ACCESSIBILITY_PAGE_CONTENT_TITLE},
       {"moreFeaturesLink", IDS_SETTINGS_MORE_FEATURES_LINK},
       {"a11yPageTitle", IDS_SETTINGS_ACCESSIBILITY},
       {"a11yWebStore", IDS_SETTINGS_ACCESSIBILITY_WEB_STORE},
@@ -959,6 +957,95 @@ void AddGeneralStrings(content::WebUIDataSource* html_source) {
   html_source->AddLocalizedStrings(kLocalizedStrings);
 }
 
+void AddGlicWebActuationStrings(content::WebUIDataSource* html_source,
+                                Profile* profile,
+                                const std::string& application_locale) {
+  const glic::GlicProviderSpec& spec = glic::GetGlicProviderSpec(profile);
+  const glic::GlicWebActuationOptionalSettings optional_settings =
+      spec.GetWebActuationOptionalSettings();
+
+  static constexpr struct {
+    const char* name;
+    glic::WebActuationStringId key;
+  } kSimpleStrings[] = {
+      {"webActuationToggleWhenOn1", glic::WebActuationStringId::kWhenOn1},
+      {"webActuationToggleWhenOn2", glic::WebActuationStringId::kWhenOn2},
+      {"webActuationToggleConsider1", glic::WebActuationStringId::kConsider1},
+  };
+  for (const auto& entry : kSimpleStrings) {
+    html_source->AddLocalizedString(entry.name,
+                                    spec.GetWebActuationStringId(entry.key));
+  }
+
+  const int sublabel_id =
+      spec.GetWebActuationStringId(glic::WebActuationStringId::kSublabel);
+  if (optional_settings.sublabel_has_aria_placeholders) {
+    html_source->AddString(
+        "webActuationToggleSublabel",
+        l10n_util::GetStringFUTF16(
+            sublabel_id,
+            base::EscapeForHTML(
+                l10n_util::GetStringUTF16(spec.GetWebActuationStringId(
+                    glic::WebActuationStringId::kSublabelLearnMoreAriaLabel))),
+            base::EscapeForHTML(
+                l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
+  } else {
+    html_source->AddLocalizedString("webActuationToggleSublabel", sublabel_id);
+  }
+  const int consider_2_id =
+      (optional_settings.consider_2_country_variant_id.has_value() &&
+       glic::GlicEnabling::ShouldUseWebActuationDisclosureCountryVariant())
+          ? *optional_settings.consider_2_country_variant_id
+          : spec.GetWebActuationStringId(
+                glic::WebActuationStringId::kConsider2);
+  if (optional_settings.consider_2_links.has_value()) {
+    const auto& links = *optional_settings.consider_2_links;
+    if (links.aria_labels.has_value()) {
+      html_source->AddString(
+          "webActuationToggleConsider2",
+          l10n_util::GetStringFUTF16(
+              consider_2_id,
+              base::EscapeForHTML(base::UTF8ToUTF16(links.safely_url)),
+              base::EscapeForHTML(
+                  base::UTF8ToUTF16(links.unexpected_results_url)),
+              base::EscapeForHTML(
+                  l10n_util::GetStringUTF16(links.aria_labels->safely_id)),
+              base::EscapeForHTML(l10n_util::GetStringUTF16(
+                  links.aria_labels->unexpected_results_id)),
+              base::EscapeForHTML(
+                  l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
+    } else {
+      html_source->AddString(
+          "webActuationToggleConsider2",
+          l10n_util::GetStringFUTF16(
+              consider_2_id,
+              base::EscapeForHTML(base::UTF8ToUTF16(links.safely_url)),
+              base::EscapeForHTML(
+                  base::UTF8ToUTF16(links.unexpected_results_url))));
+    }
+  } else {
+    html_source->AddLocalizedString("webActuationToggleConsider2",
+                                    consider_2_id);
+  }
+  html_source->AddString(
+      "webActuationLearnMoreUrl",
+      google_util::AppendGoogleLocaleParam(spec.GetWebActuationLearnMoreUrl(),
+                                           application_locale)
+          .spec());
+  static constexpr struct {
+    const char* name;
+    glic::WebActuationAction action;
+  } kActions[] = {
+      {"webActuationEnabledAction", glic::WebActuationAction::kEnabled},
+      {"webActuationDisabledAction", glic::WebActuationAction::kDisabled},
+      {"webActuationLearnMoreAction", glic::WebActuationAction::kLearnMore},
+  };
+  for (const auto& entry : kActions) {
+    html_source->AddString(entry.name,
+                           spec.GetWebActuationAction(entry.action));
+  }
+}
+
 void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
       {"glicPageTitle", IDS_SETTINGS_GLIC_PAGE_TITLE},
@@ -1080,12 +1167,6 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
       {"glicInstructionsSettingButton", IDS_SETTINGS_GLIC_INSTRUCTIONS_BUTTON},
       {"glicInstructionsSettingSublabel",
        IDS_SETTINGS_GLIC_INSTRUCTIONS_BUTTON_SUBLABEL},
-      {"glicWebActuationToggleWhenOn1",
-       IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_WHEN_ON_1},
-      {"glicWebActuationToggleWhenOn2",
-       IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_WHEN_ON_2},
-      {"glicWebActuationToggleConsider1",
-       IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_1},
       {"glicExperimentalTriggering",
        IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_TOGGLE},
       {"glicExperimentalTriggeringWhenOn1",
@@ -1175,52 +1256,7 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
                     features::kGlicSettingsPageLearnMoreURL.Get());
   add_localized_url("glicExtensionsManagementUrl",
                     features::kGlicExtensionsManagementUrl.Get());
-  add_localized_url("glicWebActuationToggleLearnMoreUrl",
-                    features::kGlicWebActuationToggleLearnMoreURL.Get());
-  const bool use_disclosure_country_variant =
-      glic::GlicEnabling::ShouldUseWebActuationDisclosureCountryVariant();
-  if (base::FeatureList::IsEnabled(features::kGlicSettingsA11yContextFix)) {
-    html_source->AddString(
-        "glicWebActuationToggleSublabelV2",
-        l10n_util::GetStringFUTF16(
-            IDS_SETTINGS_GLIC_PERMISSIONS_CHROME_WEB_ACTUATION_TOGGLE_SUBLABEL_V2,
-            base::EscapeForHTML(l10n_util::GetStringUTF16(
-                IDS_SETTINGS_GLIC_PERMISSIONS_CHROME_WEB_ACTUATION_TOGGLE_LEARN_MORE_ARIA_LABEL)),
-            base::EscapeForHTML(
-                l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
-    html_source->AddString(
-        "glicWebActuationToggleConsider2V2",
-        l10n_util::GetStringFUTF16(
-            use_disclosure_country_variant
-                ? IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_V2_COUNTRY_VARIANT
-                : IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_V2,
-            base::EscapeForHTML(base::UTF8ToUTF16(
-                features::kGlicWebActuationToggleConsiderSafelyURL.Get())),
-            base::EscapeForHTML(base::UTF8ToUTF16(
-                features::kGlicWebActuationToggleConsiderUnexpectedResultsURL
-                    .Get())),
-            base::EscapeForHTML(l10n_util::GetStringUTF16(
-                IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_SAFELY_ARIA_LABEL)),
-            base::EscapeForHTML(l10n_util::GetStringUTF16(
-                IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_UNEXPECTED_RESULTS_ARIA_LABEL)),
-            base::EscapeForHTML(
-                l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
-  } else {
-    html_source->AddLocalizedString(
-        "glicWebActuationToggleSublabelV2",
-        IDS_SETTINGS_GLIC_PERMISSIONS_CHROME_WEB_ACTUATION_TOGGLE_SUBLABEL);
-    html_source->AddString(
-        "glicWebActuationToggleConsider2V2",
-        l10n_util::GetStringFUTF16(
-            use_disclosure_country_variant
-                ? IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_COUNTRY_VARIANT
-                : IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2,
-            base::EscapeForHTML(base::UTF8ToUTF16(
-                features::kGlicWebActuationToggleConsiderSafelyURL.Get())),
-            base::EscapeForHTML(base::UTF8ToUTF16(
-                features::kGlicWebActuationToggleConsiderUnexpectedResultsURL
-                    .Get()))));
-  }
+  AddGlicWebActuationStrings(html_source, profile, application_locale);
 
   const std::string experimental_triggering_learn_more_url =
       google_util::AppendGoogleLocaleParam(
@@ -1779,10 +1815,13 @@ constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
     {"yourSavedInfoFlightReservationsChip",
      IDS_AUTOFILL_AI_FLIGHT_RESERVATIONS_TITLE},
     {"shoppingCardTitle", IDS_AUTOFILL_SHOPPING_TITLE},
-    {"offersAndLoyaltyCardsCardTitle",
-     IDS_AUTOFILL_OFFERS_AND_LOYALTY_CARDS_TITLE},
+    {"offersAndLoyaltyCardsCardTitle", IDS_AUTOFILL_DEALS_AND_REWARDS_TITLE},
     {"offersAndLoyaltyCardsSublabel",
      IDS_SETTINGS_YOUR_SAVED_INFO_OFFERS_AND_LOYALTY_CARDS_SUBLABEL},
+    {"offersAndLoyaltyCardsOptInToggleLabel",
+     IDS_AUTOFILL_DEALS_AND_REWARDS_OPT_IN_TOGGLE_LABEL},
+    {"offersAndLoyaltyCardsOptInToggleSubLabel",
+     IDS_AUTOFILL_OFFERS_AND_LOYALTY_CARDS_OPT_IN_TOGGLE_SUB_LABEL},
     {"offersExpirationLabel", IDS_AUTOFILL_OFFERS_EXPIRES_ON},
     {"offersPromoCodeLabel", IDS_AUTOFILL_PROMO_CODE_SUGGESTION_CODE_LABEL},
     {"offersTitle", IDS_AUTOFILL_OFFERS_TITLE},
@@ -1836,8 +1875,6 @@ constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
      IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_PAYMENT_METHOD_MANDATORY_REAUTH_SUBLABEL},
     {"bulkRemoveCvcConfirmationTitle",
      IDS_AUTOFILL_SETTINGS_PAGE_BULK_REMOVE_CVC_TITLE},
-    {"bulkRemoveCvcConfirmationDescription",
-     IDS_AUTOFILL_SETTINGS_PAGE_BULK_REMOVE_CVC_DESCRIPTION},
     {"bulkRemoveCvcFromWalletConfirmationDescription",
      IDS_AUTOFILL_SETTINGS_PAGE_BULK_REMOVE_CVC_FROM_WALLET_DESCRIPTION},
     {"addresses", IDS_AUTOFILL_ADDRESSES},
@@ -1921,8 +1958,6 @@ constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
     {"removeLocalIbanConfirmationTitle",
      IDS_SETTINGS_LOCAL_IBAN_REMOVE_CONFIRMATION_TITLE},
     {"loyaltyCardsTitle", IDS_AUTOFILL_LOYALTY_CARDS_SUBMENU_TITLE},
-    {"remotePaymentMethodsLinkLabel",
-     IDS_SETTINGS_REMOTE_PAYMENT_METHODS_LINK_LABEL},
     {"remotePaymentMethodsWalletLinkLabel",
      IDS_SETTINGS_REMOTE_PAYMENT_METHODS_WALLET_LINK_LABEL},
     {"remoteWalletPassesLinkLabel",
@@ -1961,7 +1996,6 @@ constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
      IDS_SETTINGS_PAYMENTS_SAVED_TO_GOOGLE_ACCOUNT},
     {"localPasswordManager", IDS_PASSWORD_MANAGER_BRAND_NAME},
     {"removeVirtualCard", IDS_AUTOFILL_REMOVE_VIRTUAL_CARD},
-    {"editServerCard", IDS_AUTOFILL_EDIT_SERVER_CREDIT_CARD},
     {"editServerCardInWallet", IDS_AUTOFILL_EDIT_SERVER_CREDIT_CARD_IN_WALLET},
     {"virtualCardTurnedOn", IDS_AUTOFILL_VIRTUAL_CARD_TURNED_ON_LABEL},
     {"unenrollVirtualCardDialogTitle",
@@ -2432,9 +2466,9 @@ std::string GetPeopleSignInPromptSecondaryWithAccount(Profile* profile) {
       signin::IdentityManager* identity_manager =
           IdentityManagerFactory::GetForProfile(profile);
       std::vector<AccountInfo> ordered_accounts =
-          signin_ui_util::GetOrderedAccountsForDisplay(
-              identity_manager, account_preview_data_service,
-              /*restrict_to_accounts_eligible_for_signin=*/true);
+          signin::GetOrderedAccountsForDisplay(
+              CHECK_DEREF(identity_manager), account_preview_data_service,
+              g_browser_process->local_state());
       std::optional<signin::AccountPreviewDataService::AccountPreviewPreference>
           preferred_account =
               account_preview_data_service->GetPreferredAccountForSignin();
@@ -2457,6 +2491,7 @@ std::string GetPeopleSignInPromptSecondaryWithAccount(Profile* profile) {
 void AddPeopleStrings(content::WebUIDataSource* html_source, Profile* profile) {
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
       // Top level people strings:
+      {"homePageTitle", IDS_SETTINGS_HOME},
       {"peoplePageTitle", IDS_SETTINGS_PEOPLE},
       {"syncSettingsSavedToast", IDS_SETTINGS_SYNC_SETTINGS_SAVED_TOAST_LABEL},
       {"manageGoogleAccount", IDS_SETTINGS_MANAGE_GOOGLE_ACCOUNT},
@@ -2558,15 +2593,8 @@ void AddPeopleStrings(content::WebUIDataSource* html_source, Profile* profile) {
                           ProfileShortcutManager::IsFeatureEnabled());
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
-  auto* profile_entry =
-      g_browser_process->profile_manager()
-          ? g_browser_process->profile_manager()
-                ->GetProfileAttributesStorage()
-                .GetProfileAttributesWithPath(profile->GetPath())
-          : nullptr;
-  html_source->AddBoolean(
-      "signinAvailable",
-      AccountConsistencyModeManager::IsDiceSignInAllowed(profile_entry));
+  html_source->AddBoolean("signinAvailable",
+                          settings_utils::IsSigninAvailable(profile));
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -3489,10 +3517,6 @@ void AddSiteSettingsStrings(content::WebUIDataSource* html_source,
       {"siteSettingsNoZoomedSites", IDS_SETTINGS_SITE_SETTINGS_NO_ZOOMED_SITES},
       {"siteSettingsAskBeforeSending",
        IDS_SETTINGS_SITE_SETTINGS_ASK_BEFORE_SENDING},
-      {"siteSettingsHandlersAskRecommended",
-       IDS_SETTINGS_SITE_SETTINGS_HANDLERS_ASK_RECOMMENDED},
-      {"siteSettingsHandlersBlocked",
-       IDS_SETTINGS_SITE_SETTINGS_HANDLERS_BLOCKED},
       {"siteSettingsAllow", IDS_SETTINGS_SITE_SETTINGS_ALLOW},
       {"siteSettingsBlock", IDS_SETTINGS_SITE_SETTINGS_BLOCK},
       {"siteSettingsSessionOnly", IDS_SETTINGS_SITE_SETTINGS_SESSION_ONLY},
@@ -4216,12 +4240,9 @@ void AddSiteSettingsStrings(content::WebUIDataSource* html_source,
       "enablePaymentHandlerContentSetting",
       base::FeatureList::IsEnabled(features::kServiceWorkerPaymentApps));
 
-  html_source->AddBoolean("enableHandTrackingContentSetting",
-#if BUILDFLAG(ENABLE_VR)
-                          device::features::IsHandTrackingEnabled());
-#else
-                          false);
-#endif
+  html_source->AddBoolean(
+      "enableHandTrackingContentSetting",
+      settings_utils::IsHandTrackingContentSettingEnabled());
 
   html_source->AddBoolean("enableFederatedIdentityApiContentSetting",
                           base::FeatureList::IsEnabled(features::kFedCm));
@@ -4524,6 +4545,11 @@ void AddAutofillStringsForTesting(content::WebUIDataSource* html_source) {
 void AddGeicStringsForTesting(content::WebUIDataSource* html_source,
                               Profile* profile) {
   AddGeicStrings(html_source, profile);
+}
+
+void AddGlicStringsForTesting(content::WebUIDataSource* html_source,
+                              Profile* profile) {
+  AddGlicStrings(html_source, profile);
 }
 
 #if !BUILDFLAG(IS_CHROMEOS)

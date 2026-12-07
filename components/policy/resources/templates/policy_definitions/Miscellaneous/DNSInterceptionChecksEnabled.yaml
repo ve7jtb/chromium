@@ -12,6 +12,7 @@ features:
   per_profile: false
 future_on:
 - fuchsia
+- android
 items:
 - caption: Perform DNS interception checks
   value: true
@@ -26,4 +27,3 @@ supported_on:
 - chrome.*:80-
 - chrome_os:80-
 tags: []
-type: main

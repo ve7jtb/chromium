@@ -33,11 +33,13 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.ContextUtils;
-import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncFeatures;
+import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncFeaturesJni;
 import org.chromium.chrome.browser.tabmodel.TabGroupUtils.TabGroupCreationCallback;
 import org.chromium.chrome.browser.tabmodel.TabGroupUtils.TabMovedCallback;
 import org.chromium.chrome.browser.tabmodel.TabList;
@@ -72,12 +74,14 @@ public class TabGroupListBottomSheetMediatorUnitTest {
 
     @Mock private BottomSheetController mBottomSheetController;
     @Mock private TabGroupListBottomSheetCoordinatorDelegate mDelegate;
+    @Mock private Profile mProfile;
     @Mock private TabModel mTabModel;
     @Mock private TabUngrouper mTabUngrouper;
     @Mock private TabList mTabList;
     @Mock private TabGroupCreationCallback mTabGroupCreationCallback;
     @Mock private TabMovedCallback mTabMovedCallback;
     @Mock private FaviconResolver mFaviconResolver;
+    @Mock private TabGroupSyncFeatures.Natives mTabGroupSyncFeaturesJniMock;
     @Mock private TabGroupSyncService mTabGroupSyncService;
     @Mock private TabGroupUiActionHandler mTabGroupUiActionHandler;
     @Mock private Tab mTab1;
@@ -94,12 +98,13 @@ public class TabGroupListBottomSheetMediatorUnitTest {
 
     private ModelList mModelList;
     private TabGroupListBottomSheetMediator mMediator;
-    private Token mToken1;
-    private Token mToken2;
-    private Token mToken3;
+    private TabGroupId mTabGroupId1;
+    private TabGroupId mTabGroupId2;
+    private TabGroupId mTabGroupId3;
 
     @Before
     public void setUp() {
+        TabGroupSyncFeaturesJni.setInstanceForTesting(mTabGroupSyncFeaturesJniMock);
         mModelList = spy(new ModelList());
         mMediator =
                 new TabGroupListBottomSheetMediator(
@@ -124,33 +129,32 @@ public class TabGroupListBottomSheetMediatorUnitTest {
         when(mTabList.getTabAtChecked(2)).thenReturn(mTab3);
 
         when(mTabModel.getComprehensiveModel()).thenReturn(mTabList);
+        when(mTabModel.getProfile()).thenReturn(mProfile);
         when(mTabModel.getTabUngrouper()).thenReturn(mTabUngrouper);
 
         when(mTab1.getId()).thenReturn(1);
         when(mTab2.getId()).thenReturn(2);
         when(mTab3.getId()).thenReturn(3);
 
-        mToken1 = Token.createRandom();
-        mToken2 = Token.createRandom();
-        mToken3 = Token.createRandom();
-        when(mTabModel.getAllTabGroupIds())
-                .thenReturn(
-                        Set.of(TabGroupId.fromRawToken(mToken1), TabGroupId.fromRawToken(mToken2)));
+        mTabGroupId1 = TabGroupId.generateNew();
+        mTabGroupId2 = TabGroupId.generateNew();
+        mTabGroupId3 = TabGroupId.generateNew();
+        when(mTabModel.getAllTabGroupIds()).thenReturn(Set.of(mTabGroupId1, mTabGroupId2));
 
         when(mTab1.getId()).thenReturn(1);
         when(mTab2.getId()).thenReturn(2);
         when(mTab3.getId()).thenReturn(3);
 
-        when(mTab1.getTabGroupId()).thenReturn(mToken1);
-        when(mTab2.getTabGroupId()).thenReturn(mToken2);
-        when(mTab3.getTabGroupId()).thenReturn(mToken3);
+        when(mTab1.getTabGroupId()).thenReturn(mTabGroupId1);
+        when(mTab2.getTabGroupId()).thenReturn(mTabGroupId2);
+        when(mTab3.getTabGroupId()).thenReturn(mTabGroupId3);
 
         when(mTab1.isClosing()).thenReturn(false);
         when(mTab2.isClosing()).thenReturn(false);
         when(mTab3.isClosing()).thenReturn(false);
 
-        mSavedTabGroup1.localId = new LocalTabGroupId(TabGroupId.fromRawToken(mToken1));
-        mSavedTabGroup2.localId = new LocalTabGroupId(TabGroupId.fromRawToken(mToken2));
+        mSavedTabGroup1.localId = new LocalTabGroupId(mTabGroupId1);
+        mSavedTabGroup2.localId = new LocalTabGroupId(mTabGroupId2);
         mSavedTabGroup3.localId = null;
 
         mSavedTabGroup1.updateTimeMs = 1L;
@@ -393,7 +397,7 @@ public class TabGroupListBottomSheetMediatorUnitTest {
 
     @Test
     public void testPopulateList_noHiddenGroups() {
-        mSavedTabGroup3.localId = new LocalTabGroupId(TabGroupId.fromRawToken(mToken3));
+        mSavedTabGroup3.localId = new LocalTabGroupId(mTabGroupId3);
 
         when(mDelegate.requestShowContent()).thenReturn(true);
         mMediator.requestShowContent(Arrays.asList(mTab1, mTab2));
@@ -420,7 +424,7 @@ public class TabGroupListBottomSheetMediatorUnitTest {
     @Test
     public void testPopulateList_withGroupInAnotherWindow() {
         // Group 3 is open in another window (localId is non-null, but not in current TabModel)
-        mSavedTabGroup3.localId = new LocalTabGroupId(TabGroupId.fromRawToken(mToken3));
+        mSavedTabGroup3.localId = new LocalTabGroupId(mTabGroupId3);
 
         when(mDelegate.requestShowContent()).thenReturn(true);
         mMediator.requestShowContent(Arrays.asList(mTab1, mTab2));
@@ -437,10 +441,10 @@ public class TabGroupListBottomSheetMediatorUnitTest {
 
     @Test
     public void testPopulateList_tabsAreSubsetOfSameGroup() {
-        mSavedTabGroup3.localId = new LocalTabGroupId(TabGroupId.fromRawToken(mToken3));
+        mSavedTabGroup3.localId = new LocalTabGroupId(mTabGroupId3);
 
-        when(mTab1.getTabGroupId()).thenReturn(mToken1);
-        when(mTab2.getTabGroupId()).thenReturn(mToken1);
+        when(mTab1.getTabGroupId()).thenReturn(mTabGroupId1);
+        when(mTab2.getTabGroupId()).thenReturn(mTabGroupId1);
 
         when(mDelegate.requestShowContent()).thenReturn(true);
         mMediator.requestShowContent(Arrays.asList(mTab1, mTab2));
@@ -459,7 +463,7 @@ public class TabGroupListBottomSheetMediatorUnitTest {
 
     @Test
     public void testCreateNewGroup() {
-        when(mTab1.getTabGroupId()).thenReturn(Token.createRandom());
+        when(mTab1.getTabGroupId()).thenReturn(TabGroupId.generateNew());
         when(mDelegate.requestShowContent()).thenReturn(true);
 
         List<Tab> tabs = Arrays.asList(mTab1, mTab2);
@@ -475,7 +479,7 @@ public class TabGroupListBottomSheetMediatorUnitTest {
 
     @Test
     public void testCreateNewGroup_singleTabInTabGroup() {
-        when(mTab1.getTabGroupId()).thenReturn(mToken1);
+        when(mTab1.getTabGroupId()).thenReturn(mTabGroupId1);
         when(mDelegate.requestShowContent()).thenReturn(true);
 
         List<Tab> tabs = Arrays.asList(mTab1);
@@ -537,8 +541,8 @@ public class TabGroupListBottomSheetMediatorUnitTest {
                         mDelegate,
                         /* supportsShowNewGroup= */ true);
         when(mDelegate.requestShowContent()).thenReturn(true);
-        when(mTab1.getTabGroupId()).thenReturn(mToken1);
-        when(mTab2.getTabGroupId()).thenReturn(mToken1);
+        when(mTab1.getTabGroupId()).thenReturn(mTabGroupId1);
+        when(mTab2.getTabGroupId()).thenReturn(mTabGroupId1);
 
         List<Tab> list = Arrays.asList(mTab1, mTab2);
         mMediator.requestShowContent(list);
@@ -561,8 +565,8 @@ public class TabGroupListBottomSheetMediatorUnitTest {
                         mDelegate,
                         /* supportsShowNewGroup= */ true);
         when(mDelegate.requestShowContent()).thenReturn(true);
-        when(mTab1.getTabGroupId()).thenReturn(mToken1);
-        when(mTab2.getTabGroupId()).thenReturn(mToken1);
+        when(mTab1.getTabGroupId()).thenReturn(mTabGroupId1);
+        when(mTab2.getTabGroupId()).thenReturn(mTabGroupId1);
 
         List<Tab> list = List.of(mTab1);
         mMediator.requestShowContent(list);
@@ -586,8 +590,8 @@ public class TabGroupListBottomSheetMediatorUnitTest {
                         mDelegate,
                         /* supportsShowNewGroup= */ true);
         when(mDelegate.requestShowContent()).thenReturn(true);
-        when(mTab1.getTabGroupId()).thenReturn(mToken1);
-        when(mTab2.getTabGroupId()).thenReturn(mToken2);
+        when(mTab1.getTabGroupId()).thenReturn(mTabGroupId1);
+        when(mTab2.getTabGroupId()).thenReturn(mTabGroupId2);
 
         List<Tab> list = Arrays.asList(mTab1, mTab2);
         mMediator.requestShowContent(list);
@@ -598,11 +602,21 @@ public class TabGroupListBottomSheetMediatorUnitTest {
     @Test
     public void testPopulateList_showNewGroupRow_mixedGroupedAndUngrouped() {
         when(mDelegate.requestShowContent()).thenReturn(true);
-        when(mTab1.getTabGroupId()).thenReturn(mToken1);
+        when(mTab1.getTabGroupId()).thenReturn(mTabGroupId1);
         when(mTab2.getTabGroupId()).thenReturn(null);
 
         mMediator.requestShowContent(Arrays.asList(mTab1, mTab2));
         assertEquals(3, mModelList.size());
+        assertEquals(RowType.NEW_GROUP, mModelList.get(0).type);
+    }
+
+    @Test
+    public void testRequestShowContent_nullProfile_addsNoExistingGroups() {
+        when(mDelegate.requestShowContent()).thenReturn(true);
+        when(mTabModel.getProfile()).thenReturn(null);
+
+        mMediator.requestShowContent(Arrays.asList(mTab1, mTab2));
+        assertEquals(1, mModelList.size());
         assertEquals(RowType.NEW_GROUP, mModelList.get(0).type);
     }
 }

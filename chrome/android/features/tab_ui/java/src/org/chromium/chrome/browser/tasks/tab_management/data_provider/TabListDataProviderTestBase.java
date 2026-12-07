@@ -136,7 +136,9 @@ abstract class TabListDataProviderTestBase {
                             TabGroupId tabGroupId = invocation.getArgument(0);
                             if (tabGroupId == null) return false;
                             for (Tab tab : tabs) {
-                                if (tabGroupId.getToken().equals(tab.getTabGroupId())) return true;
+                                if (tabGroupId.equals(tab.getTabGroupId())) {
+                                    return true;
+                                }
                             }
                             return false;
                         });
@@ -147,7 +149,7 @@ abstract class TabListDataProviderTestBase {
                             if (tabGroupId == null) return List.of();
                             List<Tab> groupTabs = new ArrayList<>();
                             for (Tab tab : tabs) {
-                                if (tabGroupId.getToken().equals(tab.getTabGroupId())) {
+                                if (tabGroupId.equals(tab.getTabGroupId())) {
                                     groupTabs.add(tab);
                                 }
                             }
@@ -160,7 +162,9 @@ abstract class TabListDataProviderTestBase {
                             if (tabGroupId == null) return 0;
                             int count = 0;
                             for (Tab tab : tabs) {
-                                if (tabGroupId.getToken().equals(tab.getTabGroupId())) count++;
+                                if (tabGroupId.equals(tab.getTabGroupId())) {
+                                    count++;
+                                }
                             }
                             return count;
                         });
@@ -234,19 +238,19 @@ abstract class TabListDataProviderTestBase {
     void moveTabGroup(Token tabGroupId, int newIndex) {
         List<Tab> groupTabs = new ArrayList<>();
         for (Tab tab : mModelTabs) {
-            if (tabGroupId.equals(tab.getTabGroupId())) {
+            if (tabGroupId.equals(TabGroupId.toOptionalToken(tab.getTabGroupId()))) {
                 groupTabs.add(tab);
             }
         }
         int oldIndex = mModelTabs.indexOf(groupTabs.get(0));
         mModelTabs.removeAll(groupTabs);
         mModelTabs.addAll(newIndex, groupTabs);
-        mTabGroupObserver.onTabGroupMoved(tabGroupId, oldIndex, newIndex);
+        mTabGroupObserver.onTabGroupMoved(TabGroupId.fromRawToken(tabGroupId), oldIndex, newIndex);
     }
 
     void mergeTabToGroup(Tab tab, Token groupId, int newIndex, boolean isDestinationTab) {
         int curIndex = mModelTabs.indexOf(tab);
-        tab.setTabGroupId(groupId);
+        tab.setTabGroupId(TabGroupId.fromRawToken(groupId));
         if (curIndex != newIndex) {
             mModelTabs.remove(curIndex);
             mModelTabs.add(newIndex, tab);
@@ -263,7 +267,7 @@ abstract class TabListDataProviderTestBase {
             mModelTabs.add(newIndex, tab);
             mTabModelObserver.didMoveTab(tab, newIndex, curIndex);
         }
-        mTabGroupObserver.didMoveTabOutOfGroup(tab, oldGroupId);
+        mTabGroupObserver.didMoveTabOutOfGroup(tab, TabGroupId.fromRawToken(oldGroupId));
     }
 
     void closeTab(Tab tab) {
@@ -272,11 +276,11 @@ abstract class TabListDataProviderTestBase {
     }
 
     void removingTabGroup(Token tabGroupId) {
-        mTabGroupObserver.onTabGroupRemoving(tabGroupId);
+        mTabGroupObserver.onTabGroupRemoving(TabGroupId.fromRawToken(tabGroupId));
     }
 
     void removeTabGroup(Token tabGroupId, @DidRemoveTabGroupReason int reason) {
-        mTabGroupObserver.didRemoveTabGroup(tabGroupId, reason);
+        mTabGroupObserver.didRemoveTabGroup(TabGroupId.fromRawToken(tabGroupId), reason);
     }
 
     void undoCloseTab(Tab tab, int modelIndex) {
@@ -311,7 +315,7 @@ abstract class TabListDataProviderTestBase {
 
     static void groupTabs(@Nullable Token groupId, Tab... tabs) {
         for (Tab tab : tabs) {
-            tab.setTabGroupId(groupId);
+            tab.setTabGroupId(TabGroupId.fromOptionalToken(groupId));
         }
     }
 

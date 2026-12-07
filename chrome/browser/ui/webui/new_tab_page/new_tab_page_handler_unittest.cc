@@ -73,6 +73,7 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
+#include "net/http/http_status_code.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
 #include "services/network/test/test_url_loader_factory.h"
@@ -127,7 +128,6 @@ class MockPage : public new_tab_page::mojom::Page {
   MOCK_METHOD(void, SetModulesFreVisibility, (bool));
   MOCK_METHOD(void, SetCustomizeChromeSidePanelVisibility, (bool));
 #endif
-  MOCK_METHOD(void, SetActionChipsVisibility, (bool));
   MOCK_METHOD(void, ShowWebstoreToast, ());
   MOCK_METHOD(void, SetWallpaperSearchButtonVisibility, (bool));
   MOCK_METHOD(void, FooterVisibilityUpdated, (bool));
@@ -903,6 +903,36 @@ TEST_F(NewTabPageHandlerTest, GetAnimatedDoodle) {
   EXPECT_EQ("alt text", doodle->description);
 }
 
+TEST_F(NewTabPageHandlerTest, GetDoodleWithoutShareUrl) {
+  search_provider_logos::EncodedLogo logo;
+  logo.encoded_image =
+      base::MakeRefCounted<base::RefCountedString>(std::string("light image"));
+  logo.metadata.type = search_provider_logos::LogoType::SIMPLE;
+  logo.metadata.mime_type = "image/png";
+
+  new_tab_page::mojom::DoodlePtr doodle = GetDoodle(logo);
+
+  ASSERT_TRUE(doodle);
+  ASSERT_TRUE(doodle->image);
+  EXPECT_FALSE(doodle->image->on_click_url.has_value());
+  EXPECT_FALSE(doodle->image->share_url.has_value());
+}
+
+TEST_F(NewTabPageHandlerTest, GetDoodleWithInvalidShareUrl) {
+  search_provider_logos::EncodedLogo logo;
+  logo.encoded_image =
+      base::MakeRefCounted<base::RefCountedString>(std::string("light image"));
+  logo.metadata.type = search_provider_logos::LogoType::SIMPLE;
+  logo.metadata.mime_type = "image/png";
+  logo.metadata.short_link = GURL("invalid");
+
+  new_tab_page::mojom::DoodlePtr doodle = GetDoodle(logo);
+
+  ASSERT_TRUE(doodle);
+  ASSERT_TRUE(doodle->image);
+  EXPECT_FALSE(doodle->image->share_url.has_value());
+}
+
 TEST_F(NewTabPageHandlerTest, OnStaticDoodleImageClicked) {
   handler_->OnDoodleImageClicked(
       /*type=*/new_tab_page::mojom::DoodleImageType::kStatic,
@@ -988,6 +1018,36 @@ TEST_F(NewTabPageHandlerTest, OnAnimatedDoodleImageRendered) {
   histogram_tester_.ExpectBucketCount("NewTabPage.LogoShown", 2, 1);
   histogram_tester_.ExpectBucketCount("NewTabPage.LogoShown.FromCache", 2, 1);
   histogram_tester_.ExpectTotalCount("NewTabPage.LogoShownTime2", 1);
+}
+
+TEST_F(NewTabPageHandlerTest, OnDoodleImageRenderedErrorOrMalformedResponse) {
+  base::MockCallback<NewTabPageHandler::OnDoodleImageRenderedCallback>
+      http_error_callback;
+  EXPECT_CALL(http_error_callback,
+              Run(Optional(std::string("")), testing::Eq(std::nullopt),
+                  Optional(std::string(""))));
+
+  handler_->OnDoodleImageRendered(
+      /*type=*/new_tab_page::mojom::DoodleImageType::kStatic,
+      /*time=*/0,
+      /*log_url=*/GURL("https://doodle.com/log_error"),
+      http_error_callback.Get());
+  EXPECT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://doodle.com/log_error", "", net::HTTP_INTERNAL_SERVER_ERROR));
+
+  base::MockCallback<NewTabPageHandler::OnDoodleImageRenderedCallback>
+      malformed_callback;
+  EXPECT_CALL(malformed_callback,
+              Run(Optional(std::string("")), testing::Eq(std::nullopt),
+                  Optional(std::string(""))));
+
+  handler_->OnDoodleImageRendered(
+      /*type=*/new_tab_page::mojom::DoodleImageType::kStatic,
+      /*time=*/0,
+      /*log_url=*/GURL("https://doodle.com/log_malformed"),
+      malformed_callback.Get());
+  EXPECT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://doodle.com/log_malformed", ")]}'[]"));
 }
 
 TEST_F(NewTabPageHandlerTest, OnDoodleShared) {
@@ -1697,21 +1757,6 @@ TEST_F(NewTabPageHandlerTest, ModulesVisiblePrefChangeTriggersPageCall) {
   profile_->GetPrefs()->SetBoolean(prefs::kNtpModulesVisible, true);
   EXPECT_CALL(mock_page_, SetDisabledModules).Times(1);
   mock_page_.FlushForTesting();
-}
-
-// Tests that UpdateActionChipsVisibility calls the page with
-// SetActionChipsVisibility
-TEST_F(NewTabPageHandlerTest, UpdateActionChipsVisibility) {
-  bool visible;
-  EXPECT_CALL(mock_page_, SetActionChipsVisibility)
-      .Times(1)
-      .WillOnce([&visible](bool visible_arg) { visible = visible_arg; });
-
-  profile_->GetPrefs()->SetBoolean(prefs::kNtpToolChipsVisible, true);
-  mock_page_.FlushForTesting();
-
-  EXPECT_TRUE(visible);
-  EXPECT_TRUE(profile_->GetPrefs()->GetBoolean(prefs::kNtpToolChipsVisible));
 }
 
 #if !BUILDFLAG(IS_ANDROID)

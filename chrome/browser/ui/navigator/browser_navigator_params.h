@@ -40,6 +40,7 @@
 #endif
 
 class BrowserWindowInterface;
+class ChromeNavigationUIData;
 class Profile;
 
 namespace content {
@@ -99,6 +100,19 @@ struct NavigateParams {
   void FillNavigateParamsFromOpenURLParams(
       const content::OpenURLParams& params);
 
+  // Returns true if this navigation targets `target_contents`'s primary main
+  // frame, mirroring
+  // `NavigationControllerImpl::GetTargetFrameTreeNodeForNavigation()`:
+  // - If `frame_tree_node_id` is non-null, returns whether it matches the
+  //   primary main frame's `FrameTreeNodeId` (`frame_name` is ignored).
+  // - If `frame_tree_node_id` is null and `frame_name` is non-empty, searches
+  //   the primary `FrameTree` (excluding inner frame trees) for a frame with
+  //   that name; returns false if a subframe matches, and true if the primary
+  //   main frame matches or no frame matches (which falls back to the primary
+  //   main frame).
+  // - If both are unset, returns true.
+  bool TargetsPrimaryMainFrameOf(content::WebContents& target_contents) const;
+
   // The URL/referrer to be loaded. Ignored if |contents_to_insert| is non-NULL.
   GURL url;
   content::Referrer referrer;
@@ -130,8 +144,10 @@ struct NavigateParams {
   // The frame name to be used for the main frame.
   std::string frame_name;
 
-  // The browser-global ID of the frame to navigate, or the default invalid
-  // value for the main frame.
+  // The browser-global ID of the frame to navigate. The default invalid value
+  // denotes the primary main frame; the primary main frame may also be
+  // designated by its explicit ID (e.g. by
+  // `OpenURLParams::FromNavigationHandle()`).
   content::FrameTreeNodeId frame_tree_node_id;
 
   // Any redirect URLs that occurred for this navigation before |url|.
@@ -145,6 +161,10 @@ struct NavigateParams {
   // represented as "<name>: <value>" and separated by \r\n.  The entire string
   // is terminated by \r\n.  May be empty if no extra headers are needed.
   std::string extra_headers;
+
+  // If true, any extra headers provided will be removed on a cross-origin
+  // redirect.
+  bool remove_extra_headers_on_cross_origin_redirect = false;
 
   // Input parameter.
   // WebContents to be inserted into the target Browser's tabstrip. If NULL,
@@ -381,6 +401,9 @@ struct NavigateParams {
   // https was used as the default scheme for the navigation. This is used by
   // TypedNavigationUpgradeThrottle to determine if the navigation should be
   // observed and fall back to using http scheme if necessary.
+  //
+  // TODO(https://crbug.com/517725655): Consider replacing this standalone
+  // field with `ChromeNavigationUIData::is_using_https_as_default_scheme()`.
   bool is_using_https_as_default_scheme = false;
 
   // True if the navigation was initiated by typing in the omnibox and the typed
@@ -402,6 +425,13 @@ struct NavigateParams {
   // An optional struct containing data webapps needs for navigation. Usually
   // nullopt.
   std::optional<webapps::NavigationData> web_app_navigation_data;
+
+  // Optional upfront `ChromeNavigationUIData` to forward to the main-frame
+  // navigation. Must be unbound (before `PopulateFromNavigationHandle()` is
+  // called). Only used for main-frame navigations, and serves as the single
+  // place to supply upfront `ChromeNavigationUIData` inputs to a `Navigate()`
+  // call.
+  std::unique_ptr<ChromeNavigationUIData> navigation_ui_data;
 
  private:
   NavigateParams();

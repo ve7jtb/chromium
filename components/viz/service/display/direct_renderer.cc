@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/auto_reset.h"
+#include "base/check.h"
 #include "base/containers/circular_deque.h"
 #include "base/lazy_instance.h"
 #include "base/logging.h"
@@ -922,15 +923,12 @@ DirectRenderer::CalculateRenderPassRequirements(
   }
 
   if (requirements.is_scanout) {
-    CHECK(!render_pass->generate_mipmap);
-    requirements.generate_mipmap = false;
     requirements.color_space = reshape_color_space();
     requirements.format = reshape_si_format();
     requirements.alpha_type = render_pass->has_transparent_background
                                   ? RenderPassAlphaType::kPremul
                                   : RenderPassAlphaType::kOpaque;
   } else {
-    requirements.generate_mipmap = render_pass->generate_mipmap;
     requirements.color_space = RenderPassColorSpace(render_pass);
     requirements.format =
         GetColorSpaceSharedImageFormat(requirements.color_space);
@@ -1150,6 +1148,16 @@ gfx::Rect DirectRenderer::ComputeScissorRectForRenderPass(
                           false);
     return render_pass->output_rect;
   }
+}
+
+gfx::RectF DirectRenderer::GetRenderPassLogicalBounds(
+    AggregatedRenderPassId render_pass_id) const {
+  const AggregatedRenderPassList& render_passes =
+      *current_frame()->render_passes_in_draw_order;
+  auto render_pass = std::ranges::find(render_passes, render_pass_id,
+                                       &AggregatedRenderPass::id);
+  CHECK(render_pass != render_passes.end());
+  return gfx::RectF((*render_pass)->output_rect.size());
 }
 
 gfx::Size DirectRenderer::CalculateTextureSizeForRenderPass(

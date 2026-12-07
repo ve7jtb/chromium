@@ -4,7 +4,9 @@
 
 #include "chrome/browser/ui/webui/signin/profile_picker_ui.h"
 
-#include "base/check_deref.h"
+#include <string_view>
+
+#include "base/check.h"
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/strings/stringprintf.h"
@@ -39,10 +41,10 @@
 #include "components/policy/core/common/policy_service.h"
 #include "components/policy/policy_constants.h"
 #include "components/prefs/pref_service.h"
-#include "components/regional_capabilities/regional_capabilities_service.h"
 #include "components/signin/public/base/signin_buildflags.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/strings/grit/components_strings.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui_data_source.h"
@@ -198,19 +200,24 @@ void AddStrings(content::WebUIDataSource* html_source,
 }
 
 void AddFlags(content::WebUIDataSource* html_source,
-              bool is_glic_version,
+              ProfilePickerHandler::Version version,
               bool is_first_run_desktop_refresh_enabled) {
+  const bool is_glic_version = version == ProfilePickerHandler::Version::kGlic;
+  const bool is_omnibox_everywhere_version =
+      version == ProfilePickerHandler::Version::kOmniboxEverywhere;
   html_source->AddBoolean("isGlicVersion", is_glic_version);
+  html_source->AddBoolean("isOmniboxEverywhereVersion",
+                          is_omnibox_everywhere_version);
 
   // TODO(crbug.com/385726690): Check if we want to show the locked profiles or
   // not.
   html_source->AddBoolean("isForceSigninEnabled",
                           signin_util::IsForceSigninEnabled());
 
-  // In glic version, disable all other policies:
+  // In glic and omnibox everywhere versions, disable all other policies:
   // - Profile Creation and signing in are not allowed.
   // - Additional action button should not be shown: Guest and AskOnStartup.
-  if (is_glic_version) {
+  if (is_glic_version || is_omnibox_everywhere_version) {
     html_source->AddBoolean("isAskOnStartupAllowed", false);
     html_source->AddBoolean("askOnStartup", false);
     html_source->AddBoolean("profilesReorderingEnabled", false);
@@ -280,38 +287,41 @@ void AddResourcePaths(content::WebUIDataSource* html_source,
   html_source->AddResourcePath("picker_logo.svg", logo_resource_id);
 }
 
-bool IsInSearchEngineChoiceScreenRegion(Profile& profile) {
-  if (profile.IsSystemProfile()) {
-    return regional_capabilities::RegionalCapabilitiesServiceFactory::
-        IsInSearchEngineChoiceScreenRegionForSystemProfile(&profile);
-  }
-  return CHECK_DEREF(regional_capabilities::RegionalCapabilitiesServiceFactory::
-                         GetForProfile(&profile))
-      .IsInSearchEngineChoiceScreenRegion();
-}
-
 }  // namespace
+
+bool ProfilePickerUIConfig::IsWebUIEnabled(
+    content::BrowserContext* browser_context) {
+  Profile* profile = Profile::FromBrowserContext(browser_context);
+  return profile && profile->IsSystemProfile();
+}
 
 ProfilePickerUI::ProfilePickerUI(content::WebUI* web_ui)
     : TopChromeWebUIController(web_ui, /*enable_chrome_send=*/true) {
   Profile* profile = Profile::FromWebUI(web_ui);
+  CHECK(profile->IsSystemProfile());
   content::WebUIDataSource* html_source =
       content::WebUIDataSource::CreateAndAdd(
           profile, chrome::kChromeUIProfilePickerHost);
 
   // `content::WebContents::GetVisibleURL()` is used here because a
   // WebUIController is created before the navigation commits.
-  bool is_glic_version = web_ui->GetWebContents()->GetVisibleURL().query() ==
-                         chrome::kChromeUIProfilePickerGlicQuery;
+  const std::string_view query =
+      web_ui->GetWebContents()->GetVisibleURL().query();
+  ProfilePickerHandler::Version version =
+      ProfilePickerHandler::Version::kRegular;
+  if (query == chrome::kChromeUIProfilePickerGlicQuery) {
+    version = ProfilePickerHandler::Version::kGlic;
+  } else if (query == chrome::kChromeUIProfilePickerOmniboxEverywhereQuery) {
+    version = ProfilePickerHandler::Version::kOmniboxEverywhere;
+  }
 
   std::unique_ptr<ProfilePickerHandler> handler =
-      std::make_unique<ProfilePickerHandler>(is_glic_version);
+      std::make_unique<ProfilePickerHandler>(version);
   profile_picker_handler_ = handler.get();
   web_ui->AddMessageHandler(std::move(handler));
 
   // Same as above for usage of `content::WebContents::GetVisibleURL()`.
-  if (web_ui->GetWebContents()->GetVisibleURL().query() ==
-      chrome::kChromeUIProfilePickerStartupQuery) {
+  if (query == chrome::kChromeUIProfilePickerStartupQuery) {
     profile_picker_handler_->EnableStartupMetrics();
   }
 
@@ -319,16 +329,18 @@ ProfilePickerUI::ProfilePickerUI(content::WebUI* web_ui)
   // page itself makes it available much earlier, and avoids having to fallback
   // to the one obtained from `NavigationEntry::GetTitleForDisplay()` (which
   // ends up being the URL) when we try to get it on startup for a11y purposes.
+  const bool is_glic_version = version == ProfilePickerHandler::Version::kGlic;
   web_ui->OverrideTitle(
       l10n_util::GetStringUTF16(GetMainViewTitleId(is_glic_version)));
 
   const bool is_first_run_desktop_refresh_enabled =
       switches::IsFirstRunDesktopRefreshEnabled(
-          IsInSearchEngineChoiceScreenRegion(CHECK_DEREF(profile)));
+          regional_capabilities::RegionalCapabilitiesServiceFactory::
+              IsInSearchEngineChoiceScreenRegionForSystemProfile(profile));
   // Add all resources.
   AddStrings(html_source, is_glic_version,
              is_first_run_desktop_refresh_enabled);
-  AddFlags(html_source, is_glic_version, is_first_run_desktop_refresh_enabled);
+  AddFlags(html_source, version, is_first_run_desktop_refresh_enabled);
   AddResourcePaths(html_source, is_glic_version);
 
   webui::SetupWebUIDataSource(html_source, kProfilePickerResources,

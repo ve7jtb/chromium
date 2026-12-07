@@ -26,13 +26,16 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/clock.h"
 #include "base/time/default_clock.h"
+#include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/crx_file/id_util.h"
 #include "components/pref_registry/pref_registry_syncable.h"
+#include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/supervised_user/core/common/buildflags.h"
 #include "components/supervised_user/core/common/pref_names.h"
 #include "extensions/browser/api/declarative_net_request/utils.h"
@@ -53,6 +56,7 @@
 #include "extensions/browser/isolated_mode_extension_settings.h"
 #include "extensions/browser/manifest_v2_handler.h"
 #include "extensions/browser/pref_names.h"
+#include "extensions/browser/pref_types.h"
 #include "extensions/browser/user_script_manager.h"
 #include "extensions/common/api/types.h"
 #include "extensions/common/constants.h"
@@ -65,7 +69,10 @@
 #include "extensions/common/permissions/permission_set.h"
 #include "extensions/common/permissions/permissions_info.h"
 #include "extensions/common/url_pattern.h"
+#include "extensions/common/url_pattern_set.h"
 #include "extensions/common/user_script.h"
+#include "services/preferences/public/cpp/dictionary_value_update.h"
+#include "services/preferences/public/cpp/scoped_pref_update.h"
 
 using extensions::mojom::ManifestLocation;
 
@@ -1433,7 +1440,7 @@ void ExtensionPrefs::SetIsIncognitoEnabled(const ExtensionId& extension_id,
                                            bool enabled) {
   UpdateExtensionPref(extension_id, kPrefIncognitoEnabled,
                       base::Value(enabled));
-  if (!IsolatedModeReplacesIncognito()) {
+  if (!isolated_mode_) {
     extension_pref_value_map_->SetExtensionIncognitoState(extension_id,
                                                           enabled);
   }
@@ -1452,23 +1459,10 @@ void ExtensionPrefs::SetIsIsolatedModeEnabled(const ExtensionId& extension_id,
                                               bool enabled) {
   UpdateExtensionPref(extension_id, kPrefIsolatedModeEnabled,
                       base::Value(enabled));
-  if (IsolatedModeReplacesIncognito()) {
+  if (isolated_mode_) {
     extension_pref_value_map_->SetExtensionIncognitoState(extension_id,
                                                           enabled);
   }
-}
-
-bool ExtensionPrefs::IsolatedModeReplacesIncognito() {
-  // TODO(crbug.com/576933996): Initialize `isolated_mode_` eagerly in the
-  // constructor and remove this helper once tests set up Isolated Mode before
-  // ExtensionPrefs creation.
-  if (!isolated_mode_.has_value()) {
-    isolated_mode_ =
-        ExtensionsBrowserClient::Get() &&
-        ExtensionsBrowserClient::Get()->IsolatedModeReplacesIncognito(
-            browser_context_);
-  }
-  return *isolated_mode_;
 }
 
 bool ExtensionPrefs::AllowFileAccess(const ExtensionId& extension_id) const {
@@ -2267,7 +2261,11 @@ ExtensionPrefs::ExtensionPrefs(
       install_directory_(root_dir),
       extension_pref_value_map_(extension_pref_value_map),
       clock_(clock),
-      extensions_disabled_(extensions_disabled) {
+      extensions_disabled_(extensions_disabled),
+      isolated_mode_(
+          ExtensionsBrowserClient::Get() &&
+          ExtensionsBrowserClient::Get()->IsolatedModeReplacesIncognito(
+              browser_context)) {
   MakePathsRelative();
 
   // Ensure that any early observers are watching before prefs are initialized.
@@ -2365,9 +2363,6 @@ void ExtensionPrefs::RegisterProfilePrefs(
   registry->RegisterStringPref(pref_names::kInitialInstallProviderName,
                                /*default_value=*/std::string());
 
-  registry->RegisterBooleanPref(
-      pref_names::kExtensionForceInstallWithSearchOrNewTabOverridesEnabled,
-      /*default_value=*/false);
   registry->RegisterIntegerPref(
       pref_names::kIsolatedModeUserInstalledExtensionsSettings,
       std::to_underlying(
@@ -2519,7 +2514,7 @@ void ExtensionPrefs::InitExtensionControlledPrefs(
     // `ExtensionPrefValueMap::OnExtensionLoaded()` overwrites this with
     // `util::IsIncognitoEnabled()`.
     bool is_incognito_enabled =
-        IsolatedModeReplacesIncognito()
+        isolated_mode_
             ? GetIsolatedModeEnabledPref(extension_id).value_or(false)
             : IsIncognitoEnabled(extension_id);
     extension_pref_value_map_->RegisterExtension(
@@ -2631,9 +2626,8 @@ void ExtensionPrefs::FinishExtensionInfoPrefs(
   // `ExtensionPrefValueMap::OnExtensionLoaded()` overwrites this with
   // `util::IsIncognitoEnabled()`.
   bool is_incognito_enabled =
-      IsolatedModeReplacesIncognito()
-          ? GetIsolatedModeEnabledPref(extension_id).value_or(false)
-          : IsIncognitoEnabled(extension_id);
+      isolated_mode_ ? GetIsolatedModeEnabledPref(extension_id).value_or(false)
+                     : IsIncognitoEnabled(extension_id);
 
   extension_pref_value_map_->RegisterExtension(
       extension_id, install_time, is_enabled, is_incognito_enabled);

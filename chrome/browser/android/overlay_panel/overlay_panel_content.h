@@ -23,15 +23,14 @@ class WebContentsDelegateAndroid;
 class OverlayPanelContent {
  public:
   // Constructs a native manager associated with the Java manager.
-  OverlayPanelContent(JNIEnv* env, const base::android::JavaRef<jobject>& obj);
+  OverlayPanelContent();
 
   OverlayPanelContent(const OverlayPanelContent&) = delete;
   OverlayPanelContent& operator=(const OverlayPanelContent&) = delete;
 
   virtual ~OverlayPanelContent();
 
-  void OnPhysicalBackingSizeChanged(JNIEnv* env,
-                                    content::WebContents* web_contents,
+  void OnPhysicalBackingSizeChanged(content::WebContents* web_contents,
                                     int32_t width,
                                     int32_t height);
 
@@ -42,7 +41,7 @@ class OverlayPanelContent {
       const base::android::JavaRef<jobject>& jweb_contents_delegate);
 
   // Destroys the WebContents.
-  void DestroyWebContents(JNIEnv* env);
+  void DestroyWebContents();
 
   // Sets the delegate used to convert navigations to intents.
   void SetInterceptNavigationDelegate(
@@ -51,12 +50,9 @@ class OverlayPanelContent {
       content::WebContents* web_contents);
 
   // Update the browser controls for the held web contents.
-  void UpdateBrowserControlsState(JNIEnv* env, bool are_controls_hidden);
+  void UpdateBrowserControlsState(bool are_controls_hidden);
 
  private:
-  // Our global reference to the Java OverlayPanelContent.
-  base::android::ScopedJavaGlobalRef<jobject> java_manager_;
-
   // The WebContents that holds the panel content.
   std::unique_ptr<content::WebContents> web_contents_;
   std::unique_ptr<web_contents_delegate_android::WebContentsDelegateAndroid>

@@ -22,6 +22,7 @@
 #include "components/autofill/core/browser/webdata/autofill_webdata_service_test_helper.h"
 #include "components/autofill/core/browser/webdata/valuables/valuables_table.h"
 #include "components/autofill/core/common/autofill_features.h"
+#include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/prefs/testing_pref_service.h"
 #include "components/sync/base/data_type.h"
@@ -262,6 +263,24 @@ TEST_F(ValuablesDataManagerPaymentMethodsOffTest,
   EXPECT_THAT(valuables_data_manager.GetLoyaltyCardsToSuggest(), IsEmpty());
 }
 
+// Tests that `GetLoyaltyCardsForSettings()` returns the loyalty cards even if
+// they cannot be filled, so that settings can show them.
+TEST_F(ValuablesDataManagerPaymentMethodsOffTest,
+       GetLoyaltyCardsForSettingsWhenPaymentMethodsOff) {
+  const LoyaltyCard card1 = test::CreateLoyaltyCard();
+  const LoyaltyCard card2 = test::CreateLoyaltyCard2();
+
+  valuables_table().SetLoyaltyCards({card1, card2});
+
+  ValuablesDataManager valuables_data_manager(&webdata_service(), &prefs(),
+                                              &image_fetcher());
+  helper().WaitUntilIdle();
+
+  ASSERT_FALSE(valuables_data_manager.IsAutofillLoyaltyCardsAndOffersEnabled());
+  EXPECT_THAT(valuables_data_manager.GetLoyaltyCardsForSettings(),
+              UnorderedElementsAre(card1, card2));
+}
+
 TEST_F(ValuablesDataManagerTest,
        GetLoyaltyCardsWhenEnterprisePolicyBlocksPayments) {
   base::test::ScopedFeatureList feature_list{
@@ -300,6 +319,44 @@ TEST_F(ValuablesDataManagerPaymentMethodsOffTest,
 
   EXPECT_THAT(valuables_data_manager.GetLoyaltyCardById(card1.id()),
               testing::Eq(std::nullopt));
+}
+
+// Tests that loyalty cards are returned when payment methods are off but
+// offers and loyalty cards are on, if the settings page flag is enabled.
+TEST_F(ValuablesDataManagerPaymentMethodsOffTest,
+       GetLoyaltyCardsWhenOffersAndLoyaltyCardsOn) {
+  base::test::ScopedFeatureList feature_list{
+      features::kAutofillEnableOffersAndLoyaltyCardsSettings};
+  const LoyaltyCard card1 = test::CreateLoyaltyCard();
+  valuables_table().SetLoyaltyCards({card1});
+
+  ValuablesDataManager valuables_data_manager(&webdata_service(), &prefs(),
+                                              &image_fetcher());
+  helper().WaitUntilIdle();
+
+  EXPECT_THAT(valuables_data_manager.GetLoyaltyCards(), ElementsAre(card1));
+  EXPECT_THAT(valuables_data_manager.GetLoyaltyCardsToSuggest(),
+              ElementsAre(card1));
+  EXPECT_EQ(valuables_data_manager.GetLoyaltyCardById(card1.id()), card1);
+}
+
+// Tests that no loyalty cards are returned when offers and loyalty cards are
+// off, if the settings page flag is enabled.
+TEST_F(ValuablesDataManagerTest, GetLoyaltyCardsWhenOffersAndLoyaltyCardsOff) {
+  base::test::ScopedFeatureList feature_list{
+      features::kAutofillEnableOffersAndLoyaltyCardsSettings};
+  prefs().SetBoolean(prefs::kAutofillOffersAndLoyaltyCardsEnabled, false);
+  const LoyaltyCard card1 = test::CreateLoyaltyCard();
+  valuables_table().SetLoyaltyCards({card1});
+
+  ValuablesDataManager valuables_data_manager(&webdata_service(), &prefs(),
+                                              &image_fetcher());
+  helper().WaitUntilIdle();
+
+  EXPECT_THAT(valuables_data_manager.GetLoyaltyCards(), IsEmpty());
+  EXPECT_THAT(valuables_data_manager.GetLoyaltyCardsToSuggest(), IsEmpty());
+  EXPECT_EQ(valuables_data_manager.GetLoyaltyCardById(card1.id()),
+            std::nullopt);
 }
 
 TEST_F(ValuablesDataManagerTest, RecordLoyaltyCardUsed) {

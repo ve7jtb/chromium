@@ -4,10 +4,12 @@
 
 #include "third_party/blink/renderer/core/xml/parser/xml_document_parser.h"
 
+#include <libxml/HTMLtree.h>
 #include <libxml/dict.h>
 #include <libxml/encoding.h>
 #include <libxml/parser.h>
 #include <libxml/tree.h>
+#include <libxml/uri.h>
 #include <libxml/xmlmemory.h>
 #include <libxslt/transform.h>
 #include <libxslt/xsltInternals.h>
@@ -651,6 +653,124 @@ TEST(XMLDocumentParserTest, XsltTextCoalescingEmptyNode) {
   xsltFreeTransformContext(ctxt);
   xmlFreeDoc(source_doc);
   xsltFreeStylesheet(sheet);
+}
+
+TEST(XMLDocumentParserTest, URIEscapeStrClampedCapacityHeadroom) {
+  // Verify normal URI escaping behavior.
+  xmlChar* small =
+      xmlURIEscapeStr(BAD_CAST "http://example.com/a b", BAD_CAST ":/");
+  ASSERT_NE(small, nullptr);
+  EXPECT_STREQ(reinterpret_cast<const char*>(small),
+               "http://example.com/a%20b");
+  xmlFree(small);
+
+  // With maxItems = 100, construct an input of length 46 (initial capacity
+  // 46 + 20 = 66) whose growth sequence 66 -> 99 clamps to 100 when output
+  // offset reaches 97, leaving insufficient headroom (100 - 97 <= 3) for a
+  // 3-byte percent-escape plus NUL terminator.
+  constexpr int kMaxItems = 100;
+  constexpr size_t kUnescapedCount = 19;
+  constexpr size_t kEscapedCount = 26;
+  std::string input(kUnescapedCount + kEscapedCount, ' ');
+  std::fill_n(input.begin(), kUnescapedCount, 'a');
+
+  // Length 45 (19 'a' + 26 ' ') fits in capacity 99 (97 bytes + NUL).
+  xmlChar* ok = xmlURIEscapeStrWithMaxItemsForTesting(
+      reinterpret_cast<const xmlChar*>(input.c_str()), nullptr, kMaxItems);
+  ASSERT_NE(ok, nullptr);
+  xmlFree(ok);
+
+  // Adding one more character triggers reallocation at out == 97, where
+  // xmlGrowCapacity(99, 1, 1, 100) clamps to 100 and 100 - 97 <= 3 fails.
+  input.push_back('a');
+  xmlChar* escaped = xmlURIEscapeStrWithMaxItemsForTesting(
+      reinterpret_cast<const xmlChar*>(input.c_str()), nullptr, kMaxItems);
+  EXPECT_EQ(escaped, nullptr);
+  if (escaped) {
+    xmlFree(escaped);
+  }
+
+  // Verify that an initial string length of maxItems - 20 succeeds, while
+  // maxItems - 20 + 1 is rejected before allocation.
+  input.assign(kMaxItems - 20, 'a');
+  ok = xmlURIEscapeStrWithMaxItemsForTesting(
+      reinterpret_cast<const xmlChar*>(input.c_str()), nullptr, kMaxItems);
+  ASSERT_NE(ok, nullptr);
+  xmlFree(ok);
+
+  input.push_back('a');
+  escaped = xmlURIEscapeStrWithMaxItemsForTesting(
+      reinterpret_cast<const xmlChar*>(input.c_str()), nullptr, kMaxItems);
+  EXPECT_EQ(escaped, nullptr);
+  if (escaped) {
+    xmlFree(escaped);
+  }
+}
+
+// crbug.com/586999926
+TEST(XMLDocumentParserTest, HtmlSerializeUriEscapesAngleBrackets) {
+  auto serialize_as_html = [](std::string_view xml) -> std::string {
+    xmlDocPtr doc = xmlReadMemory(xml.data(), static_cast<int>(xml.size()),
+                                  "test.xml", nullptr, 0);
+    EXPECT_NE(doc, nullptr);
+    if (!doc) {
+      return {};
+    }
+    xmlBufferPtr xml_buf = xmlBufferCreate();
+    EXPECT_NE(xml_buf, nullptr);
+    xmlOutputBufferPtr out_buf = xmlOutputBufferCreateBuffer(xml_buf, nullptr);
+    EXPECT_NE(out_buf, nullptr);
+    htmlDocContentDumpFormatOutput(out_buf, doc, nullptr, 0);
+    xmlOutputBufferFlush(out_buf);
+    std::string result(reinterpret_cast<const char*>(xmlBufferContent(xml_buf)),
+                       xmlBufferLength(xml_buf));
+    xmlOutputBufferClose(out_buf);
+    xmlBufferFree(xml_buf);
+    xmlFreeDoc(doc);
+    return result;
+  };
+
+  // All four URI attributes (href, src, action, a[name]) and uppercase HREF
+  // must escape '<' and '>' alongside '"' and '&'.
+  EXPECT_EQ(serialize_as_html(
+                "<a href=\"?x&lt;/noscript&gt;&lt;mark&gt;m&lt;/mark&gt;"
+                "&amp;q=&quot;1&quot;\">x</a>"),
+            "<a href=\"?x&lt;/noscript&gt;&lt;mark&gt;m&lt;/mark&gt;"
+            "&amp;q=&quot;1&quot;\">x</a>\n");
+  EXPECT_EQ(
+      serialize_as_html("<img src=\"?a=&lt;1&gt;&amp;b=&quot;2&quot;\"/>"),
+      "<img src=\"?a=&lt;1&gt;&amp;b=&quot;2&quot;\">\n");
+  EXPECT_EQ(
+      serialize_as_html("<form action=\"?a=&lt;1&gt;&amp;b=&quot;2&quot;\"/>"),
+      "<form action=\"?a=&lt;1&gt;&amp;b=&quot;2&quot;\"></form>\n");
+  EXPECT_EQ(
+      serialize_as_html("<a name=\"id&lt;1&gt;&amp;&quot;2&quot;\">x</a>"),
+      "<a name=\"id&lt;1&gt;&amp;&quot;2&quot;\">x</a>\n");
+  EXPECT_EQ(serialize_as_html("<a HREF=\"?a=&lt;1&gt;\">x</a>"),
+            "<a HREF=\"?a=&lt;1&gt;\">x</a>\n");
+
+  // Preserve %HH escaping for space, TAB, LF, and non-ASCII UTF-8 bytes
+  // alongside '&lt;'/'&gt;' escaping.
+  EXPECT_EQ(
+      serialize_as_html("<a href=\"a b&#9;c&#10;d&lt;e&gt;\xC3\xA9\">x</a>"),
+      "<a href=\"a%20b%09c%0Ad&lt;e&gt;%C3%A9\">x</a>\n");
+
+  // Leading HTML whitespace is preserved verbatim, followed by escaped '<'/'>'.
+  EXPECT_EQ(serialize_as_html("<a href=\" &#9;&#10;x&lt;y&gt;z\">x</a>"),
+            "<a href=\" \t\nx&lt;y&gt;z\">x</a>\n");
+
+  // Namespaced attributes continue to escape '<' and '>'.
+  EXPECT_EQ(
+      serialize_as_html("<a xmlns:q=\"urn:example\" q:href=\"?a=&lt;1&gt;\">"
+                        "x</a>"),
+      "<a xmlns:q=\"urn:example\" q:href=\"?a=&lt;1&gt;\">x</a>\n");
+
+  // Comment-like wrappers inside URI and non-URI attributes are escaped
+  // (no legacy SSI pass-through).
+  EXPECT_EQ(serialize_as_html("<a href=\"&lt;!--&lt;/noscript&gt;--&gt;\" "
+                              "title=\"&lt;!--&lt;/noscript&gt;--&gt;\">x</a>"),
+            "<a href=\"&lt;!--&lt;/noscript&gt;--&gt;\" "
+            "title=\"&lt;!--&lt;/noscript&gt;--&gt;\">x</a>\n");
 }
 
 }  // namespace blink

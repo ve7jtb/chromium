@@ -10,9 +10,9 @@
 #include <string>
 
 #include "base/memory/weak_ptr.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/tools/tool.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/sessions/core/session_id.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "url/gurl.h"
@@ -27,7 +27,7 @@ class ActorSurface;
 class TabManagementTool;
 
 // Navigates the primary main frame in a WebContents to the given URL, or opens
-// a new foreground tab in a window, adds it to the task, and navigates it to
+// a new background tab in a window, adds it to the task, and navigates it to
 // the given URL. In the latter case the navigation itself runs as a follow-up
 // `NavigateToolRequest` (see `ToolDelegate::EnqueueFollowupAction()`) on the
 // new tab, whose result becomes the result of this action.
@@ -38,7 +38,7 @@ class NavigateTool : public Tool, content::WebContentsObserver {
                ToolDelegate& tool_delegate,
                ActorSurface& actor_surface,
                const GURL& url);
-  // Opens a new foreground tab in `window_id` and navigates it to `url`.
+  // Opens a new background tab in `window_id` and navigates it to `url`.
   NavigateTool(TaskId task_id,
                ToolDelegate& tool_delegate,
                SessionID window_id,
@@ -69,13 +69,12 @@ class NavigateTool : public Tool, content::WebContentsObserver {
   // Called when `create_tab_tool_` finishes. On success, enqueues the new
   // tab's navigation to `url_`. The tab is added to the task in
   // `UpdateTaskAfterInvoke()`, before the navigation starts.
-  void OnTabCreated(DeprecatedToolCallback callback,
-                    mojom::ActionResultPtr result);
+  void OnTabCreated(DeprecatedToolCallback callback, ToolResult result);
   void NavigationHandleCallback(content::NavigationHandle& handle);
 
   GURL url_;
 
-  // The window to open a new foreground tab in. Only set when opening a new
+  // The window to open a new background tab in. Only set when opening a new
   // tab, in which case `create_tab_tool_` creates it.
   // TODO(b/555808355): Replace this delegation once composite tools are
   // supported.

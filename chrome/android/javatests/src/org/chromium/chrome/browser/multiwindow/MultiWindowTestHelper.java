@@ -31,6 +31,7 @@ import org.chromium.chrome.browser.ChromeTabbedActivity2;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.NewWindowAppSource;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabList;
+import org.chromium.chrome.test.transit.page.BasePageStation;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.util.MenuUtils;
 import org.chromium.content_public.browser.LoadUrlParams;
@@ -45,6 +46,7 @@ public class MultiWindowTestHelper {
      * @param activity A current running activity that will handle the intent to start another
      *     activity.
      * @return The new {@link ChromeTabbedActivity2}.
+     * @see #createSecondChromeTabbedActivityWindow(Activity)
      */
     public static ChromeTabbedActivity2 createSecondChromeTabbedActivity(Activity activity) {
         return createSecondChromeTabbedActivity(activity, null);
@@ -60,8 +62,20 @@ public class MultiWindowTestHelper {
      * @param params {@link LoadUrlParams} used to create the launch intent. May be null if no
      *     params should be used when creating the activity.
      * @return The new {@link ChromeTabbedActivity2}.
+     * @see #createSecondChromeTabbedActivityWindow(Activity)
      */
     public static ChromeTabbedActivity2 createSecondChromeTabbedActivity(
+            Activity activity, @Nullable LoadUrlParams params) {
+        return (ChromeTabbedActivity2)
+                createSecondChromeTabbedActivityWindow(activity, params).getActivity();
+    }
+
+    /** Creates a {@link ChromeTabbedActivity2} and returns its active {@link CtaPageStation}. */
+    public static CtaPageStation createSecondChromeTabbedActivityWindow(Activity activity) {
+        return createSecondChromeTabbedActivityWindow(activity, null);
+    }
+
+    private static CtaPageStation createSecondChromeTabbedActivityWindow(
             Activity activity, @Nullable LoadUrlParams params) {
         // TODO(twellington): after there is test support for putting an activity into multi-window
         // mode, this should be changed to use the menu item for opening a new window.
@@ -87,14 +101,13 @@ public class MultiWindowTestHelper {
         }
 
         MultiWindowUtils.setOpenInOtherWindowIntentExtras(intent, activity, secondActivityClass);
-        return (ChromeTabbedActivity2)
-                Triggers.runTo(
+        return newWindow(/* isIncognito= */ false, /* allowSubclasses= */ true)
+                .after(
+                        Triggers.runTo(
                                 () -> {
                                     MultiInstanceManager.onMultiInstanceModeStarted();
                                     activity.startActivity(intent);
-                                })
-                        .reach(newWindow(/* isIncognito= */ false, /* allowSubclasses= */ true))
-                        .getActivity();
+                                }));
     }
 
     /**
@@ -287,14 +300,11 @@ public class MultiWindowTestHelper {
 
     /** Outcome: a {@link CtaPageStation} is entered in a new window, in a new task. */
     private static Outcome<CtaPageStation> newWindow(boolean isIncognito, boolean allowSubclasses) {
-        CtaPageStation station =
-                CtaPageStation.newGenericBuilder()
-                        .withEntryPoint()
-                        .withIncognito(isIncognito)
-                        .build();
+        BasePageStation.Builder<CtaPageStation> builder =
+                CtaPageStation.newGenericBuilder().withIncognito(isIncognito);
         if (allowSubclasses) {
-            station.getActivityElement().allowSubclasses();
+            builder.withActivitySubclassesAllowed();
         }
-        return Outcome.enter(station).inNewTask();
+        return builder.inNewWindow();
     }
 }

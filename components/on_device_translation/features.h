@@ -5,6 +5,7 @@
 #ifndef COMPONENTS_ON_DEVICE_TRANSLATION_FEATURES_H_
 #define COMPONENTS_ON_DEVICE_TRANSLATION_FEATURES_H_
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -25,14 +26,17 @@ extern const base::FeatureParam<std::string>
 inline constexpr size_t kTranslationAPILibraryVersionStringSize = 14;
 
 // The duration that the OnDeviceTranslation service stays warm after its last
-// translator closes before it is terminated (unless memory pressure ends it
-// earlier). Zero terminates the service immediately once no translators remain.
+// translator call or external translator ends before it is terminated (unless
+// memory pressure ends it earlier). Zero terminates the service immediately
+// once idle.
 extern const base::FeatureParam<base::TimeDelta>
     kTranslationAPIServiceIdleTimeout;
 
-// The maximum number of on device translation service instances that can be
-// created per browser context.
-extern const base::FeatureParam<size_t> kTranslationAPIMaxServiceCount;
+// The maximum number of on-device translation service instances that can be
+// created per browser context. Controlled by the
+// `TranslationAPIMaxServiceCount` Finch parameter (defaults to 2 on mobile
+// Android and 10 on Desktop Android and desktop platforms).
+size_t GetTranslationAPIMaxServiceCount();
 
 // The free disk space in MiB that a language pack download needs. When the
 // component updater volume has less, `Translator.create()` fails without
@@ -61,8 +65,10 @@ extern const base::FeatureParam<size_t> kTranslationAPIMinPhysicalMemoryMB;
 
 // The maximum number of language packs that may be installed or registered at
 // once. A request that needs more missing packs fails before starting any
-// download. 0 or less disables the cap.
-extern const base::FeatureParam<int> kTranslationAPIMaxInstalledLanguagePacks;
+// download. 0 or less disables the cap. Controlled by the
+// `TranslationAPIMaxInstalledLanguagePacks` Finch parameter (defaults to 0 on
+// all platforms).
+int GetTranslationAPIMaxInstalledLanguagePacks();
 
 // Blocks TranslateKit library and language pack downloads and updates on
 // metered network connections when enabled.

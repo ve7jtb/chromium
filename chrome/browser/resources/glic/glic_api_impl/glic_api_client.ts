@@ -54,6 +54,7 @@ import type {                                  //
              ChromeVersion,                    //
              ClientErrorDialogType,            //
              ConversationInfo,                 //
+             ConversationStatus,               //
              CounterAbuseVerdict,              //
              CreateTabOptions,                 //
              DataTransferActionsBlockedNotice, //
@@ -88,6 +89,7 @@ import type {                                  //
              ResizeWindowOptions,              //
              ScriptToolRejection,              //
              SendTabToSelfDevice,              //
+             SendTabToSelfRequest,             //
              SwitchAssistantOptions,           //
              SwitchAssistantResponse,          //
              TabContextOptions,                //
@@ -110,6 +112,7 @@ import {                                     //
   bitmapN32ToRGBAImage,                      //
   captureRegionResultToClient,               //
   conversationInfoFromClient,                //
+  conversationStatusToMojo,                  //
   conversionSettings,                        //
   counterAbuseVerdictFromClient,             //
   createTabOptionsFromClient,                //
@@ -132,7 +135,9 @@ import {                                     //
   pinCandidateToClient,                      //
   pinTabsOptionsToMojo,                      //
   replaceProperties,                         //
+  scriptToolRejectionsFromClient,            //
   sendTabToSelfDeviceToClient,               //
+  sendTabToSelfRequestFromClient,            //
   tabContextOptionsFromClient,               //
   tabContextToClient,                        //
   tabDataToClient,                           //
@@ -357,7 +362,12 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
         state.geminiEnterpriseSettings ?? undefined);
     this.zoomLevel.assignAndSignal(state.zoomFactor);
     this.panelState.assignAndSignal(panelStateToClient(state.panelState));
-    this.applyInitialActuationLocalityState(state.actuationLocality);
+    // Guard against a `NotifyActuationLocalityChanged` push on the `WebClient`
+    // pipe arriving before `WebClientCreated()` resolves on `WebClientHandler`.
+    if (this.actuationLocalityState.getCurrentValue() === undefined) {
+      this.actuationLocalityState.assignAndSignal(
+          actuationLocalityStateToClient(state.actuationLocality));
+    }
     this.focusedTabStateV2.assignAndSignal(
         focusedTabDataToClient(state.focusedTabData));
     this.permissionStateMicrophone.assignAndSignal(
@@ -474,6 +484,8 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     if (!this.hostCapabilities.has(HostCapability.SEND_TAB_TO_SELF)) {
       // MOJO_RUNTIME_FEATURE_GATED GetSendTabToSelfDevices
       this.getSendTabToSelfDevices = undefined;
+      // MOJO_RUNTIME_FEATURE_GATED SendTabToSelf
+      this.sendTabToSelf = undefined;
     }
 
     if (!this.hostCapabilities.has(HostCapability.DRIVE_PICKER)) {
@@ -670,15 +682,6 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     this.actorClient.actOnWebCapabilityValue.assignAndSignal(canActOnWeb);
   }
 
-  // Guards against a `NotifyActuationLocalityChanged` push on the `WebClient`
-  // pipe arriving before `WebClientCreated()` resolves on `WebClientHandler`.
-  applyInitialActuationLocalityState(state: ActuationLocalityStateMojo): void {
-    if (this.actuationLocalityState.getCurrentValue() === undefined) {
-      this.actuationLocalityState.assignAndSignal(
-          actuationLocalityStateToClient(state));
-    }
-  }
-
   notifyActuationLocalityChanged(state: ActuationLocalityStateMojo): void {
     this.actuationLocalityState.assignAndSignal(
         actuationLocalityStateToClient(state));
@@ -766,8 +769,15 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     this.handler.processCounterAbuseVerdict(idFromClient(tabId), mojoVerdict);
   }
 
-  reportScriptToolRejections(_rejections: ScriptToolRejection[]): void {
-    // TODO(b/567266220): Forward rejections to WebClientHandler.
+  reportScriptToolRejections(rejections: ScriptToolRejection[]): void {
+    if (!Array.isArray(rejections)) {
+      return;
+    }
+    const converted = scriptToolRejectionsFromClient(rejections);
+    if (converted.length === 0) {
+      return;
+    }
+    this.handler.reportScriptToolRejections(converted);
   }
 
   async closePanel(): Promise<void> {
@@ -805,6 +815,14 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     return devices.map(sendTabToSelfDeviceToClient);
   }
 
+  async sendTabToSelf?(request: SendTabToSelfRequest): Promise<void> {
+    const {errorReason} = await this.handler.sendTabToSelf(
+        sendTabToSelfRequestFromClient(request));
+    if (errorReason !== null) {
+      throw new ErrorWithReasonImpl('sendTabToSelf', errorReason.valueOf());
+    }
+  }
+
   async getModelQualityClientId?(): Promise<string> {
     const {modelQualityClientId} = await this.handler.getModelQualityClientId();
     return modelQualityClientId;
@@ -837,6 +855,10 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
       throw new ErrorWithReasonImpl(
           'registerConversation', errorReason.valueOf());
     }
+  }
+
+  updateConversationStatus(status: ConversationStatus): void {
+    this.handler.updateConversationStatus(conversationStatusToMojo(status));
   }
 
   async getContextFromFocusedTab(options: TabContextOptions):

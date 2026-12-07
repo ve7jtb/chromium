@@ -83,19 +83,14 @@
   }
 }
 
-- (void)setappBarPositionAtLaunch:(AppBarPosition)appBarPositionAtLaunch {
-  if (_appBarPositionAtLaunch == appBarPositionAtLaunch) {
-    return;
-  }
-  _appBarPositionAtLaunch = appBarPositionAtLaunch;
-  [self triggerNewIAPromo];
-}
-
 #pragma mark - Private
 
 // Check if the new IA IPH promo can be shown.
 - (void)triggerNewIAPromo {
   if (!IsChromeNextIaEnabled()) {
+    return;
+  }
+  if (IsFiveButtonAppBarLayoutEnabled()) {
     return;
   }
   if (!self.tracker) {

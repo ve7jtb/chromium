@@ -9,10 +9,10 @@
 #include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/bind.h"
+#include "build/build_config.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/host/glic_overlay.mojom.h"
 #include "chrome/browser/glic/host/glic_overlay_ui.h"
-#include "chrome/browser/glic/host/glic_ui.h"
 #include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/webui_url_constants.h"
@@ -22,6 +22,11 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/glic/host/guest_util.h"
+#include "ui/base/device_form_factor.h"
+#endif
 
 namespace glic {
 
@@ -62,7 +67,6 @@ IN_PROC_BROWSER_TEST_F(GlicOverlayBrowserTest,
   ASSERT_TRUE(contents);
   ASSERT_TRUE(contents->GetWebUI());
   EXPECT_TRUE(contents->GetWebUI()->GetController()->GetAs<GlicOverlayUI>());
-  EXPECT_FALSE(contents->GetWebUI()->GetController()->GetAs<GlicUI>());
 
   EXPECT_EQ(true, content::EvalJs(contents, kWaitForOverlayLoaded));
 }
@@ -182,6 +186,35 @@ IN_PROC_BROWSER_TEST_F(GlicOverlayBrowserTest,
 
   run_loop.Run();
   overlay_ui->SetPageHandler(nullptr);
+}
+
+IN_PROC_BROWSER_TEST_F(GlicOverlayBrowserTest,
+                       ServesLogoAndSetsAndroidMobileClass) {
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  NavigateTab(*tab, GURL("chrome://glic/overlay"));
+  content::WebContents* contents = tab->GetContents();
+  ASSERT_TRUE(contents);
+  EXPECT_EQ(true, content::EvalJs(contents, kWaitForOverlayLoaded));
+
+  EXPECT_EQ(true, content::EvalJs(contents, R"js(
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img.naturalWidth > 0);
+      img.onerror = () => resolve(false);
+      img.src = 'glic_logo.svg';
+    })
+  )js"));
+
+#if BUILDFLAG(IS_ANDROID)
+  const bool expected_android_mobile =
+      GetGlicFormFactor(ui::GetDeviceFormFactor()) == mojom::FormFactor::kPhone;
+#else
+  const bool expected_android_mobile = false;
+#endif
+  EXPECT_EQ(expected_android_mobile,
+            content::EvalJs(
+                contents, "document.body.classList.contains('androidMobile')"));
 }
 
 }  // namespace glic

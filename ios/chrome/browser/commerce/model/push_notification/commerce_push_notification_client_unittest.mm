@@ -4,6 +4,8 @@
 
 #import "ios/chrome/browser/commerce/model/push_notification/commerce_push_notification_client.h"
 
+#import <vector>
+
 #import "base/base64.h"
 #import "base/functional/callback.h"
 #import "base/functional/callback_helpers.h"
@@ -65,10 +67,11 @@ NSString* const kUntrackPriceTitle = @"Untrack price";
 constexpr char kUntrackSuccessHistogramName[] =
     "Commerce.PriceTracking.Untrack.Success";
 
-NSDictionary* SerializeOptGuideCommercePayload() {
+NSDictionary* SerializeOptGuideCommercePayload(
+    const std::string& destination_url = kHintKey) {
   // Serialized PriceDropNotificationPayload
   commerce::PriceDropNotificationPayload price_drop_notification;
-  price_drop_notification.set_destination_url(kHintKey);
+  price_drop_notification.set_destination_url(destination_url);
   std::string serialized_price_drop_notification;
   price_drop_notification.SerializeToString(
       &serialized_price_drop_notification);
@@ -336,6 +339,25 @@ TEST_F(CommercePushNotificationClientTest, TestNotificationInteraction) {
                                 base::DoNothing());
 }
 
+// Tests that notification interactions with non-HTTP(S) URLs are rejected
+// without opening a new tab.
+TEST_F(CommercePushNotificationClientTest,
+       TestNotificationInteraction_NonHttpUrlRejected) {
+  OCMReject([application_handler_ openURLInNewTab:[OCMArg any]]);
+
+  const std::vector<const char*> rejected_urls = {
+      "chrome://version",
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,<h1>phish</h1>",
+  };
+  for (const char* rejected : rejected_urls) {
+    NSDictionary* user_info = SerializeOptGuideCommercePayload(rejected);
+    HandleNotificationInteraction(kVisitSiteActionId, user_info,
+                                  base::DoNothing());
+  }
+}
+
 TEST_F(CommercePushNotificationClientTest, TestActionableNotifications) {
   NSArray<UNNotificationCategory*>* actionable_notifications =
       GetCommercePushNotificationClient()->RegisterActionableNotifications();
@@ -443,4 +465,25 @@ TEST_F(CommercePushNotificationClientTest, TestBackgroundFallback) {
   browser_list_->AddBrowser(GetBackgroundBrowser());
   // Background browser not used.
   EXPECT_EQ(nullptr, GetSceneLevelForegroundActiveBrowser());
+}
+
+// Tests that a wrong-typed serialized payload is ignored instead of crashing.
+TEST_F(CommercePushNotificationClientTest, TestWrongTypedSerializedPayload) {
+  OCMReject([application_handler_ openURLInNewTab:[OCMArg any]]);
+
+  NSArray* payload_values = @[ @42, [NSNull null], @[ @"payload" ] ];
+  for (id value in payload_values) {
+    NSDictionary* user_info = @{kSerializedPayloadKey : value};
+    EXPECT_EQ(commerce_push_notification_client_->HandleNotificationReception(
+                  user_info),
+              std::nullopt)
+        << base::SysNSStringToUTF8([value description]);
+    __block bool completion_called = false;
+    HandleNotificationInteraction(kVisitSiteActionId, user_info,
+                                  base::BindOnce(^{
+                                    completion_called = true;
+                                  }));
+    EXPECT_TRUE(completion_called)
+        << base::SysNSStringToUTF8([value description]);
+  }
 }

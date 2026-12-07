@@ -28,6 +28,7 @@ if (use_blink) {
       "//base",
       "//components/content_settings/core/browser",
       "//content/public/browser",
+      "//crypto",
       "//services/service_manager/public/cpp",
       "//ui/webui/resources:resources_grit",
     ]
@@ -77,12 +78,31 @@ if (use_blink) {
       "//content/test:test_support",
     ]
   }
+
+  # Included in //chrome/test:unit_tests so it can depend on //content.
+  source_set("unit_tests") {
+    testonly = true
+
+    sources = [ "webui_util_unittest.cc" ]
+
+    deps = [
+      ":webui",
+      "//base",
+      "//content/public/browser",
+      "//services/network/public/mojom:mojom_content_security_policy",
+      "//testing/gmock",
+      "//testing/gtest",
+      "//ui/base",
+      "//ui/base:test_support",
+    ]
+  }
 }  # !is_ios
 
 buildflag_header("buildflags") {
   header = "buildflags.h"
   flags = [
     "ENABLE_WEBUI_BOOKMARKS=$enable_webui_bookmarks",
+    "ENABLE_WEBUI_DOWNLOADS=$enable_webui_downloads",
     "ENABLE_WEBUI_GENERATE_CODE_CACHE=$enable_webui_generate_code_cache",
     "ENABLE_WEBUI_HISTORY=$enable_webui_history",
     "ENABLE_WEBUI_NTP=$enable_webui_ntp",

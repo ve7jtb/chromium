@@ -27,22 +27,15 @@ ci.defaults.set(
 
 luci.bucket(
     name = "ci",
-    acls = [
-        acl.entry(
-            roles = acl.BUILDBUCKET_READER,
+    bindings = [
+        luci.binding(
+            roles = "role/buildbucket.reader",
             groups = "all",
         ),
-        acl.entry(
-            roles = acl.BUILDBUCKET_TRIGGERER,
+        luci.binding(
+            roles = "role/buildbucket.triggerer",
             groups = [
                 "project-chromium-ci-schedulers",
-                # Allow currently-oncall gardeners to cancel builds. Useful when
-                # a tree-closer is behind and hasn't picked up a needed revert
-                # or fix yet.
-                "mdb/chrome-active-sheriffs",
-                "mdb/chrome-gpu",
-                "mdb/clank-engprod",
-                "mdb/bling-engprod",
             ],
             users = [
                 # Allow chrome-release/branch builders on luci.chrome.official.infra
@@ -50,16 +43,28 @@ luci.bucket(
                 "chrome-official-brancher@chops-service-accounts.iam.gserviceaccount.com",
             ],
         ),
-        acl.entry(
-            roles = acl.BUILDBUCKET_OWNER,
+        luci.binding(
+            roles = "role/buildbucket.owner",
             groups = "project-chromium-admins",
         ),
-        acl.entry(
-            roles = acl.SCHEDULER_TRIGGERER,
+        luci.binding(
+            roles = "role/scheduler.triggerer",
             groups = "project-chromium-scheduler-triggerers",
         ),
-        acl.entry(
-            roles = acl.SCHEDULER_OWNER,
+        luci.binding(
+            roles = "role/buildbucket.limitedTriggerer",
+            groups = [
+                # Allow currently-oncall gardeners to cancel/retry builds.
+                # Useful when a tree-closer is behind and hasn't picked up a
+                # needed revert or fix yet.
+                "mdb/chrome-active-sheriffs",
+                "mdb/chrome-gpu",
+                "mdb/clank-engprod",
+                "mdb/bling-engprod",
+            ],
+        ),
+        luci.binding(
+            roles = "role/scheduler.operator",
             groups = [
                 # Allow currently-oncall gardeners to pause schedulers.
                 "mdb/chrome-active-sheriffs",
@@ -119,6 +124,14 @@ luci.gitiles_poller(
     bucket = "ci",
     repo = "https://chromium.googlesource.com/chromium/src",
     refs = [settings.ref],
+)
+
+luci.gitiles_poller(
+    name = "chromium-gitiles-trigger-6h",
+    bucket = "ci",
+    repo = "https://chromium.googlesource.com/chromium/src",
+    refs = [settings.ref],
+    schedule = "with 6h interval",
 )
 
 [consoles.overview_console_view(

@@ -27,6 +27,10 @@ namespace apps {
 enum class LaunchSource;
 }
 
+namespace content {
+class WebContents;
+}  // namespace content
+
 namespace safe_browsing {
 enum class SafeBrowsingSettingReferralMethod;
 }
@@ -158,10 +162,14 @@ void ShowOffersAndLoyaltyCards(BrowserWindowInterface* bwi);
 // `browser` is not a regular profile.
 // TODO(crbug.com/585482119): Move next to the dialog once the settings page is
 // removed.
-void ShowManageProfile(BrowserWindowInterface* browser);
-// Same as `ShowManageProfile()`, in a tabbed browser of `profile`, which is
+void ShowEditProfile(BrowserWindowInterface* browser);
+// Same as `ShowEditProfile()`, in a tabbed browser of `profile`, which is
 // opened if there is none.
-void ShowManageProfileForProfile(Profile* profile);
+void ShowEditProfileForProfile(Profile* profile);
+// Same as `ShowEditProfile()`, in the browser of `web_contents`. For WebUI
+// pages, e.g. chrome://settings, to show the UI on top of themselves. Does
+// nothing if `web_contents` is not a tab of a browser.
+void ShowEditProfileForWebContents(content::WebContents& web_contents);
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 // Shows all recent shared tab group activities.

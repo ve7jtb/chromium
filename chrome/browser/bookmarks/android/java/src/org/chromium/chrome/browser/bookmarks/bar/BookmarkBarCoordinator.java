@@ -30,6 +30,7 @@ import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.chromium.base.Callback;
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.NullableObservableSupplier;
@@ -62,6 +63,7 @@ import org.chromium.chrome.browser.tab.TabObscuringHandler;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.browser.theme.ThemeUtils;
 import org.chromium.chrome.browser.theme.TopUiThemeColorProvider;
+import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.SideUiSpecs;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest;
@@ -69,6 +71,7 @@ import org.chromium.chrome.browser.ui.side_ui.SideUiStateProvider;
 import org.chromium.chrome.browser.ui.side_ui.ViewMarginAdjusterForSideUi;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.components.browser_ui.widget.ViewResourceFrameLayout;
+import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -138,6 +141,8 @@ public class BookmarkBarCoordinator
      * Constructs the bookmark bar coordinator.
      *
      * @param activity The activity which is hosting the bookmark bar.
+     * @param windowAndroid The window of the activity which is hosting the bookmark bar.
+     * @param chromeAndroidTaskSupplier Supplies the activity's task, which owns the controllers.
      * @param activityLifecycleDispatcher The activity lifecycle observer for window focus changes.
      * @param layoutManager LayoutManager to add SceneLayer to and bind model to.
      * @param requestUpdate Runnable to request an update for the layout manager and cc layers.
@@ -161,6 +166,8 @@ public class BookmarkBarCoordinator
      */
     public BookmarkBarCoordinator(
             Activity activity,
+            ActivityWindowAndroid windowAndroid,
+            OneshotSupplier<ChromeAndroidTask> chromeAndroidTaskSupplier,
             ActivityLifecycleDispatcher activityLifecycleDispatcher,
             LayoutManager layoutManager,
             Runnable requestUpdate,
@@ -186,6 +193,7 @@ public class BookmarkBarCoordinator
         mTabObscuringHandler = tabObscuringHandler;
         mTabObscuringHandler.addObserver(this);
         mResourceManager = resourceManager;
+        mTopControlsStacker = topControlsStacker;
         mFullscreenManager = fullscreenManager;
         mFullscreenManager.addObserver(this);
         mActivityLifecycleDispatcher = activityLifecycleDispatcher;
@@ -199,9 +207,12 @@ public class BookmarkBarCoordinator
                         : mContext.getResources()
                                 .getDimensionPixelSize(R.dimen.toolbar_hairline_height);
 
-        // The Bookmark Bar may first be turned on in fullscreen mode, in which case we want its
-        // initial state to be hidden, which is tracked by this member variable.
-        mIsInFullscreenMode = fullscreenManager.getPersistentFullscreenMode();
+        // The Bookmark Bar may first be turned on (or recreated during a config change) while in
+        // fullscreen mode, in which case we want its initial state to be hidden unless
+        // LockTopControls is enabled (matching onEnterFullscreen/onExitFullscreen).
+        mIsInFullscreenMode =
+                fullscreenManager.getPersistentFullscreenMode()
+                        && !BrowserControlsUtils.doSyncMinHeightWithTotalHeightV2(mContext);
 
         // Inflate the Bookmark Bar. The bar is a ViewStub which contains a container to hold all
         // the content of the Bookmark Bar, and a hairline footer.
@@ -282,6 +293,8 @@ public class BookmarkBarCoordinator
         mMediator =
                 new BookmarkBarMediator(
                         activity,
+                        windowAndroid,
+                        chromeAndroidTaskSupplier,
                         allBookmarksButtonModel,
                         itemsModel,
                         mBookmarkBarItemsLayoutManager,
@@ -341,7 +354,6 @@ public class BookmarkBarCoordinator
                         mBookmarkBarSceneLayer,
                         BookmarkBarSceneLayer::bind);
 
-        mTopControlsStacker = topControlsStacker;
         mTopControlsStacker.addControl(this);
 
         mMediator.setTopMargin(
@@ -381,8 +393,14 @@ public class BookmarkBarCoordinator
         mBookmarkBarSceneLayer.destroy();
     }
 
+    private boolean isCapturingDisabled() {
+        return DeviceInfo.isDesktop()
+                && !ChromeFeatureList.sAndroidToolbarCaptureOnDesktop.isEnabled()
+                && mTopControlsStacker.isScrollingDisabled();
+    }
+
     private void registerResource() {
-        if (mIsResourceRegistered) return;
+        if (mIsResourceRegistered || isCapturingDisabled()) return;
         mResourceManager
                 .getBitmapDynamicResourceLoader()
                 .registerResource(mViewResourceFrameLayout.getId(), mViewResourceAdapter);
@@ -404,6 +422,7 @@ public class BookmarkBarCoordinator
      * has changed, such as after bookmarks are added/removed or reordered.
      */
     public void handleBookmarkBarChange() {
+        if (isCapturingDisabled()) return;
         mViewResourceAdapter.triggerBitmapCapture();
         mViewResourceAdapter.invalidate(null);
         mRequestUpdate.run();
@@ -773,8 +792,9 @@ public class BookmarkBarCoordinator
     }
 
     private void updateSceneLayerVisibility() {
-        // The SceneLayer should never be visible when the bookmark bar is hidden by the user.
-        if (!mShouldBookmarkBarBeShown) {
+        // Keep the SceneLayer hidden when capturing is disabled (top controls are locked on
+        // Desktop, so the live Android View stays visible) or when the user hides the bar.
+        if (isCapturingDisabled() || !mShouldBookmarkBarBeShown) {
             mBookmarkBarSceneLayer.setVisibility(false);
             return;
         }

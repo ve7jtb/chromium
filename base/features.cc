@@ -29,6 +29,7 @@
 
 #if !BUILDFLAG(IS_IOS) || !BUILDFLAG(USE_BLINK)
 #include "base/message_loop/message_pump_kqueue.h"
+#include "base/synchronization/waitable_event.h"
 #endif
 
 #endif
@@ -54,6 +55,9 @@ std::atomic_bool g_i18n_optimizations{true};
 }  // namespace
 
 // Alphabetical:
+
+// Use Rust base64 (simd) for base::Base64Decode().
+BASE_FEATURE(kBase64SimdBase64Decode, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Use Rust base64 (simd) for base::Base64Encode() and
 // base::Base64EncodeAppend().
@@ -291,6 +295,7 @@ void Init() {
 // Kqueue is not used for ios blink.
 #if !BUILDFLAG(IS_IOS) || !BUILDFLAG(USE_BLINK)
   MessagePumpKqueue::InitializeFeatures();
+  WaitableEvent::InitializeFeatures();
 #endif
 
 #endif

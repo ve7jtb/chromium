@@ -555,6 +555,14 @@ std::string DevToolsAgentHostImpl::GetSubtype() {
   return "";
 }
 
+bool DevToolsAgentHostImpl::Load() {
+  return false;
+}
+
+bool DevToolsAgentHostImpl::IsExternalProxy() const {
+  return false;
+}
+
 void DevToolsAgentHostImpl::NotifyCreated() {
   DCHECK(!GetDevtoolsInstances().contains(id_));
   GetDevtoolsInstances()[id_] = this;

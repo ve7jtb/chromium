@@ -125,6 +125,7 @@ constexpr CGFloat kFacePileAvatarSize = 16;
   _contextMenuProvider = [[TabContextMenuHelper alloc]
              initWithProfile:profile
       tabContextMenuDelegate:self.tabContextMenuDelegate];
+  _contextMenuProvider.tabGroupRemovalHandler = self;
 
   GridContainerViewController* container =
       [[GridContainerViewController alloc] init];
@@ -180,9 +181,6 @@ constexpr CGFloat kFacePileAvatarSize = 16;
         kTabGridRegularTabsEmptyStateIdentifier;
     gridViewController.theme = GridTheme::kDynamic;
     gridViewController.suggestedActionsDelegate = _mediator;
-
-    self.gridContainerViewController.containedViewController =
-        gridViewController;
   }
 
   if (IsPinnedTabsEnabled()) {

@@ -27,11 +27,7 @@ import org.chromium.chrome.test.transit.page.WebPageStation;
 /** The History pane station. */
 public class HistoryPaneStation extends HubBaseStation {
     public HistoryPaneStation(boolean regularTabsExist, boolean incognitoTabsExist) {
-        super(
-                /* isIncognito= */ false,
-                regularTabsExist,
-                incognitoTabsExist,
-                /* hasMenuButton= */ false);
+        super(/* isIncognito= */ false, regularTabsExist, incognitoTabsExist);
     }
 
     @Override
@@ -127,10 +123,7 @@ public class HistoryPaneStation extends HubBaseStation {
                     .clickTo()
                     .withTimeout(OPEN_WEB_PAGE_TIMEOUT_MS)
                     .waitForAnd(new PageLoadStoppedCondition(tab, /* expectedUrl= */ null))
-                    .arriveAt(
-                            WebPageStation.newBuilder()
-                                    .initForLoadingUrlOnSameTab(url, previousPage)
-                                    .build());
+                    .reach(WebPageStation.at(url).inSameTab(previousPage));
         }
     }
 

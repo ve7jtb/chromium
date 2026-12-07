@@ -430,6 +430,14 @@ protocol::Audits::WebInstallIssueReason WebInstallIssueReasonToProtocol(
       return WebInstallIssueReasonEnum::ManifestMissingId;
     case blink::mojom::WebInstallIssueReason::kNoManifest:
       return WebInstallIssueReasonEnum::NoManifest;
+    case blink::mojom::WebInstallIssueReason::kManifestNetworkError:
+      return WebInstallIssueReasonEnum::ManifestNetworkError;
+    case blink::mojom::WebInstallIssueReason::kManifestParsingError:
+      return WebInstallIssueReasonEnum::ManifestParsingError;
+    case blink::mojom::WebInstallIssueReason::kManifestInvalidContentType:
+      return WebInstallIssueReasonEnum::ManifestInvalidContentType;
+    case blink::mojom::WebInstallIssueReason::kManifestRedirectNotAllowed:
+      return WebInstallIssueReasonEnum::ManifestRedirectNotAllowed;
   }
   NOTREACHED();
 }
@@ -449,6 +457,47 @@ std::unique_ptr<protocol::Audits::InspectorIssue> BuildWebInstallIssue(
           .Build();
   return protocol::Audits::InspectorIssue::Create()
       .SetCode(protocol::Audits::InspectorIssueCodeEnum::WebInstallIssue)
+      .SetDetails(std::move(protocol_issue_details))
+      .Build();
+}
+
+protocol::Audits::WebMCPToolRejectionReason WebMCPToolRejectionReasonToProtocol(
+    blink::mojom::WebMCPToolRejectionReason reason) {
+  namespace WebMCPToolRejectionReasonEnum =
+      protocol::Audits::WebMCPToolRejectionReasonEnum;
+  switch (reason) {
+    case blink::mojom::WebMCPToolRejectionReason::kUnspecified:
+      return WebMCPToolRejectionReasonEnum::Unspecified;
+    case blink::mojom::WebMCPToolRejectionReason::kSecurity:
+      return WebMCPToolRejectionReasonEnum::Security;
+    case blink::mojom::WebMCPToolRejectionReason::kThrottling:
+      return WebMCPToolRejectionReasonEnum::Throttling;
+    case blink::mojom::WebMCPToolRejectionReason::kQuality:
+      return WebMCPToolRejectionReasonEnum::Quality;
+    case blink::mojom::WebMCPToolRejectionReason::kScanPending:
+      return WebMCPToolRejectionReasonEnum::ScanPending;
+  }
+  NOTREACHED();
+}
+
+std::unique_ptr<protocol::Audits::InspectorIssue> BuildWebMCPToolRejectionIssue(
+    RenderFrameHostImpl* frame,
+    const blink::mojom::WebMCPToolRejectionIssueDetailsPtr& issue_details) {
+  auto web_mcp_tool_rejection_issue_details =
+      protocol::Audits::WebMCPToolRejectionIssueDetails::Create()
+          .SetReason(WebMCPToolRejectionReasonToProtocol(issue_details->reason))
+          .SetToolNames(std::make_unique<protocol::Array<protocol::String>>(
+              issue_details->tool_names))
+          .SetFrameId(frame->devtools_frame_token().ToString())
+          .Build();
+  auto protocol_issue_details =
+      protocol::Audits::InspectorIssueDetails::Create()
+          .SetWebMCPToolRejectionIssueDetails(
+              std::move(web_mcp_tool_rejection_issue_details))
+          .Build();
+  return protocol::Audits::InspectorIssue::Create()
+      .SetCode(
+          protocol::Audits::InspectorIssueCodeEnum::WebMCPToolRejectionIssue)
       .SetDetails(std::move(protocol_issue_details))
       .Build();
 }
@@ -1725,15 +1774,14 @@ DevToolsAgentHostImpl* GetDevToolsAgentHostForNetworkOverrides(
   return RenderFrameDevToolsAgentHost::GetFor(frame_tree_node);
 }
 
-void ApplyNetworkRequestOverrides(DevToolsAgentHostImpl* agent_host,
-                                  const GURL& request_url,
-                                  net::HttpRequestHeaders* headers,
-                                  bool* disable_cache,
-                                  bool* network_instrumentation_enabled,
-                                  bool* skip_service_worker,
-                                  bool* devtools_user_agent_overridden,
-                                  bool* devtools_accept_language_overridden,
-                                  GURL* referrer_override) {
+DevtoolsOverriddenOutputParams ApplyNetworkRequestOverrides(
+    DevToolsAgentHostImpl* agent_host,
+    const GURL& request_url,
+    net::HttpRequestHeaders* headers,
+    bool* disable_cache,
+    bool* network_instrumentation_enabled,
+    bool* skip_service_worker,
+    GURL* referrer_override) {
   for (auto* network : protocol::NetworkHandler::ForAgentHost(agent_host)) {
     if (!network->enabled()) {
       continue;
@@ -1748,15 +1796,7 @@ void ApplyNetworkRequestOverrides(DevToolsAgentHostImpl* agent_host,
                             referrer_override);
   }
 
-  DevtoolsOverriddenOutputParams output_params =
-      ApplyEmulationOverrides(agent_host, headers, request_url);
-  if (devtools_user_agent_overridden) {
-    *devtools_user_agent_overridden = output_params.user_agent_overridden;
-  }
-  if (devtools_accept_language_overridden) {
-    *devtools_accept_language_overridden =
-        output_params.accept_language_overridden;
-  }
+  return ApplyEmulationOverrides(agent_host, headers, request_url);
 }
 
 // Returns the value of `name` without the overrides of sessions whose client
@@ -1842,8 +1882,7 @@ void ApplyExtraHeadersForWebSocket(
     bool disable_cache = false;
     bool skip_service_worker = false;
     ApplyNetworkRequestOverrides(agent_host, url, headers, &disable_cache,
-                                 nullptr, &skip_service_worker, nullptr,
-                                 nullptr, nullptr);
+                                 nullptr, &skip_service_worker, nullptr);
   };
   if (RenderFrameHostImpl* frame = RenderFrameHostImpl::FromID(frame_id)) {
     if (FrameTreeNode* ftn = frame->frame_tree_node()) {
@@ -1857,28 +1896,23 @@ void ApplyExtraHeadersForWebSocket(
   }
 }
 
-void ApplyNetworkRequestOverrides(
+DevtoolsOverriddenOutputParams ApplyNetworkRequestOverrides(
     FrameTreeNode* frame_tree_node,
     const GURL& url,
     blink::mojom::BeginNavigationParams* begin_params,
     bool* report_raw_headers,
-    bool* devtools_user_agent_overridden,
-    bool* devtools_accept_language_overridden,
     GURL* referrer_override) {
-  *devtools_user_agent_overridden = false;
-  *devtools_accept_language_overridden = false;
   bool disable_cache = false;
   DevToolsAgentHostImpl* agent_host =
       GetDevToolsAgentHostForNetworkOverrides(frame_tree_node);
   if (!agent_host) {
-    return;
+    return {};
   }
   net::HttpRequestHeaders headers;
   headers.AddHeadersFromString(begin_params->headers);
-  ApplyNetworkRequestOverrides(
+  DevtoolsOverriddenOutputParams output_params = ApplyNetworkRequestOverrides(
       agent_host, url, &headers, &disable_cache, report_raw_headers,
-      &begin_params->skip_service_worker, devtools_user_agent_overridden,
-      devtools_accept_language_overridden, referrer_override);
+      &begin_params->skip_service_worker, referrer_override);
   if (disable_cache) {
     begin_params->load_flags &=
         ~(net::LOAD_VALIDATE_CACHE | net::LOAD_SKIP_CACHE_VALIDATION |
@@ -1887,6 +1921,7 @@ void ApplyNetworkRequestOverrides(
   }
 
   begin_params->headers = headers.ToString();
+  return output_params;
 }
 
 bool RevertDisallowedNetworkOverridesOnRedirect(
@@ -2727,6 +2762,10 @@ void BuildAndReportBrowserInitiatedIssue(
         info->details->email_verification_request_details);
   } else if (info->code == blink::mojom::InspectorIssueCode::kWebInstallIssue) {
     issue = BuildWebInstallIssue(info->details->web_install_issue_details);
+  } else if (info->code ==
+             blink::mojom::InspectorIssueCode::kWebMCPToolRejectionIssue) {
+    issue = BuildWebMCPToolRejectionIssue(
+        frame, info->details->web_mcp_tool_rejection_issue_details);
   } else if (info->code == blink::mojom::InspectorIssueCode::kGenericIssue) {
     issue = BuildGenericIssue(info->details->generic_issue_details);
   } else {
@@ -2952,9 +2991,9 @@ void OnWorkerMainScriptRequestWillBeSent(
   // Note: we apply overrides from the owner frame to match the behavior in the
   // renderer.
   bool disable_cache = false;
-  ApplyNetworkRequestOverrides(
-      effective_host, request.url, &request.headers, &disable_cache, nullptr,
-      &request.skip_service_worker, nullptr, nullptr, nullptr);
+  ApplyNetworkRequestOverrides(effective_host, request.url, &request.headers,
+                               &disable_cache, nullptr,
+                               &request.skip_service_worker, nullptr);
   if (disable_cache) {
     request.load_flags &=
         ~(net::LOAD_VALIDATE_CACHE | net::LOAD_SKIP_CACHE_VALIDATION |
@@ -3164,6 +3203,15 @@ void DidStartNavigating(FrameTreeNode& ftn,
                         const blink::mojom::NavigationType& navigation_type) {
   DispatchToAgents(&ftn, &protocol::PageHandler::DidStartNavigating, ftn, url,
                    loader_id, navigation_type);
+}
+
+base::UnguessableToken GetDevToolsFrameToken(RenderFrameHostImpl& rfh) {
+  RenderFrameHostImpl* local_root = &rfh;
+  while (!local_root->is_local_root()) {
+    local_root = local_root->GetParent();
+    CHECK(local_root);
+  }
+  return local_root->GetDevToolsFrameToken();
 }
 
 }  // namespace devtools_instrumentation

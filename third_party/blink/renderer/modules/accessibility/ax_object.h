@@ -617,18 +617,23 @@ class MODULES_EXPORT AXObject : public GarbageCollected<AXObject> {
 
   // Internal functions used by name and description, above.
   typedef HeapHashSet<Member<const AXObject>> AXObjectSet;
+  // Unlike aria_label_or_description_root, name_root stays fixed throughout a
+  // name computation. Null preserves per-node action exclusions for
+  // description/value computations.
   virtual String TextAlternative(bool recursive,
                                  const AXObject* aria_label_or_description_root,
                                  AXObjectSet& visited,
                                  ax::mojom::blink::NameFrom& name_from,
                                  AXRelatedObjectVector* related_objects,
-                                 NameSources* name_sources) const {
+                                 NameSources* name_sources,
+                                 const AXObject* name_root) const {
     return String();
   }
   virtual String TextFromDescendants(
       AXObjectSet& visited,
       const AXObject* aria_label_or_description_root,
-      bool recursive) const {
+      bool recursive,
+      const AXObject* name_root) const {
     return String();
   }
 
@@ -753,10 +758,6 @@ class MODULES_EXPORT AXObject : public GarbageCollected<AXObject> {
                                        Vector<int>& word_ends,
                                        const String& text);
 
-  // For all inline text boxes and atomic text fields: Returns the length of the
-  // inline's text or the field's value respectively.
-  virtual int TextLength() const;
-
   // Supported on layout inline, layout text, layout replaced, and layout block
   // flow, provided that they are at inline-level, i.e. "display=inline" or
   // "display=inline-block". Also supported on atomic text fields. For all other
@@ -780,23 +781,6 @@ class MODULES_EXPORT AXObject : public GarbageCollected<AXObject> {
   // its internal implementation to assistive software, appearing as a single
   // leaf node in the accessibility tree. It includes <input> and <textarea>.
   virtual int TextOffsetInFormattingContext(int offset) const;
-
-  // For all inline text boxes and atomic text fields. For all other object
-  // types, returns |offset|.
-  //
-  // For inline text boxes: Translates the given character offset to the
-  // equivalent offset in the object's static text or line break parent. If this
-  // object is somehow not a descendant of a block flow in the layout tree,
-  // returns the given offset.
-  //
-  // For example, if the given offset is 0, this would return the number of
-  // characters, excluding any collapsed white space found in the DOM, from the
-  // start of the inline text box's static text parent.
-  //
-  // For atomic text fields: Simply returns |offset|, because atomic text fields
-  // have no collapsed white space and so no translation from a DOM to an
-  // accessible text offset is necessary.
-  virtual int TextOffsetInContainer(int offset) const;
 
   // Properties of interactive elements.
   ax::mojom::blink::DefaultActionVerb Action() const;
@@ -986,10 +970,6 @@ class MODULES_EXPORT AXObject : public GarbageCollected<AXObject> {
   // Retrieves the target element defined by the `commandfor` attribute
   // on an invoking element, if a details relationship should be set up.
   AXObject* GetCommandForElementForDetailsRelation() const;
-
-  // True if this element invokes a popover, either via `commandfor` with a
-  // popover command, or via `popovertarget`.
-  bool IsPopoverInvoker() const;
 
   // Returns the target of this element's `interestfor`, if that target is a
   // rich hint: a popover whose contents are not plain (see IsPlainContent()).
@@ -1570,8 +1550,6 @@ class MODULES_EXPORT AXObject : public GarbageCollected<AXObject> {
   // TODO(accessibility): Remove virtual -- the only override is in a unit test.
   virtual void ChildrenChangedWithCleanLayout();
   virtual void HandleActiveDescendantChanged() {}
-  virtual void HandleAutofillSuggestionAvailabilityChanged(
-      WebAXAutofillSuggestionAvailability) {}
   virtual void HandleAriaExpandedChanged() {}
 
   // Static helper functions.
@@ -1638,23 +1616,27 @@ class MODULES_EXPORT AXObject : public GarbageCollected<AXObject> {
   static String RecursiveTextAlternative(
       const AXObject&,
       const AXObject* aria_label_or_description_root,
-      AXObjectSet& visited);
+      AXObjectSet& visited,
+      const AXObject* name_root);
   static String RecursiveTextAlternative(
       const AXObject&,
       const AXObject* aria_label_or_description_root,
       AXObjectSet& visited,
-      ax::mojom::blink::NameFrom& name_from);
+      ax::mojom::blink::NameFrom& name_from,
+      const AXObject* name_root);
   String AriaTextAlternative(bool recursive,
                              const AXObject* aria_label_or_description_root,
                              AXObjectSet& visited,
                              ax::mojom::blink::NameFrom&,
                              AXRelatedObjectVector*,
                              NameSources*,
-                             bool* found_text_alternative) const;
+                             bool* found_text_alternative,
+                             const AXObject* name_root) const;
   String TextFromElements(bool in_aria_labelledby_traversal,
                           AXObjectSet& visited,
                           base::span<const Member<Element>> elements,
-                          AXRelatedObjectVector* related_objects) const;
+                          AXRelatedObjectVector* related_objects,
+                          const AXObject* name_root) const;
   static bool HasAriaLabelledbyElements(Element* from);
 
   // Return true if the ame is from @aria-label / @aria-labelledby.

@@ -9,12 +9,15 @@
 #include "base/android/jni_weak_ref.h"
 #include "base/android/scoped_java_ref.h"
 #include "chrome/browser/ui/android/layouts/scene_layer.h"
-#include "ui/android/resources/resource_manager_impl.h"
 
 namespace cc::slim {
 class Layer;
 class UIResourceLayer;
 }  // namespace cc::slim
+
+namespace ui {
+class ResourceManager;
+}
 
 namespace android {
 
@@ -30,15 +33,12 @@ class StatusIndicatorSceneLayer : public SceneLayer {
   ~StatusIndicatorSceneLayer() override;
 
   // Update the compositor version of the view.
-  void UpdateStatusIndicatorLayer(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& jresource_manager,
-      int32_t view_resource_id,
-      int32_t top_offset,
-      int32_t visible_height);
+  void UpdateStatusIndicatorLayer(ui::ResourceManager* resource_manager,
+                                  int32_t view_resource_id,
+                                  int32_t top_offset,
+                                  int32_t visible_height);
 
-  void SetContentTree(JNIEnv* env,
-                      const base::android::JavaRef<jobject>& jcontent_tree);
+  void SetContentTree(SceneLayer* content_tree);
 
   SkColor GetBackgroundColor() override;
   bool ShouldShowBackground() override;

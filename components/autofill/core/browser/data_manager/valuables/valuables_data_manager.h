@@ -66,6 +66,11 @@ class ValuablesDataManager : public KeyedService,
   // The returned vector may be invalidated asynchronously.
   std::vector<LoyaltyCard> GetLoyaltyCards() const;
 
+  // Like `GetLoyaltyCards()`, but also returns the loyalty cards if
+  // `IsAutofillLoyaltyCardsAndOffersEnabled()` is false. Use this only to show
+  // the user's loyalty cards in settings, never to fill or suggest them.
+  std::vector<LoyaltyCard> GetLoyaltyCardsForSettings() const;
+
   // Returns the cached loyalty cards to suggest, sorted by merchant name.
   std::vector<LoyaltyCard> GetLoyaltyCardsToSuggest() const;
 
@@ -86,8 +91,11 @@ class ValuablesDataManager : public KeyedService,
   // this function will return a nullptr.
   const gfx::Image* GetCachedValuableImageForUrl(const GURL& image_url) const;
 
-  // Returns the value of the `kAutofillCreditCardEnabled` pref.
-  virtual bool IsAutofillPaymentMethodsEnabled() const;
+  // Returns whether loyalty cards are enabled, i.e. whether the offers and
+  // loyalty cards category (or the payments category, if
+  // `kAutofillEnableOffersAndLoyaltyCardsSettings` is disabled) is not blocked
+  // by user settings or enterprise policy.
+  virtual bool IsAutofillLoyaltyCardsAndOffersEnabled() const;
 
   // AutofillWebDataServiceObserverOnUISequence:
   void OnAutofillChangedBySync(syncer::DataType data_type) override;

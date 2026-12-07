@@ -50,8 +50,6 @@ static_library("printing") {
     "print_server.h",
     "print_servers_manager.cc",
     "print_servers_manager.h",
-    "printer_authenticator.cc",
-    "printer_authenticator.h",
     "printer_configurer.cc",
     "printer_configurer.h",
     "printer_detector.h",
@@ -122,7 +120,6 @@ static_library("printing") {
     "//chrome/browser/ash/printing/enterprise",
     "//chrome/browser/ash/printing/history",
     "//chrome/browser/ash/printing/history:print_job_info_proto",
-    "//chrome/browser/ash/printing/oauth2",
     "//chrome/browser/ash/printing/print_management",
     "//chrome/browser/ash/profiles",
     "//chrome/browser/component_updater",
@@ -152,10 +149,6 @@ static_library("printing") {
     "//ui/chromeos/styles:cros_tokens_color_mappings",
     "//ui/message_center",
   ]
-
-  if (use_cups) {
-    deps += [ "//chrome/browser/ash/printing/oauth2" ]
-  }
 
   if (enable_oop_printing) {
     deps += [ "//chrome/services/printing/public/mojom" ]
@@ -203,7 +196,6 @@ source_set("unit_tests") {
     "ppd_resolution_state_unittest.cc",
     "ppd_resolution_tracker_unittest.cc",
     "print_servers_manager_unittest.cc",
-    "printer_authenticator_unittest.cc",
     "printer_event_tracker_unittest.cc",
     "printers_map_unittest.cc",
     "printers_sync_bridge_unittest.cc",
@@ -232,8 +224,6 @@ source_set("unit_tests") {
     "//chrome/browser/ash/printing:test_support",
     "//chrome/browser/ash/printing/enterprise",
     "//chrome/browser/ash/printing/history:print_job_info_proto",
-    "//chrome/browser/ash/printing/oauth2",
-    "//chrome/browser/ash/printing/oauth2:test_support",
     "//chrome/browser/ash/settings",
     "//chrome/browser/ash/settings:test_support",
     "//chrome/browser/local_discovery",

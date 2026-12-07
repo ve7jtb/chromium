@@ -1,0 +1,98 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+import type {VisualBrowserProxy} from '../app/visual_browser_proxy.js';
+import {VisualBrowserProxyImpl} from '../app/visual_browser_proxy.js';
+
+import {AiFeedbackState} from './ai_playback_types.js';
+import type {AudioBrowserProxy} from './audio_browser_proxy.js';
+import {AudioBrowserProxyImpl} from './audio_browser_proxy.js';
+
+export interface AiPlaybackListener {
+  onAiPlaybackStateChange(): void;
+}
+
+// Manages AI Playback UI state and browser proxy notifications for Reading
+// Mode.
+export class AiPlaybackController {
+  private visualBrowserProxy_: VisualBrowserProxy =
+      VisualBrowserProxyImpl.getInstance();
+  private audioBrowserProxy_: AudioBrowserProxy =
+      AudioBrowserProxyImpl.getInstance();
+  private readonly isEnabled_: boolean =
+      this.visualBrowserProxy_
+          .isReadAnythingReadAloudExperimentalPlaybackUiEnabled();
+  private isActive_: boolean = false;
+  private feedbackState_: AiFeedbackState = AiFeedbackState.NONE;
+  private listeners_: Set<AiPlaybackListener> = new Set();
+
+  addListener(listener: AiPlaybackListener) {
+    this.listeners_.add(listener);
+  }
+
+  removeListener(listener: AiPlaybackListener) {
+    this.listeners_.delete(listener);
+  }
+
+  isEnabled(): boolean {
+    return this.isEnabled_;
+  }
+
+  isActive(): boolean {
+    return this.isActive_;
+  }
+
+  getFeedbackState(): AiFeedbackState {
+    return this.feedbackState_;
+  }
+
+  toggle(hasContent: boolean) {
+    if (!this.isEnabled_ || (!this.isActive_ && !hasContent)) {
+      return;
+    }
+    this.isActive_ = !this.isActive_;
+    this.clearFeedbackState_();
+    this.audioBrowserProxy_.onAiPlaybackStateChanged(this.isActive_);
+    this.notifyStateChange_();
+  }
+
+  reset() {
+    if (!this.isActive_) {
+      return;
+    }
+    this.isActive_ = false;
+    this.clearFeedbackState_();
+    this.audioBrowserProxy_.onAiPlaybackStateChanged(false);
+    this.notifyStateChange_();
+  }
+
+  submitPositiveFeedback() {
+    // Latch THUMBS_UP since submitted feedback cannot be retracted.
+    if (!this.isActive_ || this.feedbackState_ === AiFeedbackState.THUMBS_UP) {
+      return;
+    }
+    this.feedbackState_ = AiFeedbackState.THUMBS_UP;
+    this.audioBrowserProxy_.sendAiPlaybackFeedback(
+        /*isPositive=*/ true, /*reasons=*/[], /*otherText=*/ '');
+    this.notifyStateChange_();
+  }
+
+  private clearFeedbackState_() {
+    this.feedbackState_ = AiFeedbackState.NONE;
+  }
+
+  private notifyStateChange_() {
+    this.listeners_.forEach(l => l.onAiPlaybackStateChange());
+  }
+
+  static getInstance(): AiPlaybackController {
+    return instance || (instance = new AiPlaybackController());
+  }
+
+  static setInstance(obj: AiPlaybackController) {
+    instance = obj;
+  }
+}
+
+let instance: AiPlaybackController|null = null;

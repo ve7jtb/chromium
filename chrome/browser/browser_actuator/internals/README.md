@@ -27,7 +27,9 @@ No external hardware or additional user actions are required; navigating to the 
   first FCM wake-up message. Each downstream message is recorded before the
   upstream replies it triggers.
 - Not available in Incognito / off-the-record profiles.
-- Payload bodies show as base64 for now.
+- Known payload protos are unpacked into structured JSON inside
+  `proto_payload.value`, falling back to raw Base64 when a payload cannot be
+  decoded.
 
 When loaded, `chrome://browser-actuator-internals` queries the
 backend via Mojo (`BrowserActuatorInternalsUI.GetSessionHistory`)
@@ -50,6 +52,10 @@ for all recorded transport sessions:
   the full, uncapped session history from the backend
   (`BrowserActuatorInternalsUI.ExportSessionHistory`) and either
   download it as a `.json` file or copy it to the clipboard.
+- The **Show actor task UI** and **Hide actor task UI** buttons in the
+  header show and hide the actor task UI in the window that hosts the page.
+  They are shown only on desktop, for regular profiles, when `kActorTaskUi`
+  is enabled.
 
 ### Testing
 

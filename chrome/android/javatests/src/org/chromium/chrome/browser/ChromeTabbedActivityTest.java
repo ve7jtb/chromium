@@ -69,7 +69,6 @@ import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.incognito.IncognitoWindowNightModeStateProvider;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.PersistedInstanceType;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestratorFactory;
-import org.chromium.chrome.browser.multiwindow.MultiWindowTestHelper;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.night_mode.NightModeStateProvider;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
@@ -94,6 +93,8 @@ import org.chromium.chrome.browser.url_constants.UrlOverrideUtils;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
+import org.chromium.chrome.test.transit.page.CtaPageStation;
+import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
 import org.chromium.components.tab_group_sync.LocalTabGroupId;
 import org.chromium.components.tab_group_sync.SavedTabGroup;
@@ -143,11 +144,12 @@ public class ChromeTabbedActivityTest {
     @Mock private TabModel mMockIncognitoModel;
     @Mock private Tab mMockTab;
     private ChromeTabbedActivity mActivity;
+    private WebPageStation mPage;
 
     @Before
     public void setUp() {
-        mActivityTestRule.startOnBlankPage();
-        mActivity = mActivityTestRule.getActivity();
+        mPage = mActivityTestRule.startOnBlankPage();
+        mActivity = mPage.getActivity();
         assertNotNull(mActivity);
 
         // Generic stubbing for restore tab tests.
@@ -332,13 +334,11 @@ public class ChromeTabbedActivityTest {
                     }
                     Assert.assertNotNull("Tab with URL_1 not found", targetTab);
 
-                    Token groupId = targetTab.getTabGroupId();
+                    TabGroupId groupId = targetTab.getTabGroupId();
                     Assert.assertNotNull("Tab should be in a group", groupId);
 
                     if (expectedTitle != null) {
-                        Assert.assertEquals(
-                                expectedTitle,
-                                tabModel.getTabGroupTitle(TabGroupId.fromRawToken(groupId)));
+                        Assert.assertEquals(expectedTitle, tabModel.getTabGroupTitle(groupId));
                     }
                 });
     }
@@ -893,7 +893,7 @@ public class ChromeTabbedActivityTest {
         String syncId = "sync_id";
         SavedTabGroup savedTabGroup = new SavedTabGroup();
         savedTabGroup.syncId = syncId;
-        savedTabGroup.localId = new LocalTabGroupId(TabGroupId.fromRawToken(tab.getTabGroupId()));
+        savedTabGroup.localId = new LocalTabGroupId(tab.getTabGroupId());
         savedTabGroup.collaborationId = "collaboration_id";
         savedTabGroup.savedTabs = List.of(savedTab);
 
@@ -951,7 +951,9 @@ public class ChromeTabbedActivityTest {
                     for (int i = 1; i < tabModel.getCount() - 1; i++) {
                         Tab curTab = tabModel.getTabAt(i);
                         Assert.assertEquals(
-                                "tabGroupId is incorrect", TAB_GROUP_ID, curTab.getTabGroupId());
+                                "tabGroupId is incorrect",
+                                TAB_GROUP_ID,
+                                TabGroupId.toOptionalToken(curTab.getTabGroupId()));
                     }
 
                     // Verify other tab group properties.
@@ -1377,8 +1379,9 @@ public class ChromeTabbedActivityTest {
         intent.setClass(mActivity, ChromeTabbedActivity.class);
 
         final ChromeTabbedActivity activity2 =
-                MultiWindowTestHelper.waitForNewChromeTabbedActivity(
-                        () -> mActivity.getApplicationContext().startActivity(intent));
+                mPage.startActivityTo(intent)
+                        .reach(CtaPageStation.newGenericBuilder().inNewWindow())
+                        .getActivity();
 
         MultiWindowUtils.getInstance().setIsInMultiWindowModeForTesting(true);
 
@@ -1471,7 +1474,7 @@ public class ChromeTabbedActivityTest {
     @Test
     @MediumTest
     public void testCreateNewTabGroupMenu_TabAlreadyInGroup() {
-        Token initialGroupId =
+        TabGroupId initialGroupId =
                 ThreadUtils.runOnUiThreadBlocking(
                         () -> {
                             Tab tab = mActivity.getActivityTab();

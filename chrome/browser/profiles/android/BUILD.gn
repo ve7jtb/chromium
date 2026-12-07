@@ -5,16 +5,25 @@
 import("//build/config/android/rules.gni")
 import("//third_party/jni_zero/jni_zero.gni")
 
+proto_java_library("profile_token_proto_java") {
+  proto_path = "//chrome/browser/android/proto"
+  sources = [ "$proto_path/profile_token.proto" ]
+}
+
 android_library("java") {
+  public_deps = [ ":profile_token_proto_java" ]
+
   deps = [
     "//base:base_java",
     "//build/android:build_java",
+    "//chrome/browser/flags:java",
     "//chrome/browser/preferences:java",
     "//components/embedder_support/android:simple_factory_key_java",
     "//components/profile_metrics:browser_profile_type_enum_java",
     "//content/public/android:content_full_java",
     "//content/public/android:content_java",
     "//google_apis/gaia/android:java",
+    "//third_party/android_deps:protobuf_lite_runtime_java",
     "//third_party/androidx:androidx_annotation_annotation_java",
     "//third_party/jni_zero:jni_zero_java",
   ]
@@ -33,6 +42,7 @@ android_library("java") {
     "java/src/org/chromium/chrome/browser/profiles/ProfileManagerUtils.java",
     "java/src/org/chromium/chrome/browser/profiles/ProfileProvider.java",
     "java/src/org/chromium/chrome/browser/profiles/ProfileResolver.java",
+    "java/src/org/chromium/chrome/browser/profiles/ProfileSharedPreferences.java",
     "java/src/org/chromium/chrome/browser/profiles/ProfileTokenUtils.java",
   ]
 }
@@ -58,17 +68,21 @@ robolectric_library("junit") {
     "java/src/org/chromium/chrome/browser/profiles/ProfileAttributesStorageTest.java",
     "java/src/org/chromium/chrome/browser/profiles/ProfileKeyedMapTest.java",
     "java/src/org/chromium/chrome/browser/profiles/ProfileManagerTest.java",
+    "java/src/org/chromium/chrome/browser/profiles/ProfileSharedPreferencesTest.java",
     "java/src/org/chromium/chrome/browser/profiles/ProfileTokenUtilsTest.java",
   ]
 
   deps = [
     ":java",
+    ":profile_token_proto_java",
     ":test_support_java",
     "//base:base_java",
     "//base:base_java_test_support",
     "//base:base_junit_test_support",
+    "//chrome/browser/flags:java",
     "//chrome/browser/preferences:java",
     "//google_apis/gaia/android:java",
+    "//third_party/android_deps:protobuf_lite_runtime_java",
     "//third_party/hamcrest:hamcrest_java",
     "//third_party/jni_zero:gendeps_java",
     "//third_party/junit",

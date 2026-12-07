@@ -16,11 +16,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.GLIC_AUTO_BROWSE_SETTING_ENABLED;
-import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.GLIC_MICROPHONE_SETTING_ENABLED;
-import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.GLIC_PRECISE_LOCATION_SETTING_ENABLED;
-import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.GLIC_SHARE_CURRENT_TAB_DEFAULT_ACCESS_ENABLED;
-
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -89,7 +84,11 @@ import org.chromium.ui.base.TestActivity;
     ChromeFeatureList.ANDROID_BOTTOM_BAR,
     ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL
 })
-@EnableFeatures({ChromeFeatureList.ACTOR_LOGIN_PERMISSIONS_UI, ChromeFeatureList.GLIC_VOICE})
+@EnableFeatures({
+    ChromeFeatureList.ACTOR_LOGIN_PERMISSIONS_UI,
+    ChromeFeatureList.GLIC_VOICE,
+    ChromeFeatureList.GLIC_CAMERA_SETTING
+})
 public class GlicSettingsUnitTest {
     private static final String BOTTOM_BAR_WITH_GLIC_TOGGLE =
             ChromeFeatureList.ANDROID_BOTTOM_BAR
@@ -365,10 +364,7 @@ public class GlicSettingsUnitTest {
 
     @Test
     public void testLocationPermissionToggle() {
-        doTestToggle(
-                GLIC_PRECISE_LOCATION_SETTING_ENABLED,
-                GlicPrefNames.GLIC_GEOLOCATION_ENABLED,
-                "permissions_location");
+        doTestToggle(GlicPrefNames.GLIC_GEOLOCATION_ENABLED, "permissions_location");
     }
 
     @Test
@@ -385,12 +381,33 @@ public class GlicSettingsUnitTest {
 
     @Test
     public void testMicrophonePermissionToggle() {
-        doTestToggle(
-                GLIC_MICROPHONE_SETTING_ENABLED,
-                GlicPrefNames.GLIC_MICROPHONE_ENABLED,
-                GlicSettings.PERMISSION_MICROPHONE);
+        doTestToggle(GlicPrefNames.GLIC_MICROPHONE_ENABLED, GlicSettings.PERMISSION_MICROPHONE);
         assertEquals(1, mUserActionTester.getActionCount("Glic.Settings.Microphone.Enabled"));
         assertEquals(1, mUserActionTester.getActionCount("Glic.Settings.Microphone.Disabled"));
+    }
+
+    @Test
+    public void testCameraPermissionInitialState_Enabled() {
+        doTestInitialState(GlicPrefNames.GLIC_CAMERA_ENABLED, GlicSettings.PERMISSION_CAMERA, true);
+    }
+
+    @Test
+    public void testCameraPermissionInitialState_Disabled() {
+        doTestInitialState(
+                GlicPrefNames.GLIC_CAMERA_ENABLED, GlicSettings.PERMISSION_CAMERA, false);
+    }
+
+    @Test
+    public void testCameraPermissionToggle() {
+        doTestToggle(GlicPrefNames.GLIC_CAMERA_ENABLED, GlicSettings.PERMISSION_CAMERA);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.GLIC_CAMERA_SETTING)
+    public void testCameraPermissionHidden_CameraSettingDisabled() {
+        GlicSettings fragment = launchFragment();
+        Preference cameraPref = fragment.findPreference(GlicSettings.PERMISSION_CAMERA);
+        assertFalse("Preference permissions_camera should be hidden", cameraPref.isVisible());
     }
 
     @Test
@@ -424,14 +441,11 @@ public class GlicSettingsUnitTest {
         Preference microphonePref = fragment.findPreference(GlicSettings.PERMISSION_MICROPHONE);
         assertFalse(
                 "Preference permissions_microphone should be hidden", microphonePref.isVisible());
-        // No listener and no shared pref sync means setupSwitchPreference() never ran, so
+        // No listener means setupSwitchPreference() never ran, so
         // ensureRecordAudioPermissionGranted() could not have been reached either.
         assertTrue(
                 "Preference permissions_microphone should have no change listener",
                 microphonePref.getOnPreferenceChangeListener() == null);
-        assertFalse(
-                ChromeSharedPreferences.getInstance()
-                        .readBoolean(GLIC_MICROPHONE_SETTING_ENABLED, false));
     }
 
     @Test
@@ -454,6 +468,23 @@ public class GlicSettingsUnitTest {
     }
 
     @Test
+    @DisableFeatures(ChromeFeatureList.GLIC_CAMERA_SETTING)
+    public void testSearchIndex_CameraToggleHidden_RemovesEntry() {
+        GlicSettings.SEARCH_INDEX_DATA_PROVIDER.updateDynamicPreferences(
+                RuntimeEnvironment.getApplication(), mSearchIndexDataMock, mProfileMock);
+        verify(mSearchIndexDataMock)
+                .removeEntryForKey(GlicSettings.class.getName(), GlicSettings.PERMISSION_CAMERA);
+    }
+
+    @Test
+    public void testSearchIndex_CameraToggleShown_KeepsEntry() {
+        GlicSettings.SEARCH_INDEX_DATA_PROVIDER.updateDynamicPreferences(
+                RuntimeEnvironment.getApplication(), mSearchIndexDataMock, mProfileMock);
+        verify(mSearchIndexDataMock, never())
+                .removeEntryForKey(GlicSettings.class.getName(), GlicSettings.PERMISSION_CAMERA);
+    }
+
+    @Test
     public void testTabAccessPermissionInitialState_Enabled() {
         doTestInitialState(
                 GlicPrefNames.GLIC_DEFAULT_TAB_CONTEXT_ENABLED,
@@ -472,7 +503,6 @@ public class GlicSettingsUnitTest {
     @Test
     public void testTabAccessPermissionToggle() {
         doTestToggle(
-                GLIC_SHARE_CURRENT_TAB_DEFAULT_ACCESS_ENABLED,
                 GlicPrefNames.GLIC_DEFAULT_TAB_CONTEXT_ENABLED,
                 "glic_permissions_default_tab_access");
     }
@@ -501,16 +531,10 @@ public class GlicSettingsUnitTest {
 
         // Test toggling on
         preference.getOnPreferenceChangeListener().onPreferenceChange(preference, true);
-        assertTrue(
-                ChromeSharedPreferences.getInstance()
-                        .readBoolean(GLIC_AUTO_BROWSE_SETTING_ENABLED, false));
         verify(mGlicKeyedServiceMock).setUserEnabledActuationOnWeb(true);
 
         // Test toggling off
         preference.getOnPreferenceChangeListener().onPreferenceChange(preference, false);
-        assertFalse(
-                ChromeSharedPreferences.getInstance()
-                        .readBoolean(GLIC_AUTO_BROWSE_SETTING_ENABLED, true));
         verify(mGlicKeyedServiceMock).setUserEnabledActuationOnWeb(false);
     }
 
@@ -641,19 +665,17 @@ public class GlicSettingsUnitTest {
                         GlicSettings.class.getName(), "glic_permissions_spark_auto_browse");
     }
 
-    private void doTestToggle(String sharedPrefKey, String profilePrefKey, String viewId) {
+    private void doTestToggle(String profilePrefKey, String viewId) {
         when(mPrefServiceMock.getBoolean(profilePrefKey)).thenReturn(false);
         GlicSettings fragment = launchFragment();
         ChromeSwitchPreference preference = fragment.findPreference(viewId);
 
         // Test toggling on
         preference.getOnPreferenceChangeListener().onPreferenceChange(preference, true);
-        assertTrue(ChromeSharedPreferences.getInstance().readBoolean(sharedPrefKey, false));
         verify(mPrefServiceMock).setBoolean(profilePrefKey, true);
 
         // Test toggling off
         preference.getOnPreferenceChangeListener().onPreferenceChange(preference, false);
-        assertFalse(ChromeSharedPreferences.getInstance().readBoolean(sharedPrefKey, true));
         verify(mPrefServiceMock).setBoolean(profilePrefKey, false);
     }
 
@@ -1236,6 +1258,7 @@ public class GlicSettingsUnitTest {
         when(mGlicEnablingJniMock.isDisabledByPolicy(mProfileMock)).thenReturn(true);
         when(mPrefServiceMock.getBoolean(GlicPrefNames.GLIC_GEOLOCATION_ENABLED)).thenReturn(true);
         when(mPrefServiceMock.getBoolean(GlicPrefNames.GLIC_MICROPHONE_ENABLED)).thenReturn(true);
+        when(mPrefServiceMock.getBoolean(GlicPrefNames.GLIC_CAMERA_ENABLED)).thenReturn(true);
         when(mPrefServiceMock.getBoolean(GlicPrefNames.GLIC_DEFAULT_TAB_CONTEXT_ENABLED))
                 .thenReturn(true);
         when(mGlicKeyedServiceMock.getUserEnabledActuationOnWeb()).thenReturn(true);
@@ -1251,6 +1274,10 @@ public class GlicSettingsUnitTest {
                 fragment.findPreference(GlicSettings.PERMISSION_MICROPHONE);
         assertFalse(microphonePref.isEnabled());
         assertFalse(microphonePref.isChecked());
+
+        ChromeSwitchPreference cameraPref = fragment.findPreference(GlicSettings.PERMISSION_CAMERA);
+        assertFalse(cameraPref.isEnabled());
+        assertFalse(cameraPref.isChecked());
 
         ChromeSwitchPreference tabAccessPref =
                 fragment.findPreference("glic_permissions_default_tab_access");

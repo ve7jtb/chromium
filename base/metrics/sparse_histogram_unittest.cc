@@ -6,6 +6,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,13 @@
 #include "testing/gmock/include/gmock/gmock.h"
 
 namespace base {
+
+namespace {
+
+using ::testing::MatchesRegex;
+using ::testing::Optional;
+
+}  // namespace
 
 // Test parameter indicates if a persistent memory allocator should be used
 // for histogram allocation. False will allocate histograms from the process
@@ -78,13 +86,11 @@ class SparseHistogramTest : public testing::TestWithParam<bool> {
     GlobalHistogramAllocator::ReleaseForTesting();
   }
 
-  template <size_t N>
-  std::unique_ptr<SparseHistogram> NewSparseHistogram(const char (&name)[N]) {
+  std::unique_ptr<SparseHistogram> NewSparseHistogram(std::string_view name) {
     // std::make_unique can't access protected ctor so do it manually. This
     // test class is a friend so can access it.
-    return std::unique_ptr<SparseHistogram>(
-        new SparseHistogram(DurableStringView(std::string_view(name, N - 1)),
-                            HashMetricName(name)));
+    return std::unique_ptr<SparseHistogram>(new SparseHistogram(
+        HistogramBase::NameStorage::CopyFrom(name), HashMetricName(name)));
   }
 
   CountAndBucketData GetCountAndBucketData(SparseHistogram* histogram) {
@@ -522,7 +528,7 @@ TEST_P(SparseHistogramTest, WriteAscii) {
       R"(4   -+O +\(5 = 25.0%\)\n)"
       R"(10  -+O +\(15 = 75.0%\)\n)";
 
-  EXPECT_THAT(output, testing::MatchesRegex(kOutputFormatRe));
+  EXPECT_THAT(output, MatchesRegex(kOutputFormatRe));
 }
 
 TEST_P(SparseHistogramTest, ToGraphDict) {
@@ -532,16 +538,15 @@ TEST_P(SparseHistogramTest, ToGraphDict) {
   histogram->AddCount(/*value=*/10, /*count=*/15);
 
   base::DictValue output = histogram->ToGraphDict();
-  std::string* header = output.FindString("header");
-  std::string* body = output.FindString("body");
-
   const char kOutputHeaderFormatRe[] =
       R"(Histogram: HTMLOut recorded 20 samples.*)";
   const char kOutputBodyFormatRe[] = R"(4   -+O +\(5 = 25.0%\)\n)"
                                      R"(10  -+O +\(15 = 75.0%\)\n)";
 
-  EXPECT_THAT(*header, testing::MatchesRegex(kOutputHeaderFormatRe));
-  EXPECT_THAT(*body, testing::MatchesRegex(kOutputBodyFormatRe));
+  EXPECT_THAT(output.FindStr("header"),
+              Optional(MatchesRegex(kOutputHeaderFormatRe)));
+  EXPECT_THAT(output.FindStr("body"),
+              Optional(MatchesRegex(kOutputBodyFormatRe)));
 }
 
 }  // namespace base

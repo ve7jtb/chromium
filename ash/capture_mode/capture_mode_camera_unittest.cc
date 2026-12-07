@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <algorithm>
+#include <optional>
 
 #include "ash/accessibility/accessibility_controller.h"
 #include "ash/accessibility/autoclick/autoclick_controller.h"
@@ -26,6 +27,7 @@
 #include "ash/capture_mode/fake_folder_selection_dialog_factory.h"
 #include "ash/capture_mode/fake_video_source_provider.h"
 #include "ash/capture_mode/test_capture_mode_delegate.h"
+#include "ash/capture_mode/video_recording_watcher.h"
 #include "ash/display/window_tree_host_manager.h"
 #include "ash/frame_sink/frame_sink_holder.h"
 #include "ash/public/cpp/capture_mode/capture_mode_test_api.h"
@@ -51,6 +53,7 @@
 #include "ash/test/ash_test_base.h"
 #include "ash/test/ash_test_util.h"
 #include "ash/wm/window_state.h"
+#include "base/command_line.h"
 #include "base/json/values_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
@@ -77,6 +80,7 @@
 #include "ui/gfx/paint_vector_icon.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/message_center/message_center.h"
+#include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/view.h"
@@ -159,14 +163,15 @@ class CaptureModeCameraTest : public AshTestBase {
   // AshTestBase:
   void SetUp() override {
     AshTestBase::SetUp();
-    FakeFolderSelectionDialogFactory::Start();
+    dialog_factory_.emplace(
+        std::make_unique<FakeFolderSelectionDialogFactory>());
     window_ =
         CreateWindowWithAppType(chromeos::AppType::NON_APP, {30, 40, 600, 500});
   }
 
   void TearDown() override {
     window_.reset();
-    FakeFolderSelectionDialogFactory::Stop();
+    dialog_factory_.reset();
     AshTestBase::TearDown();
   }
 
@@ -357,6 +362,7 @@ class CaptureModeCameraTest : public AshTestBase {
 
  private:
   std::unique_ptr<aura::Window> window_;
+  std::optional<ui::ScopedSetSelectFileDialogFactory> dialog_factory_;
 };
 
 TEST_F(CaptureModeCameraTest, SizeSpecsBigEnoughRegion) {

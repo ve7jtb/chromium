@@ -7,7 +7,7 @@ import 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
 import {PermissionAction, PermissionChipTheme, PermissionPromptStyle} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
-import type {PermissionChipState, PermissionDashboardElement, PermissionDashboardState} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import type {PermissionChipElement, PermissionChipState, PermissionDashboardElement, PermissionDashboardState} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 suite('PermissionDashboardTest', function() {
   let dashboard: PermissionDashboardElement;
@@ -147,5 +147,71 @@ suite('PermissionDashboardTest', function() {
 
     // Cleanup
     document.documentElement.dir = 'ltr';
+  });
+
+  test(
+      'Shrinks expanded request chip to ellipsize when constrained',
+      async function() {
+        dashboard.style.setProperty('--location-bar-height', '28px');
+        dashboard.style.setProperty(
+            '--location-bar-page-info-icon-vertical-padding', '2px');
+        dashboard.style.setProperty(
+            '--location-bar-chip-icon-size', '16px');
+        dashboard.style.flex = '0 1 auto';
+        dashboard.style.minWidth = '0';
+        dashboard.style.width = '120px';
+
+        const indicatorState = createChipState(true);
+        indicatorState.isFullyCollapsed = true;
+        const requestState = createChipState(true);
+        requestState.isFullyCollapsed = false;
+        requestState.message =
+            'Very long permission request label that exceeds container width';
+
+        dashboard.dashboardState = {
+          indicatorChip: indicatorState,
+          requestChip: requestState,
+          isDividerVisible: true,
+        };
+        await microtasksFinished();
+
+        const indicator =
+            dashboard.shadowRoot.querySelector<HTMLElement>('#indicator-chip')!;
+        const request =
+            dashboard.shadowRoot.querySelector<HTMLElement>('#request-chip')!;
+        const innerButton =
+            request.shadowRoot!.querySelector<HTMLElement>('#chip')!;
+        const messageEl =
+            request.shadowRoot!.querySelector<HTMLElement>('#message')!;
+        innerButton.style.transition = 'none';
+        messageEl.style.transition = 'none';
+        messageEl.getBoundingClientRect();
+
+        const dashboardRight = dashboard.getBoundingClientRect().right;
+        const innerButtonRight = innerButton.getBoundingClientRect().right;
+        assertEquals(24, Math.round(indicator.getBoundingClientRect().width));
+        assertTrue(innerButtonRight <= dashboardRight + 1);
+        assertTrue(messageEl.getBoundingClientRect().right < innerButtonRight);
+        assertTrue(messageEl.clientWidth > 0);
+        assertTrue(messageEl.scrollWidth > messageEl.clientWidth);
+      });
+
+  // Pane traversal (F6) focuses the request chip with `focusRequestChip()`.
+  test('Focus request chip', async function() {
+    dashboard.dashboardState = {
+      indicatorChip: createChipState(true),
+      requestChip: createChipState(true),
+      isDividerVisible: true,
+    };
+    await microtasksFinished();
+
+    const request = dashboard.shadowRoot.querySelector<PermissionChipElement>(
+        '#request-chip');
+    assertTrue(!!request);
+
+    dashboard.focusRequestChip();
+    assertEquals(request, dashboard.shadowRoot.activeElement);
+    assertEquals(request.$.chip, request.shadowRoot.activeElement);
+    assertTrue(request.$.chip.matches(':focus-visible'));
   });
 });

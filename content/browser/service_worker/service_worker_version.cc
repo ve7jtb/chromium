@@ -678,7 +678,9 @@ void ServiceWorkerVersion::StopWorker(base::OnceClosure callback) {
 
 void ServiceWorkerVersion::TriggerIdleTerminationAsap() {
   needs_to_be_terminated_asap_ = true;
-  endpoint()->SetIdleDelay(base::Seconds(0));
+  if (running_status() == blink::EmbeddedWorkerStatus::kRunning) {
+    endpoint()->SetIdleDelay(base::Seconds(0));
+  }
 }
 
 bool ServiceWorkerVersion::OnRequestTermination(
@@ -733,7 +735,7 @@ bool ServiceWorkerVersion::OnRequestTermination(
 }
 
 void ServiceWorkerVersion::ScheduleUpdate() {
-  if (!context_) {
+  if (!context_ || in_dtor_) {
     return;
   }
   if (update_timer_.IsRunning()) {
@@ -764,14 +766,14 @@ void ServiceWorkerVersion::StartUpdate() {
                      weak_factory_.GetWeakPtr()));
 }
 
-int ServiceWorkerVersion::StartRequest(
+ServiceWorkerRequestId ServiceWorkerVersion::StartRequest(
     ServiceWorkerMetrics::EventType event_type,
     StatusCallback error_callback) {
   return StartRequestWithCustomTimeout(event_type, std::move(error_callback),
                                        kRequestTimeout, KILL_ON_TIMEOUT);
 }
 
-int ServiceWorkerVersion::StartRequestWithCustomTimeout(
+ServiceWorkerRequestId ServiceWorkerVersion::StartRequestWithCustomTimeout(
     ServiceWorkerMetrics::EventType event_type,
     StatusCallback error_callback,
     const base::TimeDelta& timeout,
@@ -812,7 +814,8 @@ int ServiceWorkerVersion::StartRequestWithCustomTimeout(
       std::move(error_callback), clock_->Now(), tick_clock_->NowTicks(),
       event_type);
   InflightRequest* request_rawptr = request.get();
-  int request_id = inflight_requests_.Add(std::move(request));
+  ServiceWorkerRequestId request_id = request_id_generator_.GenerateNextId();
+  inflight_requests_.AddWithID(std::move(request), request_id);
   TRACE_EVENT_INSTANT("ServiceWorker", "ServiceWorkerVersion::Request",
                       perfetto::Flow::FromPointer(
                           request_rawptr, "ServiceWorkerVersion::Request"),
@@ -862,10 +865,10 @@ ServiceWorkerExternalRequestResult ServiceWorkerVersion::StartExternalRequest(
       timeout_type == ServiceWorkerExternalRequestTimeoutType::kDefault
           ? kRequestTimeout
           : base::TimeDelta::Max();
-  int request_id = StartRequestWithCustomTimeout(
+  ServiceWorkerRequestId request_id = StartRequestWithCustomTimeout(
       ServiceWorkerMetrics::EventType::EXTERNAL_REQUEST,
-      base::BindOnce(&ServiceWorkerVersion::CleanUpExternalRequest, this,
-                     request_uuid),
+      base::BindOnce(&ServiceWorkerVersion::CleanUpExternalRequest,
+                     weak_factory_.GetWeakPtr(), request_uuid),
       request_timeout, CONTINUE_ON_TIMEOUT);
   external_request_uuid_to_request_id_[request_uuid] = request_id;
 
@@ -879,18 +882,28 @@ ServiceWorkerExternalRequestResult ServiceWorkerVersion::StartExternalRequest(
   return ServiceWorkerExternalRequestResult::kOk;
 }
 
-bool ServiceWorkerVersion::FinishRequest(int request_id, bool was_handled) {
+bool ServiceWorkerVersion::FinishRequest(ServiceWorkerRequestId request_id,
+                                         bool was_handled) {
   return FinishRequestWithFetchCount(request_id, was_handled,
                                      /*fetch_count=*/0);
 }
 
-bool ServiceWorkerVersion::FinishRequestWithFetchCount(int request_id,
-                                                       bool was_handled,
-                                                       uint32_t fetch_count) {
+bool ServiceWorkerVersion::FinishRequestWithFetchCount(
+    ServiceWorkerRequestId request_id,
+    bool was_handled,
+    uint32_t fetch_count) {
   InflightRequest* request = inflight_requests_.Lookup(request_id);
   if (!request) {
     return false;
   }
+  // Protect `this` because removing `request_id` from `inflight_requests_`
+  // destroys the request's `error_callback`, which may hold the final
+  // reference to `this`, and `OnNoWorkInBrowser()` may also drop references.
+  scoped_refptr<ServiceWorkerVersion> protect;
+  if (!in_dtor_) {
+    protect = this;
+  }
+
   ServiceWorkerMetrics::RecordEventDuration(
       request->event_type, tick_clock_->NowTicks() - request->start_time_ticks,
       was_handled, fetch_count);
@@ -915,10 +928,14 @@ bool ServiceWorkerVersion::FinishRequestWithFetchCount(int request_id,
     // Equivalent to the previous, non-optional iterator behavior. Maybe unsafe.
     request_timeouts_.erase(request->timeout_iter.value_or({}));
   }
+  // Move `error_callback` to the stack before erasing so its destructor cannot
+  // run while `inflight_requests_` is mid-removal.
+  StatusCallback error_callback = std::move(request->error_callback);
   inflight_requests_.Remove(request_id);
   // TODO(crbug.com/40864997): remove the following DCHECK when the cause
   // identified.
   DCHECK_EQ(request_timeouts_.size(), inflight_requests_.size());
+  error_callback.Reset();
 
   if (!HasWorkInBrowser()) {
     OnNoWorkInBrowser();
@@ -959,19 +976,20 @@ void ServiceWorkerVersion::DidStartWorkerForFunctionalEvent(
   std::move(callback).Run(status);
 }
 
-int ServiceWorkerVersion::StartRequestForFunctionalEvent(
+ServiceWorkerRequestId ServiceWorkerVersion::StartRequestForFunctionalEvent(
     ServiceWorkerMetrics::EventType event_type,
     StatusCallback error_callback) {
   return StartRequestForFunctionalEventWithCustomTimeout(
       event_type, std::move(error_callback), kRequestTimeout, KILL_ON_TIMEOUT);
 }
 
-int ServiceWorkerVersion::StartRequestForFunctionalEventWithCustomTimeout(
+ServiceWorkerRequestId
+ServiceWorkerVersion::StartRequestForFunctionalEventWithCustomTimeout(
     ServiceWorkerMetrics::EventType event_type,
     StatusCallback error_callback,
     const base::TimeDelta& timeout,
     TimeoutBehavior timeout_behavior) {
-  int request_id = StartRequestWithCustomTimeout(
+  ServiceWorkerRequestId request_id = StartRequestWithCustomTimeout(
       event_type, std::move(error_callback), timeout, timeout_behavior);
   InflightRequest* request = inflight_requests_.Lookup(request_id);
   DCHECK(request);
@@ -999,7 +1017,7 @@ ServiceWorkerExternalRequestResult ServiceWorkerVersion::FinishExternalRequest(
 
   auto iter = external_request_uuid_to_request_id_.find(request_uuid);
   if (iter != external_request_uuid_to_request_id_.end()) {
-    int request_id = iter->second;
+    ServiceWorkerRequestId request_id = iter->second;
     external_request_uuid_to_request_id_.erase(iter);
     bool ok = FinishRequest(request_id, /*was_handled=*/true);
     return ok ? ServiceWorkerExternalRequestResult::kOk
@@ -1015,7 +1033,8 @@ ServiceWorkerExternalRequestResult ServiceWorkerVersion::FinishExternalRequest(
 }
 
 ServiceWorkerVersion::SimpleEventCallback
-ServiceWorkerVersion::CreateSimpleEventCallback(int request_id) {
+ServiceWorkerVersion::CreateSimpleEventCallback(
+    ServiceWorkerRequestId request_id) {
   // The weak reference to |this| is safe because storage of the callbacks, the
   // inflight responses of blink::mojom::ServiceWorker messages, is owned by
   // |this|.
@@ -1024,7 +1043,8 @@ ServiceWorkerVersion::CreateSimpleEventCallback(int request_id) {
 }
 
 ServiceWorkerVersion::PushEventCallback
-ServiceWorkerVersion::CreatePushEventCallback(int request_id) {
+ServiceWorkerVersion::CreatePushEventCallback(
+    ServiceWorkerRequestId request_id) {
   return base::BindOnce(&ServiceWorkerVersion::OnPushEventFinished,
                         base::Unretained(this), request_id);
 }
@@ -1072,6 +1092,10 @@ void ServiceWorkerVersion::AddControllee(
       context_->GetLiveRegistration(registration_id_);
   if (registration) {
     registration->set_self_update_delay(base::TimeDelta());
+    if (!registration->waiting_version() ||
+        !registration->waiting_version()->skip_waiting()) {
+      needs_to_be_terminated_asap_ = false;
+    }
   }
 
   // Notify observers asynchronously for consistency with RemoveControllee.
@@ -1560,14 +1584,16 @@ ServiceWorkerVersion::GetMainScriptResponse() {
 }
 
 ServiceWorkerVersion::InflightRequestTimeoutInfo::InflightRequestTimeoutInfo(
-    int id,
+    ServiceWorkerRequestId id,
     ServiceWorkerMetrics::EventType event_type,
     const base::TimeTicks& expiration_time,
     TimeoutBehavior timeout_behavior)
     : id(id),
-      event_type(event_type),
       expiration_time(expiration_time),
-      timeout_behavior(timeout_behavior) {}
+      event_type(event_type),
+      timeout_behavior(timeout_behavior) {
+  static_assert(sizeof(InflightRequestTimeoutInfo) == 24);
+}
 
 ServiceWorkerVersion::InflightRequestTimeoutInfo::
     ~InflightRequestTimeoutInfo() {}
@@ -1704,6 +1730,11 @@ void ServiceWorkerVersion::OnStarted(
     for (const auto& [uuid, timeout_type] : pending_external_requests) {
       StartExternalRequest(uuid, timeout_type);
     }
+  }
+
+  if (running_status() == blink::EmbeddedWorkerStatus::kRunning &&
+      needs_to_be_terminated_asap_) {
+    endpoint()->SetIdleDelay(base::Seconds(0));
   }
 }
 
@@ -2035,8 +2066,7 @@ bool ServiceWorkerVersion::HasPendingPaymentRequestEvent() {
   // Despite using a const_iterator, this method cannot be const because
   // base::IDMap::Iterator always modifies the Map object it is iterating
   // over (to update bookkeeping state).
-  base::IDMap<std::unique_ptr<InflightRequest>>::const_iterator iter(
-      &inflight_requests_);
+  InflightRequestMap::const_iterator iter(&inflight_requests_);
   while (!iter.IsAtEnd()) {
     if (iter.GetCurrentValue()->event_type ==
         ServiceWorkerMetrics::EventType::PAYMENT_REQUEST) {
@@ -2051,8 +2081,7 @@ bool ServiceWorkerVersion::HasPendingWindowInteractionEvent() {
   // Despite using a const_iterator, this method cannot be const because
   // base::IDMap::Iterator always modifies the Map object it is iterating
   // over (to update bookkeeping state).
-  base::IDMap<std::unique_ptr<InflightRequest>>::const_iterator iter(
-      &inflight_requests_);
+  InflightRequestMap::const_iterator iter(&inflight_requests_);
   while (!iter.IsAtEnd()) {
     switch (iter.GetCurrentValue()->event_type) {
       case ServiceWorkerMetrics::EventType::NOTIFICATION_CLICK:
@@ -2495,7 +2524,7 @@ bool ServiceWorkerVersion::HasWorkInBrowser() const {
 }
 
 void ServiceWorkerVersion::OnSimpleEventFinished(
-    int request_id,
+    ServiceWorkerRequestId request_id,
     blink::mojom::ServiceWorkerEventStatus status) {
   InflightRequest* request = inflight_requests_.Lookup(request_id);
   // |request| will be null when the request has been timed out.
@@ -2514,7 +2543,7 @@ void ServiceWorkerVersion::OnSimpleEventFinished(
 }
 
 void ServiceWorkerVersion::OnPushEventFinished(
-    int request_id,
+    ServiceWorkerRequestId request_id,
     blink::mojom::ServiceWorkerEventStatus status,
     const std::optional<std::vector<GURL>>& requested_urls) {
   InflightRequest* request = inflight_requests_.Lookup(request_id);
@@ -2892,7 +2921,6 @@ void ServiceWorkerVersion::StartWorkerInternal() {
   max_request_expiration_time_ = tick_clock_->NowTicks() + kRequestTimeout;
 
   worker_is_idle_on_renderer_ = false;
-  needs_to_be_terminated_asap_ = false;
 
   auto provider_info =
       blink::mojom::ServiceWorkerProviderInfoForStartWorker::New();
@@ -3424,8 +3452,7 @@ void ServiceWorkerVersion::OnStoppedInternal(
   // callbacks for events).
   // TODO(kinuko): Consider if we want to add queue+resend mechanism here.
   std::vector<StatusCallback> error_callbacks;
-  base::IDMap<std::unique_ptr<InflightRequest>>::iterator iter(
-      &inflight_requests_);
+  InflightRequestMap::iterator iter(&inflight_requests_);
   while (!iter.IsAtEnd()) {
     // ServiceWorkerVersion::Request
     TRACE_EVENT_INSTANT(
@@ -3498,6 +3525,9 @@ void ServiceWorkerVersion::CleanUpExternalRequest(
 
 void ServiceWorkerVersion::OnNoWorkInBrowser() {
   DCHECK(!HasWorkInBrowser());
+  if (in_dtor_) {
+    return;
+  }
   // StartExternalRequest() calls AddKeepAlive(), which cancels the renderer's
   // idle timer. Once all browser requests finish, notify the renderer once to
   // reschedule its idle timer for the external keepalive.

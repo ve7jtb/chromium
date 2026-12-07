@@ -6,10 +6,13 @@
 // untrusted WebUI.
 module read_anything.mojom;
 
+import "chrome/common/read_anything/read_anything_webui_enums.mojom";
 import "mojo/public/mojom/base/big_string.mojom";
+import "mojo/public/mojom/base/empty.mojom";
 import "mojo/public/mojom/base/file.mojom";
 import "url/mojom/url.mojom";
 import "skia/public/mojom/bitmap.mojom";
+import "ui/accessibility/ax_features.mojom";
 import "ui/accessibility/mojom/ax_event.mojom";
 import "ui/accessibility/mojom/ax_tree_id.mojom";
 import "ui/accessibility/mojom/ax_tree_update.mojom";
@@ -32,18 +35,6 @@ enum ErrorCode {
   kAllocation = 4,
   kUnsupportedPlatform = 5,
   [MinVersion=2] kNotReached = 6,
-};
-
-// Represents who owns the Reading Mode WebUI
-enum ReadAnythingPresentationState {
-    kUndefined = 0, // The WebUI doesn't exist yet.
-    kInactive = 1,  // The WebUI exists but is hosted by the
-                    // ReadAnythingController, not by a view.
-    kInSidePanel = 2, // The WebUI is hosted by the Side Panel. Does not mean
-                      // that it's necessarily showing yet in the Side Panel.
-    kInImmersiveOverlay = 3, // The WebUI is hosted by the ImmersiveOverlay.
-                             // Does not mean that it's necessarily showing yet
-                             // in the overlay.
 };
 
 // Represents the content returned by the distiller. Doesn't include a state for
@@ -103,88 +94,6 @@ interface UntrustedPageHandlerFactory {
   ShouldShowUI();
 };
 
-// Used as identifiers for the Read Anything theme options.
-// Next value: 9
-[Extensible, Stable, Uuid="03f38cfc-a34f-460a-a0a7-faf711f11a64"]
-// LINT.IfChange(Colors)
-enum Colors {
-  [Default]kDefault = 0,
-  kLight = 1,
-  kDark = 2,
-  kYellow = 3,
-  [MinVersion=1] kBlue = 4,
-  [MinVersion=2] kHighContrast = 5,
-  [MinVersion=2] kLowContrastDeprecated = 6,
-  [MinVersion=2] kLowContrastLight = 7,
-  [MinVersion=2] kLowContrastDark = 8,
-};
-// LINT.ThenChange(/tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingColor)
-
-[Extensible, Stable, Uuid="2B5C793A-D81E-4C76-8CDF-695C7E0A30E2",
- RenamedFrom="read_anything.mojom.Spacing"]
-// LINT.IfChange(LetterSpacing)
-enum LetterSpacing {
-  kTightDeprecated = 0,
-  [Default]kStandard = 1,
-  kWide = 2,
-  kVeryWide = 3,
-};
-// LINT.ThenChange(/tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingLetterSpacing)
-
-[Extensible, Stable, Uuid="49212e28-ae8a-4244-94df-0cbb7fcdf5bc",
- RenamedFrom="read_anything.mojom.Spacing"]
-// LINT.IfChange(LineSpacing)
-enum LineSpacing {
-  kTightDeprecated = 0,
-  kStandard = 1,
-  [Default]kLoose = 2,
-  kVeryLoose = 3,
-};
-// LINT.ThenChange(/tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingLineSpacing)
-
-[Extensible, Stable, Uuid="b8c27619-fe28-44a6-bb89-f4eda846b0f8"]
-// Granularity used for highlighting text as it's spoken.
-enum HighlightGranularity {
-  // Automatically selects highlighting granularity based on voice speed.
-  [Default]kOn = 0,
-  // Turns off all highlighting.
-  kOff = 1,
-  // Attempt to select a particular granularity, regardless of voice speed.
-  // Note that if the TTS engine doesn't support word callbacks, we'll fall back
-  // to sentence granularity, and if phrases aren't supported, we fall back to
-  // auto.
-  [MinVersion=1] kWord = 2,
-  [MinVersion=1] kPhrase = 3,
-  [MinVersion=1] kSentence = 4
-};
-
-[Extensible]
-// LINT.IfChange(LineFocus)
-// Line focus options.
-// These values are persisted to logs. Entries should not be renumbered and
-// numeric values should never be reused.
-enum LineFocus {
-  [Default]kOff = 0,
-  // These values are removed and replaced with the static and cursor window
-  // options below.
-  // kWindow1 = 1,
-  // kWindow3 = 2,
-  // kWindow5 = 3,
-  kLineStatic = 4,
-  kLineCursor = 5,
-  // Line focus window modes of different line heights that stay static in the
-  // center of the page.
-  [MinVersion=3] kSmallStaticWindow = 6,
-  [MinVersion=3] kMediumStaticWindow = 7,
-  [MinVersion=3] kLargeStaticWindow = 8,
-  // Line focus window modes of different line heights that move with the
-  // cursor.
-  [MinVersion=3] kSmallCursorWindow = 9,
-  [MinVersion=3] kMediumCursorWindow = 10,
-  [MinVersion=3] kLargeCursorWindow = 11,
-};
-// LINT.ThenChange(/tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingLineFocus)
-
 // LINT.IfChange(DistillationStatus)
 // Distillation status after a page has been opened with reading mode. Used for
 // metrics logging.
@@ -212,6 +121,26 @@ enum ReadAnythingOpenTrigger {
   kPdfTranslation = 10,
 };
 // LINT.ThenChange(//tools/metrics/histograms/enums.xml:ReadAnythingOpenTrigger)
+
+// Negative feedback reasons for AI playback in Reading Mode.
+// LINT.IfChange(AiPlaybackNegativeFeedbackReasons)
+struct AiPlaybackNegativeFeedbackReasons {
+  bool not_factually_correct;
+  bool bad_voice;
+  bool not_engaging;
+  bool offensive_content;
+  bool technical_issue;
+};
+// LINT.ThenChange(
+//     //chrome/renderer/accessibility/read_anything/read_anything_app_controller.cc:AiPlaybackNegativeFeedbackReason,
+//     //chrome/browser/ui/webui/side_panel/read_anything/read_anything_untrusted_page_handler.cc:AiPlaybackNegativeFeedbackReasons
+// )
+
+// User feedback for AI playback in Reading Mode.
+union AiPlaybackFeedback {
+  mojo_base.mojom.Empty positive;
+  AiPlaybackNegativeFeedbackReasons negative;
+};
 
 // Browser-side handler for requests from untrusted WebUI page.
 interface UntrustedPageHandler {
@@ -310,6 +239,11 @@ interface UntrustedPageHandler {
   // Informs the browser controller that the user has toggled AI playback
   // via the webui toolbar.
   OnAiPlaybackStateChanged(bool enabled);
+
+  // Submits positive or negative AI playback feedback. Negative feedback must
+  // have at least one reason set. Requires transient user activation.
+  [RuntimeFeature=ax.mojom.features.kReadAnythingReadAloudExperimentalPlaybackUi]
+  OnAiPlaybackFeedback(AiPlaybackFeedback feedback);
 
   // Informs the browser controller that a link was clicked in the WebUI. The
   // browser controller responds by performing a click action on the link in

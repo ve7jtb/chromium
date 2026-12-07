@@ -19,17 +19,14 @@
 # features that are not in Crubit's `SUPPORTED_FEATURES` - see below).
 # `check_features.py` reports features from this list that upstream Crubit has
 # started to enable.
-crubit_fast_tracked_features = [
-  # `strong_ordering_traits` makes `rust_api_from_cpp` implement `Eq` and `Ord`
-  # (in addition to `PartialEq` and `PartialOrd`) for C++ types whose
-  # `operator<=>` returns `std::strong_ordering` (e.g. `GURL` and
-  # `url::Origin`).
-  "strong_ordering_traits",
-]
+crubit_fast_tracked_features = []
 
 # Crubit features enabled for all `rust_api_from_cpp` and `cpp_api_from_rust`
 # targets.  See also:
 # https://github.com/google/crubit/blob/main/features/README.md
+#
+# Some targets may opt out of some of these features - see
+# `crubit_feature_denylists` in `denylist.gni`.
 crubit_globally_enabled_features = [
   # `always_specialize_generics_in_cpp_api_from_rust` only affects
   # `cpp_api_from_rust`.
@@ -64,6 +61,19 @@ crubit_globally_enabled_features = [
   # references (e.g. `const T&`), rather than as C++ pointers (e.g.
   # `const T*`).
   "iterator_item_references",
+
+  # `nonnull_smart_pointers` makes Crubit treat C++ smart pointers (e.g.
+  # `std::unique_ptr<T>`) as nullable, unless they are annotated as non-null.
+  # `rust_api_from_cpp` represents nullable smart pointers as
+  # `cc_std::std::Nullable<...>` (e.g. `Nullable<unique_ptr<T>>`), and
+  # `cpp_api_from_rust` represents bare Rust smart pointers (e.g.
+  # `cc_std::std::unique_ptr<T>`) as `_Nonnull` C++ smart pointers.
+  "nonnull_smart_pointers",
+
+  # `param_name_insensitive_operator_lookup` makes `rust_api_from_cpp` find a
+  # related C++ operator (e.g. `operator==` for `operator!=`) even if the names
+  # of their C++ parameters differ.
+  "param_name_insensitive_operator_lookup",
 
   # `reserve_standard_macros` makes Crubit avoid generating C++ identifiers
   # that clash with standard C/C++ macros (e.g. `stdin` or `assert`).

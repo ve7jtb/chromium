@@ -61,6 +61,7 @@
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/install_prefs_helper.h"
 #include "extensions/browser/pref_names.h"
+#include "extensions/browser/unloaded_extension_reason.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_builder.h"
 #include "extensions/common/extension_features.h"
@@ -1965,12 +1966,13 @@ class ExtensionTelemetryServiceIsolatedModeTest
     : public ExtensionTelemetryServiceTest {
  protected:
   // `ExtensionTelemetryEventRouter` is only created for Isolated Mode
-  // profiles when Milestone 2 is enabled. DOM activity telemetry also needs
-  // its own feature.
+  // profiles when extension telemetry is enabled in Isolated Mode. DOM
+  // activity telemetry also needs its own feature.
   ExtensionTelemetryServiceIsolatedModeTest()
       : ExtensionTelemetryServiceTest(
             base::test::TaskEnvironment::TimeSource::MOCK_TIME,
-            {enterprise_isolated_mode::kEnterpriseIsolatedModeMilestone2,
+            {enterprise_isolated_mode::
+                 kEnterpriseIsolatedModeExtensionTelemetry,
              extensions_features::kEnterpriseExtensionDOMActivityTelemetry},
             /*isolated_mode_replaces_incognito=*/true) {
     isolated_profile_ =

@@ -41,6 +41,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
@@ -83,6 +84,8 @@ import org.chromium.chrome.browser.util.AndroidTaskUtils;
 import org.chromium.components.embedder_support.view.ContentView;
 import org.chromium.content_public.browser.NavigationHandle;
 import org.chromium.content_public.browser.WebContents;
+import org.chromium.content_public.browser.selection.ActionModeCallbackHelper;
+import org.chromium.content_public.browser.selection.SelectionPopupController;
 import org.chromium.url.JUnitTestGURLs;
 
 import java.util.Collections;
@@ -121,6 +124,8 @@ public class FullscreenHtmlApiHandlerCompatUnitTest {
     @Mock private TabBrowserControlsConstraintsHelper mTabBrowserControlsConstraintsHelper;
     @Mock private Tab mTab;
     @Mock private WebContents mWebContents;
+    @Mock private SelectionPopupController mSelectionPopupController;
+    @Mock private ActionModeCallbackHelper mActionModeCallbackHelper;
     @Mock private TabModel mTabModel;
     @Mock private TabModelSelector mTabModelSelector;
 
@@ -134,6 +139,7 @@ public class FullscreenHtmlApiHandlerCompatUnitTest {
 
     public static class FullscreenTestActivity extends Activity {
         public final HashMap<Integer, Integer> mCounters = new HashMap<>();
+        public boolean mIsChangingConfigurations;
 
         @Override
         public void requestFullscreenMode(
@@ -148,6 +154,11 @@ public class FullscreenHtmlApiHandlerCompatUnitTest {
         @Override
         public Display getDisplay() {
             return ShadowDisplay.getDefaultDisplay();
+        }
+
+        @Override
+        public boolean isChangingConfigurations() {
+            return mIsChangingConfigurations;
         }
     }
 
@@ -195,22 +206,32 @@ public class FullscreenHtmlApiHandlerCompatUnitTest {
         doReturn(ObservableSuppliers.createMonotonic())
                 .when(mTabModelSelector)
                 .getCurrentTabModelSupplier();
+        doReturn(mActionModeCallbackHelper)
+                .when(mSelectionPopupController)
+                .getActionModeCallbackHelper();
 
         mAreControlsHidden = ObservableSuppliers.createNonNull(false);
         mMultiWindowModeStateDispatcher = new MultiWindowModeStateDispatcherImpl(mActivity);
-        mFullscreenHtmlApiHandlerCompat =
-                new FullscreenHtmlApiHandlerCompat(
-                        mActivity, mAreControlsHidden, false, mMultiWindowModeStateDispatcher) {
-                    // This needs a PopupController, which isn't available in the test since we
-                    // can't mock statics in this version of mockito.  Even if we could mock it, it
-                    // casts to WebContentsImpl and other things that we can't reference due to
-                    // restrictions in DEPS.
-                    @Override
-                    public void destroySelectActionMode(Tab tab) {}
+        mFullscreenHtmlApiHandlerCompat = createHandler(/* exitFullscreenOnStop= */ false);
+    }
 
-                    @Override
-                    protected void updateMultiTouchZoomSupport(boolean enable) {}
-                };
+    private FullscreenHtmlApiHandlerCompat createHandler(boolean exitFullscreenOnStop) {
+        return new FullscreenHtmlApiHandlerCompat(
+                mActivity,
+                mAreControlsHidden,
+                exitFullscreenOnStop,
+                mMultiWindowModeStateDispatcher) {
+            // SelectionPopupController.fromWebContents() casts to WebContentsImpl and
+            // touches PopupController, which can't be used directly in Robolectric due to
+            // DEPS restrictions; return a mock instead.
+            @Override
+            SelectionPopupController getSelectionPopupController(WebContents webContents) {
+                return mSelectionPopupController;
+            }
+
+            @Override
+            protected void updateMultiTouchZoomSupport(boolean enable) {}
+        };
     }
 
     @Test
@@ -1726,18 +1747,7 @@ public class FullscreenHtmlApiHandlerCompatUnitTest {
     @Test
     @Features.EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
     public void testImmersiveModeMetrics_ExitReason_ActivityStopped() {
-        mFullscreenHtmlApiHandlerCompat =
-                new FullscreenHtmlApiHandlerCompat(
-                        mActivity,
-                        mAreControlsHidden,
-                        /* exitFullscreenOnStop= */ true,
-                        mMultiWindowModeStateDispatcher) {
-                    @Override
-                    public void destroySelectActionMode(Tab tab) {}
-
-                    @Override
-                    protected void updateMultiTouchZoomSupport(boolean enable) {}
-                };
+        mFullscreenHtmlApiHandlerCompat = createHandler(/* exitFullscreenOnStop= */ true);
         mFullscreenHtmlApiHandlerCompat.onEnterBrowserImmersiveMode();
         enterFullscreen();
 
@@ -1817,5 +1827,189 @@ public class FullscreenHtmlApiHandlerCompatUnitTest {
             mFullscreenHtmlApiHandlerCompat.onBrowserFullscreenSnackbarShown();
             mFullscreenHtmlApiHandlerCompat.onBrowserFullscreenSnackbarShown();
         }
+    }
+
+    private void enterFullscreenWithWebContents() {
+        doReturn(mWebContents).when(mTab).getWebContents();
+        doReturn(true).when(mTab).isUserInteractable();
+        doReturn(mContentView).when(mTab).getContentView();
+        mAreControlsHidden.set(true);
+        mFullscreenHtmlApiHandlerCompat.setTabForTesting(mTab);
+        mFullscreenHtmlApiHandlerCompat.onEnterFullscreen(
+                mTab,
+                new FullscreenOptions(
+                        /* showNavigationBar= */ false,
+                        /* showStatusBar= */ false,
+                        INVALID_DISPLAY));
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    public void testEnterFullscreen_dismissesSelectActionModeAndWebPopups() {
+        enterFullscreenWithWebContents();
+
+        // Dismiss text selection action mode first so text selection is still cleared, then dismiss
+        // any selection dropdown menu (e.g., right-click text-selection menu) and hide other
+        // web-content popups (e.g., HTML <select> dropdowns).
+        InOrder inOrder = Mockito.inOrder(mSelectionPopupController, mActionModeCallbackHelper);
+        inOrder.verify(mSelectionPopupController).destroySelectActionMode();
+        inOrder.verify(mActionModeCallbackHelper).dismissMenu();
+        inOrder.verify(mSelectionPopupController).hidePopupsAndPreserveSelection();
+    }
+
+    @Test
+    @Features.DisableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    public void testEnterFullscreen_featureDisabled_doesNotHideWebPopups() {
+        enterFullscreenWithWebContents();
+
+        verify(mSelectionPopupController).destroySelectActionMode();
+        verify(mActionModeCallbackHelper, never()).dismissMenu();
+        verify(mSelectionPopupController, never()).hidePopupsAndPreserveSelection();
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    public void testOnActivityStateChangeStopped_configChangeInBrowserImmersive_doesNotExit() {
+        FullscreenHtmlApiHandlerCompat handler = createHandler(/* exitFullscreenOnStop= */ true);
+        doReturn(mWebContents).when(mTab).getWebContents();
+        doReturn(mContentView).when(mTab).getContentView();
+        doReturn(true).when(mTab).isUserInteractable();
+        mContentView.setRootWindowInsets(VISIBLE_SYSTEM_BARS_WINDOW_INSETS.toWindowInsets());
+        mAreControlsHidden.set(true);
+        handler.setTabForTesting(mTab);
+
+        FullscreenManagerDelegate delegate = Mockito.mock(FullscreenManagerDelegate.class);
+        handler.setFullscreenManagerDelegate(delegate);
+        handler.onEnterBrowserImmersiveMode();
+        handler.onEnterFullscreen(
+                mTab,
+                new FullscreenOptions(
+                        /* showNavigationBar= */ false,
+                        /* showStatusBar= */ false,
+                        INVALID_DISPLAY));
+
+        // Configuration-change recreation (e.g. dark mode toggle) should keep
+        // browser immersive mode intact instead of exiting immersive mode in onStop().
+        mActivity.mIsChangingConfigurations = true;
+        handler.onActivityStateChange(mActivity, ActivityState.STOPPED);
+
+        verify(delegate, never()).onExitFullscreen(Mockito.any());
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    public void testOnActivityStateChangeStopped_normalBackgrounding_exitsFullscreen() {
+        FullscreenHtmlApiHandlerCompat handler = createHandler(/* exitFullscreenOnStop= */ true);
+        doReturn(mWebContents).when(mTab).getWebContents();
+        doReturn(mContentView).when(mTab).getContentView();
+        doReturn(true).when(mTab).isUserInteractable();
+        mContentView.setRootWindowInsets(VISIBLE_SYSTEM_BARS_WINDOW_INSETS.toWindowInsets());
+        mAreControlsHidden.set(true);
+        handler.setTabForTesting(mTab);
+
+        FullscreenManagerDelegate delegate = Mockito.mock(FullscreenManagerDelegate.class);
+        handler.setFullscreenManagerDelegate(delegate);
+        handler.onEnterBrowserImmersiveMode();
+        handler.onEnterFullscreen(
+                mTab,
+                new FullscreenOptions(
+                        /* showNavigationBar= */ false,
+                        /* showStatusBar= */ false,
+                        INVALID_DISPLAY));
+
+        // Normal backgrounding (not a config change) must still exit fullscreen in onStop().
+        mActivity.mIsChangingConfigurations = false;
+        handler.onActivityStateChange(mActivity, ActivityState.STOPPED);
+
+        verify(delegate, times(1)).onExitFullscreen(null);
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    public void testOnHiddenActivityHidden_configChangeInBrowserImmersive_doesNotExit() {
+        mFullscreenHtmlApiHandlerCompat.onEnterBrowserImmersiveMode();
+        FullscreenManagerDelegate delegate = enterFullscreenAndSetMockDelegate();
+
+        // Configuration-change recreation without tab reparenting should not tear down browser
+        // immersive mode when ChromeActivity#onStop calls tab.hide(ACTIVITY_HIDDEN).
+        mActivity.mIsChangingConfigurations = true;
+        mFullscreenHtmlApiHandlerCompat
+                .getTabFullscreenObserverForTesting()
+                .onHidden(mTab, TabHidingType.ACTIVITY_HIDDEN);
+
+        verify(delegate, never()).onExitFullscreen(Mockito.any());
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @Features.EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    public void testSetRestoreDesktopWindowOnExit_preservedAcrossRestoreAndExitsWindowMode() {
+        doReturn(mWebContents).when(mTab).getWebContents();
+        doReturn(mContentView).when(mTab).getContentView();
+        doReturn(true).when(mTab).isUserInteractable();
+        mContentView.setRootWindowInsets(VISIBLE_SYSTEM_BARS_WINDOW_INSETS.toWindowInsets());
+        mAreControlsHidden.set(true);
+        mFullscreenHtmlApiHandlerCompat.setTabForTesting(mTab);
+
+        // Restore the flag indicating the window was originally a freeform desktop window before
+        // Activity recreation; re-entering fullscreen should not redundantly request
+        // Activity.FULLSCREEN_MODE_REQUEST_ENTER.
+        mFullscreenHtmlApiHandlerCompat.setRestoreDesktopWindowOnExit(true);
+        mFullscreenHtmlApiHandlerCompat.onEnterFullscreen(
+                mTab,
+                new FullscreenOptions(
+                        /* showNavigationBar= */ false,
+                        /* showStatusBar= */ false,
+                        INVALID_DISPLAY));
+
+        assertTrue(mFullscreenHtmlApiHandlerCompat.shouldRestoreDesktopWindowOnExit());
+        assertFalse(mActivity.mCounters.containsKey(Activity.FULLSCREEN_MODE_REQUEST_ENTER));
+
+        // Exiting fullscreen later must still restore the window back to desktop windowing.
+        mFullscreenHtmlApiHandlerCompat.exitPersistentFullscreenMode();
+
+        assertFalse(mFullscreenHtmlApiHandlerCompat.shouldRestoreDesktopWindowOnExit());
+        assertEquals(1, (int) mActivity.mCounters.get(Activity.FULLSCREEN_MODE_REQUEST_EXIT));
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    public void testOnActivityStateChangeStopped_configChangeInTabFullscreen_exitsFullscreen() {
+        FullscreenHtmlApiHandlerCompat handler = createHandler(/* exitFullscreenOnStop= */ true);
+        doReturn(mWebContents).when(mTab).getWebContents();
+        doReturn(mContentView).when(mTab).getContentView();
+        doReturn(true).when(mTab).isUserInteractable();
+        mContentView.setRootWindowInsets(VISIBLE_SYSTEM_BARS_WINDOW_INSETS.toWindowInsets());
+        mAreControlsHidden.set(true);
+        handler.setTabForTesting(mTab);
+
+        FullscreenManagerDelegate delegate = Mockito.mock(FullscreenManagerDelegate.class);
+        handler.setFullscreenManagerDelegate(delegate);
+        // Regular HTML5 tab fullscreen (without onEnterBrowserImmersiveMode()).
+        handler.onEnterFullscreen(
+                mTab,
+                new FullscreenOptions(
+                        /* showNavigationBar= */ false,
+                        /* showStatusBar= */ false,
+                        INVALID_DISPLAY));
+
+        mActivity.mIsChangingConfigurations = true;
+        handler.onActivityStateChange(mActivity, ActivityState.STOPPED);
+
+        verify(delegate, times(1)).onExitFullscreen(null);
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    public void testOnHiddenActivityHidden_configChangeInTabFullscreen_exitsFullscreen() {
+        // Regular HTML5 tab fullscreen (without onEnterBrowserImmersiveMode()).
+        FullscreenManagerDelegate delegate = enterFullscreenAndSetMockDelegate();
+
+        mActivity.mIsChangingConfigurations = true;
+        mFullscreenHtmlApiHandlerCompat
+                .getTabFullscreenObserverForTesting()
+                .onHidden(mTab, TabHidingType.ACTIVITY_HIDDEN);
+
+        verify(delegate, times(1)).onExitFullscreen(null);
     }
 }

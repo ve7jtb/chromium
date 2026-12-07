@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/i18n/message_formatter.h"
@@ -24,6 +25,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "build/branding_buildflags.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_context_service.h"
@@ -88,7 +90,17 @@
 #include "ui/base/models/menu_model.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/color/color_id.h"
 #include "ui/gfx/image/image.h"
+
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+#include "ui/color/color_provider.h"
+#include "ui/gfx/color_utils.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/image/image_skia_rep.h"
+#include "ui/webui/resources/grit/webui_resources.h"
+#endif
 
 namespace {
 constexpr int kMinOmniboxContextMenuRecentTabsCommandId = 33000;
@@ -190,9 +202,33 @@ bool IsValidTab(GURL url) {
          !url.IsAboutBlank();
 }
 
-bool IsThinkingModel(omnibox::ModelMode model) {
+bool IsThinkingModel(omnibox::ModelKey model) {
   return model == omnibox::ModelMode::MODEL_MODE_GEMINI_PRO ||
          model == omnibox::ModelMode::MODEL_MODE_GEMINI_PRO_NO_GEN_UI;
+}
+
+ui::ImageModel GetPtmToolImageModel() {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+  return ui::ImageModel::FromImageGenerator(
+      base::BindRepeating([](const ui::ColorProvider* color_provider) {
+        CHECK(color_provider);
+        const bool is_dark = color_utils::IsDark(
+            color_provider->GetColor(ui::kColorMenuBackground));
+        const int resource_id = is_dark
+                                    ? IDR_SEARCHBOX_ICONS_PTM_TOOL_DARK_32_PNG
+                                    : IDR_SEARCHBOX_ICONS_PTM_TOOL_LIGHT_32_PNG;
+        // Tag the 32px asset as 2x so Views treats it as 16 DIP.
+        return gfx::ImageSkia(
+            gfx::ImageSkiaRep(ui::ResourceBundle::GetSharedInstance()
+                                  .GetImageNamed(resource_id)
+                                  .AsBitmap(),
+                              2.0f));
+      }),
+      gfx::Size(ui::SimpleMenuModel::kDefaultIconSize,
+                ui::SimpleMenuModel::kDefaultIconSize));
+#else
+  return ui::ImageModel();
+#endif
 }
 
 // Helper to resolve an IconResourceIds to its corresponding ImageModel.
@@ -254,6 +290,8 @@ std::optional<ui::ImageModel> GetImageModelForIconResourceId(
       return ui::ImageModel::FromVectorIcon(
           kImageCreateIcon, ui::kColorMenuIcon,
           ui::SimpleMenuModel::kDefaultIconSize);
+    case omnibox::IconResourceIds::PTM_TOOL:
+      return GetPtmToolImageModel();
     default:
       return std::nullopt;
   }
@@ -353,7 +391,7 @@ void OmniboxContextMenuController::InitializeMenuItemInfo() {
           /*menu_icon=*/GetIconForInputType(input_type)}});
   }
 
-  for (omnibox::ToolMode tool : input_state_.allowed_tools) {
+  for (omnibox::ToolKey tool : input_state_.allowed_tools) {
     tool_info_.insert({tool,
                        {/*enabled=*/IsToolEnabled(tool),
                         /*menu_label=*/GetMenuLabelForTool(tool),
@@ -361,7 +399,7 @@ void OmniboxContextMenuController::InitializeMenuItemInfo() {
                         /*tooltip=*/GetTooltipForTool(tool)}});
   }
 
-  for (omnibox::ModelMode model : input_state_.allowed_models) {
+  for (omnibox::ModelKey model : input_state_.allowed_models) {
     model_info_.insert({model,
                         {/*enabled=*/IsModelEnabled(model),
                          /*menu_label=*/GetMenuLabelForModel(model),
@@ -415,10 +453,6 @@ void OmniboxContextMenuController::BuildMenu() {
     AddContextualInputItems();
     AddToolItems();
   }
-}
-
-void OmniboxContextMenuController::AddItem(int id, const std::u16string str) {
-  menu_model_->AddItem(id, str);
 }
 
 void OmniboxContextMenuController::AddItemWithStringIdAndIcon(
@@ -1166,9 +1200,6 @@ void OmniboxContextMenuController::HandleDriveUploadResponse(
     file_attachment->mime_type = file->mime_type;
     file_attachment->image_data_url = std::nullopt;
     file_attachment->icon_url = file->icon_url;
-    if (file->thumbnail_url.has_value()) {
-      file_attachment->thumbnail_url = GURL(file->thumbnail_url.value());
-    }
 
     file_attachments.push_back(
         searchbox::mojom::SearchContextAttachment::NewFileAttachment(
@@ -1434,7 +1465,7 @@ ui::ImageModel OmniboxContextMenuController::GetIconForInputType(
 }
 
 const omnibox::ToolConfig* OmniboxContextMenuController::GetToolConfig(
-    omnibox::ToolMode tool) const {
+    omnibox::ToolKey tool) const {
   auto it = std::find_if(
       input_state_.tool_configs.begin(), input_state_.tool_configs.end(),
       [&](const omnibox::ToolConfig config) { return config.tool() == tool; });
@@ -1446,14 +1477,14 @@ OmniboxContextMenuController::GetToolSectionConfig() const {
   return input_state_.tools_section_config;
 }
 
-bool OmniboxContextMenuController::IsToolEnabled(omnibox::ToolMode tool) const {
+bool OmniboxContextMenuController::IsToolEnabled(omnibox::ToolKey tool) const {
   return std::none_of(
       input_state_.disabled_tools.begin(), input_state_.disabled_tools.end(),
-      [&](omnibox::ToolMode disabled_tool) { return disabled_tool == tool; });
+      [&](omnibox::ToolKey disabled_tool) { return disabled_tool == tool; });
 }
 
 std::u16string OmniboxContextMenuController::GetMenuLabelForTool(
-    omnibox::ToolMode tool) const {
+    omnibox::ToolKey tool) const {
   auto* tool_config = GetToolConfig(tool);
   if (tool_config && !tool_config->menu_label().empty()) {
     return base::UTF8ToUTF16(tool_config->menu_label());
@@ -1473,7 +1504,7 @@ std::u16string OmniboxContextMenuController::GetMenuLabelForTool(
 }
 
 ui::ImageModel OmniboxContextMenuController::GetIconForTool(
-    omnibox::ToolMode tool) const {
+    omnibox::ToolKey tool) const {
   if (base::FeatureList::IsEnabled(omnibox::kAimUseSearchboxConfigIconIds)) {
     const auto* tool_config = GetToolConfig(tool);
     if (tool_config && tool_config->has_icon() &&
@@ -1506,7 +1537,7 @@ ui::ImageModel OmniboxContextMenuController::GetIconForTool(
 }
 
 std::u16string OmniboxContextMenuController::GetTooltipForTool(
-    omnibox::ToolMode tool) const {
+    omnibox::ToolKey tool) const {
   if (!omnibox::IsContextMenuTooltipsInComposeboxEnabled()) {
     return std::u16string();
   }
@@ -1518,7 +1549,7 @@ std::u16string OmniboxContextMenuController::GetTooltipForTool(
 }
 
 const omnibox::ModelConfig* OmniboxContextMenuController::GetModelConfig(
-    omnibox::ModelMode model) const {
+    omnibox::ModelKey model) const {
   auto it = std::find_if(input_state_.model_configs.begin(),
                          input_state_.model_configs.end(),
                          [&](const omnibox::ModelConfig config) {
@@ -1533,16 +1564,16 @@ OmniboxContextMenuController::GetModelSectionConfig() const {
 }
 
 bool OmniboxContextMenuController::IsModelEnabled(
-    omnibox::ModelMode model) const {
+    omnibox::ModelKey model) const {
   return std::none_of(input_state_.disabled_models.begin(),
                       input_state_.disabled_models.end(),
-                      [&](omnibox::ModelMode disabled_model) {
+                      [&](omnibox::ModelKey disabled_model) {
                         return disabled_model == model;
                       });
 }
 
 std::u16string OmniboxContextMenuController::GetMenuLabelForModel(
-    omnibox::ModelMode model) const {
+    omnibox::ModelKey model) const {
   auto* model_config = GetModelConfig(model);
   if (model_config && !model_config->menu_label().empty()) {
     return base::UTF8ToUTF16(model_config->menu_label());
@@ -1560,7 +1591,7 @@ std::u16string OmniboxContextMenuController::GetMenuLabelForModel(
 }
 
 ui::ImageModel OmniboxContextMenuController::GetIconForModel(
-    omnibox::ModelMode model) const {
+    omnibox::ModelKey model) const {
   if (base::FeatureList::IsEnabled(omnibox::kAimUseSearchboxConfigIconIds)) {
     const auto* model_config = GetModelConfig(model);
     if (model_config && model_config->has_icon() &&
@@ -1600,7 +1631,7 @@ ui::ImageModel OmniboxContextMenuController::GetIconForModel(
 }
 
 std::u16string OmniboxContextMenuController::GetTooltipForModel(
-    omnibox::ModelMode model) const {
+    omnibox::ModelKey model) const {
   if (!omnibox::IsContextMenuTooltipsInComposeboxEnabled()) {
     return std::u16string();
   }
@@ -1698,10 +1729,12 @@ OmniboxPopupUI* OmniboxContextMenuController::GetOmniboxPopupUI() const {
 }
 
 void OmniboxContextMenuController::SetActiveToolMode(
-    omnibox::ToolMode tool_mode) {
+    omnibox::ToolKey tool_mode) {
   if (auto* handler = GetContextualSearchboxHandler()) {
-    handler->SetActiveToolMode(tool_mode, /*is_set_by_aim=*/false);
-    handler->RecordToolSelectionAction(tool_mode);
+    handler->SetActiveToolMode(static_cast<omnibox::ToolMode>(tool_mode),
+                               /*is_set_by_aim=*/false);
+    handler->RecordToolSelectionAction(
+        static_cast<omnibox::ToolMode>(tool_mode));
   } else if (auto* context =
                  GetOrCreatePendingSearchboxContext(web_contents_.get())) {
     context->mode = tool_mode;
@@ -1709,10 +1742,12 @@ void OmniboxContextMenuController::SetActiveToolMode(
 }
 
 void OmniboxContextMenuController::SetActiveModelMode(
-    omnibox::ModelMode model_mode) {
+    omnibox::ModelKey model_mode) {
   if (auto* handler = GetContextualSearchboxHandler()) {
-    handler->SetActiveModelMode(model_mode, /*is_set_by_aim=*/false);
-    handler->RecordModelSelectionAction(model_mode);
+    handler->SetActiveModelMode(static_cast<omnibox::ModelMode>(model_mode),
+                                /*is_set_by_aim=*/false);
+    handler->RecordModelSelectionAction(
+        static_cast<omnibox::ModelMode>(model_mode));
   } else if (auto* context =
                  GetOrCreatePendingSearchboxContext(web_contents_.get())) {
     context->model = model_mode;
@@ -1907,13 +1942,13 @@ void OmniboxContextMenuController::ExecuteCommand(int id, int event_flags) {
 
       if (auto it = tool_for_command_id_.find(id);
           it != tool_for_command_id_.end()) {
-        const omnibox::ToolMode tool_mode = it->second;
+        const omnibox::ToolKey tool_mode = it->second;
         RecordContextMenuItemSelection(sliced_prefix, id);
         SetActiveToolMode(tool_mode);
 
         auto initial_state =
             omnibox_everywhere::mojom::ComposeboxInitialState::New();
-        initial_state->tool = tool_mode;
+        initial_state->tool = static_cast<omnibox::ToolMode>(tool_mode);
         OpenAiMode(OmniboxEditModel::AimActivation::kContextMenu,
                    std::move(initial_state));
         return;
@@ -1921,7 +1956,7 @@ void OmniboxContextMenuController::ExecuteCommand(int id, int event_flags) {
 
       if (auto it = model_for_command_id_.find(id);
           it != model_for_command_id_.end()) {
-        const omnibox::ModelMode model_mode = it->second;
+        const omnibox::ModelKey model_mode = it->second;
         RecordContextMenuItemSelection(sliced_prefix, id);
         SetActiveModelMode(model_mode);
         if (is_aim_popup_open) {
@@ -1934,7 +1969,7 @@ void OmniboxContextMenuController::ExecuteCommand(int id, int event_flags) {
 
         auto initial_state =
             omnibox_everywhere::mojom::ComposeboxInitialState::New();
-        initial_state->model = model_mode;
+        initial_state->model = static_cast<omnibox::ModelMode>(model_mode);
         OpenAiMode(OmniboxEditModel::AimActivation::kContextMenu,
                    std::move(initial_state));
         return;
@@ -2109,7 +2144,7 @@ bool OmniboxContextMenuController::IsCommandIdEnabled(int command_id) const {
 
   const auto& input_state =
       contextual_searchbox_handler->input_state_model()->GetInputState();
-  const omnibox::ToolMode aim_tool_mode = input_state.active_tool;
+  const omnibox::ToolKey aim_tool_mode = input_state.active_tool;
   // If `allowed_models` is empty, the `input_state` is uninitialized and we
   // fallback to a default limit of 10. Otherwise, we use the limit provided by
   // the `input_state` even if it is 0.
@@ -2128,7 +2163,7 @@ bool OmniboxContextMenuController::IsCommandIdEnabled(int command_id) const {
 
 bool OmniboxContextMenuController::IsCommandIdEnabledHelper(
     int command_id,
-    omnibox::ToolMode aim_tool_mode,
+    omnibox::ToolKey aim_tool_mode,
     const std::vector<contextual_search::FileInfo>& file_infos,
     int max_num_files,
     OmniboxPopupState popup_state) const {

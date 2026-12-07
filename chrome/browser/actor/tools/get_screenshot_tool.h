@@ -6,15 +6,14 @@
 #define CHROME_BROWSER_ACTOR_TOOLS_GET_SCREENSHOT_TOOL_H_
 
 #include <memory>
-#include <optional>
 #include <string>
 
 #include "base/memory/weak_ptr.h"
 #include "base/types/expected.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/tools/observation_delay_controller.h"
 #include "chrome/browser/actor/tools/tool.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/public/mojom/actor_types.mojom-forward.h"
 
 class GURL;
@@ -58,8 +57,6 @@ class GetScreenshotTool : public Tool {
   ActorSurfaceHandle GetTargetActorSurface() const override;
 
  private:
-  std::optional<mojom::ActionResultCode> CheckTargetPage() const;
-
   void OnScreenshotFetched(
       ToolResultCallback callback,
       base::expected<

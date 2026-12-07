@@ -7,6 +7,7 @@ import '//resources/cr_elements/cr_checkbox/cr_checkbox.js';
 import '//resources/cr_elements/cr_tabs/cr_tabs.js';
 
 import type {CrCheckboxElement} from '//resources/cr_elements/cr_checkbox/cr_checkbox.js';
+import {assertNotReachedCase} from '//resources/js/assert.js';
 import {EventTracker} from '//resources/js/event_tracker.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
@@ -31,6 +32,7 @@ import type {                                   //
              InternalsDataPayload,              //
              TriggerInvokeFromInternalsOptions, //
 } from '../glic_internals.mojom-webui.js';
+import {GlicFeature} from '../glic_provider_feature.mojom-webui.js';
 
 import {getCss} from './glic_internals_app.css.js';
 import {getHtml} from './glic_internals_app.html.js';
@@ -131,7 +133,7 @@ export class GlicInternalsAppElement extends CrLitElement {
 
   protected accessor data_: InternalsDataPayload|undefined;
   protected accessor invokePrompts_: string[] = [''];
-  protected accessor invokeAutoSubmit_: boolean = true;
+  private accessor invokeAutoSubmit_: boolean = true;
   protected accessor invokeFreOverride_: FreOverride = FreOverride.kUnspecified;
   protected accessor invokeFeatureMode_: FeatureMode = FeatureMode.kUnspecified;
   protected accessor invokeInvocationSource_: InvocationSource =
@@ -151,7 +153,7 @@ export class GlicInternalsAppElement extends CrLitElement {
   protected accessor invokePayloadUniversalCartMetadata_: string = '';
   protected accessor invokeFreCompletionWaitMode_: FreCompletionWaitMode =
       FreCompletionWaitMode.kDefault;
-  protected accessor invokeTakeScreenshot_: boolean = false;
+  private accessor invokeTakeScreenshot_: boolean = false;
   protected accessor invokeSupersedeIfInProgress_: boolean = false;
   protected accessor invokePublicKey_: string =
       'BFlvj1VrkwP8pxa1zSiJZzZ7yeMEO1DOPS' +
@@ -643,9 +645,9 @@ export class GlicInternalsAppElement extends CrLitElement {
       case ActuationEligibility.kEnterpriseWithoutManagement:
         return 'Enterprise account without management. Default pref disabled.';
       case ActuationEligibility.kProviderUnsupported:
-        return 'Provider unsupported';
+        return 'Not supported';
       default:
-        return 'unknown';
+        assertNotReachedCase(eligibility);
     }
   }
 
@@ -654,14 +656,17 @@ export class GlicInternalsAppElement extends CrLitElement {
     return GlicExperimentalTriggeringState[state] || 'Unknown';
   }
 
-  protected isActuationEligible_(): boolean {
-    return this.data_?.enablement?.actuationEligibility ===
-        ActuationEligibility.kEligible;
-  }
-
-  protected isGlicApiActuationEligible_(): boolean {
-    return this.data_?.enablement?.glicApiActuationEligibility ===
-        ActuationEligibility.kEligible;
+  // Returns the badge class for `eligibility`. A provider that doesn't support
+  // actuation is neutral, like the other unsupported sub-features.
+  protected getActuationEligibilityBadgeClass_(
+      eligibility: ActuationEligibility): string {
+    if (eligibility === ActuationEligibility.kEligible) {
+      return 'badge-success';
+    }
+    if (eligibility === ActuationEligibility.kProviderUnsupported) {
+      return 'badge-neutral';
+    }
+    return 'badge-error';
   }
 
   protected computeOverallStatus_(): {enabled: boolean, reason?: string} {
@@ -919,6 +924,7 @@ export class GlicInternalsAppElement extends CrLitElement {
       {
         label: 'User accepted actuation consent',
         value: this.data_.enablement.actuationIsConsented,
+        skipped: !this.isActuationSupported_(),
       },
       {
         label: 'Passed country filter',
@@ -1083,7 +1089,8 @@ export class GlicInternalsAppElement extends CrLitElement {
   protected onInvokeAuthSecretInput_(e: Event) {
     this.invokeAuthSecret_ = (e.target as HTMLInputElement).value;
   }
-  protected async onTriggerInvokeClick_() {
+  // Builds the invoke options from the Debug Controls tab.
+  private buildInvokeOptions_(): TriggerInvokeFromInternalsOptions {
     let surface: TriggerInvokeFromInternalsOptions['surface'];
     if (this.invokeSurfaceType_ === 'newTab') {
       surface = {newTab: {openInForeground: this.invokeOpenInForeground_}};
@@ -1092,7 +1099,8 @@ export class GlicInternalsAppElement extends CrLitElement {
     }
 
     let payload: TriggerInvokeFromInternalsOptions['payload'] = null;
-    if (this.invokeInvocationSource_ === InvocationSource.kUniversalCart) {
+    if (this.supportsClientInvoke_() &&
+        this.invokeInvocationSource_ === InvocationSource.kUniversalCart) {
       const bytes = this.invokePayloadUniversalCartMetadata_ ?
           Array.from(
               atob(this.invokePayloadUniversalCartMetadata_),
@@ -1115,7 +1123,7 @@ export class GlicInternalsAppElement extends CrLitElement {
       conversationSelection = {conversationId: this.invokeConversationId_};
     }
 
-    const options: TriggerInvokeFromInternalsOptions = {
+    return {
       invocationSource: this.invokeInvocationSource_,
       prompts: this.invokePrompts_.filter(prompt => prompt.length > 0),
       conversation: conversationSelection,
@@ -1129,7 +1137,7 @@ export class GlicInternalsAppElement extends CrLitElement {
       timeout: this.invokeTimeoutMs_ ?
           {microseconds: BigInt(Number(this.invokeTimeoutMs_) * 1000)} :
           null,
-      autoSubmit: this.invokeAutoSubmit_,
+      autoSubmit: this.autoSubmits_(),
       freOverride: this.invokeFreOverride_,
       waitForPanelOpen: this.invokeWaitForPanelOpen_,
       focusOnShow: this.invokeFocusOnShow_,
@@ -1143,18 +1151,22 @@ export class GlicInternalsAppElement extends CrLitElement {
           this.invokeSpecificTabsToShareIndices_ :
           null,
       actuationTarget: this.invokeActuationTarget_,
-      showPanel: this.invokeAutoSubmit_ ? this.invokeShowPanel_ : null,
+      showPanel: this.autoSubmits_() ? this.invokeShowPanel_ : null,
       payload: payload,
-      takeScreenshot: this.invokeTakeScreenshot_,
+      takeScreenshot: this.takesScreenshot_(),
       supersedeIfInProgress: this.invokeSupersedeIfInProgress_,
       headlessActuation: this.isTargetSurfaceSelected_() &&
-          this.invokeAutoSubmit_ && this.invokeHeadlessActuation_,
+          this.autoSubmits_() && this.invokeHeadlessActuation_,
       keyConfig: (this.invokePublicKey_ || this.invokeAuthSecret_) ? {
         publicKey: this.invokePublicKey_,
         authSecret: this.invokeAuthSecret_,
       } :
                                                                      null,
     };
+  }
+
+  protected async onTriggerInvokeClick_() {
+    const options = this.buildInvokeOptions_();
 
     const invocationSourceMap =
         InvocationSource as unknown as Record<number, string>;
@@ -1253,8 +1265,10 @@ export class GlicInternalsAppElement extends CrLitElement {
         return 'ChromeOS';
       case Platform.kAndroid:
         return 'Android';
-      default:
+      case Platform.kUnknown:
         return 'Unknown';
+      default:
+        assertNotReachedCase(platform);
     }
   }
 
@@ -1266,17 +1280,61 @@ export class GlicInternalsAppElement extends CrLitElement {
         return 'Phone';
       case FormFactor.kTablet:
         return 'Tablet';
-      default:
+      case FormFactor.kUnknown:
         return 'Unknown';
+      default:
+        assertNotReachedCase(formFactor);
     }
   }
 
-  protected isGeminiEnterprise_(): boolean {
+  private isGeminiEnterprise_(): boolean {
     return this.data_?.provider === GlicProviderType.kGeminiEnterprise;
   }
 
   protected getProviderName_(): string {
     return this.isGeminiEnterprise_() ? 'Gemini Enterprise' : 'Gemini';
+  }
+
+  // Whether the profile's provider supports `feature`. False until the data
+  // loads.
+  protected supportsFeature_(feature: GlicFeature): boolean {
+    return !!this.data_?.supportedFeatures.includes(feature);
+  }
+
+  // Whether the profile's provider supports actuation. False until the data
+  // loads.
+  protected isActuationSupported_(): boolean {
+    return !!this.data_ &&
+        this.data_.enablement.actuationEligibility !==
+        ActuationEligibility.kProviderUnsupported;
+  }
+
+  // Whether to enable the client invoke controls (prompts, auto submit, feature
+  // mode, FRE override, FRE completion wait mode, actuation target and the
+  // Universal Cart payload). False until the data loads.
+  // TODO(b/578011795): Enable them for Gemini Enterprise once its web client
+  // handles invoke.
+  protected supportsClientInvoke_(): boolean {
+    return !!this.data_ && !this.isGeminiEnterprise_();
+  }
+
+  // While the auto submit control is disabled, invokes don't auto submit. Show
+  // Panel and Use Headless Page follow this.
+  protected autoSubmits_(): boolean {
+    return this.supportsClientInvoke_() && this.invokeAutoSubmit_;
+  }
+
+  // Whether invokes take a test screenshot. Like `autoSubmits_()`, this ignores
+  // the checkbox while it's disabled.
+  protected takesScreenshot_(): boolean {
+    return this.supportsFeature_(
+               GlicFeature.kExperimentalTriggeringScreenshot) &&
+        this.invokeTakeScreenshot_;
+  }
+
+  // Whether to enable the guest URL preset controls.
+  protected supportsGuestUrlPresets_(): boolean {
+    return this.supportsFeature_(GlicFeature.kGuestUrlPresetControls);
   }
 
   protected getDebugSettingsData_():

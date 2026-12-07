@@ -39,6 +39,7 @@ struct GeicProviderInitOptions {
 
 struct GlicExperimentalTriggeringFeatureParams {
   std::string opt_in_url = "https://gemini.google.com/glic/intro?";
+  base::TimeDelta load_timeout = base::Seconds(10);
 };
 
 struct GlicPdfAutoOpenFeatureParams {
@@ -113,6 +114,44 @@ struct GlicTextSelectionContextMenuFeatureParams {
   bool auto_submit = false;
 };
 
+enum class WebActuationStringId {
+  kSublabel,
+  kSublabelLearnMoreAriaLabel,
+  kWhenOn1,
+  kWhenOn2,
+  kConsider1,
+  kConsider2,
+};
+
+enum class WebActuationAction {
+  kEnabled,
+  kDisabled,
+  kLearnMore,
+};
+
+struct GlicWebActuationOptionalSettings {
+  struct Consider2Links {
+    struct AriaLabels {
+      int safely_id = 0;
+      int unexpected_results_id = 0;
+    };
+
+    std::string safely_url;
+    std::string unexpected_results_url;
+    std::optional<AriaLabels> aria_labels;
+  };
+
+  // Whether `WebActuationStringId::kSublabel` expects placeholders ($1:
+  // `kSublabelLearnMoreAriaLabel`, $2: `IDS_SETTINGS_OPENS_IN_NEW_TAB`).
+  bool sublabel_has_aria_placeholders = false;
+  // Optional country-variant resource ID for
+  // `WebActuationStringId::kConsider2`.
+  std::optional<int> consider_2_country_variant_id;
+  // Present when `WebActuationStringId::kConsider2` expects link placeholders
+  // ($1/$2, and optionally $3/$4/$5 for accessible labels).
+  std::optional<Consider2Links> consider_2_links;
+};
+
 class GlicFreStore;
 // Provider-specific data for a profile's Glic surface. Feature code reads
 // values from here instead of checking which provider the profile uses.
@@ -169,14 +208,15 @@ class GlicProviderSpec {
   virtual std::string_view GetMetricsInfix() const = 0;
   // Whether browser web actuation (Actor) is supported for this provider.
   virtual bool IsActuationSupported() const = 0;
-  // Whether this provider requires NoWebview mode.
-  virtual bool RequiresNoWebview() const = 0;
   // Returns the guest URL before `GetLocalizedGuestURL()` appends `hl`, or an
   // empty GURL if none is configured.
   virtual GURL GetUnlocalizedGuestUrl(Profile* profile) const = 0;
   // Returns the localized guest URL to load for `profile`, or an empty GURL
   // if none is configured.
   virtual GURL GetGuestUrl(Profile* profile) const = 0;
+  // Rewrites a guest navigation URL to its side-panel equivalent if needed,
+  // or returns `url` unchanged (or an empty `GURL` if `url` is invalid).
+  virtual GURL CanonicalizeGuestNavigationUrl(const GURL& url) const = 0;
   // Returns the Gemini Enterprise-specific spec, or `nullptr` for non-Gemini
   // Enterprise providers. The pointee is owned by this `GlicProviderSpec` and
   // lives as long as it does.
@@ -260,6 +300,21 @@ class GlicProviderSpec {
   // restart. Returns false if `profile` is already latched to `target`.
   virtual bool CanSwitchToProvider(Profile& profile,
                                    GlicProvider target) const = 0;
+  // Returns the localized string resource ID for `key` in the Settings Web
+  // Actuation section for this provider.
+  virtual int GetWebActuationStringId(WebActuationStringId key) const = 0;
+  // Returns optional string IDs and links for the Settings Web Actuation
+  // section for this provider.
+  virtual GlicWebActuationOptionalSettings GetWebActuationOptionalSettings()
+      const = 0;
+  // Returns the learn-more URL for the Settings Web Actuation section for this
+  // provider.
+  virtual GURL GetWebActuationLearnMoreUrl() const = 0;
+  // Returns the static user-action name literal for `action` in the Settings
+  // Web Actuation section for this provider. The returned `std::string_view`
+  // must point to static-lifetime storage.
+  virtual std::string_view GetWebActuationAction(
+      WebActuationAction action) const = 0;
 
  private:
   // Implements `GetProviderKey()`.

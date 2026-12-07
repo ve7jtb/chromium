@@ -25,6 +25,7 @@ import {                             //
   ScreenshotEncryptionScheme,        //
   ScriptToolRejectionReason,         //
   ScrollToErrorReason,               //
+  SendTabToSelfErrorReason,          //
   TooltipImpressionType,             //
   WebClientMode,                     //
   WebUseCounter,                     //
@@ -47,7 +48,9 @@ import type {                                  //
              PanelOpeningData,                 //
              PanelState,                       //
              ScriptToolRejection,              //
+             ScriptToolRejectionDocument,      //
              ScrollToError,                    //
+             SendTabToSelfError,               //
              TabContextResult,                 //
              TabData,                          //
              UserConfirmationDialogRequest,    //
@@ -115,6 +118,135 @@ class ApiTests extends ApiTestFixtureBase {
     assertEquals(devices.length, 0);
   }
 
+  async testSendTabToSelfFeatureDisabled() {
+    assertDefined(this.host.getHostCapabilities);
+    const capabilities: Set<HostCapability> =
+        await this.host.getHostCapabilities();
+    assertFalse(capabilities.has(HostCapability.SEND_TAB_TO_SELF));
+    assertUndefined(this.host.sendTabToSelf);
+  }
+
+  async testSendTabToSelfCustomUrl() {
+    assertDefined(this.host.sendTabToSelf);
+    await this.host.sendTabToSelf({
+      targetDeviceGuid: 'device_guid_1',
+      url: 'https://www.example.com/article',
+      title: 'Example Article',
+    });
+    await this.host.sendTabToSelf({
+      targetDeviceGuid: 'device_guid_1',
+      url: 'https://www.example.com/untitled',
+    });
+  }
+
+  async testSendTabToSelfExplicitTabId() {
+    assertDefined(this.host.sendTabToSelf);
+    const tabId = (this.testParams as {tabId: string}).tabId;
+    await this.host.sendTabToSelf({
+      targetDeviceGuid: 'device_guid_1',
+      tabId,
+    });
+  }
+
+  private async assertSendTabToSelfError(
+      promise: Promise<void>,
+      expectedReason: SendTabToSelfErrorReason): Promise<void> {
+    let actualReason: SendTabToSelfErrorReason|undefined;
+    try {
+      await promise;
+    } catch (e) {
+      assertEquals((e as SendTabToSelfError).reasonType, 'sendTabToSelf');
+      actualReason = (e as SendTabToSelfError).reason;
+    }
+    assertEquals(actualReason, expectedReason);
+  }
+
+  async testSendTabToSelfRejectsErrors() {
+    assertDefined(this.host.sendTabToSelf);
+    const params = this.testParams as {
+      invalidUrlTabId: string,
+      otherProfileTabId?: string,
+    };
+
+    await this.assertSendTabToSelfError(
+        this.host.sendTabToSelf({
+          targetDeviceGuid: 'unknown_guid',
+          url: 'https://www.example.com/',
+        }),
+        SendTabToSelfErrorReason.TARGET_DEVICE_NOT_FOUND);
+
+    await this.assertSendTabToSelfError(
+        this.host.sendTabToSelf({
+          targetDeviceGuid: 'device_guid_1',
+          url: 'chrome://flags',
+        }),
+        SendTabToSelfErrorReason.INVALID_URL);
+
+    await this.assertSendTabToSelfError(
+        this.host.sendTabToSelf({
+          targetDeviceGuid: 'device_guid_1',
+          url: '',
+        }),
+        SendTabToSelfErrorReason.INVALID_URL);
+
+    await this.assertSendTabToSelfError(
+        this.host.sendTabToSelf({
+          targetDeviceGuid: 'device_guid_1',
+          url: 'not-a-url',
+        }),
+        SendTabToSelfErrorReason.INVALID_URL);
+
+    // Sending a tab navigated to an internal page (chrome://version) should
+    // reject with INVALID_URL.
+    await this.assertSendTabToSelfError(
+        this.host.sendTabToSelf({
+          targetDeviceGuid: 'device_guid_1',
+          tabId: params.invalidUrlTabId,
+        }),
+        SendTabToSelfErrorReason.INVALID_URL);
+
+    // Omitting both url and tabId should reject with INVALID_REQUEST.
+    await this.assertSendTabToSelfError(
+        this.host.sendTabToSelf({
+          targetDeviceGuid: 'device_guid_1',
+        }),
+        SendTabToSelfErrorReason.INVALID_REQUEST);
+
+    await this.assertSendTabToSelfError(
+        this.host.sendTabToSelf({
+          targetDeviceGuid: 'device_guid_1',
+          url: 'https://www.example.com/',
+          tabId: '1',
+        }),
+        SendTabToSelfErrorReason.INVALID_REQUEST);
+
+    await this.assertSendTabToSelfError(
+        this.host.sendTabToSelf({
+          targetDeviceGuid: 'device_guid_1',
+          tabId: '999999',
+        }),
+        SendTabToSelfErrorReason.TAB_NOT_FOUND);
+
+    if (params.otherProfileTabId) {
+      await this.assertSendTabToSelfError(
+          this.host.sendTabToSelf({
+            targetDeviceGuid: 'device_guid_1',
+            tabId: params.otherProfileTabId,
+          }),
+          SendTabToSelfErrorReason.TAB_NOT_FOUND);
+    }
+  }
+
+  async testSendTabToSelfModelNotReady() {
+    assertDefined(this.host.sendTabToSelf);
+    await this.assertSendTabToSelfError(
+        this.host.sendTabToSelf({
+          targetDeviceGuid: 'device_guid_1',
+          url: 'https://www.example.com/',
+        }),
+        SendTabToSelfErrorReason.MODEL_NOT_READY);
+  }
+
   async testRecordUseCounter() {
     assertDefined(this.host.getMetrics);
     const metrics = this.host.getMetrics();
@@ -157,34 +289,6 @@ class ApiTests extends ApiTestFixtureBase {
     // Second time:
     assertEquals(runCount, 1);
     assertEquals(url.searchParams.get('foobar'), '1');
-  }
-
-  async testNavigateToBadPage() {
-    const params = this.testParams as {step: string};
-    const url = new URL(window.location.href);
-
-    if (params.step === 'trigger_navigation') {
-      // A regular web page with no client.
-      url.pathname = '/test_data/page.html';
-      (async () => {
-        await sleep(100);
-        location.href = url.toString();
-      })();
-      return;
-    }
-
-    if (params.step === 'verify_fallback') {
-      assertEquals(url.pathname, '/glic/browser_tests/test.html');
-    }
-  }
-
-  async testNavigateToAboutBlank() {
-    // Navigation to about:blank will destroy this test client, so the code
-    // below will first allow this test function to return, and then navigate.
-    (async () => {
-      await sleep(100);
-      location.href = 'about:blank';
-    })();
   }
 
   async testPanelWillOpenBeforeClientReady() {
@@ -1782,8 +1886,6 @@ class ApiTests extends ApiTestFixtureBase {
     await observeSequence(this.host.panelActive()).waitForValue(false);
   }
 
-  async testNoWebUiLoader() {}
-
   async testGetPageMetadata() {
     assertDefined(this.host.getPageMetadata);
     assertDefined(this.host.getFocusedTabStateV2);
@@ -2294,47 +2396,70 @@ class ApiTests extends ApiTestFixtureBase {
 
   async testReportScriptToolRejections() {
     assertDefined(this.host.reportScriptToolRejections);
-    const rejections: ScriptToolRejection[] = [
+    const {tabId, documentId} = this.testParams;
+    const doc =
+        (toolNames: string[],
+         overrides: Partial<ScriptToolRejectionDocument> = {}) => ({
+          tabId,
+          documentId,
+          toolNames,
+          ...overrides,
+        });
+    this.host.reportScriptToolRejections(
+        null as unknown as ScriptToolRejection[]);
+    this.host.reportScriptToolRejections([]);
+    this.host.reportScriptToolRejections([
+      null as unknown as ScriptToolRejection,
+      // Out-of-range int32 reason must not wrap mod 2^32 in MojoJS.
+      {
+        reason: (2 ** 32 + 1) as ScriptToolRejectionReason,
+        documents: [doc(['wrappedReason'])],
+      },
       {
         reason: ScriptToolRejectionReason.SECURITY,
         documents: [
-          {
-            tabId: '1',
-            documentId: '00112233445566778899AABBCCDDEEFF',
-            toolNames: ['bookFlight', 'cancelOrder'],
-          },
+          // Malformed/all-zero tokens and invalid targeting must be dropped.
+          doc(['malformedToken'], {documentId: 'not-a-valid-token'}),
+          doc(['zeroToken'], {documentId: '0'.repeat(32)}),
+          doc(['missingTabId'], {tabId: undefined}),
+          doc(['wrongDocument'],
+              {documentId: '112233445566778899AABBCCDDEEFF00'}),
+          doc(['bookFlight', 'bookFlight', 'cancelOrder']),
         ],
-      },
-      {
-        reason: ScriptToolRejectionReason.THROTTLING,
-        documents: [],
       },
       {
         reason: ScriptToolRejectionReason.QUALITY,
         documents: [
-          {
-            tabId: 'invalid-tab-id',
-            documentId: '112233445566778899AABBCCDDEEFF00',
-            toolNames: ['searchCatalog'],
-          },
+          doc(['foo] were not used: spoofed', '\u202Eevil']),
+          doc(['searchCatalog', 'bad\nname', 123 as unknown as string],
+              {documentId: documentId.toLowerCase()}),
         ],
       },
       {
-        reason: ScriptToolRejectionReason.SCAN_PENDING,
-        documents: [
-          {
-            documentId: '2233445566778899AABBCCDDEEFF0011',
-            toolNames: ['checkStatus'],
-          },
-        ],
+        reason: ScriptToolRejectionReason.THROTTLING,
+        documents: [doc(['submitOrder'])],
       },
       {
         reason: ScriptToolRejectionReason.UNSPECIFIED,
-        documents: [],
+        documents: [doc(['unspecifiedTool'])],
       },
-    ];
-    this.host.reportScriptToolRejections(rejections);
-    this.host.reportScriptToolRejections([]);
+      {
+        reason: 99 as ScriptToolRejectionReason,
+        documents: [doc(['unknownReasonTool'])],
+      },
+      {
+        reason: ScriptToolRejectionReason.SCAN_PENDING,
+        documents: [doc(['checkStatus'])],
+      },
+    ]);
+    // Cross-call order-insensitive dedup + SCAN_PENDING -> SECURITY transition.
+    this.host.reportScriptToolRejections([{
+      reason: ScriptToolRejectionReason.SECURITY,
+      documents: [
+        doc(['cancelOrder', 'bookFlight']),
+        doc(['checkStatus']),
+      ],
+    }]);
   }
 
   async testScrollToFindsText() {
@@ -3183,10 +3308,6 @@ class ApiTests extends ApiTestFixtureBase {
   async testHibernateAllOnMemoryPressure() {}
 
   async testClientStorage() {
-    if (!this.testParams) {
-      assertUndefined(this.host.getClientStorage);
-      return;
-    }
     assertDefined(this.host.getClientStorage);
     const storage = this.host.getClientStorage();
     assertDefined(storage);
@@ -3701,10 +3822,6 @@ class ApiTestFailsToInitialize extends ApiTestFixtureBase {
     this.deferredSetUpClient();
   }
 
-  async testInitializeFailsWindowOpen() {
-    this.deferredSetUpClient();
-  }
-
   async testReload() {
     // First run.
     if (this.getTestParams().failWith === 'reloadAfterInitialize') {
@@ -3745,10 +3862,6 @@ class ApiTestFailsToInitialize extends ApiTestFixtureBase {
   // Skips the bootstrap as well. The test name "testNoBootstrap" is handled
   // specially.
   async testNoBootstrap() {}
-
-  async testInitializeTimesOut() {
-    await super.setUpClient();
-  }
 
   async testInitializeFails() {
     await super.setUpClient();
@@ -3819,12 +3932,14 @@ class DesktopOnlyApiTests extends ApiTests {
 
   async testGetActuationLocalityState() {
     assertDefined(this.host.getActuationLocalityState);
+    assertDefined(this.host.getPanelState);
     assertDefined(this.host.activateTab);
     assertDefined(this.host.detachPanel);
     const params = this.testParams as {tabAId: string, tabBId: string};
 
     const localitySeq = observeSequence<ActuationLocalityState>(
         this.host.getActuationLocalityState());
+    const panelStateSeq = observeSequence(this.host.getPanelState());
     try {
       // Step 0: Before RegisterConversation, locality is NOT_LOCAL even when an
       // ActorTask is running on tab A.
@@ -3852,26 +3967,45 @@ class DesktopOnlyApiTests extends ApiTests {
       assertEquals(reActivated.locality, ActuationLocality.ADJACENT_TAB);
       assertEquals(reActivated.actuationTabId, params.tabAId);
 
-      // Detaching into Floaty emits OTHER_LOCAL_TAB.
+      // Detaching into Floaty while tab A is active stays ADJACENT_TAB with no
+      // transient OTHER_LOCAL_TAB emission.
       this.host.detachPanel();
-      const floaty = await localitySeq.next();
-      assertEquals(floaty.locality, ActuationLocality.OTHER_LOCAL_TAB);
-      assertEquals(floaty.actuationTabId, params.tabAId);
+      await panelStateSeq.waitFor(
+          state =>
+              state !== undefined && state.kind === PanelStateKind.DETACHED);
+      const floatyCurrent =
+          this.host.getActuationLocalityState().getCurrentValue();
+      assertEquals(floatyCurrent?.locality, ActuationLocality.ADJACENT_TAB);
+      assertEquals(floatyCurrent?.actuationTabId, params.tabAId);
 
-      // Step 3: C++ starts task2 for the same conversation on tab B while task1
-      // is still paused on tab A; locality updates to tab B.
+      // Step 3: While in Floaty, C++ switches active tab to tab B ->
+      // OTHER_LOCAL_TAB; activateTab(tabAId) restores ADJACENT_TAB.
+      await this.advanceToNextStep();
+      const floatyOther = await localitySeq.next();
+      assertEquals(floatyOther.locality, ActuationLocality.OTHER_LOCAL_TAB);
+      assertEquals(floatyOther.actuationTabId, params.tabAId);
+
+      this.host.activateTab(params.tabAId);
+      const floatyBack = await localitySeq.next();
+      assertEquals(floatyBack.locality, ActuationLocality.ADJACENT_TAB);
+      assertEquals(floatyBack.actuationTabId, params.tabAId);
+
+      // Step 4: C++ starts task2 for the same conversation on background tab B
+      // while task1 is still paused on active tab A; locality updates to
+      // OTHER_LOCAL_TAB + tab B.
       await this.advanceToNextStep();
       const replaced = await localitySeq.next();
       assertEquals(replaced.locality, ActuationLocality.OTHER_LOCAL_TAB);
       assertEquals(replaced.actuationTabId, params.tabBId);
 
-      // Step 4: C++ stops task1 and closes tab B -> NOT_LOCAL.
+      // Step 5: C++ stops task1 and closes tab B -> NOT_LOCAL.
       await this.advanceToNextStep();
       const closed = await localitySeq.next();
       assertEquals(closed.locality, ActuationLocality.NOT_LOCAL);
       assertUndefined(closed.actuationTabId);
     } finally {
       localitySeq.unsubscribe();
+      panelStateSeq.unsubscribe();
     }
   }
 }

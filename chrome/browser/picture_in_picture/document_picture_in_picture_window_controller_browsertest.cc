@@ -20,6 +20,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/to_string.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
@@ -29,6 +30,7 @@
 #include "chrome/browser/chrome_content_browser_client.h"
 #include "chrome/browser/devtools/devtools_window_testing.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager_uma_helper.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -436,6 +438,16 @@ class DocumentPictureInPictureWindowControllerLifecycleTest
     ASSERT_TRUE(widget_activation_waiter.WaitForActivationState(true));
     EXPECT_TRUE(GetRenderWidgetHostView()->HasFocus());
   }
+
+  bool WaitForSuccessfulCreates(const base::HistogramTester& histograms,
+                                int count) {
+    return base::test::RunUntil([&] {
+      return histograms.GetBucketCount(
+                 "Media.DocumentPictureInPicture.CreateResult",
+                 PictureInPictureWindowManagerUmaHelper::
+                     DocumentPipCreateResult::kSuccess) == count;
+    });
+  }
 };
 
 class DocumentPictureInPictureWindowControllerRequestedSizeTest
@@ -621,7 +633,9 @@ IN_PROC_BROWSER_TEST_P(DocumentPictureInPictureWindowControllerLifecycleTest,
 // window before opening the new one.
 IN_PROC_BROWSER_TEST_P(DocumentPictureInPictureWindowControllerLifecycleTest,
                        CreateTwice) {
+  base::HistogramTester histogram_tester;
   LoadTabAndEnterPictureInPicture(browser());
+  ASSERT_TRUE(WaitForSuccessfulCreates(histogram_tester, 1));
 
   ASSERT_TRUE(window_controller()->GetWebContents());
   ASSERT_TRUE(window_controller()->GetChildWebContents());
@@ -646,6 +660,40 @@ IN_PROC_BROWSER_TEST_P(DocumentPictureInPictureWindowControllerLifecycleTest,
   EXPECT_TRUE(GetRenderWidgetHostView()->IsShowing());
   ExpectPipWindowVisibleAndFocused();
   ExpectPipWindowOwner();
+  ASSERT_TRUE(WaitForSuccessfulCreates(histogram_tester, 2));
+  histogram_tester.ExpectBucketCount(
+      "Media.DocumentPictureInPicture.CreateResult",
+      PictureInPictureWindowManagerUmaHelper::DocumentPipCreateResult::kAttempt,
+      2);
+  histogram_tester.ExpectBucketCount(
+      "Media.DocumentPictureInPicture.CreateResult",
+      PictureInPictureWindowManagerUmaHelper::DocumentPipCreateResult::kSuccess,
+      2);
+  histogram_tester.ExpectTotalCount(
+      "Media.DocumentPictureInPicture.CreateResult", 4);
+}
+
+// Opening a window records one attempt and one successful create result.
+IN_PROC_BROWSER_TEST_P(DocumentPictureInPictureWindowControllerLifecycleTest,
+                       RecordsCreateResult) {
+  base::HistogramTester histogram_tester;
+  LoadTabAndEnterPictureInPicture(browser());
+
+  ASSERT_TRUE(WaitForSuccessfulCreates(histogram_tester, 1));
+  content::WebContentsDestroyedWatcher destroyed_watcher(
+      window_controller()->GetChildWebContents());
+  window_controller()->Close(/*should_pause_video=*/true);
+  destroyed_watcher.Wait();
+  histogram_tester.ExpectBucketCount(
+      "Media.DocumentPictureInPicture.CreateResult",
+      PictureInPictureWindowManagerUmaHelper::DocumentPipCreateResult::kAttempt,
+      1);
+  histogram_tester.ExpectBucketCount(
+      "Media.DocumentPictureInPicture.CreateResult",
+      PictureInPictureWindowManagerUmaHelper::DocumentPipCreateResult::kSuccess,
+      1);
+  histogram_tester.ExpectTotalCount(
+      "Media.DocumentPictureInPicture.CreateResult", 2);
 }
 
 // Tests closing the document picture-in-picture window.
@@ -1550,7 +1598,7 @@ IN_PROC_BROWSER_TEST_P(
                    ->IsPictureInPictureForceTucked());
 
   base::test::TestFuture<base::OnceClosure> picker_shown;
-  ui::SelectFileDialog::SetFactory(
+  ui::ScopedSetSelectFileDialogFactory dialog_factory(
       std::make_unique<TuckingTestSelectFileDialogFactory>(
           picker_shown.GetCallback()));
 
@@ -1570,7 +1618,6 @@ IN_PROC_BROWSER_TEST_P(
   EXPECT_TRUE(result.ExtractError().find("aborted") != std::string::npos)
       << result;
 
-  ui::SelectFileDialog::SetFactory(nullptr);
 
   // The pip window should be tucked once, and now it's back to non-tucked
   // state.

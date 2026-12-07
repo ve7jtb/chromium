@@ -30,6 +30,7 @@
 #include "components/performance_manager/public/resource_attribution/page_context.h"
 #include "components/performance_manager/public/user_tuning/prefs.h"
 #include "components/prefs/pref_service.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 
 namespace {
@@ -139,9 +140,10 @@ void PerformanceInterventionButtonController::OnTabStripModelChanged(
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
   if (selection.active_tab_changed()) {
+    tabs::TabInterface* const new_tab = selection.new_state.active_tab();
     std::optional<resource_attribution::PageContext> current_page_context =
         resource_attribution::PageContext::FromWebContents(
-            selection.new_contents);
+            new_tab ? new_tab->GetContents() : nullptr);
 
     if (!current_page_context.has_value()) {
       return;

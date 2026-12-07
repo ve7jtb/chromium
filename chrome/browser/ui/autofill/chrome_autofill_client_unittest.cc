@@ -7,12 +7,14 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/containers/flat_set.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/test/gmock_callback_support.h"
 #include "base/test/mock_callback.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
@@ -76,6 +78,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/security_state/core/security_state.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -112,6 +115,7 @@
 #include "chrome/browser/ui/android/autofill/autofill_snackbar_type.h"
 #include "chrome/browser/ui/android/autofill/email_verification_bottom_sheet_bridge.h"
 #include "components/autofill/core/browser/payments/autofill_save_card_ui_info.h"
+#include "components/autofill/core/browser/ui/autofill_ai/entity_attribute_update_details.h"
 #include "components/autofill/core/browser/ui/autofill_tapjacking_protector.h"
 #include "components/autofill/core/browser/ui/mock_autofill_tapjacking_protector.h"
 #include "ui/android/window_android.h"
@@ -120,8 +124,6 @@
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_keyed_service_factory.h"
 #include "chrome/browser/actor/actor_keyed_service_fake.h"
-#include "chrome/browser/actor/actor_surface.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_task_options.h"
@@ -145,6 +147,8 @@
 #include "chrome/browser/ui/hats/mock_hats_service.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile_manager.h"
+#include "components/actor/core/actor_surface.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/task_source_info.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/tabs/public/tab_interface.h"
@@ -886,12 +890,13 @@ TEST_F(ChromeAutofillClientTestWithMockWindow,
   EXPECT_TRUE(client()->IsTabInActorMode());
 }
 
-class ChromeAutofillClientActorTaskSourceTest
+class ChromeAutofillClientActorCriticalActionLoggingTest
     : public ChromeAutofillClientTestWithMockWindow {
  protected:
-  // Starts a task created by `source_info`, adds it to the tab and notifies
-  // the client about the task state.
-  void StartTaskOnTab(const actor::TaskSourceInfo& source_info) {
+  // Starts a task with `source_info` and `options`, adds it to the tab, and
+  // notifies the client about the task state.
+  void StartTaskOnTab(const actor::TaskSourceInfo& source_info,
+                      actor::ActorTaskOptions options = {}) {
     auto* actor_service = static_cast<actor::ActorKeyedServiceFake*>(
         actor::ActorKeyedService::Get(profile()));
     ASSERT_TRUE(actor_service);
@@ -903,7 +908,7 @@ class ChromeAutofillClientActorTaskSourceTest
         .Times(::testing::AnyNumber());
 
     actor::TaskId task_id =
-        actor_service->CreateTaskWithSourceInfoForTesting(source_info);
+        actor_service->CreateTaskForTesting(source_info, std::move(options));
     actor::ActorTask* task = actor_service->GetTask(task_id);
     ASSERT_TRUE(task);
     actor_service->GetSurfaceRegistry().OnTabCreated(mock_tab_interface());
@@ -918,29 +923,43 @@ class ChromeAutofillClientActorTaskSourceTest
   }
 };
 
-// Tests that `OnActorTaskStateChange()` marks a Glic task's source as
-// supported, so that its fills are logged as critical actions.
-TEST_F(ChromeAutofillClientActorTaskSourceTest,
-       OnActorTaskStateChange_GlicTaskSourceIsSupported) {
+// Tests that `OnActorTaskStateChange()` marks a Glic task as one whose fills
+// are logged as critical actions.
+TEST_F(ChromeAutofillClientActorCriticalActionLoggingTest,
+       OnActorTaskStateChange_GlicTaskLogsCriticalActions) {
   StartTaskOnTab(actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
                                        "conversation-123"));
 
   ASSERT_TRUE(active_actor_task());
-  EXPECT_TRUE(active_actor_task()->critical_action_logger_supports_task_source);
+  EXPECT_TRUE(active_actor_task()->should_log_critical_actions);
 }
 
-// Tests that `OnActorTaskStateChange()` marks a non-Glic task's source as
-// unsupported, so that its fills are not logged as critical actions, while the
-// tab stays in actor mode.
-TEST_F(ChromeAutofillClientActorTaskSourceTest,
-       OnActorTaskStateChange_NonGlicTaskSourceIsNotSupported) {
+// Tests that `OnActorTaskStateChange()` marks a task from an unsupported
+// source (e.g. a non-Glic task) as one whose fills are not logged as critical
+// actions, while the tab stays in actor mode.
+TEST_F(ChromeAutofillClientActorCriticalActionLoggingTest,
+       OnActorTaskStateChange_UnsupportedTaskSourceDoesNotLogCriticalActions) {
   StartTaskOnTab(actor::TaskSourceInfo(
       actor::TaskSourceInfo::Client::kExperimentalActor, std::nullopt));
 
   ASSERT_TRUE(active_actor_task());
-  EXPECT_FALSE(
-      active_actor_task()->critical_action_logger_supports_task_source);
+  EXPECT_FALSE(active_actor_task()->should_log_critical_actions);
   EXPECT_TRUE(client()->IsTabInActorMode());
+}
+
+// Tests that `OnActorTaskStateChange()` marks a Glic task that skips history
+// recording as one whose fills are not logged as critical actions.
+TEST_F(
+    ChromeAutofillClientActorCriticalActionLoggingTest,
+    OnActorTaskStateChange_SkipHistoryRecordingDisablesCriticalActionLogging) {
+  actor::ActorTaskOptions options;
+  options.skip_history_recording = true;
+  StartTaskOnTab(actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
+                                       "conversation-123"),
+                 std::move(options));
+
+  ASSERT_TRUE(active_actor_task());
+  EXPECT_FALSE(active_actor_task()->should_log_critical_actions);
 }
 
 // Tests that `OnActorTaskStateChange()` on a page without a tab (a headless
@@ -989,42 +1008,6 @@ TEST_F(ChromeAutofillClientTestWithMockWindow,
       headless_task_id);
   EXPECT_EQ(client()->GetActorAutofillManager()->active_actor_task()->task_id,
             tab_task_id);
-}
-
-// Test that `actor::ActorTaskOptions::skip_history_recording` is forwarded to
-// `ActorAutofillManager::ActorTaskInfo::skip_history_recording`.
-TEST_F(ChromeAutofillClientTestWithMockWindow,
-       OnActorTaskStateChange_PropagatesSkipHistoryRecording) {
-  actor::ActorKeyedServiceFake* actor_service =
-      static_cast<actor::ActorKeyedServiceFake*>(
-          actor::ActorKeyedService::Get(profile()));
-  ASSERT_TRUE(actor_service);
-
-  MockContentAutofillDriver* mock_driver = (*driver_injector_)[web_contents()];
-  ASSERT_TRUE(mock_driver);
-  EXPECT_CALL(*mock_driver, TriggerFormExtractionInAllFrames)
-      .Times(::testing::AnyNumber());
-
-  actor::ActorTaskOptions options;
-  options.skip_history_recording = true;
-  actor::TaskId task_id = actor_service->CreateTaskForTesting(
-      actor::TestTaskSourceInfo(), std::move(options));
-  actor::ActorTask* task = actor_service->GetTask(task_id);
-  ASSERT_TRUE(task);
-
-  actor_service->GetSurfaceRegistry().OnTabCreated(mock_tab_interface());
-  task->AddTab(mock_tab_interface().GetHandle(),
-               /*stop_task_on_detach=*/true, base::DoNothing());
-
-  actor_service->NotifyTaskStateChanged(*task);
-  EXPECT_TRUE(client()->IsTabInActorMode());
-  ASSERT_TRUE(client()->GetActorAutofillManager());
-  ASSERT_TRUE(
-      client()->GetActorAutofillManager()->active_actor_task().has_value());
-  EXPECT_TRUE(client()
-                  ->GetActorAutofillManager()
-                  ->active_actor_task()
-                  ->skip_history_recording);
 }
 
 #endif  //  !BUILDFLAG(IS_ANDROID)
@@ -1176,6 +1159,100 @@ TEST_F(ChromeAutofillClientTest,
   EXPECT_FALSE(client()->IsAutofillEnabled());
 }
 
+// Tests that IsAutofillEnabled returns true if only offers and loyalty cards
+// are enabled, and false once they are blocked.
+TEST_F(ChromeAutofillClientTest,
+       IsAutofillEnabled_OnlyOffersAndLoyaltyCardsEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kAutofillEnableOffersAndLoyaltyCardsSettings},
+      {features::kAutofillEnableAutofillSettingsEnterprisePolicy});
+  NavigateAndCommit(GURL("https://example.com"));
+
+  // Disable profile and payments so IsAutofillEnabled depends on offers and
+  // loyalty cards.
+  profile()->GetPrefs()->SetBoolean(prefs::kAutofillProfileEnabled, false);
+  profile()->GetPrefs()->SetBoolean(prefs::kAutofillCreditCardEnabled, false);
+  profile()->GetPrefs()->SetBoolean(
+      prefs::kAutofillOffersAndLoyaltyCardsEnabled, true);
+  EXPECT_TRUE(client()->IsAutofillEnabled());
+
+  // The user turns off offers and loyalty cards.
+  profile()->GetPrefs()->SetBoolean(
+      prefs::kAutofillOffersAndLoyaltyCardsEnabled, false);
+  EXPECT_FALSE(client()->IsAutofillEnabled());
+}
+
+// Tests that IsAutofillEnabled returns false if offers and loyalty cards are
+// blocked by the legacy AutofillCreditCardEnabled policy.
+TEST_F(ChromeAutofillClientTest,
+       IsAutofillEnabled_OffersAndLoyaltyCardsBlockedByCreditCardPolicy) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kAutofillEnableOffersAndLoyaltyCardsSettings},
+      {features::kAutofillEnableAutofillSettingsEnterprisePolicy});
+  NavigateAndCommit(GURL("https://example.com"));
+
+  profile()->GetPrefs()->SetBoolean(prefs::kAutofillProfileEnabled, false);
+  profile()->GetPrefs()->SetBoolean(
+      prefs::kAutofillOffersAndLoyaltyCardsEnabled, true);
+  profile()->GetTestingPrefService()->SetManagedPref(
+      prefs::kAutofillCreditCardEnabled, base::Value(false));
+
+  EXPECT_FALSE(client()->IsAutofillEnabled());
+}
+
+// Tests that IsAutofillEnabled returns false if offers and loyalty cards are
+// blocked by the AutofillSettings policy.
+TEST_F(ChromeAutofillClientTest,
+       IsAutofillEnabled_OffersAndLoyaltyCardsBlockedByAutofillSettingsPolicy) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kAutofillEnableOffersAndLoyaltyCardsSettings,
+       features::kAutofillEnableAutofillSettingsEnterprisePolicy},
+      {});
+  NavigateAndCommit(GURL("https://example.com"));
+
+  profile()->GetPrefs()->SetBoolean(prefs::kAutofillProfileEnabled, false);
+  profile()->GetPrefs()->SetBoolean(prefs::kAutofillCreditCardEnabled, false);
+  profile()->GetPrefs()->SetBoolean(
+      prefs::kAutofillOffersAndLoyaltyCardsEnabled, true);
+
+  // Block the Autofill AI types, so that IsAutofillEnabled depends on offers
+  // and loyalty cards.
+  profile()->GetPrefs()->Set(prefs::kAutofillTypesBlocked,
+                             base::test::ParseJson(
+                                 R"([{"url_pattern": "https://example.com",
+               "blocked_types": ["identity_docs", "travel", "shopping"]}])"));
+  EXPECT_TRUE(client()->IsAutofillEnabled());
+
+  profile()->GetPrefs()->Set(prefs::kAutofillTypesBlocked,
+                             base::test::ParseJson(
+                                 R"([{"url_pattern": "https://example.com",
+               "blocked_types": ["identity_docs", "travel", "shopping",
+                                 "deals_and_rewards"]}])"));
+  EXPECT_FALSE(client()->IsAutofillEnabled());
+}
+
+// Tests that IsAutofillEnabled does not consider offers and loyalty cards when
+// kAutofillEnableOffersAndLoyaltyCardsSettings is disabled, since they are
+// controlled by the payments pref.
+TEST_F(ChromeAutofillClientTest,
+       IsAutofillEnabled_OffersAndLoyaltyCardsGatedBySettingsFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {}, {features::kAutofillEnableOffersAndLoyaltyCardsSettings,
+           features::kAutofillEnableAutofillSettingsEnterprisePolicy});
+  NavigateAndCommit(GURL("https://example.com"));
+
+  profile()->GetPrefs()->SetBoolean(prefs::kAutofillProfileEnabled, false);
+  profile()->GetPrefs()->SetBoolean(prefs::kAutofillCreditCardEnabled, false);
+  profile()->GetPrefs()->SetBoolean(
+      prefs::kAutofillOffersAndLoyaltyCardsEnabled, true);
+
+  EXPECT_FALSE(client()->IsAutofillEnabled());
+}
+
 TEST_F(ChromeAutofillClientTest, GetAffiliationService) {
   EXPECT_EQ(AffiliationServiceFactory::GetForProfile(profile()),
             client()->GetAffiliationService());
@@ -1231,7 +1308,10 @@ class MockEmailVerificationBottomSheetBridge
 
   MOCK_METHOD(void,
               ShowJavaBottomSheet,
-              (const std::u16string& title, const std::u16string& description),
+              (const std::u16string& title,
+               const std::u16string& description,
+               int link_start,
+               int link_end),
               (override));
   MOCK_METHOD(void, HideJavaBottomSheet, (), (override));
 };
@@ -1266,7 +1346,8 @@ class MockAutofillAiAttributionVerificationSheetBridge
 
   MOCK_METHOD(void,
               RequestShowContent,
-              (AutofillClient::AutofillAiVerificationDecisionCallback),
+              (const std::vector<EntityAttributeUpdateDetails>&,
+               AutofillClient::AutofillAiVerificationDecisionCallback),
               (override));
 };
 
@@ -1280,12 +1361,16 @@ TEST_F(ChromeAutofillClientTest,
   test_api(*client()).set_autofill_ai_attribution_verification_sheet_bridge(
       std::move(mock_bridge));
 
-  EXPECT_CALL(*bridge_ptr, RequestShowContent)
-      .WillOnce(
-          [](AutofillClient::AutofillAiVerificationDecisionCallback callback) {
-            std::move(callback).Run(
-                AutofillClient::AutofillAiVerificationDecision::kConfirm);
-          });
+  const EntityInstance entity = test::GetPassportEntityInstance(
+      {.record_type = EntityInstance::RecordType::kPersonalContext});
+  const std::vector<EntityAttributeUpdateDetails> expected_attributes =
+      EntityAttributeUpdateDetails::GetUpdatedAttributesDetails(
+          entity, /*old_entity=*/std::nullopt, client()->GetAppLocale());
+  ASSERT_FALSE(expected_attributes.empty());
+
+  EXPECT_CALL(*bridge_ptr, RequestShowContent(expected_attributes, _))
+      .WillOnce(base::test::RunOnceCallback<1>(
+          AutofillClient::AutofillAiVerificationDecision::kConfirm));
 
   base::MockCallback<AutofillClient::AutofillAiVerificationDecisionCallback>
       decision_cb;
@@ -1293,9 +1378,7 @@ TEST_F(ChromeAutofillClientTest,
               Run(AutofillClient::AutofillAiVerificationDecision::kConfirm));
 
   client()->ShowAutofillAiAttributionVerification(
-      test::GetPassportEntityInstance(
-          {.record_type = EntityInstance::RecordType::kPersonalContext}),
-      GURL("https://mail.google.com/mail/u/0/#inbox/1"),
+      entity, GURL("https://mail.google.com/mail/u/0/#inbox/1"),
       gfx::RectF(0, 0, 10, 10), decision_cb.Get());
 }
 

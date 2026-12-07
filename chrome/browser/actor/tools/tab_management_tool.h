@@ -8,11 +8,11 @@
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/tools/tool.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
 #include "chrome/browser/actor/tools/tool_request.h"
 #include "chrome/browser/tab_list/tab_list_interface_observer.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 
 class BrowserWindowInterface;
@@ -43,7 +43,7 @@ class TabManagementTool : public Tool, public TabListInterfaceObserver {
 
   // actor::Tool:
   void Validate(DeprecatedToolCallback callback) override;
-  void Invoke(DeprecatedToolCallback callback) override;
+  void Invoke(ToolResultCallback callback) override;
   std::string DebugString() const override;
   std::string JournalEvent() const override;
   std::unique_ptr<ObservationDelayController> GetObservationDelayer(
@@ -70,14 +70,14 @@ class TabManagementTool : public Tool, public TabListInterfaceObserver {
  private:
   void CreateTab(TabListInterface* tab_list);
   void ActivateTab(TabListInterface* tab_list);
-  void CloseTab();
+  void CloseTab(TabListInterface* tab_list);
 
   // Called when the browser with `window_id_` has closed.
   void OnBrowserDidClose(BrowserWindowInterface* browser);
 
   Action action_;
 
-  DeprecatedToolCallback callback_;
+  ToolResultCallback callback_;
 
   // Used for activate or close action. For the create action, this will be
   // updated to the newly created tab after `Invoke()` is called.

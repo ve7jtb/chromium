@@ -39,12 +39,12 @@ class Conversation {
   // Sends user text, context, or tool messages to the model.
   virtual void SendTextInput(const std::string& text) = 0;
 
-  // Sends an active-tab page context update (either shared tab metadata +
-  // optional content, or a restricted-page marker) to the model.
+  // Sends a page context update (shared tab context, restricted-page marker, or
+  // cleared context) to the model.
   virtual void SendContextUpdate(PageContextUpdate update) = 0;
 
-  // Invoked when the page the session is operating on has changed, and so the
-  // conversation's page context may be stale.
+  // Invoked when the page the session is operating on has changed, so any
+  // previously sent page context is stale and must be cleared.
   virtual void OnPageContextInvalidated() = 0;
 
   // Mutes or unmutes the user's microphone in TTC (as opposed to the OS or
@@ -61,6 +61,17 @@ class Conversation {
       base::RepeatingCallback<void(base::span<const int16_t> pcm_data,
                                    const media::AudioParameters& params)>;
   virtual void SetHotlAudioSink(HotlAudioSinkCallback sink) = 0;
+
+  // Copies captured microphone PCM frames to `tap` in addition to sending them
+  // to the TTC model backend (for example, for on-device speech recognition).
+  // Yields to SetHotlAudioSink(): while a HOTL sink is active, `tap` receives
+  // nothing. Only one tap may be registered at a time; callers must clear an
+  // active tap with a null callback before registering another. Calling Stop()
+  // also clears the tap.
+  using AudioCaptureTapCallback =
+      base::RepeatingCallback<void(base::span<const int16_t> pcm_data,
+                                   const media::AudioParameters& params)>;
+  virtual void SetAudioCaptureTap(AudioCaptureTapCallback tap) = 0;
 
   // Returns the journal for recording events in this session.
   virtual SessionJournal& GetJournal() = 0;

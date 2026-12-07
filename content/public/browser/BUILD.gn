@@ -717,6 +717,7 @@ source_set("browser_sources") {
       "native_event_processor_observer_mac.h",
       "native_event_processor_observer_mac.mm",
       "remote_cocoa.h",
+      "web_contents_view_delegate_mac.mm",
     ]
   }
 
@@ -726,6 +727,7 @@ source_set("browser_sources") {
 
   if (is_win) {
     sources += [ "ax_inspect_factory_win.cc" ]
+    deps += [ "//components/app_launch_prefetch" ]
   }
 
   if (use_atk) {

@@ -16,8 +16,6 @@
 #include "ash/accessibility/accessibility_event_handler_manager.h"
 #include "ash/ash_export.h"
 #include "ash/constants/ash_features.h"
-#include "ash/metrics/login_unlock_throughput_recorder.h"
-#include "ash/metrics/unlock_throughput_recorder.h"
 #include "ash/public/cpp/auth/active_session_auth_controller.h"
 #include "ash/public/cpp/session/session_observer.h"
 #include "ash/public/cpp/shelf_types.h"
@@ -32,11 +30,11 @@
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/scoped_observation_traits.h"
-#include "chromeos/ui/frame/multitask_menu/multitask_menu_nudge_controller.h"
 #include "ui/aura/window.h"
 #include "ui/base/mojom/menu_source_type.mojom-forward.h"
 #include "ui/display/screen.h"
 #include "ui/events/event_target.h"
+#include "ui/gfx/image/image_skia.h"
 #include "ui/wm/core/cursor_manager.h"
 #include "ui/wm/public/activation_change_observer.h"
 
@@ -64,7 +62,6 @@ class NativeDisplayDelegate;
 }  // namespace display
 
 namespace gfx {
-class ImageSkia;
 class Point;
 }  // namespace gfx
 
@@ -199,6 +196,7 @@ class MruWindowTracker;
 class MultiDeviceNotificationPresenter;
 class MultiDisplayMetricsController;
 class MultiUserWindowManager;
+class MultitaskMenuNudgeDelegateAsh;
 class NearbyShareControllerImpl;
 class NearbyShareDelegate;
 class NightLightControllerImpl;
@@ -265,6 +263,7 @@ class ToplevelWindowEventHandler;
 class ClipboardImageModelFactory;
 class ClipboardHistoryControllerImpl;
 class TouchDevicesController;
+class UnlockThroughputRecorder;
 class UserEducationController;
 class UserMetricsRecorder;
 class VideoActivityNotifier;
@@ -1111,8 +1110,7 @@ class ASH_EXPORT Shell : public SessionObserver,
   std::unique_ptr<MultiDeviceNotificationPresenter>
       multidevice_notification_presenter_;
   std::unique_ptr<MultiUserWindowManager> multi_user_window_manager_;
-  std::unique_ptr<chromeos::MultitaskMenuNudgeController::Delegate>
-      multitask_menu_nudge_delegate_;
+  std::unique_ptr<MultitaskMenuNudgeDelegateAsh> multitask_menu_nudge_delegate_;
   std::unique_ptr<NearbyShareControllerImpl> nearby_share_controller_;
   std::unique_ptr<NearbyShareDelegate> nearby_share_delegate_;
   std::unique_ptr<ParentAccessController> parent_access_controller_;

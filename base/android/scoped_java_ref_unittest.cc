@@ -4,13 +4,18 @@
 
 #include "base/android/scoped_java_ref.h"
 
+#include <sys/prctl.h>
+
+#include <array>
 #include <iterator>
+#include <string>
 #include <type_traits>
 #include <vector>
 
 #include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/compiler_specific.h"
+#include "base/threading/simple_thread.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/jni_zero/system_jni/Integer_shared_jni.h"
 
@@ -255,13 +260,33 @@ TEST_F(ScopedJavaRefTest, RefCounts) {
       ScopedJavaLocalRef<jstring> str5;
       str5 = ScopedJavaLocalRef<jstring>(str2);
       EXPECT_EQ(2, g_local_refs);
+      // Move-reassigning over a live ref should immediately delete the old ref.
+      str5 = ScopedJavaLocalRef<jstring>(env, str2);
+      EXPECT_EQ(2, g_local_refs);
+      str5.Reset(str2);
+      EXPECT_EQ(2, g_local_refs);
+      str5.Reset();
+      EXPECT_EQ(1, g_local_refs);
+      EXPECT_FALSE(str5);
     }
     EXPECT_EQ(1, g_local_refs);
+    // Self-copy and self-move assignment should preserve the reference.
+    str2 = *&str2;
+    EXPECT_EQ(1, g_local_refs);
+    EXPECT_TRUE(str2);
+    str2 = std::move(*&str2);
+    EXPECT_EQ(1, g_local_refs);
+    EXPECT_TRUE(str2);
     str2.Reset();
     EXPECT_EQ(0, g_local_refs);
+    global_str = std::move(*&global_str);
+    EXPECT_EQ(2, g_global_refs);
+    EXPECT_TRUE(global_str);
     global_str.Reset();
     EXPECT_EQ(1, g_global_refs);
     ScopedJavaGlobalRef<jobject> global_obj2(global_obj);
+    EXPECT_EQ(2, g_global_refs);
+    global_obj2 = ScopedJavaGlobalRef<jobject>(env, global_obj);
     EXPECT_EQ(2, g_global_refs);
   }
 
@@ -470,6 +495,57 @@ TEST_F(JArrayViewTest, RangeBasedFor) {
     EXPECT_EQ(element, primitive_array_members_[i++]);
   }
   EXPECT_EQ(i, array_len_);
+}
+
+namespace {
+
+NOINLINE JNIEnv* CallAttachCurrentThreadOutOfLine() {
+  return AttachCurrentThread();
+}
+
+// NOINLINE prevents [[gnu::const]] GetThreadEnvRaw() and AssumeThreadEnv() from
+// being CSE'd across detach calls within WorkerThread::Run().
+NOINLINE void VerifyThreadEnvOnAttachedThread() {
+  ASSERT_NE(jni_zero::internal::GetThreadEnvRaw(), 0u);
+  JNIEnv* env = jni_zero::internal::GetThreadEnv();
+  EXPECT_EQ(env, CallAttachCurrentThreadOutOfLine());
+  jni_zero::internal::AssumeThreadEnv(env);
+  EXPECT_EQ(env, AttachCurrentThread());
+  EXPECT_EQ("ok", ConvertJavaStringToUTF8(ConvertUTF8ToJavaString(env, "ok")));
+}
+
+std::string GetOsThreadName() {
+  std::array<char, 16> name = {};
+  EXPECT_EQ(0, prctl(PR_GET_NAME, name.data()));
+  return name.data();
+}
+
+}  // namespace
+
+TEST(JniThreadEnvTest, AttachAndDetachReattachPreservesThreadName) {
+  VerifyThreadEnvOnAttachedThread();
+
+  class WorkerThread : public SimpleThread {
+   public:
+    WorkerThread() : SimpleThread("JniWorker") {}
+    void Run() override {
+      std::string initial_name = GetOsThreadName();
+      EXPECT_EQ("JniWorker", initial_name);
+      VerifyThreadEnvOnAttachedThread();
+      EXPECT_EQ(initial_name, GetOsThreadName());
+      jni_zero::DetachCurrentThread();
+      VerifyThreadEnvOnAttachedThread();
+      EXPECT_EQ(initial_name, GetOsThreadName());
+      // Detaching directly via JavaVM leaves g_did_attach set; re-attaching
+      // must still succeed.
+      ASSERT_EQ(JNI_OK, jni_zero::GetVM()->DetachCurrentThread());
+      VerifyThreadEnvOnAttachedThread();
+      jni_zero::DetachCurrentThread();
+    }
+  };
+  WorkerThread worker;
+  worker.Start();
+  worker.Join();
 }
 
 }  // namespace android

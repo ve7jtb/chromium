@@ -2,7 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#import <atomic>
+#import <cmath>
+#import <memory>
+
 #import "base/functional/bind.h"
+#import "base/strings/string_number_conversions.h"
+#import "base/test/ios/wait_util.h"
 #import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
 #import "ios/chrome/browser/intelligence/actor/tools/test/actor_app_interface.h"
@@ -34,12 +40,21 @@ NSString* const kActorOverlayGlowAccessibilityIdentifier =
 constexpr char kPageAPath[] = "/page_a.html";
 constexpr char kPageBPath[] = "/page_b.html";
 constexpr char kPageCPath[] = "/page_c.html";
+constexpr char kReloadCountPath[] = "/reload_count.html";
 constexpr char kPageAText[] = "Page A";
 constexpr char kPageBText[] = "Page B";
 constexpr char kPageCText[] = "Page C";
 
+// Tolerance (in points) when verifying the actor overlay glow view's bottom
+// edge position against its expected target.
+constexpr CGFloat kGlowBottomEdgeTolerance = 1.0;
+
+// Predicate evaluating whether the glow view's bottom gap matches expectations.
+using GlowGapPredicate = BOOL (^)(CGFloat gap);
+
 // Handles custom requests and serves test HTML pages.
 std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
+    std::atomic<int>* reload_count,
     const net::test_server::HttpRequest& request) {
   std::unique_ptr<net::test_server::BasicHttpResponse> http_response =
       std::make_unique<net::test_server::BasicHttpResponse>();
@@ -60,6 +75,12 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
         "Button</button></body></html>");
     return http_response;
   }
+  if (request.relative_url == "/tall.html") {
+    http_response->set_content(
+        "<html><body style='margin:0;'>"
+        "<div style='height:4000px;'>Tall Page</div></body></html>");
+    return http_response;
+  }
   if (request.relative_url == kPageAPath) {
     http_response->set_content("<html><body>Page A</body></html>");
     return http_response;
@@ -70,6 +91,12 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
   }
   if (request.relative_url == kPageCPath) {
     http_response->set_content("<html><body>Page C</body></html>");
+    return http_response;
+  }
+  if (request.relative_url == kReloadCountPath) {
+    int count = ++(*reload_count);
+    http_response->set_content("<html><body>Load " +
+                               base::NumberToString(count) + "</body></html>");
     return http_response;
   }
   return nullptr;
@@ -100,7 +127,8 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
 - (void)setUp {
   [super setUp];
   net::test_server::EmbeddedTestServer* testServer = self.testServer;
-  testServer->RegisterRequestHandler(base::BindRepeating(&HandleRequest));
+  testServer->RegisterRequestHandler(base::BindRepeating(
+      &HandleRequest, base::Owned(std::make_unique<std::atomic<int>>(0))));
   GREYAssertTrue(testServer->Start(), @"Test server failed to start.");
 }
 
@@ -152,6 +180,41 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
     [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:
                         chrome_test_util::SnackbarViewMatcher()];
   }
+}
+
+// Waits until the actor overlay glow view's bottom gap satisfies `predicate`,
+// returning the matched gap.
+- (CGFloat)waitForGlowBottomGapMatching:(GlowGapPredicate)predicate
+                            description:(NSString*)description {
+  __block CGFloat lastBottomGap = -1.0;
+  __block NSError* lastError = nil;
+  ConditionBlock condition = ^{
+    __block BOOL matches = NO;
+    GREYAssertionBlock* checkBottom = [GREYAssertionBlock
+              assertionWithName:@"CheckGlowBottom"
+        assertionBlockWithError:^BOOL(UIView* view, NSError* __strong* error) {
+          if (!view.superview) {
+            return NO;
+          }
+          lastBottomGap =
+              CGRectGetMaxY(view.superview.bounds) - CGRectGetMaxY(view.frame);
+          matches = predicate(lastBottomGap);
+          return YES;
+        }];
+    NSError* error = nil;
+    [[EarlGrey
+        selectElementWithMatcher:grey_accessibilityID(
+                                     kActorOverlayGlowAccessibilityIdentifier)]
+        assert:checkBottom
+         error:&error];
+    lastError = error;
+    return error == nil && matches;
+  };
+  GREYAssertTrue(base::test::ios::WaitUntilConditionOrTimeout(
+                     base::test::ios::kWaitForUIElementTimeout, condition),
+                 @"Expected glow bottom gap %@, got %.1f (error: %@).",
+                 description, lastBottomGap, lastError);
+  return lastBottomGap;
 }
 
 #pragma mark - Tests
@@ -506,15 +569,23 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
   [[EarlGrey selectElementWithMatcher:chrome_test_util::ForwardButton()]
       assertWithMatcher:grey_enabled()];
 
-  // Enter actor-controlled state; back greys out, forward hides on default
-  // Next IA, and tapping back shows the snackbar without navigating.
+  // Enter actor-controlled state; back greys out, forward hides when Next IA is
+  // enabled without the 5-button App Bar or old design (and greys out
+  // otherwise), and tapping back shows the snackbar without navigating.
   [ActorAppInterface setControlState:actor::ActorControlState::kActorControlled
                   forWebStateAtIndex:0];
   [self assertOverlayVisible:YES];
   [[EarlGrey selectElementWithMatcher:chrome_test_util::BackButton()]
       assertWithMatcher:grey_not(grey_enabled())];
-  [[EarlGrey selectElementWithMatcher:chrome_test_util::ForwardButton()]
-      assertWithMatcher:grey_nil()];
+  if ([ChromeEarlGrey isChromeNextEnabled] &&
+      ![ChromeEarlGrey isFiveButtonAppBarLayoutEnabled] &&
+      ![ChromeEarlGrey isNextOldDesignEnabled]) {
+    [[EarlGrey selectElementWithMatcher:chrome_test_util::ForwardButton()]
+        assertWithMatcher:grey_nil()];
+  } else {
+    [[EarlGrey selectElementWithMatcher:chrome_test_util::ForwardButton()]
+        assertWithMatcher:grey_not(grey_enabled())];
+  }
 
   [[EarlGrey selectElementWithMatcher:chrome_test_util::BackButton()]
       performAction:grey_tap()];
@@ -535,6 +606,60 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
   [[EarlGrey selectElementWithMatcher:chrome_test_util::BackButton()]
       performAction:grey_tap()];
   [ChromeEarlGrey waitForWebStateContainingText:kPageAText];
+}
+
+// Tests that on regular x regular toolbars (iPad and unfolded Duo), the reload
+// button is disabled and shows the interaction-limited snackbar when tapped
+// while the active tab is `kActorControlled`, re-enables when paused
+// (`kUserControlled`), and restores once `kInactive`.
+- (void)testToolbarReloadDisabledDuringActuation {
+  if (![ChromeEarlGrey isRegularXRegularSizeClass]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Primary toolbar reload button requires regular x regular.");
+  }
+
+  [ChromeEarlGrey loadURL:self.testServer->GetURL(kReloadCountPath)];
+  [ChromeEarlGrey waitForWebStateContainingText:"Load 1"];
+  [[EarlGrey selectElementWithMatcher:chrome_test_util::ReloadButton()]
+      assertWithMatcher:grey_enabled()];
+
+  // Enter actor-controlled state; reload greys out and tapping it shows the
+  // snackbar without reloading the page.
+  [ActorAppInterface setControlState:actor::ActorControlState::kActorControlled
+                  forWebStateAtIndex:0];
+  [self assertOverlayVisible:YES];
+  [[EarlGrey selectElementWithMatcher:chrome_test_util::ReloadButton()]
+      assertWithMatcher:grey_not(grey_enabled())];
+  [[EarlGrey selectElementWithMatcher:chrome_test_util::ReloadButton()]
+      performAction:grey_tap()];
+  [self assertInteractionLimitedSnackbarVisible:YES];
+  [ChromeEarlGrey waitForWebStateContainingText:"Load 1"];
+
+  // Pausing (`kUserControlled`) dismisses the snackbar and re-enables the
+  // reload button.
+  [ActorAppInterface setControlState:actor::ActorControlState::kUserControlled
+                  forWebStateAtIndex:0];
+  [self assertOverlayVisible:NO];
+  [self assertInteractionLimitedSnackbarVisible:NO];
+  [[EarlGrey selectElementWithMatcher:chrome_test_util::ReloadButton()]
+      assertWithMatcher:grey_enabled()];
+
+  // Resuming actuation disables it again.
+  [ActorAppInterface setControlState:actor::ActorControlState::kActorControlled
+                  forWebStateAtIndex:0];
+  [self assertOverlayVisible:YES];
+  [[EarlGrey selectElementWithMatcher:chrome_test_util::ReloadButton()]
+      assertWithMatcher:grey_not(grey_enabled())];
+
+  // Returning to inactive restores reload and tapping it loads the next count.
+  [ActorAppInterface setControlState:actor::ActorControlState::kInactive
+                  forWebStateAtIndex:0];
+  [self assertOverlayVisible:NO];
+  [[EarlGrey selectElementWithMatcher:chrome_test_util::ReloadButton()]
+      assertWithMatcher:grey_enabled()];
+  [[EarlGrey selectElementWithMatcher:chrome_test_util::ReloadButton()]
+      performAction:grey_tap()];
+  [ChromeEarlGrey waitForWebStateContainingText:"Load 2"];
 }
 
 // Tests that `kUserControlled` displays the glow without the scrim, lets web
@@ -634,6 +759,59 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
   [[EarlGrey selectElementWithMatcher:chrome_test_util::DefocusedLocationView()]
       performAction:grey_tap()];
   [ChromeEarlGrey waitForKeyboardToAppear];
+
+  [ActorAppInterface setControlState:actor::ActorControlState::kInactive
+                  forWebStateAtIndex:0];
+}
+
+// Tests that scrolling into fullscreen while in `kUserControlled` expands the
+// border glow to the bottom of the screen as the portrait App Bar collapses,
+// and restores the App Bar inset when scrolling back up.
+- (void)testUserControlledGlowExpandsToBottomInFullscreen {
+  if ([ChromeEarlGrey isRegularXRegularSizeClass] ||
+      [ChromeEarlGrey isCompactHeight]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Portrait bottom App Bar fullscreen behavior requires compact width "
+        @"and regular height.");
+  }
+
+  [ChromeEarlGrey loadURL:self.testServer->GetURL("/tall.html")];
+  [ChromeEarlGrey waitForWebStateContainingText:"Tall Page"];
+
+  [ActorAppInterface setControlState:actor::ActorControlState::kUserControlled
+                  forWebStateAtIndex:0];
+  [self assertGlowVisible:YES];
+  [self assertOverlayVisible:NO];
+
+  // With the bottom App Bar visible, the glow stops above it.
+  const CGFloat initialGap = [self
+      waitForGlowBottomGapMatching:^BOOL(CGFloat gap) {
+        return gap >= kAppBarHeightFullscreen - kGlowBottomEdgeTolerance;
+      }
+                       description:@"at least portrait App Bar height"];
+
+  // Swipe up to scroll into fullscreen; the bottom App Bar collapses and the
+  // glow expands to cover the full page to the bottom edge.
+  [[EarlGrey
+      selectElementWithMatcher:chrome_test_util::WebStateScrollViewMatcher()]
+      performAction:grey_swipeSlowInDirectionWithStartPoint(kGREYDirectionUp,
+                                                            0.5, 0.75)];
+  [self
+      waitForGlowBottomGapMatching:^BOOL(CGFloat gap) {
+        return std::fabs(gap) <= kGlowBottomEdgeTolerance;
+      }
+                       description:@"0.0 in fullscreen"];
+
+  // Swipe down to exit fullscreen; the glow shrinks back above the App Bar.
+  [[EarlGrey
+      selectElementWithMatcher:chrome_test_util::WebStateScrollViewMatcher()]
+      performAction:grey_swipeSlowInDirectionWithStartPoint(kGREYDirectionDown,
+                                                            0.5, 0.25)];
+  [self
+      waitForGlowBottomGapMatching:^BOOL(CGFloat gap) {
+        return std::fabs(gap - initialGap) <= kGlowBottomEdgeTolerance;
+      }
+                       description:@"restored to initial App Bar inset"];
 
   [ActorAppInterface setControlState:actor::ActorControlState::kInactive
                   forWebStateAtIndex:0];

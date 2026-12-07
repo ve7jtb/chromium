@@ -139,6 +139,15 @@ _EXTRA_DISABLE_ANALYTICS = 'disableAnalytics'
 # IME id prefix of the CTS MockIme (CtsMockInputMethod.apk).
 _CTS_MOCK_IME_ID_PREFIX = 'com.android.cts.mockime/'
 
+# Packages whose soft keyboard gets in the way of tests on desktop devices:
+# Gboard, and Speech Services by Google, whose voice keyboard shows as the
+# fallback when Gboard is disabled. Gboard is first so that it is enabled first
+# after the tests and becomes the default keyboard again.
+_DESKTOP_SOFT_KEYBOARD_PACKAGES = (
+    device_utils.GBOARD_PKG,
+    'com.google.android.tts',
+)
+
 # LINT.IfChange
 _EXTRA_WEBVIEW_REBASELINE_MODE = (
     'org.chromium.android_webview.test.RebaselineMode'
@@ -166,7 +175,11 @@ _UNIT_TEST_MAX_GROUP_SIZE = 200
 # run.
 _NON_UNIT_TEST_MAX_GROUP_SIZE = 30
 
-_PICKLE_FORMAT_VERSION = 12
+_PICKLE_FORMAT_VERSION = 13
+
+
+class _SkippedWhenListedTests(list):
+    """Tests run in one invocation since SkipChecks skipped them when listed."""
 
 
 def _dict2list(d):
@@ -347,6 +360,7 @@ def _ParseTestListOutputFromChromiumListener(output):
                 {
                     'method': bundle['method'],
                     'annotations': json.loads(bundle['method_annotations']),
+                    'ignored': bundle.get('ignored') == 'true',
                 }
             )
         elif 'class' in bundle and 'current' in bundle:
@@ -429,6 +443,9 @@ class LocalDeviceInstrumentationTestRun(
         self._context_managers = collections.defaultdict(list)
         self._flag_changers = {}
         self._webview_flag_changers = {}
+        # Per device, the packages that setup disabled and teardown enables
+        # again.
+        self._packages_disabled_for_test = collections.defaultdict(list)
         self._render_tests_device_output_dir = None
         self._skia_gold_session_manager = None
         self._skia_gold_work_dir = None
@@ -583,9 +600,6 @@ class LocalDeviceInstrumentationTestRun(
                     # applying the context manager up in test_runner. Instead, we
                     # manually invoke its __enter__ and __exit__ methods in setup and
                     # teardown.
-                    # We do this after installing additional APKs so that
-                    # we can install trichrome library before installing the webview
-                    # provider
                     webview_context = webview_app.UseWebViewProvider(
                         dev, self._test_instance.use_webview_provider
                     )
@@ -823,11 +837,7 @@ class LocalDeviceInstrumentationTestRun(
                 if not dev.IsApplicationInstalled(device_utils.GBOARD_PKG):
                     pass
                 elif is_desktop:
-                    logging.info('Disabling Gboard for desktop environment')
-                    dev.SetAppEnabled(device_utils.GBOARD_PKG, False)
-                    # Disable Voice IME to prevent it from appearing as fallback.
-                    logging.info('Disabling com.google.android.tts package')
-                    dev.SetAppEnabled('com.google.android.tts', False)
+                    self._DisableDesktopSoftKeyboards(dev)
                 elif dev.build_version_sdk >= version_codes.BAKLAVA:
                     logging.info(
                         'Enabling Gboard and setting preferences for '
@@ -974,6 +984,9 @@ class LocalDeviceInstrumentationTestRun(
             # Don't leave CTS MockIme as the default IME for the next task.
             self._ResetLeftoverCtsMockIme(dev)
 
+            # Don't leave a desktop device without its keyboards.
+            self._RestoreDesktopSoftKeyboards(dev)
+
             # Don't leave files published to Downloads for the next task.
             self._CleanDownloads(dev)
 
@@ -994,6 +1007,51 @@ class LocalDeviceInstrumentationTestRun(
                 context.__exit__(*sys.exc_info())
 
         self._env.parallel_devices.pMap(individual_device_tear_down)
+
+    def _DisableDesktopSoftKeyboards(self, dev):
+        """Disables the packages that show a soft keyboard on desktop devices.
+
+        Remembers the ones that were enabled, so that
+        _RestoreDesktopSoftKeyboards() can enable them again. A package that
+        was already disabled is left that way after the tests.
+        """
+        user_id = dev.GetCurrentUser()
+        for package in _DESKTOP_SOFT_KEYBOARD_PACKAGES:
+            # The filter of `pm list packages` matches substrings.
+            was_enabled = f'package:{package}' in dev.RunShellCommand(
+                [
+                    'pm',
+                    'list',
+                    'packages',
+                    '-e',
+                    '--user',
+                    str(user_id),
+                    package,
+                ],
+                check_return=True,
+            )
+            if not was_enabled:
+                continue
+            logging.info('Disabling %s for desktop environment', package)
+            dev.SetAppEnabled(package, False, user_id=user_id)
+            self._packages_disabled_for_test[str(dev)].append(
+                (package, user_id)
+            )
+
+    def _RestoreDesktopSoftKeyboards(self, dev):
+        """Enables the packages that _DisableDesktopSoftKeyboards() disabled.
+
+        Otherwise a developer's device is left without Gboard and without
+        Speech Services by Google, which also provides speech recognition.
+        """
+        for package, user_id in self._packages_disabled_for_test.pop(
+            str(dev), []
+        ):
+            try:
+                logging.info('Enabling %s again', package)
+                dev.SetAppEnabled(package, True, user_id=user_id)
+            except device_errors.CommandFailedError as e:
+                logging.warning('Failed to enable %s again: %s', package, e)
 
     def _ResetLeftoverCtsMockIme(self, dev):
         """Resets the default IME if it was left as the CTS MockIme.
@@ -1230,7 +1288,13 @@ class LocalDeviceInstrumentationTestRun(
         use_androidx_runner = (
             not use_dexdump and not ti.has_chromium_test_listener
         )
-        pickle_extras = (use_dexdump, use_androidx_runner and run_disabled)
+        pickle_extras = (
+            use_dexdump,
+            use_androidx_runner and run_disabled,
+            # Listed tests note which tests the device skips.
+            sorted(d.build_fingerprint for d in self._env.devices),
+            list(ti.flags),
+        )
         raw_tests, pickle_path = self._GetTestsFromPickle(pickle_extras)
 
         if raw_tests is None:
@@ -1277,7 +1341,41 @@ class LocalDeviceInstrumentationTestRun(
         tests = self._ApplyExternalSharding(
             tests, ti.external_shard_index, ti.total_external_shards
         )
-        return tests
+        return self._PackSkippedWhenListedTests(tests)
+
+    def _PackSkippedWhenListedTests(self, tests):
+        """Packs invocations whose tests were all skipped when listed.
+
+        Each `am instrument` costs ~1s even when SkipChecks skip all of its
+        tests. The runner's SkipChecks reported these tests as skipped when
+        listing them. This runs after sharding, so each shard runs the same
+        tests.
+        """
+        if self._test_instance.GetRunDisabledFlag():
+            # Listing does not pass --run-disabled, so DisableIf answers differ.
+            return tests
+        # Invocations that are not packed, and packs as
+        # (invocations, their tests).
+        unpacked, packs = [], []
+        for t in tests:
+            group = t if isinstance(t, list) else [t]
+            # Parameterized flags are set per invocation (see _RunTest), and
+            # listing did not see them.
+            if not all(
+                x.get('ignored_when_listed') and 'flags' not in x for x in group
+            ):
+                unpacked.append(t)
+            elif (
+                packs
+                and len(packs[-1][1]) + len(group)
+                <= _NON_UNIT_TEST_MAX_GROUP_SIZE
+            ):
+                packs[-1][0].append(t)
+                packs[-1][1].extend(group)
+            else:
+                packs.append(([t], _SkippedWhenListedTests(group)))
+        # Packing a single invocation would not save anything.
+        return unpacked + [p if len(o) > 1 else o[0] for o, p in packs]
 
     # override
     def GetTestsForListing(self):
@@ -1371,7 +1469,50 @@ class LocalDeviceInstrumentationTestRun(
         return instrumentation_test_instance.GetUniqueTestName(test)
 
     # override
+    def _GetTestsToRetry(self, tests, try_results):
+        # Retry tests of a pack one by one, in their own invocations.
+        tests = [
+            x
+            for t in tests
+            for x in (t if isinstance(t, _SkippedWhenListedTests) else [t])
+        ]
+        return super()._GetTestsToRetry(tests, try_results)
+
+    def _RunSkippedWhenListedTests(self, device, tests):
+        """Runs a pack of tests in one invocation.
+
+        The tests still run so that the device reports them as skipped, as it
+        does when they run in separate invocations. SkipChecks skip them
+        without running any test code. Listing is only a hint, so any test
+        that the device does not skip by a SkipCheck is rerun alone, and only
+        that result is kept.
+        """
+        results, _ = self._RunTest(device, list(tests))
+        # Only keep skips by SkipChecks: they happen before any test code runs,
+        # so they cannot depend on earlier tests in the pack. Assume skips
+        # happen after the test's rules and @Before ran here.
+        skipped = set(
+            r.GetName()
+            for r in results
+            if r.GetType() == base_test_result.ResultType.SKIP
+            and not r.skipped_by_assumption
+        )
+        results = [r for r in results if r.GetName() in skipped]
+        tests_to_rerun = []
+        for t in tests:
+            name = self._GetUniqueTestName(t)
+            if name not in skipped:
+                # E.g. a @Restriction(INTERNET) test listed while offline.
+                logging.warning('Rerunning not skipped test %s alone.', name)
+                solo_results, solo_rerun = self._RunTest(device, t)
+                results += solo_results
+                tests_to_rerun += solo_rerun or []
+        return results, tests_to_rerun or None
+
+    # override
     def _RunTest(self, device, test):
+        if isinstance(test, _SkippedWhenListedTests):
+            return self._RunSkippedWhenListedTests(device, test)
         extras = {_EXTRA_DISABLE_ANALYTICS: 'true'}
 
         if self._test_instance.GetRunDisabledFlag():

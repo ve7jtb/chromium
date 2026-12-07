@@ -20,13 +20,13 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_deletion_dialog_controller.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
+#include "chrome/browser/ui/tabs/tab_group_strings.h"
 #include "chrome/browser/ui/tabs/tab_group_theme.h"
 #include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/views/tabs/groups/tab_group_accessibility.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_id.h"
@@ -153,14 +153,9 @@ ExistingTabGroupSubMenuModel::GetMenuItemsFromModel(
   for (const auto& group : groups) {
     const TabGroup* tab_group =
         current_model->group_model()->GetTabGroup(group);
-    const std::u16string group_title = tab_group->visual_data()->title();
-    // TODO(dljames): Add method to tab_group.cc to return displayed_title.
-    const std::u16string displayed_title =
-        group_title.empty() ? tab_groups::GetGroupContentString(tab_group)
-                            : group_title;
-
     menu_item_infos.emplace_back(
-        CreateMenuItemInfo(displayed_title, tab_group->visual_data()->color()));
+        CreateMenuItemInfo(tab_groups::GetGroupDisplayedTitle(tab_group),
+                           tab_group->visual_data()->color()));
     menu_item_infos.back().may_have_mnemonics = false;
   }
 
@@ -277,26 +272,14 @@ bool ExistingTabGroupSubMenuModel::ShouldShowGroup(
       return true;
     }
   } else {
-    for (tabs::TabInterface* t : model->selection_model().selected_tabs()) {
-      if (group != t->GetGroup()) {
+    for (tabs::TabHandle handle : model->selection_model().selected_tabs()) {
+      tabs::TabInterface* t = handle.Get();
+      if (t && group != t->GetGroup()) {
         return true;
       }
     }
   }
   return false;
-}
-
-std::vector<tabs::TabHandle> ExistingTabGroupSubMenuModel::GetSelectedTabs() {
-  tabs::TabInterface* context_tab = GetContextTab().Get();
-  if (!context_tab || !model()->selection_model().IsSelected(context_tab)) {
-    return context_tab ? std::vector<tabs::TabHandle>{GetContextTab()}
-                       : std::vector<tabs::TabHandle>{};
-  }
-  std::vector<tabs::TabHandle> handles;
-  for (tabs::TabInterface* tab : model()->selection_model().selected_tabs()) {
-    handles.push_back(tab->GetHandle());
-  }
-  return handles;
 }
 
 void ExistingTabGroupSubMenuModel::AddSelectedTabsToOpenGroup(
@@ -326,8 +309,9 @@ void ExistingTabGroupSubMenuModel::AddSelectedTabsToOpenGroup(
     return;
   }
 
-  // Collect the selected tabs from the source model into a list.
-  std::vector<tabs::TabHandle> tabs = GetSelectedTabs();
+  // Collect the selected tabs from the source model in tabstrip order.
+  std::vector<tabs::TabHandle> tabs =
+      model()->GetTabsForCommand(GetContextTab());
   if (tabs.empty()) {
     return;
   }

@@ -810,6 +810,25 @@ _FLAG_CONFLICT_GROUPS = (
   frozenset({'--env', '--env-config'}),
   frozenset(
     {
+      '--browser-cache',
+      '--browser-cache-dir',
+      '--profile-seed',
+      '--user-data-dir',
+    }
+  ),
+  # Kept separate from the cache-dir/profile-seed group since these control
+  # cache clearing; jobs using --profile-seed against a shard with
+  # --keep-browser-cache must also pass --clear-browser-cache.
+  frozenset(
+    {
+      '--clear-browser-cache',
+      '--clear-browser-cache-dir',
+      '--keep-browser-cache',
+      '--no-clear-browser-cache',
+    }
+  ),
+  frozenset(
+    {
       '--cool-down',
       '--cool-down-threshold',
       '--cool-down-time',
@@ -973,6 +992,8 @@ class CrossbenchTest(object):
     'speedometer_2.1': 'third_party/speedometer/v2.1',
     'speedometer_2.0': 'third_party/speedometer/v2.0',
     'speedometer_2': 'third_party/speedometer/v2.1',
+    'jetstream_3.0': 'third_party/jetstream/v3.0',
+    'jetstream_3': 'third_party/jetstream/v3.0',
     'jetstream_2.2': 'third_party/jetstream/v2.2',
     'jetstream_2': 'third_party/jetstream/v2.2',
     'jetstream_main': 'third_party/jetstream/main',

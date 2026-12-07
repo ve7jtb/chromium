@@ -1,7 +1,7 @@
 Name: Fuzztest
 URL: https://github.com/google/fuzztest
 Version: N/A
-Revision: 45d65d84fe1ee1489c3249560a5b386a2afb8ef6
+Revision: d8463604e7679f556910cd26e41abc765998580e
 Update Mechanism: Autoroll
 License: dtoa, BSD-3-Clause, Apache-2.0
 Security Critical: no

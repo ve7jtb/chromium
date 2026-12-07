@@ -23,7 +23,6 @@
 #include "components/page_load_metrics/common/page_load_metrics.mojom.h"
 #include "components/page_load_metrics/common/page_load_timing.h"
 #include "content/public/browser/back_forward_cache.h"
-#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_features.h"
@@ -31,6 +30,8 @@
 #include "content/public/test/navigation_simulator.h"
 #include "content/public/test/render_frame_host_test_support.h"
 #include "content/public/test/test_renderer_host.h"
+#include "mojo/public/cpp/test_support/fake_message_dispatch_context.h"
+#include "mojo/public/cpp/test_support/test_utils.h"
 #include "net/base/net_errors.h"
 #include "net/cert/cert_status_flags.h"
 #include "services/network/public/mojom/fetch_api.mojom.h"
@@ -175,13 +176,9 @@ class MetricsWebContentsObserverTest
                                           custom_timing.Clone());
   }
 
-  virtual std::unique_ptr<TestMetricsWebContentsObserverEmbedder>
-  CreateEmbedder() {
-    return std::make_unique<TestMetricsWebContentsObserverEmbedder>();
-  }
-
   void AttachObserver() {
-    auto embedder_interface = CreateEmbedder();
+    auto embedder_interface =
+        std::make_unique<TestMetricsWebContentsObserverEmbedder>();
     embedder_interface_ = embedder_interface.get();
     MetricsWebContentsObserver* observer =
         MetricsWebContentsObserver::CreateForWebContents(
@@ -1285,6 +1282,50 @@ TEST_P(MetricsWebContentsObserverTest, CustomUserTimingNoTracker) {
   EXPECT_EQ(0, CountUpdatedCustomUserTimingReported());
 }
 
+// Custom user timings are only sent by the outermost main frame. Verifies that
+// one sent by a subframe, as a compromised renderer could do, is reported as a
+// bad message and is not passed on to observers.
+TEST_P(MetricsWebContentsObserverTest, CustomUserTimingFromSubFrame) {
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(
+      web_contents(), GURL(kDefaultTestUrl));
+  content::RenderFrameHost* subframe =
+      content::RenderFrameHostTester::For(main_rfh())->AppendChild("subframe");
+  subframe = content::NavigationSimulator::NavigateAndCommitFromDocument(
+      GURL(kDefaultTestUrl2), subframe);
+  mojom::CustomUserTimingMark custom_timing;
+  custom_timing.mark_name = "fake_custom_mark";
+  custom_timing.start_time = base::Milliseconds(1000);
+
+  {
+    // Sent on its own, as `AddCustomUserTiming` does.
+    mojo::FakeMessageDispatchContext fake_dispatch_context;
+    mojo::test::BadMessageObserver bad_message_observer;
+    SimulateCustomUserTimingUpdate(custom_timing, subframe);
+    EXPECT_TRUE(bad_message_observer.got_bad_message());
+  }
+  {
+    // Sent along with a timing update, as `UpdateTiming` does.
+    mojo::FakeMessageDispatchContext fake_dispatch_context;
+    mojo::test::BadMessageObserver bad_message_observer;
+    mojom::PageLoadTiming timing;
+    PopulatePageLoadTiming(&timing);
+    std::vector<mojom::CustomUserTimingMarkPtr> custom_timings;
+    custom_timings.push_back(custom_timing.Clone());
+    observer()->OnTimingUpdated(
+        subframe, timing.Clone(), mojom::FrameMetadataPtr(std::in_place),
+        std::vector<blink::UseCounterFeature>(),
+        std::vector<mojom::ResourceDataUpdatePtr>(),
+        mojom::FrameRenderDataUpdatePtr(std::in_place),
+        mojom::CpuTimingPtr(std::in_place),
+        std::vector<mojom::EventTimingPtr>(), std::nullopt,
+        std::vector<mojom::SoftNavigationMetricsPtr>(),
+        std::vector<mojom::LargestContentfulPaintTimingPtr>(),
+        std::move(custom_timings), mojom::FontLoadingMetricsPtr());
+    EXPECT_TRUE(bad_message_observer.got_bad_message());
+  }
+  EXPECT_EQ(0, CountUpdatedCustomUserTimingReported());
+}
+
 class MetricsWebContentsObserverBackForwardCacheTest
     : public MetricsWebContentsObserverTest,
       public content::WebContentsDelegate {
@@ -1441,72 +1482,5 @@ TEST_F(MetricsWebContentsObserverBackForwardCacheDisabledTest,
 
   ASSERT_EQ(2, CountCompleteTimingReported());
 }
-
-class MetricsWebContentsObserverNonPrimaryPageTest
-    : public MetricsWebContentsObserverBackForwardCacheTest {
- public:
-  class MetricsObserver : public PageLoadMetricsObserver {
-   public:
-    explicit MetricsObserver(
-        MetricsWebContentsObserverNonPrimaryPageTest* owner)
-        : owner_(owner) {}
-
-    const char* GetObserverName() const override {
-      static const char kName[] =
-          "MetricsWebContentsObserverNonPrimaryPageTest::MetricsObserver";
-      return kName;
-    }
-
-    ObservePolicy OnFencedFramesStart(
-        content::NavigationHandle* navigation_handle,
-        const GURL& currently_committed_url) override {
-      // Takes the default option to test general cases.
-      return FORWARD_OBSERVING;
-    }
-
-    ObservePolicy OnPrerenderStart(
-        content::NavigationHandle* navigation_handle,
-        const GURL& currently_committed_url) override {
-      // This class's users don't need to support Prerendering yet.
-      return STOP_OBSERVING;
-    }
-
-    ObservePolicy OnCommit(content::NavigationHandle* handle) override {
-      committed_url_ = handle->GetURL();
-      return CONTINUE_OBSERVING;
-    }
-
-    ObservePolicy OnEnterBackForwardCache(
-        const mojom::PageLoadTiming& timing) override {
-      return CONTINUE_OBSERVING;
-    }
-
-   private:
-    raw_ptr<MetricsWebContentsObserverNonPrimaryPageTest> owner_;
-    GURL committed_url_;
-  };
-
-  class Embedder : public TestMetricsWebContentsObserverEmbedder {
-   public:
-    explicit Embedder(MetricsWebContentsObserverNonPrimaryPageTest* owner)
-        : owner_(owner) {}
-
-    void RegisterObservers(
-        PageLoadTracker* tracker,
-        content::NavigationHandle* navigation_handle) override {
-      TestMetricsWebContentsObserverEmbedder::RegisterObservers(
-          tracker, navigation_handle);
-      tracker->AddObserver(std::make_unique<MetricsObserver>(owner_));
-    }
-
-   private:
-    raw_ptr<MetricsWebContentsObserverNonPrimaryPageTest> owner_;
-  };
-
-  std::unique_ptr<TestMetricsWebContentsObserverEmbedder> CreateEmbedder()
-      override {
-    return std::make_unique<Embedder>(this);
-  }
-};
 
 }  // namespace page_load_metrics

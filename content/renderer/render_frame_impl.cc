@@ -65,7 +65,6 @@
 #include "content/common/frame.mojom.h"
 #include "content/common/frame_messages.mojom.h"
 #include "content/common/lazy_shared_url_loader_factory.h"
-#include "content/common/main_frame_counter.h"
 #include "content/common/navigation_client.mojom.h"
 #include "content/common/navigation_params_utils.h"
 #include "content/common/renderer_host.mojom.h"
@@ -922,6 +921,10 @@ void FillMiscNavigationParams(
   navigation_params->is_browser_initiated = commit_params.is_browser_initiated;
   navigation_params->is_secure_context_root =
       commit_params.is_secure_context_root;
+  if (commit_params.generated_document_owner_origin.has_value()) {
+    navigation_params->generated_document_owner_origin =
+        commit_params.generated_document_owner_origin.value();
+  }
   navigation_params->can_use_device_bound_session_js_api =
       commit_params.can_use_device_bound_session_js_api;
 
@@ -1054,13 +1057,6 @@ void FillMiscNavigationParams(
 
   navigation_params->force_new_document_sequence_number =
       commit_params.force_new_document_sequence_number;
-}
-
-std::string GetUniqueNameOfWebFrame(WebFrame* web_frame) {
-  if (web_frame->IsWebLocalFrame()) {
-    return RenderFrameImpl::FromWebFrame(web_frame)->unique_name();
-  }
-  return web_frame->ToWebRemoteFrame()->UniqueName().Utf8();
 }
 
 perfetto::protos::pbzero::FrameDeleteIntention FrameDeleteIntentionToProto(
@@ -1468,97 +1464,6 @@ class RenderFrameImpl::MHTMLBodyLoaderClient
       done_callback_;
 };
 
-RenderFrameImpl::UniqueNameFrameAdapter::UniqueNameFrameAdapter(
-    RenderFrameImpl* render_frame)
-    : render_frame_(render_frame) {}
-
-RenderFrameImpl::UniqueNameFrameAdapter::~UniqueNameFrameAdapter() {}
-
-bool RenderFrameImpl::UniqueNameFrameAdapter::IsMainFrame() const {
-  return render_frame_->IsMainFrame();
-}
-
-bool RenderFrameImpl::UniqueNameFrameAdapter::IsCandidateUnique(
-    std::string_view name) const {
-  // This method is currently O(N), where N = number of frames in the tree.
-  DCHECK(!name.empty());
-
-  for (blink::WebFrame* frame = GetWebFrame()->Top(); frame;
-       frame = frame->TraverseNext()) {
-    if (GetUniqueNameOfWebFrame(frame) == name) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-int RenderFrameImpl::UniqueNameFrameAdapter::GetSiblingCount() const {
-  int sibling_count = 0;
-  for (blink::WebFrame* frame = GetWebFrame()->Parent()->FirstChild(); frame;
-       frame = frame->NextSibling()) {
-    if (frame == GetWebFrame()) {
-      continue;
-    }
-    ++sibling_count;
-  }
-  return sibling_count;
-}
-
-int RenderFrameImpl::UniqueNameFrameAdapter::GetChildCount() const {
-  int child_count = 0;
-  for (blink::WebFrame* frame = GetWebFrame()->FirstChild(); frame;
-       frame = frame->NextSibling()) {
-    ++child_count;
-  }
-  return child_count;
-}
-
-std::vector<std::string>
-RenderFrameImpl::UniqueNameFrameAdapter::CollectAncestorNames(
-    BeginPoint begin_point,
-    bool (*should_stop)(std::string_view)) const {
-  std::vector<std::string> result;
-  for (blink::WebFrame* frame = begin_point == BeginPoint::kParentFrame
-                                    ? GetWebFrame()->Parent()
-                                    : GetWebFrame();
-       frame; frame = frame->Parent()) {
-    result.push_back(GetUniqueNameOfWebFrame(frame));
-    if (should_stop(result.back())) {
-      break;
-    }
-  }
-  return result;
-}
-
-std::vector<int> RenderFrameImpl::UniqueNameFrameAdapter::GetFramePosition(
-    BeginPoint begin_point) const {
-  std::vector<int> result;
-  blink::WebFrame* parent = begin_point == BeginPoint::kParentFrame
-                                ? GetWebFrame()->Parent()
-                                : GetWebFrame();
-  blink::WebFrame* child =
-      begin_point == BeginPoint::kParentFrame ? GetWebFrame() : nullptr;
-  while (parent) {
-    int position_in_parent = 0;
-    blink::WebFrame* sibling = parent->FirstChild();
-    while (sibling != child) {
-      sibling = sibling->NextSibling();
-      ++position_in_parent;
-    }
-    result.push_back(position_in_parent);
-
-    child = parent;
-    parent = parent->Parent();
-  }
-  return result;
-}
-
-blink::WebLocalFrame* RenderFrameImpl::UniqueNameFrameAdapter::GetWebFrame()
-    const {
-  return render_frame_->frame_;
-}
-
 // static
 RenderFrameImpl* RenderFrameImpl::Create(
     AgentSchedulingGroup& agent_scheduling_group,
@@ -1757,14 +1662,13 @@ void RenderFrameImpl::CreateFrame(
         agent_scheduling_group, frame_token, routing_id,
         std::move(frame_receiver), std::move(associated_interface_provider),
         devtools_frame_token, is_for_nested_main_frame);
-    render_frame->unique_name_helper_.set_propagated_name(
-        replicated_state->unique_name);
     WebFrame* opener = nullptr;
     if (opener_frame_token) {
       opener = WebFrame::FromFrameToken(opener_frame_token.value());
     }
     web_frame = parent_web_frame->ToWebRemoteFrame()->CreateLocalChild(
         tree_scope_type, WebString::FromUtf8(replicated_state->name),
+        WebString::FromUtf8(replicated_state->unique_name),
         replicated_state->frame_policy, render_frame,
         render_frame->blink_interface_registry_.get(),
         previous_sibling_web_frame,
@@ -1813,11 +1717,6 @@ void RenderFrameImpl::CreateFrame(
         WebString::FromUtf8(replicated_state->name), web_view);
     // The new |web_frame| is a main frame iff the previous frame was.
     DCHECK_EQ(!previous_web_frame->Parent(), !web_frame->Parent());
-    // Clone the current unique name so web tests that log frame unique names
-    // output something meaningful. At `SwapIn()` time, the unique name will be
-    // updated to the latest value.
-    render_frame->unique_name_helper_.set_propagated_name(
-        GetUniqueNameOfWebFrame(previous_web_frame));
   }
 
   CHECK(web_view);
@@ -1944,8 +1843,6 @@ RenderFrameImpl::CreateParams& RenderFrameImpl::CreateParams::operator=(
 RenderFrameImpl::RenderFrameImpl(CreateParams params)
     : agent_scheduling_group_(*params.agent_scheduling_group),
       is_main_frame_(true),
-      unique_name_frame_adapter_(this),
-      unique_name_helper_(&unique_name_frame_adapter_),
       in_frame_tree_(false),
       frame_token_(params.frame_token),
       process_label_id_(
@@ -2003,10 +1900,6 @@ RenderFrameImpl::~RenderFrameImpl() {
 
   web_media_stream_device_observer_.reset();
 
-  if (initialized_ && is_main_frame_) {
-    MainFrameCounter::DecrementCount();
-  }
-
   tracing::TrackNameRecorder::GetInstance()->RemoveProcessLabel(
       process_label_id_);
   agent_scheduling_group_->RemoveFrameRoute(frame_token_);
@@ -2015,9 +1908,6 @@ RenderFrameImpl::~RenderFrameImpl() {
 void RenderFrameImpl::Initialize(blink::WebFrame* parent) {
   initialized_ = true;
   is_main_frame_ = !parent;
-  if (is_main_frame_) {
-    MainFrameCounter::IncrementCount();
-  }
 
   TRACE_EVENT1("navigation,rail", "RenderFrameImpl::Initialize", "frame_token",
                frame_token_);
@@ -3618,7 +3508,8 @@ struct CreateChildFrameTraceEvent {
 blink::WebLocalFrame* RenderFrameImpl::CreateChildFrame(
     blink::mojom::TreeScopeType scope,
     const blink::WebString& name,
-    const blink::WebString& fallback_name,
+    const blink::WebString& unique_name,
+    bool is_created_by_script,
     const blink::FramePolicy& frame_policy,
     const blink::WebFrameOwnerProperties& frame_owner_properties,
     blink::FrameOwnerElementType frame_owner_element_type,
@@ -3653,27 +3544,6 @@ blink::WebLocalFrame* RenderFrameImpl::CreateChildFrame(
   // associated with the initiator document in the browser process.
   blink::InitiatorStateToken initiator_state_token;
 
-  // The unique name generation logic was moved out of Blink, so for historical
-  // reasons, unique name generation needs to take something called the
-  // |fallback_name| into account. Normally, unique names are generated based on
-  // the browsing context name. For new frames, the initial browsing context
-  // name comes from the name attribute of the browsing context container
-  // element.
-  //
-  // However, when the browsing context name is null, Blink instead uses the
-  // "fallback name" to derive the unique name. The exact contents of the
-  // "fallback name" are unspecified, but may contain the value of the
-  // 'subresource attribute' of the browsing context container element.
-  //
-  // Note that Blink can't be changed to just pass |fallback_name| as |name| in
-  // the case |name| is empty: |fallback_name| should never affect the actual
-  // browsing context name, only unique name generation.
-  bool is_created_by_script = GetAgentGroupScheduler().Isolate()->InContext();
-  std::string frame_unique_name =
-      unique_name_helper_.GenerateNameForNewChildFrame(
-          name.IsEmpty() ? fallback_name.Utf8() : name.Utf8(),
-          is_created_by_script);
-
   mojo::PendingAssociatedReceiver<mojom::Frame> pending_frame_receiver;
 
   mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker>
@@ -3690,7 +3560,7 @@ blink::WebLocalFrame* RenderFrameImpl::CreateChildFrame(
       blink::mojom::PolicyContainerBindParams::New(
           std::move(policy_container_bind_params.receiver)),
       associated_interface_provider.InitWithNewEndpointAndPassReceiver(), scope,
-      name.Utf8(), frame_unique_name, is_created_by_script, frame_policy,
+      name.Utf8(), unique_name.Utf8(), is_created_by_script, frame_policy,
       blink::mojom::FrameOwnerProperties::From(frame_owner_properties),
       frame_owner_element_type, document_ukm_source_id);
 
@@ -3701,11 +3571,6 @@ blink::WebLocalFrame* RenderFrameImpl::CreateChildFrame(
       std::move(associated_interface_provider), devtools_frame_token,
       /*is_for_nested_main_frame=*/false);
   child_render_frame->SetLoaderFactoryBundle(CloneLoaderFactories());
-  child_render_frame->unique_name_helper_.set_propagated_name(
-      frame_unique_name);
-  if (is_created_by_script) {
-    child_render_frame->unique_name_helper_.Freeze();
-  }
   blink::WebLocalFrame* web_frame = frame_->CreateLocalChild(
       scope, child_render_frame,
       child_render_frame->blink_interface_registry_.get(), frame_token);
@@ -3788,20 +3653,7 @@ void RenderFrameImpl::FrameDetached(blink::DetachReason detach_reason) {
 }
 
 void RenderFrameImpl::DidChangeName(const blink::WebString& name) {
-  if (GetWebFrame()->GetCurrentHistoryItem().IsNull()) {
-    // Once a navigation has committed, the unique name must no longer change to
-    // avoid breaking back/forward navigations: https://crbug.com/607205
-    unique_name_helper_.UpdateName(name.Utf8());
-  }
-  GetFrameHost()->DidChangeName(name.Utf8(), unique_name_helper_.value());
-}
-
-void RenderFrameImpl::DidMatchCSS(
-    const std::vector<blink::WebString>& newly_matching_selectors,
-    const std::vector<blink::WebString>& stopped_matching_selectors) {
-  for (auto& observer : observers_) {
-    observer.DidMatchCSS(newly_matching_selectors, stopped_matching_selectors);
-  }
+  GetFrameHost()->DidChangeName(name.Utf8(), frame_->UniqueName().Utf8());
 }
 
 void RenderFrameImpl::DidCreateDocumentLoader(
@@ -4985,8 +4837,6 @@ void RenderFrameImpl::UpdateNavigationHistory(
       navigation_state->commit_params();
 
   GetWebFrame()->UpdateCurrentHistoryItem();
-  GetWebFrame()->SetTargetToCurrentHistoryItem(
-      blink::WebString::FromUtf8(unique_name_helper_.value()));
 
   bool is_new_navigation = commit_type == blink::kWebStandardCommit;
   blink::WebView* webview = GetWebView();
@@ -5207,12 +5057,6 @@ blink::mojom::CommitResult RenderFrameImpl::PrepareForHistoryNavigationCommit(
 bool RenderFrameImpl::SwapIn(WebFrame* previous_web_frame) {
   CHECK(!in_frame_tree_);
 
-  // The unique name can still change in `WebFrame::Swap()` below (due to JS
-  // changing the browsing context name), but in practice, this seems to be good
-  // enough.
-  unique_name_helper_.set_propagated_name(
-      GetUniqueNameOfWebFrame(previous_web_frame));
-
   // Swapping out a frame can dispatch JS event handlers, causing `this` to be
   // deleted.
   bool is_main_frame = is_main_frame_;
@@ -5358,7 +5202,7 @@ void RenderFrameImpl::BeginNavigation(
     // just staying at the initial about:blank document.
     RenderFrameImpl* parent = RenderFrameImpl::FromWebFrame(frame_->Parent());
     auto iter = parent->history_subframe_unique_names_.find(
-        unique_name_helper_.value());
+        frame_->UniqueName().Utf8());
     if (iter != parent->history_subframe_unique_names_.end()) {
       bool history_item_is_about_blank = iter->second;
       is_history_navigation_in_new_child_frame =

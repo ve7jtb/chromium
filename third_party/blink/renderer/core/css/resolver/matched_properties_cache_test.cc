@@ -6,13 +6,24 @@
 
 #include "base/rand_util.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_css_style_sheet_init.h"
 #include "third_party/blink/renderer/core/css/css_property_name.h"
+#include "third_party/blink/renderer/core/css/css_style_sheet.h"
 #include "third_party/blink/renderer/core/css/css_test_helpers.h"
+#include "third_party/blink/renderer/core/css/properties/longhands.h"
+#include "third_party/blink/renderer/core/css/resolver/style_builder.h"
 #include "third_party/blink/renderer/core/css/resolver/style_resolver.h"
 #include "third_party/blink/renderer/core/css/resolver/style_resolver_state.h"
+#include "third_party/blink/renderer/core/dom/shadow_root.h"
+#include "third_party/blink/renderer/core/html/html_div_element.h"
 #include "third_party/blink/renderer/core/html/html_element.h"
 #include "third_party/blink/renderer/core/style/computed_style.h"
+#include "third_party/blink/renderer/core/style/style_image.h"
 #include "third_party/blink/renderer/core/testing/page_test_base.h"
+#include "third_party/blink/renderer/platform/bindings/exception_state.h"
+#include "third_party/blink/renderer/platform/geometry/calculation_expression_node.h"
+#include "third_party/blink/renderer/platform/geometry/calculation_value.h"
+#include "third_party/blink/renderer/platform/geometry/length.h"
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 
 namespace blink {
@@ -67,19 +78,20 @@ class MatchedPropertiesCacheTestCache {
                originating_element_style);
   }
 
-  const CachedMatchedProperties::Entry* Find(
+  MatchedPropertiesCache::FindResult Find(
       const TestKey& key,
       const ComputedStyle& style,
       const ComputedStyle& parent_style,
       const ComputedStyle* originating_element_style = nullptr,
       const StyleRecalcContext* style_recalc_context = nullptr,
-      PseudoId pseudo_id = kPseudoIdNone) {
+      PseudoId pseudo_id = kPseudoIdNone,
+      Element* element = nullptr) {
     StyleRequest style_request(&parent_style);
     style_request.pseudo_id = pseudo_id;
     style_request.originating_element_style = originating_element_style;
     style_request.layout_parent_override = &parent_style;
-    StyleResolverState state(document_, *document_.body(), style_recalc_context,
-                             style_request);
+    StyleResolverState state(document_, element ? *element : *document_.body(),
+                             style_recalc_context, style_request);
     state.CreateNewClonedStyle(style);
     return cache_.Find(key.InnerKey(), {ElementType::kHTMLBodyElement},
                        PseudoId::kPseudoIdNone, state);
@@ -358,6 +370,197 @@ TEST_F(MatchedPropertiesCacheTest,
 
   histograms.ExpectUniqueSample("Blink.Style.MatchedPropertiesCache.BucketSize",
                                 1, 4);
+}
+
+TEST_F(MatchedPropertiesCacheTest, CalcSignedZeroNotEquated) {
+  TestCache cache(GetDocument());
+
+  const auto& style = InitialStyle();
+  const auto& parent = InitialStyle();
+
+  TestKey pos_key(
+      "line-height: calc(2px + clamp(-1px, 1em / (calc(0px * 1) / 1px), 1px))",
+      1, GetDocument());
+  TestKey neg_key(
+      "line-height: calc(2px + clamp(-1px, 1em / (calc(0px * -1) / 1px), 1px))",
+      1, GetDocument());
+
+  cache.Add(pos_key, style, parent);
+  EXPECT_TRUE(cache.Find(pos_key, style, parent));
+  EXPECT_FALSE(cache.Find(neg_key, style, parent));
+}
+
+TEST_F(MatchedPropertiesCacheTest, CalcValueSignedZeroNotEquated) {
+  auto* pos_num = MakeGarbageCollected<CalculationExpressionNumberNode>(0.0f);
+  auto* neg_num = MakeGarbageCollected<CalculationExpressionNumberNode>(-0.0f);
+  EXPECT_FALSE(pos_num->Equals(*neg_num));
+
+  auto* pos_px_node =
+      MakeGarbageCollected<CalculationExpressionPixelsAndPercentNode>(
+          PixelsAndPercent(0.0f, 10.0f, /*has_explicit_pixels=*/true,
+                           /*has_explicit_percent=*/true));
+  auto* neg_px_node =
+      MakeGarbageCollected<CalculationExpressionPixelsAndPercentNode>(
+          PixelsAndPercent(-0.0f, 10.0f, /*has_explicit_pixels=*/true,
+                           /*has_explicit_percent=*/true));
+  EXPECT_FALSE(pos_px_node->Equals(*neg_px_node));
+
+  auto* pos_pct_node =
+      MakeGarbageCollected<CalculationExpressionPixelsAndPercentNode>(
+          PixelsAndPercent(10.0f, 0.0f, /*has_explicit_pixels=*/true,
+                           /*has_explicit_percent=*/true));
+  auto* neg_pct_node =
+      MakeGarbageCollected<CalculationExpressionPixelsAndPercentNode>(
+          PixelsAndPercent(10.0f, -0.0f, /*has_explicit_pixels=*/true,
+                           /*has_explicit_percent=*/true));
+  EXPECT_FALSE(pos_pct_node->Equals(*neg_pct_node));
+
+  const auto* pos_val = CalculationValue::CreateSimplified(
+      pos_px_node, Length::ValueRange::kAll);
+  const auto* neg_val = CalculationValue::CreateSimplified(
+      neg_px_node, Length::ValueRange::kAll);
+  EXPECT_NE(*pos_val, *neg_val);
+
+  const auto* pos_pct_val = CalculationValue::CreateSimplified(
+      pos_pct_node, Length::ValueRange::kAll);
+  const auto* neg_pct_val = CalculationValue::CreateSimplified(
+      neg_pct_node, Length::ValueRange::kAll);
+  EXPECT_NE(*pos_pct_val, *neg_pct_val);
+
+  auto parent_builder_pos = CreateStyleBuilder();
+  parent_builder_pos.SetTextIndent(Length(pos_val));
+  const auto* parent_pos = parent_builder_pos.TakeStyle();
+
+  auto parent_builder_neg = CreateStyleBuilder();
+  parent_builder_neg.SetTextIndent(Length(neg_val));
+  const auto* parent_neg = parent_builder_neg.TakeStyle();
+
+  EXPECT_NE(parent_pos->TextIndent(), parent_neg->TextIndent());
+
+  TestCache cache(GetDocument());
+  const auto& style = InitialStyle();
+  TestKey key("display:block", 1, GetDocument());
+  cache.Add(key, style, *parent_pos);
+  EXPECT_TRUE(cache.Find(key, style, *parent_pos));
+  EXPECT_FALSE(cache.Find(key, style, *parent_neg));
+}
+
+TEST_F(MatchedPropertiesCacheTest, LocalMaskImageNotSharedAcrossTreeScopes) {
+  SetBodyInnerHTML(R"HTML(
+    <div id="host"></div>
+    <svg><mask id="m"/></svg>
+    <div id="doc-target" class="masked"></div>
+  )HTML");
+
+  auto& shadow =
+      GetElementById("host")->AttachShadowRootForTesting(ShadowRootMode::kOpen);
+  shadow.SetInnerHTMLWithoutTrustedTypes(R"HTML(
+    <svg><mask id="m"/></svg>
+    <div id="target" class="masked"></div>
+  )HTML");
+
+  CSSStyleSheet* sheet = CSSStyleSheet::Create(
+      GetDocument(), CSSStyleSheetInit::Create(), ASSERT_NO_EXCEPTION);
+  sheet->replaceSync(".masked { mask-image: url(#m); }", ASSERT_NO_EXCEPTION);
+  HeapVector<Member<CSSStyleSheet>> sheets{sheet};
+  shadow.SetAdoptedStyleSheetsForTesting(sheets);
+  GetDocument().SetAdoptedStyleSheetsForTesting(sheets);
+
+  UpdateAllLifecyclePhasesForTest();
+
+  const StyleImage* shadow_image =
+      shadow.getElementById(AtomicString("target"))
+          ->ComputedStyleRef()
+          .MaskLayers()
+          .GetImage();
+  const StyleImage* doc_image =
+      GetElementById("doc-target")->ComputedStyleRef().MaskLayers().GetImage();
+  ASSERT_TRUE(shadow_image);
+  ASSERT_TRUE(doc_image);
+  EXPECT_NE(shadow_image->Data(), nullptr);
+  EXPECT_NE(doc_image->Data(), nullptr);
+  EXPECT_NE(shadow_image->Data(), doc_image->Data());
+}
+
+TEST_F(MatchedPropertiesCacheTest, LocalMaskImageCacheability) {
+  auto is_cacheable = [&](const String& value_text, bool dark = false) {
+    const CSSValue* parsed = css_test_helpers::ParseLonghand(
+        GetDocument(), GetCSSPropertyMaskImage(), value_text);
+    EXPECT_TRUE(parsed);
+    StyleRequest request(&InitialStyle());
+    request.layout_parent_override = &InitialStyle();
+    StyleResolverState state(GetDocument(), *GetDocument().body(),
+                             /*style_recalc_context=*/nullptr, request);
+    state.CreateNewStyle(InitialStyle(), InitialStyle());
+    state.StyleBuilder().SetDarkColorScheme(dark);
+    StyleBuilder::ApplyProperty(GetCSSPropertyMaskImage(), state, *parsed);
+    return MatchedPropertiesCache::IsCacheable(state);
+  };
+
+  EXPECT_FALSE(is_cacheable("url(#m)"));
+  EXPECT_FALSE(is_cacheable("url(https://example.com/mask.png), url(#m)"));
+  EXPECT_TRUE(is_cacheable("url(https://example.com/mask.png)"));
+  EXPECT_FALSE(
+      is_cacheable("light-dark(url(#m), url(https://example.com/mask.png))"));
+  EXPECT_TRUE(is_cacheable(
+      "light-dark(url(#m), url(https://example.com/mask.png))", /*dark=*/true));
+}
+
+TEST_F(MatchedPropertiesCacheTest, UserAgentShadowUserModifyCacheIsolation) {
+  SetBodyInnerHTML(R"HTML(
+    <div id="host"></div>
+    <div id="light_after" style="-webkit-user-modify: read-write"></div>
+    <div id="light_before" style="-webkit-user-modify: read-write; color: green"></div>
+    <div id="host2"></div>
+  )HTML");
+
+  auto* host = GetElementById("host");
+  auto* ua_div = MakeGarbageCollected<HTMLDivElement>(GetDocument());
+  ua_div->setAttribute(html_names::kStyleAttr,
+                       AtomicString("-webkit-user-modify: read-write"));
+  host->EnsureUserAgentShadowRoot().AppendChild(ua_div);
+
+  auto* host2 = GetElementById("host2");
+  auto* ua_div2 = MakeGarbageCollected<HTMLDivElement>(GetDocument());
+  ua_div2->setAttribute(
+      html_names::kStyleAttr,
+      AtomicString("-webkit-user-modify: read-write; color: green"));
+  host2->EnsureUserAgentShadowRoot().AppendChild(ua_div2);
+
+  // Direct MPC lookup checks: a style-adjusted read-write entry must not hit
+  // for a UA shadow element, while a read-only entry still hits.
+  TestCache cache(GetDocument());
+  TestKey rw_key("-webkit-user-modify: read-write", 1, GetDocument());
+  TestKey ro_key("color: blue", 2, GetDocument());
+
+  auto rw_builder = CreateStyleBuilder();
+  rw_builder.SetUserModify(EUserModify::kReadWrite);
+  const auto* rw_style = rw_builder.TakeStyle();
+  const auto& parent = InitialStyle();
+
+  cache.Add(rw_key, *rw_style, parent);
+  cache.Add(ro_key, InitialStyle(), parent);
+
+  EXPECT_TRUE(cache.Find(rw_key, *rw_style, parent));
+  EXPECT_FALSE(cache.Find(rw_key, *rw_style, parent, nullptr, nullptr,
+                          kPseudoIdNone, ua_div));
+  EXPECT_TRUE(cache.Find(ro_key, InitialStyle(), parent, nullptr, nullptr,
+                         kPseudoIdNone, ua_div));
+
+  // End-to-end style resolution in both orderings (UA-before-light and
+  // light-before-UA): UA shadow elements without ShadowPseudoId must resolve
+  // to kReadOnly without poisoning light-DOM elements with matching styles.
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(EUserModify::kReadOnly,
+            ua_div->GetComputedStyle()->UsedUserModify());
+  EXPECT_EQ(
+      EUserModify::kReadWrite,
+      GetElementById("light_after")->GetComputedStyle()->UsedUserModify());
+  EXPECT_EQ(
+      EUserModify::kReadWrite,
+      GetElementById("light_before")->GetComputedStyle()->UsedUserModify());
+  EXPECT_EQ(EUserModify::kReadOnly,
+            ua_div2->GetComputedStyle()->UsedUserModify());
 }
 
 }  // namespace blink

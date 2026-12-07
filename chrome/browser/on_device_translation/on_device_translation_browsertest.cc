@@ -64,6 +64,10 @@
 #include "third_party/blink/public/common/features_generated.h"
 #include "third_party/blink/public/mojom/on_device_translation/translation_manager.mojom.h"
 
+#if BUILDFLAG(IS_WIN)
+#include "content/public/common/content_switches.h"
+#endif
+
 using ::blink::mojom::CanCreateTranslatorResult;
 using ::blink::mojom::TranslatorLanguageCode;
 using ::content::JsReplace;
@@ -403,10 +407,6 @@ class OnDeviceTranslationBrowserTest : public InProcessBrowserTest {
                             ->GetTabStripModel()
                             ->GetActiveWebContents(),
                         0);
-  }
-
-  bool RemoveIframe(BrowserWindowInterface* target_browser = nullptr) {
-    return ExecJs("document.body.removeChild(window._iframe);");
   }
 
  private:
@@ -754,36 +754,6 @@ IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest, TranslationFailure) {
             "UnknownError: Other generic failures occurred.");
 }
 
-// Tests the behavior of the crash of calling translate().
-IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest, CrashWhileTranslating) {
-  MockComponentManager mock_component_manager(GetTempDir());
-  mock_component_manager.ExpectCallRegisterTranslateKitComponentAndInstall();
-  mock_component_manager.ExpectCallRegisterLanguagePackComponentAndInstall(
-      {LanguagePackKey::kEn_Ja});
-
-  NavigateToEmptyPage();
-
-  // Tries to translate "CAUSE_CRASH" to Japanese. This "CAUSE_CRASH" causes
-  // a crash in the mock TranslateKit component. See comments in
-  // mock_translate_kit_lib.cc.
-  EXPECT_EQ(EvalJsCatchingError(R"(
-      window._translator = await Translator.create({
-        sourceLanguage: 'en',
-        targetLanguage: 'ja',
-      });
-      return await window._translator.translate('CAUSE_CRASH');
-  )"),
-            "UnknownError: Other generic failures occurred.");
-
-  // After the crash, the translator is not usable.
-  EXPECT_EQ(EvalJsCatchingError(
-                "return await window._translator.translate('hello');"),
-            "UnknownError: Other generic failures occurred.");
-
-  // But a new translator can be created and used.
-  TestSimpleTranslationWorks(browser(), "en", "ja");
-}
-
 // Tests that translateStreaming() fails when the service crashes after the
 // first sentence.
 IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest,
@@ -816,8 +786,28 @@ IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest,
   TestSimpleTranslationWorks(browser(), "en", "ja");
 }
 
+// Fixture for tests that intentionally trigger a crash in the translation
+// utility process.
+class OnDeviceTranslationCrashBrowserTest
+    : public OnDeviceTranslationBrowserTest {
+ public:
+  OnDeviceTranslationCrashBrowserTest() = default;
+  ~OnDeviceTranslationCrashBrowserTest() override = default;
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    OnDeviceTranslationBrowserTest::SetUpCommandLine(command_line);
+#if BUILDFLAG(IS_WIN)
+    // On Windows, `CreateTranslatorErrorLibraryLoadFailed` intentionally
+    // triggers `NOTREACHED()` in `PreLockdownSandboxHook()` when preloading the
+    // mock empty library fails. Disable in-process stack traces so the utility
+    // process does not time out symbolizing `browser_tests.pdb`.
+    command_line->AppendSwitch(switches::kDisableInProcessStackTraces);
+#endif
+  }
+};
+
 // Tests the behavior of failing to load the library
-IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest,
+IN_PROC_BROWSER_TEST_F(OnDeviceTranslationCrashBrowserTest,
                        CreateTranslatorErrorLibraryLoadFailed) {
   MockComponentManager mock_component_manager(GetTempDir());
   EXPECT_CALL(mock_component_manager, RegisterTranslateKitComponentImpl())
@@ -989,42 +979,6 @@ IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest,
             "ok");
 }
 
-// Tests the behavior of streaming translation.
-IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest, TranslateStreaming) {
-  MockComponentManager mock_component_manager(GetTempDir());
-  mock_component_manager.ExpectCallRegisterTranslateKitComponentAndInstall();
-  mock_component_manager.ExpectCallRegisterLanguagePackComponentAndInstall(
-      {LanguagePackKey::kEn_Ja});
-  NavigateToEmptyPage();
-
-  // Create a translator and call translateStreaming().
-  // The mock sentence splitter will split the input by ".".
-  // The mock translator will prepend "en to ja: " to each sentence.
-  // The streaming response will be concatenated with spaces in between.
-  // Confirms correctness of chunk content and the number of chunks streamed.
-  EXPECT_EQ(EvalJsCatchingError(R"(
-      const translator = await Translator.create({
-          sourceLanguage: 'en',
-          targetLanguage: 'ja',
-        });
-      const stream =
-          translator.translateStreaming('Sentence one. Sentence two.');
-      let result = '';
-      const chunks = [];
-      for await (const chunk of stream) {
-        result += chunk;
-        chunks.push(chunk);
-      }
-      if (chunks.length !== 2) return `Expected 2 chunks, got ${chunks.length}`;
-      if (chunks[0] !== 'en to ja: Sentence one')
-        return `Unexpected chunk 0: ${chunks[0]}`;
-      if (chunks[1] !== ' en to ja: Sentence two')
-        return `Unexpected chunk 1: ${chunks[1]}`;
-      return result;
-  )"),
-            "en to ja: Sentence one en to ja: Sentence two");
-}
-
 // Tests that unpaired UTF-16 surrogates are replaced with U+FFFD before
 // reaching the translation service.
 IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest,
@@ -1058,42 +1012,6 @@ IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest,
       return 'ok';
   )"),
             "ok");
-}
-
-// Tests the FIFO order of multiple parallel TranslateStreaming() invocations.
-IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest, MultipleStreamingCalls) {
-  MockComponentManager mock_component_manager(GetTempDir());
-  mock_component_manager.ExpectCallRegisterTranslateKitComponentAndInstall();
-  mock_component_manager.ExpectCallRegisterLanguagePackComponentAndInstall(
-      {LanguagePackKey::kEn_Ja});
-  NavigateToEmptyPage();
-
-  // Create one translator and call translateStreaming() multiple times in
-  // parallel. The results should be correct and not interfere with each other.
-  EXPECT_EQ(EvalJsCatchingError(R"(
-      const translator = await Translator.create({
-          sourceLanguage: 'en',
-          targetLanguage: 'ja',
-        });
-
-      async function streamAndCollect(input) {
-        const stream = translator.translateStreaming(input);
-        let result = '';
-        for await (const chunk of stream) {
-          result += chunk;
-        }
-        return result;
-      }
-
-      const results = await Promise.all([
-        streamAndCollect('First call. Sentence one.'),
-        streamAndCollect('Second call. Sentence two.'),
-      ]);
-
-      return results.join('|');
-  )"),
-            "en to ja: First call en to ja: Sentence one|en to ja: Second call "
-            "en to ja: Sentence two");
 }
 
 // Tests progress monitor behavior.
@@ -1498,68 +1416,11 @@ IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest,
   WaitForConsoleObserver(*console_observer);
 }
 
-// Tests that the browser process can handle the case that the frame is deleted
-// while creating a translator.
-// Flaky. See crbug.com/484300734
-#if defined(MEMORY_SANITIZER) || defined(UNDEFINED_SANITIZER)
-#define MAYBE_FrameDeletedWhileCreatingATranslator \
-  DISABLED_FrameDeletedWhileCreatingATranslator
-#else
-#define MAYBE_FrameDeletedWhileCreatingATranslator \
-  FrameDeletedWhileCreatingATranslator
-#endif
-IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest,
-                       MAYBE_FrameDeletedWhileCreatingATranslator) {
-  MockComponentManager mock_component_manager(GetTempDir());
-
-  base::RunLoop run_loop_for_register_translate_kit;
-  EXPECT_CALL(mock_component_manager, RegisterTranslateKitComponentImpl())
-      .WillOnce([&]() { run_loop_for_register_translate_kit.Quit(); });
-
-  base::RunLoop run_loop_for_register_language_pack;
-  EXPECT_CALL(mock_component_manager,
-              RegisterTranslateKitLanguagePackComponent(_))
-      .WillOnce([&](LanguagePackKey key) {
-        EXPECT_EQ(key, LanguagePackKey::kEn_Ja);
-        run_loop_for_register_language_pack.Quit();
-      });
-
-  NavigateToEmptyPage();
-
-  content::RenderFrameHost* iframe = CreateIframe();
-
-  // Create a translator in an iframe.
-  EXPECT_EQ(content::EvalJs(iframe, R"(
-      Translator.create({
-          sourceLanguage: 'en',
-          targetLanguage: 'ja',
-        });
-      'OK';
-    )")
-                .ExtractString(),
-            "OK");
-  // Wait until RegisterTranslateKitComponentImpl() is called.
-  run_loop_for_register_translate_kit.Run();
-  // Wait until RegisterTranslateKitLanguagePackComponent() is called.
-  run_loop_for_register_language_pack.Run();
-
-  // Deletes the iframe after the browser process receives the request.
-  EXPECT_TRUE(RemoveIframe());
-
-  // Install the mock TranslateKit component.
-  mock_component_manager.InstallMockTranslateKitComponent();
-  // Install the mock language pack.
-  mock_component_manager.InstallMockLanguagePack(LanguagePackKey::kEn_Ja);
-
-  // Test that Translator API works even after the frame requesting a translator
-  // is deleted.
-  TestSimpleTranslationWorks(browser(), "en", "ja");
-}
-
-// Tests that the service is terminated when the idle timeout is reached.
+// Tests that the service is terminated once idle even while a JS translator
+// remains alive, and transparently restarts on the next `translate()` call.
 IN_PROC_BROWSER_TEST_F(
     OnDeviceTranslationBrowserTest,
-    TerminateServiceWhenIdleTimeoutReachedAfterTranslatorDestroyed) {
+    TerminateServiceWhenIdleTimeoutReachedWhileTranslatorAlive) {
   MockComponentManager mock_component_manager(GetTempDir());
   mock_component_manager.ExpectCallRegisterTranslateKitComponentAndInstall();
   mock_component_manager.ExpectCallRegisterLanguagePackComponentAndInstall(
@@ -1568,11 +1429,10 @@ IN_PROC_BROWSER_TEST_F(
   NavigateToEmptyPage();
 
   url::Origin origin = embedded_https_test_server().GetOrigin();
-  auto* manager =
-      ServiceControllerManagerFactory::GetInstance()->Get(browser()->GetProfile());
+  auto* manager = ServiceControllerManagerFactory::GetInstance()->Get(
+      browser()->GetProfile());
   manager->SetServiceIdleTimeoutForTesting(origin, base::Microseconds(100));
 
-  // Test that Translator API works.
   EXPECT_EQ(EvalJsCatchingError(R"(
       window._translator = await Translator.create({
         sourceLanguage: 'en',
@@ -1581,82 +1441,17 @@ IN_PROC_BROWSER_TEST_F(
       return await window._translator.translate('hello');
     )"),
             "en to ja: hello");
-  // Check that the service is still running.
-  EXPECT_TRUE(manager->IsServiceRunning(origin));
-  // Wait for 200 microseconds.
-  EXPECT_EQ(EvalJsCatchingError(R"(
-      await new Promise(resolve => { setTimeout(resolve, 200); });
-      return 'OK';
-    )"),
-            "OK");
-  // Check that the service is still running, because the translator is still
-  // available.
-  EXPECT_TRUE(manager->IsServiceRunning(origin));
-  // Destroy the translator. And wait for 200 microseconds. (Note: wait more
-  // than the idle timeout 100 microseconds to avoid flakiness.)
-  EXPECT_EQ(EvalJsCatchingError(R"(
-      window._translator.destroy();
-      await new Promise(resolve => { setTimeout(resolve, 200); });
-      return 'OK';
-    )"),
-            "OK");
-  // Check that the service is not running, because the translator was
-  // destroyed, and the idle timeout was reached.
-  EXPECT_FALSE(manager->IsServiceRunning(origin));
-}
+  // The service shuts down once idle even though `window._translator` is still
+  // alive.
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return !manager->IsServiceRunning(origin); }));
 
-// Tests that the service is terminated when the idle timeout is reached after
-// the frame is removed.
-IN_PROC_BROWSER_TEST_F(
-    OnDeviceTranslationBrowserTest,
-    TerminateServiceWhenIdleTimeoutReachedAfterFrameRemoved) {
-  MockComponentManager mock_component_manager(GetTempDir());
-  mock_component_manager.ExpectCallRegisterTranslateKitComponentAndInstall();
-  mock_component_manager.ExpectCallRegisterLanguagePackComponentAndInstall(
-      {LanguagePackKey::kEn_Ja});
-
-  NavigateToEmptyPage();
-  url::Origin origin = embedded_https_test_server().GetOrigin();
-
-  auto* manager =
-      ServiceControllerManagerFactory::GetInstance()->Get(browser()->GetProfile());
-  manager->SetServiceIdleTimeoutForTesting(origin, base::Microseconds(100));
-  content::RenderFrameHost* iframe = CreateIframe();
-
-  // Test that Translator API on an iframe works.
-  EXPECT_EQ(content::EvalJs(iframe, R"(
-     (async () => {
-        const translator =
-            await Translator.create({
-              sourceLanguage: 'en',
-              targetLanguage: 'ja',
-            });
-        return await translator.translate('hello');
-      })();
-    )"),
-            "en to ja: hello");
-  // Check that the service is still running.
-  EXPECT_TRUE(manager->IsServiceRunning(origin));
-  // Wait for 200 microseconds.
-  EXPECT_EQ(EvalJsCatchingError(R"(
-      await new Promise(resolve => { setTimeout(resolve, 200); });
-      return 'OK';
-    )"),
-            "OK");
-  // Check that the service is still running, because the ifame is still
-  // available.
-  EXPECT_TRUE(manager->IsServiceRunning(origin));
-  // Remove the iframe and wait for 200 microseconds. (Note: wait more than the
-  // idle timeout 100 microseconds to avoid flakiness.)
-  EXPECT_EQ(EvalJsCatchingError(R"(
-      document.body.removeChild(window._iframe);
-      await new Promise(resolve => { setTimeout(resolve, 200); });
-      return 'OK';
-    )"),
-            "OK");
-  // Check that the service is not running, because the iframe was removed, and
-  // the idle timeout was reached.
-  EXPECT_FALSE(manager->IsServiceRunning(origin));
+  // Calling `translate()` on the existing translator restarts the service.
+  EXPECT_EQ(EvalJsCatchingError(
+                "return await window._translator.translate('world');"),
+            "en to ja: world");
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return !manager->IsServiceRunning(origin); }));
 }
 
 // Test the behavior of availability() when the language pack is ready.
@@ -1988,7 +1783,7 @@ class OnDeviceTranslationCrossOriginBrowserTest
       // up the test.
       : OnDeviceTranslationBrowserTest(
             {{"TranslationAPIMaxServiceCount", "2"}}) {
-    CHECK_EQ(kTranslationAPIMaxServiceCount.Get(), 2u);
+    CHECK_EQ(GetTranslationAPIMaxServiceCount(), 2u);
   }
   ~OnDeviceTranslationCrossOriginBrowserTest() override = default;
 
@@ -2168,46 +1963,94 @@ IN_PROC_BROWSER_TEST_F(OnDeviceTranslationCrossOriginBrowserTest,
   EXPECT_EQ(CheckTranslateInIframe(iframe), "NotAllowedError");
 }
 
-// Tests the behavior of the Translation API in a cross origin iframe when the
-// service count exceeds the limit.
+// Tests that busy origins (waiting on downloads) enforce the service count
+// limit, while idle origins are evicted so a new origin succeeds and the
+// evicted origin's existing translator restarts transparently.
 IN_PROC_BROWSER_TEST_F(OnDeviceTranslationCrossOriginBrowserTest,
                        ExceedServiceCountLimit) {
   MockComponentManager mock_component_manager(GetTempDir());
   mock_component_manager.InstallMockTranslateKitComponent();
   mock_component_manager.InstallMockLanguagePack(LanguagePackKey::kEn_Ja);
+  mock_component_manager.InstallMockLanguagePack(LanguagePackKey::kEn_Es);
   fake_installer_.InitNow(base::DoNothing());
-  fake_installer_.InstallLanguagePackNow(LanguagePackKey::kEn_Ja);
+  fake_installer_.set_install_language_packs_automatically(false);
   base::ScopedAllowBlockingForTesting allow_io;
   CHECK(base::CopyFile(GetMockLibraryPath(), fake_installer_.GetLibraryPath()));
-  auto* manager =
-      ServiceControllerManagerFactory::GetInstance()->Get(browser()->GetProfile());
+  auto* manager = ServiceControllerManagerFactory::GetInstance()->Get(
+      browser()->GetProfile());
   manager->SetInstallerForTesting(&fake_installer_);
   NavigateToTestPage(browser());
-  size_t i = 0;
-  // Until the service count exceeds the limit, the translator can be created,
-  // and the translation is successful.
-  for (; i < kTranslationAPIMaxServiceCount.Get(); i++) {
-    content::RenderFrameHost* iframe =
-        AddIframe(i, browser(), /*permission_policy_enabled=*/true);
-    EXPECT_EQ(CheckTranslateInIframe(iframe), "en to ja: hello");
-    EXPECT_EQ(TryCanTranslateInIframe(iframe), "available");
-  }
 
-  // When the service count exceeds the limit, the translator cannot be created,
-  // even when the permission policy is still enabled.
-  content::RenderFrameHost* iframe =
-      AddIframe(i, browser(), /*permission_policy_enabled=*/true);
+  // Start pending downloads sequentially so each iframe consumes its own
+  // transient user activation before the next iframe grants one.
+  content::RenderFrameHost* iframe0 =
+      AddIframe(0, browser(), /*permission_policy_enabled=*/true);
+  ASSERT_TRUE(content::ExecJs(iframe0, R"(
+      window._createPromise = Translator.create({
+        sourceLanguage: 'en',
+        targetLanguage: 'ja',
+      });
+    )",
+                              content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return fake_installer_.RegisteredLanguagePacks().contains(
+        LanguagePackKey::kEn_Ja);
+  }));
+
+  content::RenderFrameHost* iframe1 =
+      AddIframe(1, browser(), /*permission_policy_enabled=*/true);
+  ASSERT_TRUE(content::ExecJs(iframe1, R"(
+      window._createPromise = Translator.create({
+        sourceLanguage: 'en',
+        targetLanguage: 'es',
+      });
+    )",
+                              content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return fake_installer_.RegisteredLanguagePacks().contains(
+        LanguagePackKey::kEn_Es);
+  }));
+
+  // While all slots are busy, a third origin cannot create a translator.
+  content::RenderFrameHost* iframe2 =
+      AddIframe(2, browser(), /*permission_policy_enabled=*/true);
   auto console_observer = CreateConsoleObserver(
       "The translation service count exceeded the limitation.");
-  EXPECT_EQ(CheckTranslateInIframe(iframe), "NotSupportedError");
+  EXPECT_EQ(CheckTranslateInIframe(iframe2), "NotSupportedError");
   WaitForConsoleObserver(*console_observer);
-  EXPECT_EQ(TryCanTranslateInIframe(iframe), "unavailable");
+  EXPECT_EQ(TryCanTranslateInIframe(iframe2), "unavailable");
 
-  // When the service count is back to under the limit, the translator can be
-  // created again.
-  RemoveIframeAndWaitForServiceDeletion(0, browser());
-  EXPECT_EQ(CheckTranslateInIframe(iframe), "en to ja: hello");
-  EXPECT_EQ(TryCanTranslateInIframe(iframe), "available");
+  // Finish the pending downloads and translate in both iframes so both
+  // services become idle.
+  fake_installer_.InstallLanguagePackNow(LanguagePackKey::kEn_Ja);
+  fake_installer_.InstallLanguagePackNow(LanguagePackKey::kEn_Es);
+  EXPECT_EQ(content::EvalJs(iframe0, R"(
+      (async () => {
+        window._translator = await window._createPromise;
+        return await window._translator.translate('hello');
+      })()
+    )"),
+            "en to ja: hello");
+  EXPECT_EQ(content::EvalJs(iframe1, R"(
+      (async () => {
+        window._translator = await window._createPromise;
+        return await window._translator.translate('hello');
+      })()
+    )"),
+            "en to es: hello");
+
+  // Once idle, the third origin evicts the least-recently-used idle service
+  // (origin 0) and succeeds.
+  const url::Origin origin0 =
+      url::Origin::Create(CreateCrossOriginIframeUrl(0));
+  EXPECT_EQ(CheckTranslateInIframe(iframe2), "en to ja: hello");
+  EXPECT_EQ(TryCanTranslateInIframe(iframe2), "available");
+  EXPECT_FALSE(manager->IsServiceRunning(origin0));
+
+  // Origin 0's existing JS translator restarts its service transparently.
+  EXPECT_EQ(content::EvalJs(iframe0, "window._translator.translate('again')"),
+            "en to ja: again");
+  EXPECT_TRUE(manager->IsServiceRunning(origin0));
 }
 
 // Tests the behavior of the Translation API in a cross origin iframe using the
@@ -2298,7 +2141,7 @@ IN_PROC_BROWSER_TEST_F(OnDeviceTranslationCrossOriginBrowserTest,
   // Create translators and translate in each profile. Until the service count
   // per profile exceeds the limit, the translator can be created, and the
   // translation is successful.
-  for (size_t i = 0; i < kTranslationAPIMaxServiceCount.Get(); i++) {
+  for (size_t i = 0; i < GetTranslationAPIMaxServiceCount(); i++) {
     for (auto* target_browser : browsers) {
       content::RenderFrameHost* iframe =
           AddIframe(i, target_browser, /*permission_policy_enabled=*/true);
@@ -2306,7 +2149,7 @@ IN_PROC_BROWSER_TEST_F(OnDeviceTranslationCrossOriginBrowserTest,
     }
   }
 
-  const size_t limit_count = kTranslationAPIMaxServiceCount.Get();
+  const size_t limit_count = GetTranslationAPIMaxServiceCount();
 
   std::vector<content::RenderFrameHost*> iframes;
 
@@ -2458,8 +2301,7 @@ IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest, FileSchemeUrl) {
 IN_PROC_BROWSER_TEST_F(OnDeviceTranslationBrowserTest,
                        BestFitLanguageCodeChineseAndHebrew) {
   MockComponentManager mock_component_manager(GetTempDir());
-  EXPECT_CALL(mock_component_manager, RegisterTranslateKitComponentImpl())
-      .Times(1);
+  mock_component_manager.DoNotExpectCallRegisterTranslateKitComponent();
   mock_component_manager.DoNotExpectCallRegisterLanguagePackComponent();
   mock_component_manager.InstallMockTranslateKitComponent();
   mock_component_manager.InstallMockLanguagePack(LanguagePackKey::kEn_ZhHant);

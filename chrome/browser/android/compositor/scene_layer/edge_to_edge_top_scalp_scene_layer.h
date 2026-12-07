@@ -16,6 +16,10 @@ class Layer;
 class SolidColorLayer;
 }  // namespace cc::slim
 
+namespace viz {
+class OffsetTag;
+}  // namespace viz
+
 namespace android {
 
 class EdgeToEdgeTopScalpSceneLayer : public SceneLayer {
@@ -30,16 +34,13 @@ class EdgeToEdgeTopScalpSceneLayer : public SceneLayer {
   ~EdgeToEdgeTopScalpSceneLayer() override;
 
   // Update the compositor version of the view.
-  void UpdateEdgeToEdgeTopScalpLayer(
-      JNIEnv* env,
-      int32_t container_width,
-      int32_t container_height,
-      int32_t color_argb,
-      float y_offset,
-      const base::android::JavaRef<jobject>& joffset_tag);
+  void UpdateEdgeToEdgeTopScalpLayer(int32_t container_width,
+                                     int32_t container_height,
+                                     int32_t color_argb,
+                                     float y_offset,
+                                     const viz::OffsetTag& offset_tag);
 
-  void SetContentTree(JNIEnv* env,
-                      const base::android::JavaRef<jobject>& jcontent_tree);
+  void SetContentTree(SceneLayer* content_tree);
 
   SkColor GetBackgroundColor() override;
 

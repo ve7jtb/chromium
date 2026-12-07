@@ -69,11 +69,6 @@ TestCase& TestCase::Offline() {
   return *this;
 }
 
-TestCase& TestCase::EnableConflictDialog() {
-  options.enable_conflict_dialog = true;
-  return *this;
-}
-
 TestCase& TestCase::DisableNativeSmb() {
   options.native_smb = false;
   return *this;
@@ -125,11 +120,6 @@ TestCase& TestCase::EnableFileTransferConnector() {
   return *this;
 }
 
-TestCase& TestCase::EnableFileTransferConnectorNewUX() {
-  options.enable_file_transfer_connector_new_ux = true;
-  return *this;
-}
-
 TestCase& TestCase::FileTransferConnectorReportOnlyMode() {
   options.file_transfer_connector_report_only = true;
   return *this;
@@ -162,11 +152,6 @@ TestCase& TestCase::FeatureIds(const std::vector<std::string>& ids) {
 
 TestCase& TestCase::EnableBulkPinning() {
   options.enable_drive_bulk_pinning = true;
-  return *this;
-}
-
-TestCase& TestCase::EnableDriveShortcuts() {
-  options.enable_drive_shortcuts = true;
   return *this;
 }
 
@@ -220,10 +205,6 @@ std::string TestCase::GetFullName() const {
     full_name += "_Offline";
   }
 
-  if (options.enable_conflict_dialog) {
-    full_name += "_ConflictDialog";
-  }
-
   if (!options.native_smb) {
     full_name += "_DisableNativeSmb";
   }
@@ -260,10 +241,6 @@ std::string TestCase::GetFullName() const {
 
   if (options.enable_drive_bulk_pinning) {
     full_name += "_DriveBulkPinning";
-  }
-
-  if (options.enable_drive_shortcuts) {
-    full_name += "_DriveShortcuts";
   }
 
   if (options.enable_cros_components) {

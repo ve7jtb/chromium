@@ -12,12 +12,16 @@
 #include "build/build_config.h"
 #include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ttc/core/hold_to_speak_controller.h"
+#include "chrome/browser/ttc/core/hotl/hotl_sound_player.h"
 #include "chrome/browser/ttc/core/overlay_controller.h"
 #include "chrome/browser/ttc/core/session_controller.h"
 #include "chrome/browser/ttc/core/session_view_delegate.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/voice/hotkeys/application_hotkey_registration_delegate.h"
+#include "components/actor/core/actor_features.h"
+#include "components/actor/core/journal_details_builder.h"
+#include "components/ttc/app/public/session_journal.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_features.h"
@@ -30,7 +34,6 @@ ToastId GetToastIdForError(ErrorCode error) {
   switch (error) {
     case ErrorCode::kUnknown:
     case ErrorCode::kRateLimited:
-    case ErrorCode::kSafetyBlocked:
     case ErrorCode::kInternalBackendError:
     case ErrorCode::kSessionExpired:
     case ErrorCode::kOptimizationGuideUnavailable:
@@ -38,6 +41,9 @@ ToastId GetToastIdForError(ErrorCode error) {
     case ErrorCode::kAudioUnknownError:
     case ErrorCode::kSetupTimeout:
       return ToastId::kTtcGenericError;
+
+    case ErrorCode::kSafetyBlocked:
+      return ToastId::kTtcSafetyBlockedError;
 
     case ErrorCode::kAudioNoMicrophoneDetected:
     case ErrorCode::kAudioMicrophoneInUse:
@@ -115,9 +121,32 @@ void SessionViewImpl::OnSpeakerVolumeWarning(SpeakerVolumeWarning warning) {
 
 void SessionViewImpl::OnPointerLocationsReported(
     base::span<const gfx::Point> points) {
-  if (kTtcGetPointerShowMark.Get()) {
+  if (actor::kActorGetPointerToolShowMark.Get()) {
     overlay_controller_->ShowPointerMarks(points);
   }
+}
+
+void SessionViewImpl::OnPageRestricted(PageRestrictionReason reason) {
+  ShowToast(ToastId::kTtcPageRestricted);
+}
+
+void SessionViewImpl::OnHotlConfirmationRequested(
+    const HotlConfirmationArgs& args) {
+  const bool shown = overlay_controller_->ShowConfirmation(args);
+  delegate().GetJournal().Log(
+      "TtcHotlPromptShown",
+      actor::JournalDetailsBuilder().Add("shown", shown).Build());
+  if (shown) {
+    PlayHotlAttentionChime();
+    delegate().GetJournal().Log("TtcHotlChimePlayed", {});
+  } else {
+    delegate().AnswerHotlConfirmationAsync(/*approved=*/false);
+  }
+}
+
+void SessionViewImpl::OnHotlConfirmationEnded() {
+  overlay_controller_->HideConfirmation();
+  delegate().GetJournal().Log("TtcHotlPromptHidden", {});
 }
 
 void SessionViewImpl::EndSessionAsync() {
@@ -139,6 +168,10 @@ bool SessionViewImpl::CanSaveDebugTrace() const {
 
 void SessionViewImpl::SaveDebugTrace() {
   delegate().SaveDebugTrace();
+}
+
+void SessionViewImpl::AnswerHotlConfirmationAsync(bool approved) {
+  delegate().AnswerHotlConfirmationAsync(approved);
 }
 
 void SessionViewImpl::OnUiStateChanged(UiState state) {

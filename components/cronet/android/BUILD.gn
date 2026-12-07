@@ -11,13 +11,13 @@ import("//build/config/cronet/config.gni")
 import("//build/config/gclient_args.gni")
 import("//build/config/python.gni")
 import("//build/config/zip.gni")
+import("//build/rust/crubit/assert_no_deps_on_rust_api_from_cpp.gni")
 import("//build/util/lastchange.gni")
 import("//build/util/process_version.gni")
 import("//chrome/version.gni")
 import("//components/cronet/android/cronet_test_templates.gni")
 import("//testing/test.gni")
 import("//third_party/jni_zero/jni_zero.gni")
-import("//third_party/netty4/netty4.gni")
 import("//third_party/protobuf/proto_library.gni")
 import("//tools/binary_size/sizes.gni")
 import("//url/features.gni")
@@ -257,6 +257,11 @@ shared_library("cronet") {
     "//base",
     "//net",
   ]
+
+  # Cronet target binaries must not link ICU (b/431972096). Qualify with
+  # $default_toolchain so build-time host tools (e.g. tld_cleanup) may still
+  # use ICU in $host_toolchain.
+  assert_no_deps = [ "//third_party/icu/*($default_toolchain)" ]
 }
 
 sizes_test("cronet_sizes") {
@@ -1591,6 +1596,8 @@ shared_library("cronet_tests") {
 android_resources("cronet_test_apk_resources") {
   testonly = true
   sources = [
+    "test/res/raw/quic_root_additional.pem",
+
     # TODO(crbug.com/40283951): Modify quicroot.pem to become a build time copy
     # of
     # net/data/ssl/certificates/cronet-quic-chain.pem.
@@ -1625,8 +1632,6 @@ android_library("cronet_test_apk_java") {
   sources = [
     "test/src/org/chromium/net/CronetTestApplication.java",
     "test/src/org/chromium/net/CronetTestUtil.java",
-    "test/src/org/chromium/net/Http2TestHandler.java",
-    "test/src/org/chromium/net/Http2TestServer.java",
     "test/src/org/chromium/net/MockCertVerifier.java",
     "test/src/org/chromium/net/MockUrlRequestJobFactory.java",
     "test/src/org/chromium/net/NativeTestServer.java",
@@ -1647,7 +1652,6 @@ android_library("cronet_test_apk_java") {
     "//third_party/google-truth:google_truth_java",
     "//third_party/jni_zero:jni_zero_java",
     "//third_party/junit",
-    "//third_party/netty4:netty_all_java",
   ]
 }
 
@@ -1837,7 +1841,9 @@ android_library("cronet_javatests") {
     "test/javatests/src/org/chromium/net/impl/CronetLoggerTest.java",
     "test/javatests/src/org/chromium/net/impl/CronetManifestTest.java",
     "test/javatests/src/org/chromium/net/impl/CronetPccAuditLoggerTest.java",
+    "test/javatests/src/org/chromium/net/impl/DebugFlagsTest.java",
     "test/javatests/src/org/chromium/net/impl/NativeCronetProviderTest.java",
+    "test/javatests/src/org/chromium/net/impl/QuicLocalTrustAnchorsTest.java",
     "test/javatests/src/org/chromium/net/impl/UserAgentIntegrationTest.java",
     "test/javatests/src/org/chromium/net/impl/UserAgentTest.java",
     "test/javatests/src/org/chromium/net/impl/UserAgentTestUtil.java",
@@ -1882,7 +1888,6 @@ android_library("cronet_javatests") {
     "//third_party/hamcrest:hamcrest_core_java",
     "//third_party/junit",
     "//third_party/mockito:mockito_java",
-    "//third_party/netty4:netty_all_java",
   ]
   deps += cronet_javatests_deps_to_package
   data = [
@@ -1902,7 +1907,6 @@ cronet_instrumentation_test_apk("cronet_test_instrumentation_apk") {
   android_manifest = "test/javatests/AndroidManifest.xml"
 
   shared_libraries = [ ":cronet_tests" ]
-  loadable_modules = [ "$root_out_dir/libnetty-tcnative.so" ]
 
   sources = cronet_smoketests_native_common_srcs +
             [ "test/smoketests/src/org/chromium/net/smoke/QuicTest.java" ]
@@ -1950,7 +1954,6 @@ cronet_instrumentation_test_apk("cronet_test_instrumentation_apk") {
            "//third_party/hamcrest:hamcrest_core_java",
            "//third_party/junit",
            "//third_party/mockito:mockito_java",
-           "//third_party/netty-tcnative:netty-tcnative-so",
          ] + cronet_tests_androidx_common_srcs
 
   data_deps = [ "//net:test_support" ]
@@ -2108,7 +2111,6 @@ cronet_test("cronet_unittests_android") {
 _test_deps = cronet_javatests_deps_to_package + [
                ":cronet_build_config_java",
                ":cronet_javatests",
-               "//third_party/netty4:netty_all_java",
              ]
 
 # First, generate an intermediate jar with the various source GEN_JNI classes
@@ -2230,6 +2232,7 @@ action("generate_licenses") {
     "//components/cronet/android:cronet_non_test_package",
     "--gn-out-dir",
     ".",
+    "--exclude-build-tool-deps",
   ]
 }
 
@@ -2274,30 +2277,18 @@ copy("cronet_package_copy_native_lib_unstripped") {
 
 copy("cronet_package_copy_native_test_lib") {
   testonly = true
-  sources = [
-    "$root_out_dir/lib${_cronet_shared_library_for_testing_name}.so",
-    "$root_out_dir/libnetty-tcnative.so",
-  ]
+  sources = [ "$root_out_dir/lib${_cronet_shared_library_for_testing_name}.so" ]
   outputs =
       [ "$_test_package_dir/libs/${android_app_abi}/{{source_file_part}}" ]
-  deps = [
-    ":cronet_tests",
-    "//third_party/netty-tcnative:netty-tcnative-so",
-  ]
+  deps = [ ":cronet_tests" ]
 }
 
 copy("cronet_package_copy_native_test_lib_unstripped") {
   testonly = true
-  sources = [
-    "$root_out_dir/lib.unstripped/lib${_cronet_shared_library_for_testing_name}.so",
-    "$root_out_dir/lib.unstripped/libnetty-tcnative.so",
-  ]
+  sources = [ "$root_out_dir/lib.unstripped/lib${_cronet_shared_library_for_testing_name}.so" ]
   outputs =
       [ "$_test_package_dir/symbols/${android_app_abi}/{{source_file_part}}" ]
-  deps = [
-    ":cronet_tests",
-    "//third_party/netty-tcnative:netty-tcnative-so",
-  ]
+  deps = [ ":cronet_tests" ]
 }
 
 copy("cronet_package_copy_test_assets") {
@@ -2433,6 +2424,9 @@ group("gn2bp_production_targets") {
     ":cronet_impl_native_java",
     ":httpengine_combine_proguard_flags",
   ]
+
+  # See //build/rust/crubit/assert_no_deps_on_rust_api_from_cpp.gni.
+  assert_no_deps = assert_no_deps_on_rust_api_from_cpp
 }
 
 group("gn2bp_test_targets") {
@@ -2449,6 +2443,9 @@ group("gn2bp_test_targets") {
     "//build/rust/tests/test_rust_static_library",
     "//net:net_unittests",
   ]
+
+  # See //build/rust/crubit/assert_no_deps_on_rust_api_from_cpp.gni.
+  assert_no_deps = assert_no_deps_on_rust_api_from_cpp
 }
 
 action("cronet_gn2bp_aosp_feedback_loop") {

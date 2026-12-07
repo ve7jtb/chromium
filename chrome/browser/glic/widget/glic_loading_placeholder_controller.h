@@ -35,7 +35,8 @@ class GlicLoadingPlaceholderController {
   ~GlicLoadingPlaceholderController();
 
   void Configure(GlicLoadingPlaceholderView::Mode mode,
-                 base::RepeatingClosure close_callback);
+                 base::RepeatingClosure close_callback,
+                 base::RepeatingClosure interaction_callback);
   void SetShowing(bool showing);
   bool is_showing() const { return is_showing_; }
 
@@ -52,11 +53,14 @@ class GlicLoadingPlaceholderController {
  private:
   void EnsurePlaceholderView();
   void UpdateLoadingCapturer();
+  // Hands focus from the placeholder to `web_contents`.
+  void RestoreFocusToWebContents(content::WebContents* web_contents);
 
   const raw_ref<GlicView> glic_view_;
   GlicLoadingPlaceholderView::Mode mode_ =
       GlicLoadingPlaceholderView::Mode::kSidePanel;
   base::RepeatingClosure close_callback_;
+  base::RepeatingClosure interaction_callback_;
   raw_ptr<GlicLoadingPlaceholderView> placeholder_view_ = nullptr;
   bool is_showing_ = false;
   bool restore_focus_on_web_contents_attach_ = false;

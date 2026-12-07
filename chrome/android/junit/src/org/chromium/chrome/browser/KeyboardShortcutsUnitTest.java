@@ -6,6 +6,7 @@ package org.chromium.chrome.browser;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -18,8 +19,11 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import android.content.Context;
 import android.os.SystemClock;
 import android.view.KeyEvent;
+import android.view.KeyboardShortcutGroup;
+import android.view.KeyboardShortcutInfo;
 
 import androidx.test.core.app.ApplicationProvider;
 
@@ -48,9 +52,13 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.components.browser_ui.widget.MenuOrKeyboardActionController;
+import org.chromium.content_public.browser.ContentFeatureList;
 import org.chromium.device.gamepad.GamepadList;
 import org.chromium.ui.base.DeviceInput;
 import org.chromium.ui.base.UiAndroidFeatures;
+import org.chromium.ui.util.KeyEventUtils;
+
+import java.util.List;
 
 /** Unit tests for {@link KeyboardShortcuts} redirection. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -324,11 +332,18 @@ public class KeyboardShortcutsUnitTest {
     @Test
     @EnableFeatures({
         UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS,
+        BlinkFeatures.ANDROID_KEYBOARD_CONTEXT_MENU,
         ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE
     })
-    public void testUnifiedShortcutsEnabled_DefersKeyboardShortcuts() {
+    public void testUnifiedShortcutsEnabled_ShortCircuitsAllKeys() {
+        GamepadList.setGamepadApiActiveForTesting(false);
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(false);
         when(mFullscreenManager.getPersistentFullscreenMode()).thenReturn(true);
-        assertNull(dispatchKeyEvent(KeyEvent.KEYCODE_ESCAPE));
+
+        assertNull(dispatchKeyEvent(KeyEvent.KEYCODE_SEARCH));
+        assertNull(dispatchKeyEvent(KeyEvent.KEYCODE_BUTTON_R1));
+        assertNull(dispatchKeyEvent(KeyEvent.KEYCODE_TV));
+        assertNull(dispatchKeyEvent(KeyEvent.KEYCODE_F1));
         assertNull(
                 KeyboardShortcuts.dispatchKeyEvent(
                         createKeyEvent(KeyEvent.KEYCODE_F11, /* metaState= */ 0),
@@ -336,17 +351,10 @@ public class KeyboardShortcutsUnitTest {
                         mFullscreenManager,
                         mController,
                         ApplicationProvider.getApplicationContext()));
-        assertNull(
-                KeyboardShortcuts.dispatchKeyEvent(
-                        createKeyEvent(KeyEvent.KEYCODE_TAB, KeyEvent.META_CTRL_ON),
-                        /* uiInitialized= */ true,
-                        /* fullscreenManager= */ null,
-                        mController,
-                        ApplicationProvider.getApplicationContext()));
         assertFalse(onKeyDown(KeyEvent.KEYCODE_T, KeyEvent.META_CTRL_ON));
-        assertFalse(onKeyDown(KeyEvent.KEYCODE_F5));
-        assertFalse(onKeyDown(KeyEvent.KEYCODE_F6));
         assertFalse(onKeyDown(KeyEvent.KEYCODE_F11));
+        assertFalse(onKeyDown(KeyEvent.KEYCODE_BUTTON_B));
+        assertFalse(onKeyDown(KeyEvent.KEYCODE_MENU));
         verify(mController, never()).onMenuOrKeyboardAction(anyInt(), anyBoolean());
     }
 
@@ -433,24 +441,42 @@ public class KeyboardShortcutsUnitTest {
     }
 
     @Test
-    @EnableFeatures({
-        UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS,
-        BlinkFeatures.ANDROID_KEYBOARD_CONTEXT_MENU
+    @EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    @DisableFeatures({
+        ChromeFeatureList.TASK_MANAGER_CLANK,
+        ContentFeatureList.ANDROID_DEV_TOOLS_FRONTEND,
+        UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS
     })
-    public void testUnifiedShortcutsEnabled_PreservesGamepadAndSystemKeys() {
-        GamepadList.setGamepadApiActiveForTesting(false);
+    public void testCreateShortcutGroup_IncludesFullscreenWhenFeatureEnabled() {
+        KeyboardShortcutInfo info = findToggleFullscreenShortcut();
+        assertNotNull(info);
+        assertEquals(KeyEvent.KEYCODE_F11, info.getKeycode());
+        assertEquals(0, info.getModifiers());
+    }
 
-        assertTrue(dispatchKeyEvent(KeyEvent.KEYCODE_SEARCH));
-        verify(mController).onMenuOrKeyboardAction(eq(R.id.focus_url_bar), eq(false));
+    @Test
+    @DisableFeatures({
+        ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE,
+        ChromeFeatureList.TASK_MANAGER_CLANK,
+        ContentFeatureList.ANDROID_DEV_TOOLS_FRONTEND,
+        UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS
+    })
+    public void testCreateShortcutGroup_ExcludesFullscreenWhenFeatureDisabled() {
+        assertNull(findToggleFullscreenShortcut());
+    }
 
-        assertTrue(dispatchKeyEvent(KeyEvent.KEYCODE_BUTTON_R1));
-        verify(mController).onMenuOrKeyboardAction(eq(R.id.select_next_tab), eq(false));
-
-        assertTrue(onKeyDown(KeyEvent.KEYCODE_BUTTON_B));
-        verify(mController).onMenuOrKeyboardAction(eq(R.id.close_tab), eq(false));
-
-        assertTrue(onKeyDown(KeyEvent.KEYCODE_MENU));
-        verify(mController).onMenuOrKeyboardAction(eq(R.id.show_menu), eq(false));
+    private static KeyboardShortcutInfo findToggleFullscreenShortcut() {
+        Context context = ApplicationProvider.getApplicationContext();
+        String expectedGroup = context.getString(R.string.keyboard_shortcut_webpage_group_header);
+        String expectedLabel = context.getString(R.string.keyboard_shortcut_toggle_fullscreen);
+        List<KeyboardShortcutGroup> groups = KeyboardShortcuts.createShortcutGroup(context);
+        for (KeyboardShortcutGroup group : groups) {
+            if (!expectedGroup.contentEquals(group.getLabel())) continue;
+            for (KeyboardShortcutInfo item : group.getItems()) {
+                if (expectedLabel.contentEquals(item.getLabel())) return item;
+            }
+        }
+        return null;
     }
 
     private static KeyEvent createKeyEvent(int keyCode, int metaState) {

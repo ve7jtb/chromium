@@ -7,12 +7,11 @@
 #include "base/command_line.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
-#include "chrome/browser/glic/host/auth_controller.h"
-#include "chrome/browser/glic/host/glic_cookie_synchronizer.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+#include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/glic/test_support/glic_test_util.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
@@ -144,43 +143,6 @@ namespace glic {
 namespace internal {
 GlicTestEnvironmentConfig* g_current_config = nullptr;
 
-// A fake GlicCookieSynchronizer.
-class TestCookieSynchronizer : public glic::GlicCookieSynchronizer {
- public:
-  static TestCookieSynchronizer* InjectForProfile(Profile* profile) {
-    GlicKeyedService* service =
-        GlicKeyedServiceFactory::GetGlicKeyedService(profile, true);
-    auto* auth_controller = service->GetAuthController();
-    if (!auth_controller) {
-      return nullptr;
-    }
-    auto cookie_synchronizer = std::make_unique<TestCookieSynchronizer>(
-        profile, IdentityManagerFactory::GetForProfile(profile));
-    TestCookieSynchronizer* ptr = cookie_synchronizer.get();
-    auth_controller->SetCookieSynchronizerForTesting(
-        std::move(cookie_synchronizer));
-    return ptr;
-  }
-
-  using GlicCookieSynchronizer::GlicCookieSynchronizer;
-
-  void CopyCookiesToWebviewStoragePartition(
-      base::OnceCallback<void(bool)> callback) override {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(std::move(callback), copy_cookies_result_));
-  }
-
-  void set_copy_cookies_result(bool result) { copy_cookies_result_ = result; }
-  base::WeakPtr<TestCookieSynchronizer> GetWeakPtr() {
-    return weak_ptr_factory_.GetWeakPtr();
-  }
-
- private:
-  bool copy_cookies_result_ = true;
-
-  base::WeakPtrFactory<TestCookieSynchronizer> weak_ptr_factory_{this};
-};
-
 class GlicTestEnvironmentServiceFactory : public ProfileKeyedServiceFactory {
  public:
   static GlicTestEnvironmentService* GetForProfile(Profile* profile,
@@ -217,17 +179,20 @@ class GlicTestEnvironmentServiceFactory : public ProfileKeyedServiceFactory {
 }  // namespace internal
 
 std::vector<base::test::FeatureRef> GetDefaultEnabledGlicTestFeatures() {
-  return {features::kGlic, features::kGlicRollout,
-          // Live mode is disabled by default on Linux, but we still want to
-          // test it.
-          features::kGlicLiveMode,
-          // The anchor entry point is disabled by default globally, but we want
-          // all glic tests to run with the intended future behavior. Explicit
-          // enabling is required here because some tests instantiate their own
-          // ScopedFeatureList which can clobber the field trial testing config.
-          features::kGlicAnchorEntryPointForOnboardedUsers,
+  return {
+      features::kGlic, features::kGlicRollout,
+      // Live mode is disabled by default on Linux, but we still want to
+      // test it.
+      features::kGlicLiveMode,
+      // Share image is disabled by default, but Glic tests expect it enabled.
+      features::kGlicShareImage,
+      // The anchor entry point is disabled by default globally, but we want
+      // all glic tests to run with the intended future behavior. Explicit
+      // enabling is required here because some tests instantiate their own
+      // ScopedFeatureList which can clobber the field trial testing config.
+      features::kGlicAnchorEntryPointForOnboardedUsers,
 #if BUILDFLAG(IS_CHROMEOS)
-          chromeos::features::kFeatureManagementGlic
+      chromeos::features::kFeatureManagementGlic
 #endif  // BUILDFLAG(IS_CHROMEOS)
   };
 }
@@ -403,20 +368,11 @@ GURL GlicTestEnvironment::GetGuestURL() const {
 
 GlicTestEnvironmentService::GlicTestEnvironmentService(Profile* profile)
     : profile_(profile) {
-  internal::TestCookieSynchronizer* cookie_synchronizer =
-      internal::TestCookieSynchronizer::InjectForProfile(profile);
-
-  if (cookie_synchronizer) {
-    cookie_synchronizer_ = cookie_synchronizer->GetWeakPtr();
-  }
   const GlicTestEnvironmentConfig default_config;
   const GlicTestEnvironmentConfig& config =
       internal::g_current_config ? *internal::g_current_config : default_config;
   if (config.fre_status) {
     SetFRECompletion(*config.fre_status);
-  }
-  if (config.override_cookie_sync_result.has_value()) {
-    SetResultForFutureCookieSync(*config.override_cookie_sync_result);
   }
   if (config.force_signin_and_glic_capability) {
 #if BUILDFLAG(IS_CHROMEOS)
@@ -465,12 +421,6 @@ GlicTestEnvironmentService::~GlicTestEnvironmentService() = default;
 
 GlicKeyedService* GlicTestEnvironmentService::GetService() {
   return GlicKeyedServiceFactory::GetGlicKeyedService(profile_);
-}
-
-void GlicTestEnvironmentService::SetResultForFutureCookieSync(bool result) {
-  if (cookie_synchronizer_) {
-    cookie_synchronizer_->set_copy_cookies_result(result);
-  }
 }
 
 void GlicTestEnvironmentService::SetFRECompletion(prefs::FreStatus fre_status) {

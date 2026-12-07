@@ -50,9 +50,11 @@
 #include "third_party/blink/renderer/core/paint/fragment_data.h"
 #include "third_party/blink/renderer/core/paint/object_paint_properties.h"
 #include "third_party/blink/renderer/core/paint/paint_layer.h"
+#include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
 #include "third_party/blink/renderer/core/style/computed_style_constants.h"
 #include "third_party/blink/renderer/core/testing/core_unit_test_helper.h"
 #include "third_party/blink/renderer/core/testing/mock_function_scope.h"
+#include "third_party/blink/renderer/core/testing/scoped_mock_overlay_scrollbars.h"
 #include "third_party/blink/renderer/core/timing/layout_shift.h"
 #include "third_party/blink/renderer/core/view_transition/dom_view_transition.h"
 #include "third_party/blink/renderer/core/view_transition/scoped_view_transition.h"
@@ -127,6 +129,13 @@ class ViewTransitionTest : public testing::Test,
     return web_view_helper_->LocalMainFrame()
         ->FrameWidgetImpl()
         ->LayerTreeHostForTesting();
+  }
+
+  // Simulates the main frame widget's compositor snapshotting a commit.
+  void WillSnapshotCommitState() {
+    WidgetBaseClient* widget =
+        web_view_helper_->LocalMainFrame()->FrameWidgetImpl();
+    widget->WillSnapshotCommitState();
   }
 
   const cc::Layer* RootCcLayer() {
@@ -699,7 +708,7 @@ TEST_P(ViewTransitionTest, RenderingPausedTest) {
   EXPECT_EQ(GetState(transition), State::kCaptureTagDiscovery);
 
   UpdateAllLifecyclePhasesForTest();
-  GetDocument().GetPage()->GetChromeClient().WillSnapshotCommitState();
+  WillSnapshotCommitState();
 
   // Visual updates paused during capture phase.
   EXPECT_TRUE(LayerTreeHost()->IsRenderingPaused());
@@ -1997,10 +2006,62 @@ TEST_P(ViewTransitionTest, SubframeSnapshotLayer) {
   ASSERT_TRUE(layer);
   EXPECT_TRUE(layer->is_live_content_layer());
 
-  child_document.GetPage()->GetChromeClient().WillSnapshotCommitState();
+  WillSnapshotCommitState();
   auto new_layer = transition->GetScopeSnapshotLayer();
   ASSERT_TRUE(new_layer);
   EXPECT_NE(layer, new_layer);
+  EXPECT_FALSE(new_layer->is_live_content_layer());
+}
+
+// A transition must only react to commits of the widget that renders it, not
+// to commits of other widgets (local roots) in the same page.
+TEST_P(ViewTransitionTest, SubframeIgnoresCommitOfOtherWidget) {
+  SetHtmlInnerHTML(R"HTML(
+    <iframe id=local srcdoc="<html></html>"></iframe>
+    <iframe id=remote srcdoc="<html></html>"></iframe>
+  )HTML");
+  test::RunPendingTasks();
+  UpdateAllLifecyclePhasesForTest();
+
+  // Give the page a second local root, with its own widget, below a remote
+  // frame.
+  WebLocalFrameImpl* main_frame = web_view_helper_->LocalMainFrame();
+  WebRemoteFrameImpl* remote_frame = frame_test_helpers::CreateRemote();
+  frame_test_helpers::SwapRemoteFrame(main_frame->FirstChild()->NextSibling(),
+                                      remote_frame);
+  WebLocalFrameImpl* other_local_root =
+      web_view_helper_->CreateLocalChild(*remote_frame);
+  ASSERT_NE(other_local_root->FrameWidgetImpl(), main_frame->FrameWidgetImpl());
+
+  ScriptState* script_state = GetScriptState();
+  ScriptState::Scope scope(script_state);
+  auto& child_document =
+      *To<LocalFrame>(GetDocument().GetFrame()->Tree().FirstChild())
+           ->GetDocument();
+  auto* dom_transition = ViewTransitionSupplement::startViewTransition(
+      script_state, child_document, ASSERT_NO_EXCEPTION);
+  auto* transition = ViewTransitionUtils::GetTransition(child_document);
+  ASSERT_TRUE(transition);
+
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_EQ(GetState(dom_transition), State::kCapturing);
+  auto layer = transition->GetScopeSnapshotLayer();
+  ASSERT_TRUE(layer);
+  EXPECT_TRUE(layer->is_live_content_layer());
+
+  // The other widget's commit doesn't carry the capture request, so the
+  // transition keeps waiting and rendering isn't paused.
+  WidgetBaseClient* other_widget = other_local_root->FrameWidgetImpl();
+  other_widget->WillSnapshotCommitState();
+  test::RunPendingTasks();
+  EXPECT_EQ(GetState(dom_transition), State::kCapturing);
+  EXPECT_EQ(transition->GetScopeSnapshotLayer(), layer);
+  EXPECT_TRUE(layer->is_live_content_layer());
+
+  // The commit of the widget that renders the transition pauses rendering.
+  WillSnapshotCommitState();
+  auto new_layer = transition->GetScopeSnapshotLayer();
+  ASSERT_TRUE(new_layer);
   EXPECT_FALSE(new_layer->is_live_content_layer());
 }
 
@@ -3139,7 +3200,7 @@ TEST_P(ViewTransitionTest,
     auto remove_host_lambda =
         [](const v8::FunctionCallbackInfo<v8::Value>& info) {
           auto* doc =
-              static_cast<Document*>(info.DataV2().As<v8::External>()->Value(
+              static_cast<Document*>(info.Data().As<v8::External>()->Value(
                   gin::kViewTransitionTestDocumentTag));
           if (Element* h = doc->getElementById(AtomicString("host"))) {
             h->remove();
@@ -3393,6 +3454,214 @@ TEST_P(ViewTransitionTest, EarlyCallbackActivationFailurePromiseOrder) {
   EXPECT_EQ(GetState(transition), State::kAborted);
   EXPECT_EQ(GetDocument().getElementById(AtomicString("log"))->textContent(),
             "updateCallbackDone,readyRejected:InvalidStateError,finished");
+}
+
+TEST_P(ViewTransitionTest, SubframeNoOverflowClassicScrollbars) {
+  USE_NON_OVERLAY_SCROLLBARS_OR_QUIT();
+
+  SetHtmlInnerHTML(R"HTML(
+    <iframe id="frame" style="width: 200px; height: 200px" srcdoc="
+      <!DOCTYPE html>
+      <style>
+        body { overflow: scroll; }
+        ::view-transition-group(*) { animation-duration: 300s; }
+      </style>
+      <p>hello</p>
+    "></iframe>
+  )HTML");
+  test::RunPendingTasks();
+  UpdateAllLifecyclePhasesForTest();
+
+  auto& child_document =
+      *To<LocalFrame>(GetDocument().GetFrame()->Tree().FirstChild())
+           ->GetDocument();
+  auto* child_layout_view = child_document.GetLayoutView();
+  ASSERT_TRUE(child_layout_view);
+  auto* scrollable_area = child_layout_view->GetScrollableArea();
+  ASSERT_TRUE(scrollable_area);
+  ASSERT_TRUE(scrollable_area->VerticalScrollbar());
+  ASSERT_TRUE(scrollable_area->HorizontalScrollbar());
+  ASSERT_FALSE(scrollable_area->VerticalScrollbar()->IsOverlayScrollbar());
+  ASSERT_FALSE(scrollable_area->HorizontalScrollbar()->IsOverlayScrollbar());
+  ASSERT_FALSE(scrollable_area->ScrollsOverflow());
+
+  auto* child_properties = child_layout_view->FirstFragment().PaintProperties();
+  ASSERT_TRUE(child_properties);
+  EXPECT_FALSE(child_properties->Scroll());
+  EXPECT_FALSE(child_properties->ScrollTranslation());
+  EXPECT_FALSE(child_properties->VerticalScrollbarEffect());
+  EXPECT_FALSE(child_properties->HorizontalScrollbarEffect());
+  EXPECT_FALSE(child_properties->ScrollCornerEffect());
+
+  ScriptState* script_state = GetScriptState();
+  ScriptState::Scope scope(script_state);
+  auto* transition = ViewTransitionSupplement::startViewTransition(
+      script_state, child_document, ASSERT_NO_EXCEPTION);
+  ASSERT_TRUE(transition);
+
+  // Capture phase: scrollbar and scroll-corner effects should be created under
+  // ViewTransitionScopeRootEffect even without a Scroll/ScrollTranslation node.
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_EQ(GetState(transition), State::kCapturing);
+  ASSERT_TRUE(child_properties->ViewTransitionScopeRootEffect());
+  ASSERT_TRUE(child_properties->ViewTransitionEffect());
+  EXPECT_FALSE(child_properties->Scroll());
+  EXPECT_FALSE(child_properties->ScrollTranslation());
+  ASSERT_TRUE(child_properties->VerticalScrollbarEffect());
+  ASSERT_TRUE(child_properties->HorizontalScrollbarEffect());
+  ASSERT_TRUE(child_properties->ScrollCornerEffect());
+  EXPECT_EQ(child_properties->VerticalScrollbarEffect()->Parent(),
+            child_properties->ViewTransitionScopeRootEffect());
+  EXPECT_EQ(child_properties->HorizontalScrollbarEffect()->Parent(),
+            child_properties->ViewTransitionScopeRootEffect());
+  EXPECT_EQ(child_properties->ScrollCornerEffect()->Parent(),
+            child_properties->ViewTransitionScopeRootEffect());
+
+  // Animating phase: should not split ViewTransitionEffect or crash in
+  // PropertyTreeManager.
+  ViewTransitionTestUtils::ProcessPendingDirectives(child_document,
+                                                    LayerTreeHost());
+  test::RunPendingTasks();
+  ASSERT_EQ(GetState(transition), State::kAnimating);
+  UpdateAllLifecyclePhasesForTest();
+
+  ASSERT_TRUE(child_properties->VerticalScrollbarEffect());
+  ASSERT_TRUE(child_properties->HorizontalScrollbarEffect());
+  ASSERT_TRUE(child_properties->ScrollCornerEffect());
+  EXPECT_EQ(child_properties->VerticalScrollbarEffect()->Parent(),
+            child_properties->ViewTransitionScopeRootEffect());
+  EXPECT_EQ(child_properties->HorizontalScrollbarEffect()->Parent(),
+            child_properties->ViewTransitionScopeRootEffect());
+  EXPECT_EQ(child_properties->ScrollCornerEffect()->Parent(),
+            child_properties->ViewTransitionScopeRootEffect());
+
+  // Skipping the transition should clear the scrollbar and scroll-corner
+  // effects.
+  transition->skipTransition();
+  test::RunPendingTasks();
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(child_properties->ViewTransitionScopeRootEffect());
+  EXPECT_FALSE(child_properties->ViewTransitionEffect());
+  EXPECT_FALSE(child_properties->VerticalScrollbarEffect());
+  EXPECT_FALSE(child_properties->HorizontalScrollbarEffect());
+  EXPECT_FALSE(child_properties->ScrollCornerEffect());
+}
+
+TEST_P(ViewTransitionTest, SubframeAndMainFrameTransitionWithScrollbar) {
+  USE_NON_OVERLAY_SCROLLBARS_OR_QUIT();
+
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      ::view-transition-group(*) { animation-duration: 300s; }
+    </style>
+    <iframe id="frame" style="width: 200px; height: 200px" srcdoc="
+      <!DOCTYPE html>
+      <style>
+        body { overflow: scroll; }
+        ::view-transition-group(*) { animation-duration: 300s; }
+        div { width: 500px; height: 500px; }
+      </style>
+      <div></div>
+    "></iframe>
+    <p>content after iframe</p>
+  )HTML");
+  test::RunPendingTasks();
+  UpdateAllLifecyclePhasesForTest();
+
+  auto& child_document =
+      *To<LocalFrame>(GetDocument().GetFrame()->Tree().FirstChild())
+           ->GetDocument();
+  auto* child_layout_view = child_document.GetLayoutView();
+  ASSERT_TRUE(child_layout_view);
+
+  ScriptState* script_state = GetScriptState();
+  ScriptState::Scope scope(script_state);
+
+  auto* main_transition = ViewTransitionSupplement::startViewTransition(
+      script_state, GetDocument(), ASSERT_NO_EXCEPTION);
+  ASSERT_TRUE(main_transition);
+  UpdateAllLifecyclePhasesAndFinishDirectives();
+  test::RunPendingTasks();
+  ASSERT_EQ(GetState(main_transition), State::kAnimating);
+
+  auto* child_transition = ViewTransitionSupplement::startViewTransition(
+      script_state, child_document, ASSERT_NO_EXCEPTION);
+  ASSERT_TRUE(child_transition);
+  UpdateAllLifecyclePhasesForTest();
+  ViewTransitionTestUtils::ProcessPendingDirectives(child_document,
+                                                    LayerTreeHost());
+  test::RunPendingTasks();
+  ASSERT_EQ(GetState(child_transition), State::kAnimating);
+
+  // Painting both transitions simultaneously must not split the main frame's
+  // ViewTransitionEffect.
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* main_properties =
+      GetDocument().GetLayoutView()->FirstFragment().PaintProperties();
+  auto* child_properties = child_layout_view->FirstFragment().PaintProperties();
+  ASSERT_TRUE(main_properties && main_properties->ViewTransitionEffect());
+  ASSERT_TRUE(child_properties &&
+              child_properties->ViewTransitionScopeRootEffect());
+  ASSERT_TRUE(child_properties->VerticalScrollbarEffect());
+  ASSERT_TRUE(child_properties->HorizontalScrollbarEffect());
+  ASSERT_TRUE(child_properties->ScrollCornerEffect());
+  EXPECT_EQ(child_properties->VerticalScrollbarEffect()->Parent(),
+            child_properties->ViewTransitionScopeRootEffect());
+  EXPECT_EQ(child_properties->HorizontalScrollbarEffect()->Parent(),
+            child_properties->ViewTransitionScopeRootEffect());
+  EXPECT_EQ(child_properties->ScrollCornerEffect()->Parent(),
+            child_properties->ViewTransitionScopeRootEffect());
+  EXPECT_EQ(child_properties->ViewTransitionScopeRootEffect()->Parent(),
+            main_properties->ViewTransitionEffect());
+
+  child_transition->skipTransition();
+  main_transition->skipTransition();
+  test::RunPendingTasks();
+  UpdateAllLifecyclePhasesForTest();
+}
+
+TEST_P(ViewTransitionTest, ReplaceDocumentElementAndSkipClearsPseudo) {
+  ScriptState* script_state = GetScriptState();
+  ScriptState::Scope scope(script_state);
+  auto* transition = ViewTransitionSupplement::startViewTransition(
+      script_state, GetDocument(), ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesAndFinishDirectives();
+  test::RunPendingTasks();
+  ASSERT_EQ(GetState(transition), State::kAnimating);
+
+  // Removing old <html> destroys its ::view-transition; style recalc creates a
+  // new one on the replacement <html> while the transition is still active.
+  Element* old_root = GetDocument().documentElement();
+  Element* new_root = GetDocument().CreateRawElement(html_names::kHTMLTag);
+  GetDocument().replaceChild(new_root, old_root, ASSERT_NO_EXCEPTION);
+  GetDocument().UpdateStyleAndLayoutTree();
+  EXPECT_FALSE(old_root->GetPseudoElement(kPseudoIdViewTransition));
+  ASSERT_TRUE(new_root->GetPseudoElement(kPseudoIdViewTransition));
+
+  // Skipping must invalidate the live <html>, not the detached original one.
+  transition->skipTransition();
+  GetDocument().UpdateStyleAndLayoutTree();
+  EXPECT_FALSE(new_root->GetPseudoElement(kPseudoIdViewTransition));
+}
+
+TEST_P(ViewTransitionTest, ReplaceDocumentElementAbortsAndClearsPseudo) {
+  ScriptState* script_state = GetScriptState();
+  ScriptState::Scope scope(script_state);
+  auto* transition = ViewTransitionSupplement::startViewTransition(
+      script_state, GetDocument(), ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesAndFinishDirectives();
+  test::RunPendingTasks();
+  ASSERT_EQ(GetState(transition), State::kAnimating);
+
+  // By default :root participates, so replacing <html> detaches it. The next
+  // full frame auto-aborts and clears ::view-transition from the new <html>.
+  Element* new_root = GetDocument().CreateRawElement(html_names::kHTMLTag);
+  GetDocument().replaceChild(new_root, GetDocument().documentElement(),
+                             ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(GetState(transition), State::kAborted);
+  EXPECT_FALSE(new_root->GetPseudoElement(kPseudoIdViewTransition));
 }
 
 }  // namespace blink

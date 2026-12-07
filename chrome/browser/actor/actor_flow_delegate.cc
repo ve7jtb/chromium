@@ -4,26 +4,33 @@
 
 #include "chrome/browser/actor/actor_flow_delegate.h"
 
+#include "base/memory/weak_ptr.h"
+#include "components/actor/core/task_id.h"
+#include "components/tabs/public/tab_interface.h"
+
 namespace actor {
 
 ActorFlowDelegate::ActorFlowDelegate() = default;
 
 ActorFlowDelegate::~ActorFlowDelegate() = default;
 
-bool ActorFlowDelegate::ShouldShowBrowserUi() const {
-  return false;
+ActorTaskUiOptions ActorFlowDelegate::GetUiOptions() const {
+  return {};
 }
 
-base::WeakPtr<ActorFlowDelegate> ActorFlowDelegate::GetWeakPtr() {
+void ActorFlowDelegate::OnTabAddedToTask(TaskId task_id,
+                                         tabs::TabHandle tab_handle) {}
+
+DisabledUiActorFlowDelegate::DisabledUiActorFlowDelegate() = default;
+
+DisabledUiActorFlowDelegate::~DisabledUiActorFlowDelegate() = default;
+
+ActorTaskUiOptions DisabledUiActorFlowDelegate::GetUiOptions() const {
+  return {.show_browser_ui = false};
+}
+
+base::WeakPtr<ActorFlowDelegate> DisabledUiActorFlowDelegate::GetWeakPtr() {
   return weak_ptr_factory_.GetWeakPtr();
-}
-
-BrowserUiActorFlowDelegate::BrowserUiActorFlowDelegate() = default;
-
-BrowserUiActorFlowDelegate::~BrowserUiActorFlowDelegate() = default;
-
-bool BrowserUiActorFlowDelegate::ShouldShowBrowserUi() const {
-  return true;
 }
 
 }  // namespace actor

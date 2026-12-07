@@ -158,10 +158,14 @@ class X11Window : public PlatformWindow,
   void SizeConstraintsChanged() override;
   void SetOpacity(float opacity) override;
   bool CanSetDecorationInsets() const override;
+  void OnDecorationInsetsChanged() override;
   void SetOpaqueRegion(
       std::optional<std::vector<gfx::Rect>> region_px) override;
   void SetInputRegion(std::optional<std::vector<gfx::Rect>> region_px) override;
   void NotifyStartupComplete(const std::string& startup_id) override;
+  void SetGtkApplicationDBusProperties(
+      const std::string& unique_bus_name,
+      const std::string& application_object_path) override;
 
   // WorkspaceExtension:
   std::string GetWorkspace() const override;
@@ -209,6 +213,7 @@ class X11Window : public PlatformWindow,
   FRIEND_TEST_ALL_PREFIXES(X11WindowTest,
                            ToggleMinimizePropogateToPlatformWindowDelegate);
   FRIEND_TEST_ALL_PREFIXES(X11WindowTest, WindowManagerTogglesFullscreen);
+  FRIEND_TEST_ALL_PREFIXES(X11WindowTest, MinimizeAndRestoreFullscreen);
 
   void UpdateDecorationInsets();
 
@@ -386,6 +391,13 @@ class X11Window : public PlatformWindow,
   // Stores current state of this window.
   PlatformWindowState state_ = PlatformWindowState::kUnknown;
 
+  // True while Chrome's upper layers have requested browser fullscreen mode via
+  // SetFullscreen(true) and it has not been exited by SetFullscreen(false) or
+  // by the window manager clearing _NET_WM_STATE_FULLSCREEN. Tracked separately
+  // from `state_` so minimizing a fullscreen window can report kMinimized and
+  // unminimizing it can restore kFullScreen.
+  bool is_browser_fullscreen_ = false;
+
   WindowTiledEdges tiled_state_;
 
   const raw_ptr<PlatformWindowDelegate> platform_window_delegate_;
@@ -479,6 +491,13 @@ class X11Window : public PlatformWindow,
   // The workspace containing |xwindow_|.  This will be std::nullopt when
   // _NET_WM_DESKTOP is unset.
   std::optional<int> workspace_;
+
+  // The workspace requested in Initialize(), if it is not the current one.
+  // Reset in Map() otherwise, and on the first MapNotify, which the window
+  // manager sends once that workspace is shown.  Activating such a window
+  // makes some window managers (e.g. xfwm4) move it to the current workspace,
+  // so Activate() does nothing while its map is pending.
+  std::optional<int> initial_workspace_;
 
   // True if the window should stay on top of most other windows.
   bool is_always_on_top_ = false;

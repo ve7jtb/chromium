@@ -28,6 +28,7 @@ source_set("glic") {
       "//chrome/browser/ui/views/tabs/dragging:tab_drag_target",
       "//components/tabs:impl",
       "//ui/base/metadata",
+      "//ui/gfx/animation",
       "//ui/gfx/geometry",
       "//ui/views",
     ]
@@ -65,7 +66,9 @@ if (!is_android) {
       "//chrome/common:chrome_features",
       "//ui/base",
       "//ui/base/metadata",
+      "//ui/compositor",
       "//ui/gfx",
+      "//ui/gfx/animation",
       "//ui/gfx/geometry",
       "//ui/views",
     ]
@@ -85,6 +88,7 @@ source_set("browser_tests") {
     "//chrome/app:command_ids",
     "//chrome/app:generated_resources",
     "//chrome/app/vector_icons",
+    "//chrome/browser/context_hub/record_replay",
     "//chrome/browser/glic",
     "//chrome/browser/glic/browser_ui",
     "//chrome/browser/glic/public:features",
@@ -100,6 +104,7 @@ source_set("browser_tests") {
     "//chrome/browser/ui/views/tabs:tab_strip",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/browser/ui/views/toolbar:test_support",
+    "//chrome/browser/ui/webui/context_hub:mojo_bindings_shared",
     "//chrome/common:chrome_features",
     "//chrome/test/base:in_process_browser_test",
     "//components/keyed_service/content",

@@ -12,6 +12,7 @@
 #include "third_party/blink/renderer/core/frame/dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/performance_entry_names.h"
+#include "third_party/blink/renderer/core/timing/coarsened_interval_helpers.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
 #include "third_party/blink/renderer/core/timing/performance.h"
 #include "third_party/blink/renderer/core/timing/performance_mark_conditional.h"
@@ -43,11 +44,16 @@ PerformanceLongAnimationFrameTiming::Create(
       Performance::MonotonicTimeToDOMHighResTimeStamp(
           time_origin, info->FrameStartTime(),
           /*allow_negative_value=*/false, cross_origin_isolated_capability);
-  double duration =
-      paint_timing_info
-          ? (paint_timing_info->paint_time - startTime)
-          : Performance::ClampTimeResolution(info->Duration(),
-                                             cross_origin_isolated_capability);
+  // Compute duration as the difference of individually coarsened
+  // timestamps. `paint_time` is already coarsened via
+  // MonotonicTimeToDOMHighResTimeStamp in PaintTiming.
+  DOMHighResTimeStamp endTime =
+      paint_timing_info ? paint_timing_info->paint_time
+                        : Performance::MonotonicTimeToDOMHighResTimeStamp(
+                              time_origin, info->RenderEndTime(),
+                              /*allow_negative_value=*/false,
+                              cross_origin_isolated_capability);
+  double duration = endTime - startTime;
   PerformanceLongAnimationFrameTiming* entry =
       MakeGarbageCollected<PerformanceLongAnimationFrameTiming>(
           duration, startTime, info, time_origin,
@@ -73,7 +79,6 @@ PerformanceLongAnimationFrameTiming::PerformanceLongAnimationFrameTiming(
                        startTime,
                        source,
                        navigation_id),
-      script_count_(info->ScriptCount()),
       render_start_(Performance::MonotonicTimeToDOMHighResTimeStamp(
           time_origin,
           info->RenderStartTime(),
@@ -84,20 +89,40 @@ PerformanceLongAnimationFrameTiming::PerformanceLongAnimationFrameTiming(
           info->StyleAndLayoutStartTime(),
           /*allow_negative_value=*/false,
           cross_origin_isolated_capability)),
-      first_ui_event_timestamp_(Performance::MonotonicTimeToDOMHighResTimeStamp(
-          time_origin,
-          info->FirstUIEventTime(),
-          /*allow_negative_value=*/false,
-          cross_origin_isolated_capability)),
+      first_ui_event_timestamp_(
+          !info->FirstUIEventTime().is_null() &&
+                  (!observer_security_origin ||
+                   (info->FirstUIEventOrigin() &&
+                    observer_security_origin->CanAccess(
+                        info->FirstUIEventOrigin())))
+              ? Performance::MonotonicTimeToDOMHighResTimeStamp(
+                    time_origin,
+                    info->FirstUIEventTime(),
+                    /*allow_negative_value=*/false,
+                    cross_origin_isolated_capability)
+              : 0),
       blocking_duration_(
-          Performance::ClampTimeResolution(info->TotalBlockingDuration(),
-                                           cross_origin_isolated_capability)),
-      style_duration_(
-          Performance::ClampTimeResolution(info->StyleDuration(),
-                                           cross_origin_isolated_capability)),
-      layout_duration_(
-          Performance::ClampTimeResolution(info->LayoutDuration(),
-                                           cross_origin_isolated_capability)) {
+          CoarsenedBlockingDuration(info->TaskIntervals(),
+                                    info->RenderStartTime(),
+                                    info->RenderEndTime(),
+                                    info->BlockingDurationThreshold(),
+                                    cross_origin_isolated_capability)) {
+  DOMHighResTimeStamp style_during_layout = CoarsenedIntervalsDuration(
+      info->StyleDuringLayoutIntervals(), cross_origin_isolated_capability);
+  style_duration_ = CoarsenedIntervalsDuration(
+      info->StyleIntervals(), cross_origin_isolated_capability);
+  layout_duration_ =
+      CoarsenedIntervalsDuration(info->LayoutIntervals(),
+                                 cross_origin_isolated_capability) -
+      style_during_layout;
+
+  for (const auto& entry : info->ScriptCounts()) {
+    if (!observer_security_origin ||
+        observer_security_origin->CanAccess(entry.security_origin.get())) {
+      script_count_ += entry.count;
+    }
+  }
+
   for (ScriptTimingInfo* script : info->Scripts()) {
     if (!observer_security_origin ||
         observer_security_origin->CanAccess(script->GetSecurityOrigin())) {

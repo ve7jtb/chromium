@@ -119,7 +119,7 @@ struct FakeServerConfig {
   bool log_to_console = false;
   int min_log_level = 0;
   int port = 0;
-  // std::nullopt disables the FakeFcmServer.
+  // std::nullopt disables the fake FCM/GCM server.
   std::optional<int> fcm_port;
 };
 
@@ -131,8 +131,8 @@ ParseFlagsResult ParseFlags(const base::CommandLine& command_line,
 //
 // Threading model:
 // - The main sequence owns server lifecycle, request handling, gRPC requests,
-//   FakeFcmServer, and PolicyInvalidator. Destruction stops the HTTP server
-//   first so no HTTP tasks can be posted during teardown.
+//   gcm::FakeGCMServer, and PolicyInvalidator. Destruction stops the HTTP
+//   server first so no HTTP tasks can be posted during teardown.
 // - EmbeddedTestServer invokes HandleRequest() on its internal IO thread, which
 //   returns an async HttpResponse wrapper that hops to `main_task_runner_` and
 //   replies back on the IO thread.
@@ -153,14 +153,18 @@ class FakeDMServer : public policy::EmbeddedPolicyTestServer,
   // shut down on its own when the destructor is called.
   // On ChromeOS, starts the gRPC server on the same thread as the
   // fake_dmserver_main thread.
-  // Starts the FakeFcmServer; an FCM port conflict logs a warning and starts
-  // without FCM. Returns true if the HTTP server starts, and false otherwise.
-  // If `port` or `fcm_port` is 0, the server listens on a random port. If
-  // `fcm_port` is std::nullopt, the FakeFcmServer does not start.
+  // Starts `gcm::FakeGCMServer`; an FCM port conflict logs a warning and
+  // starts without FCM. Creates the directories of the policy blob file and of
+  // the client state file, and writes a policy blob file with no policies if
+  // there is none. Returns true if the files are ready and the HTTP server
+  // starts, and false otherwise. If `port` or `fcm_port` is 0, the server
+  // listens on a random port. If `fcm_port` is `std::nullopt`,
+  // `gcm::FakeGCMServer` does not start.
   bool StartFakeServer(int port = 0, std::optional<int> fcm_port = 0);
 
-  // Returns the FakeFcmServer.
-  FakeFcmServer* fcm_server() { return policy_invalidator_.fcm_server(); }
+  // Returns the listening FCM/MCS port, or 0 if FCM is disabled or failed to
+  // start.
+  int GetFcmPort() const { return policy_invalidator_.GetFcmPort(); }
 
   // Writes server connection info as JSON to `startup_pipe` (see
   // WriteURLToPipe() for fields). Returns true on success.
@@ -188,6 +192,7 @@ class FakeDMServer : public policy::EmbeddedPolicyTestServer,
       net::test_server::HttpRequest request);
 
   // policy::RequestHandlerForAdmin::Delegate:
+  base::FilePath GetPoliciesFilePath() const override;
   std::optional<bool> TriggerPolicyInvalidation() override;
   std::string GetPoliciesJson() const override;
   bool UpdatePoliciesJson(const std::string& json_content) override;
@@ -231,8 +236,8 @@ class FakeDMServer : public policy::EmbeddedPolicyTestServer,
   bool ParsePolicyBlobs(const base::DictValue* dict);
 
   // Reads and sets the values in the policy blob file, it will return true if
-  // the policy blob file doesn't exist yet or all the values are read
-  // correctly, and false otherwise.
+  // all the values are read correctly, and false otherwise. A file that does
+  // not exist is the same as an empty dict.
   bool ReadPolicyBlobFile();
 
   // Sets the values of the policy `blob` in the server state. Returns false if

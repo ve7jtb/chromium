@@ -66,6 +66,7 @@ class WebUIAvatarToolbarButton : public AvatarToolbarButtonInterface {
           explicit_action,
       bool should_announce) override;
   bool HasExplicitButtonState() const override;
+  bool HasActivePromo() const override;
   bool IsReadyForIPH() const override;
 
   void ClearActiveStateForTesting() override;
@@ -139,6 +140,7 @@ class WebUIAvatarToolbarButton : public AvatarToolbarButtonInterface {
   base::CallbackListSubscription button_shown_subscription_;
 
   toolbar_ui_api::IconHandle avatar_icon_handle_;
+  toolbar_ui_api::IconHandle avatar_hovered_icon_handle_;
 
   base::WeakPtrFactory<WebUIAvatarToolbarButton> weak_ptr_factory_{this};
 };

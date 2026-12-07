@@ -110,8 +110,10 @@ PageNodeImpl::PageNodeImpl(base::WeakPtr<content::WebContents> web_contents,
 
 PageNodeImpl::~PageNodeImpl() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  DCHECK_EQ(nullptr, opener_frame_node_);
-  DCHECK_EQ(nullptr, embedder_frame_node_);
+  CHECK(!opener_frame_node_);
+  CHECK(!embedder_frame_node_);
+  CHECK(main_frame_nodes_.empty());
+  CHECK_EQ(0u, frame_node_count_);
 }
 
 const base::UnguessableToken& PageNodeImpl::GetBrowserContextID() const {
@@ -177,6 +179,13 @@ bool PageNodeImpl::IsUserOrBrowserInitiatedLoad() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return is_user_or_browser_initiated_load_.value();
 }
+
+#if BUILDFLAG(IS_ANDROID)
+bool PageNodeImpl::IsNativePageLoad() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return is_native_page_load_.value();
+}
+#endif
 
 ukm::SourceId PageNodeImpl::GetUkmSourceID() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -351,6 +360,13 @@ void PageNodeImpl::SetIsUserOrBrowserInitiatedLoad(
   is_user_or_browser_initiated_load_.SetAndMaybeNotify(
       this, is_user_or_browser_initiated_load);
 }
+
+#if BUILDFLAG(IS_ANDROID)
+void PageNodeImpl::SetIsNativePageLoad(bool is_native_page_load) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  is_native_page_load_.SetAndMaybeNotify(this, is_native_page_load);
+}
+#endif
 
 void PageNodeImpl::SetType(PageType type) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);

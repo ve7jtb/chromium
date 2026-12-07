@@ -5,6 +5,7 @@
 #include "exclusive_access_manager_android.h"
 
 #include <cstddef>
+#include <utility>
 
 #include "base/auto_reset.h"
 #include "base/time/time.h"
@@ -34,8 +35,12 @@ ExclusiveAccessManagerAndroid::ExclusiveAccessManagerAndroid(
   j_eam_.Reset(j_eam);
 }
 
+ExclusiveAccessManagerAndroid::ExclusiveAccessManagerAndroid(
+    std::unique_ptr<ExclusiveAccessContextAndroid> eac)
+    : eac_(std::move(eac)), eam_(eac_.get()) {}
+
 ExclusiveAccessManagerAndroid::~ExclusiveAccessManagerAndroid() {
-  if (eac_) {
+  if (eac_ && j_eam_) {
     eac_->Destroy(jni_zero::AttachCurrentThread());
   }
 }
@@ -83,6 +88,20 @@ void ExclusiveAccessManagerAndroid::ToggleBrowserFullscreenMode(
     JNIEnv* env,
     bool user_initiated) {
   eam_.fullscreen_controller()->ToggleBrowserFullscreenMode(user_initiated);
+}
+
+void ExclusiveAccessManagerAndroid::RestoreBrowserFullscreenMode(JNIEnv* env) {
+  // Suppress the exit bubble because the user is already in browser immersive
+  // mode and only triggered an Activity recreation (e.g. dark theme toggle);
+  // re-showing the exit hint would be redundant and diverges from Desktop
+  // behavior.
+  base::AutoReset<bool> suppress_bubble = eac_->SuppressBubbleUpdates();
+  eam_.fullscreen_controller()->ToggleBrowserFullscreenMode(
+      /*user_initiated=*/false);
+}
+
+bool ExclusiveAccessManagerAndroid::IsFullscreenForBrowser(JNIEnv* env) {
+  return eam_.fullscreen_controller()->IsFullscreenForBrowser();
 }
 
 bool ExclusiveAccessManagerAndroid::HasExclusiveAccess(JNIEnv* env) {

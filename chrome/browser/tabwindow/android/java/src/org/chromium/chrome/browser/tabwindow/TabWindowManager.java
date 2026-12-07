@@ -85,6 +85,13 @@ public interface TabWindowManager {
          * new selectors.
          */
         default void onAllTabModelStateInitialized() {}
+
+        /**
+         * Called when all activities have been destroyed (after any recreation grace period) and
+         * loaded tab model state is reset, as well as when the manager itself is destroyed via
+         * {@code TabWindowManagerImpl#destroy()}.
+         */
+        default void onAllWindowsDestroyed() {}
     }
 
     /** Add an observer. */
@@ -164,7 +171,13 @@ public interface TabWindowManager {
     @Nullable TabModel getTabModelForTab(Tab tab);
 
     /**
-     * Use {@link #getTabById(int, int)} preferably and when possible for a more efficient lookup.
+     * Finds a {@link Tab} by ID across all tab sources. Prefer {@link
+     * ProfileTabWindowLookup#getTabById(int, int)} when the window ID is known for a more
+     * efficient, profile-scoped lookup, or {@link ProfileTabWindowLookup#getTabById(int)} for a
+     * profile-scoped lookup across all sources.
+     *
+     * <p>TODO(crbug.com/587895944): Remove once all callers migrate to {@link
+     * ProfileTabWindowLookup}.
      *
      * @param tabId The ID of the tab in question.
      * @return Specified {@link Tab} or {@code null} if the {@link Tab} is not found.
@@ -172,6 +185,11 @@ public interface TabWindowManager {
     @Nullable Tab getTabById(@TabId int tabId);
 
     /**
+     * Finds a {@link Tab} by ID in the specified window.
+     *
+     * <p>TODO(crbug.com/587895944): Remove once all callers migrate to {@link
+     * ProfileTabWindowLookup}.
+     *
      * @param tabId The ID of the tab in question.
      * @param windowId The ID of the window that holds the tab.
      * @return Specified {@link Tab} or {@code null} if the {@link Tab} is not found.
@@ -219,6 +237,13 @@ public interface TabWindowManager {
      * selectors for custom tabs.
      */
     Collection<TabModelSelector> getAllTabModelSelectors();
+
+    /**
+     * Returns a read-only {@link ProfileTabWindowLookup} scoped to {@code profile}.
+     *
+     * @param profile The {@link Profile} to scope queries to.
+     */
+    ProfileTabWindowLookup forProfile(Profile profile);
 
     /** Returns whether the tab with the given id can safely be deleted. */
     boolean canTabStateBeDeleted(@TabId int tabId);

@@ -230,6 +230,7 @@
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/pointer/pointer_device.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/base/ui_base_switches.h"
 #include "ui/base/ui_base_types.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/color/color_provider_manager.h"
@@ -515,19 +516,6 @@ base::flat_set<raw_ptr<WebContentsImpl>>* FullscreenContentsSet(
   return GetFullscreenUserData(browser_context)->set();
 }
 
-// Returns true if `host` has the Window Management permission granted.
-bool IsWindowManagementGranted(RenderFrameHost* host) {
-  content::PermissionController* permission_controller =
-      host->GetBrowserContext()->GetPermissionController();
-  CHECK(permission_controller);
-
-  return permission_controller->GetPermissionStatusForCurrentDocument(
-             content::PermissionDescriptorUtil::
-                 CreatePermissionDescriptorForPermissionType(
-                     blink::PermissionType::WINDOW_MANAGEMENT),
-             host) == blink::mojom::PermissionStatus::GRANTED;
-}
-
 // Returns true if `host` has the Automatic Fullscreen permission granted.
 bool IsAutomaticFullscreenGranted(RenderFrameHost* host) {
   content::PermissionController* permission_controller =
@@ -551,14 +539,15 @@ bool IsAutomaticFullscreenGranted(RenderFrameHost* host) {
 // indicate uninitialized placement information in the renderer. Constraints
 // enforced later should resolve most inaccuracies, but this early enforcement
 // is needed to ensure bounds indicate the appropriate display.
-int64_t AdjustWindowRectForDisplay(gfx::Rect* rect, RenderFrameHost* host) {
+int64_t AdjustWindowRectForDisplay(gfx::Rect* rect, RenderFrameHostImpl* host) {
   auto* screen = display::Screen::Get();
   auto display = screen->GetDisplayMatching(*rect);
 
   // Check, but do not prompt, for permission to place windows on other screens.
   // Sites generally need permission to get such bounds in the first place.
   // Also clamp offscreen bounds to the window's current screen.
-  if (!rect->Intersects(display.bounds()) || !IsWindowManagementGranted(host)) {
+  if (!rect->Intersects(display.bounds()) ||
+      !host->IsWindowManagementGranted()) {
     // Use the main frame's NativeView; cross-origin iframes yield null.
     gfx::NativeView view = host->GetOutermostMainFrame()->GetNativeView();
     display = screen->GetDisplayNearestView(view);
@@ -1222,6 +1211,22 @@ void WebContentsImpl::WebContentsObserverList::
   }
 }
 
+void WebContentsImpl::WebContentsObserverList::NotifyDidUpdateWebManifestURL(
+    PageImpl& page,
+    GURL manifest_url) {
+  TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("content.verbose"),
+               "WebContentsObserverList::NotifyDidUpdateWebManifestURL");
+  base::AutoReset<bool> scope(&is_notifying_observers_, true);
+  base::WeakPtr<PageImpl> weak_page = page.GetWeakPtrImpl();
+  for (WebContentsObserver& observer : observers_) {
+    if (!weak_page || !weak_page->IsPrimary()) {
+      return;
+    }
+    observer.DidUpdateWebManifestURL(&weak_page->GetMainDocument(),
+                                     manifest_url);
+  }
+}
+
 // WebContentsImpl -------------------------------------------------------------
 
 namespace {
@@ -1372,8 +1377,8 @@ PopupExclusionAreaIntersection CheckPopupPermissionExclusionAreaIntersection(
 #if defined(USE_AURA)
   gfx::Rect normalized_anchor = anchor_rect;
   if (normalized_anchor.IsEmpty()) {
-    normalized_anchor.set_size({std::max(1, normalized_anchor.width()),
-                                std::max(1, normalized_anchor.height())});
+    // Match how Ozone/Wayland sends an empty anchor rect to the compositor.
+    normalized_anchor.set_size({1, 1});
   }
 
   int popup_width = std::max(1, popup_rect.width());
@@ -1404,6 +1409,36 @@ PopupExclusionAreaIntersection CheckPopupPermissionExclusionAreaIntersection(
 #endif  // defined(USE_AURA)
 
   return PopupExclusionAreaIntersection::kIntersectsNone;
+}
+
+// Returns `anchor_rect` with an empty size replaced by 1x1, as Ozone/Wayland
+// sends it to the compositor, and with its top moved down to `line_of_death`.
+// On Wayland the compositor places popups below `anchor_rect` (see
+// `RenderWidgetHostViewAura::InitAsPopup()`), so that placement then stays at
+// or below the line of death.
+gfx::Rect ConstrainPopupAnchorRect(const gfx::Rect& anchor_rect,
+                                   std::optional<int> line_of_death) {
+  gfx::Rect constrained_anchor = anchor_rect;
+  if (constrained_anchor.IsEmpty()) {
+    constrained_anchor.set_size({1, 1});
+  }
+  if (line_of_death && constrained_anchor.y() < *line_of_death) {
+    constrained_anchor.SetByBounds(
+        constrained_anchor.x(), *line_of_death, constrained_anchor.right(),
+        std::max<int>(constrained_anchor.bottom(),
+                      base::ClampAdd(*line_of_death, 1)));
+  }
+  return constrained_anchor;
+}
+
+// Returns the focused frame in `rfh`'s frame tree. If no frame in the tree is
+// focused yet, returns the tree's main frame, matching the rule that
+// TextInputManager::IsViewFocused() uses for popup widgets.
+RenderFrameHostImpl* GetFocusedFrameInFrameTree(RenderFrameHostImpl* rfh) {
+  FrameTreeNode* focused_node =
+      rfh->frame_tree_node()->frame_tree().GetFocusedFrame();
+  return focused_node ? focused_node->current_frame_host()
+                      : rfh->GetMainFrame();
 }
 
 }  // namespace
@@ -2564,8 +2599,7 @@ void WebContentsImpl::OnManifestUrlChanged(PageImpl& page) {
   OPTIONAL_TRACE_EVENT2("content", "WebContentsImpl::NotifyManifestUrlChanged",
                         "render_frame_host", &page.GetMainDocument(),
                         "manifest_url", manifest_url);
-  observers_.NotifyObservers(&WebContentsObserver::DidUpdateWebManifestURL,
-                             &page.GetMainDocument(), *manifest_url);
+  observers_.NotifyDidUpdateWebManifestURL(page, std::move(*manifest_url));
 }
 
 WebUI* WebContentsImpl::GetWebUI() {
@@ -4519,6 +4553,8 @@ void WebContentsImpl::Init(const WebContents::CreateParams& params,
 
   privileged_params_ = params.privileged_params;
 
+  is_for_initial_webui_ = params.is_for_initial_webui;
+
   creator_location_ = params.creator_location;
 #if BUILDFLAG(IS_ANDROID)
   java_creator_location_ = params.java_creator_location;
@@ -5085,12 +5121,23 @@ void WebContentsImpl::EnterFullscreenMode(
       ContainsOrIsFocusedWebContents() ||
       GetContentClient()->browser()->IsFullscreenAllowedForUnfocusedWebContents(
           this));
+
+  // Activating the window and entering fullscreen mode below run embedder code
+  // that can destroy this object. For example, activating the window
+  // synchronously notifies window activation observers, which can end up
+  // closing this WebContents (see crbug.com/591405838). See also
+  // crbug.com/1506535 and crbug.com/498752242.
+  base::WeakPtr<WebContents> weak_ptr = GetWeakPtr();
+
   // Ensure the window is made active to take input focus. The window may be
   // inactive when sites request fullscreen via capability delegation, consume
   // transient activation from a gesture made before another window was focused,
   // or if the site has been granted the Automatic Fullscreen content setting.
   // Note: requests by inactive tabs of multi-tab windows are rejected earlier.
   Activate();
+  if (!weak_ptr) {
+    return;
+  }
 
   // When WebView is the `delegate_` we can end up with VisualProperties changes
   // synchronously. Notify the view ahead so it can handle the transition.
@@ -5099,9 +5146,6 @@ void WebContentsImpl::EnterFullscreenMode(
   }
 
   if (delegate_) {
-    // This may spin the message loop and destroy this object.
-    // See crbug.com/1506535, crbug.com/498752242.
-    base::WeakPtr<WebContents> weak_ptr = GetWeakPtr();
     delegate_->EnterFullscreenModeForTab(requesting_frame, options);
     if (!weak_ptr) {
       return;
@@ -5133,8 +5177,8 @@ void WebContentsImpl::ExitFullscreenMode(bool will_cause_resize) {
                          base::TimeTicks::Now());
 
   if (delegate_) {
-    // This may spin the message loop and destroy this object.
-    // See crbug.com/1506535, crbug.com/498752242.
+    // ExitFullscreenModeForTab() runs embedder code that can destroy this
+    // object. See crbug.com/1506535.
     base::WeakPtr<WebContents> weak_ptr = GetWeakPtr();
     delegate_->ExitFullscreenModeForTab(this);
     if (!weak_ptr) {
@@ -6132,7 +6176,7 @@ int64_t WebContentsImpl::AdjustWindowRect(gfx::Rect* bounds,
     // `blink::kMinimumWindowSize`.
     int minimum_size =
         GetDisplayMode() == blink::mojom::DisplayMode::kUnframed &&
-                IsWindowManagementGranted(opener)
+                opener->IsWindowManagementGranted()
             ? blink::kMinimumUnframedWindowSize
             : blink::kMinimumWindowSize;
     AdjustWindowRectForMinimum(bounds, minimum_size);
@@ -6229,33 +6273,64 @@ WebContents* WebContentsImpl::ShowCreatedWindow(
 }
 
 gfx::Rect WebContentsImpl::ConstrainPopupBounds(const gfx::Rect& bounds) {
-  if (!base::FeatureList::IsEnabled(
-          blink::features::kLimitPopupWidgetHostPosition)) {
-    return bounds;
-  }
+  return ConstrainPopupBoundsInternal(bounds, std::nullopt);
+}
+
+gfx::Rect WebContentsImpl::ConstrainPopupBoundsInternal(
+    const gfx::Rect& bounds,
+    std::optional<gfx::Rect> anchor_rect) {
   // Constrain popup bounds so that the top of the popup is at or below the line
   // of death (the top of the top-level main frame). See crbug.com/424995036.
-  RenderWidgetHostView* view = GetTopLevelRenderWidgetHostView();
-  if (!view) {
+  std::optional<int> line_of_death = GetPopupLineOfDeath();
+  if (!line_of_death) {
     return bounds;
   }
   gfx::Rect constrained_bounds = bounds;
-  int line_of_death = view->GetViewBounds().y();
-  if (constrained_bounds.y() < line_of_death) {
-    constrained_bounds.set_y(line_of_death);
+  if (constrained_bounds.y() < *line_of_death) {
+    gfx::Rect work_area;
     if (display::Screen* screen = display::Screen::Get();
         screen && !screen->IsHeadless()) {
-      const display::Display display =
-          screen->GetDisplayNearestView(view->GetNativeView());
-      const gfx::Rect work_area = display.work_area();
-      if (!work_area.IsEmpty() &&
-          constrained_bounds.bottom() > work_area.bottom()) {
-        constrained_bounds.set_height(
-            std::max(0, work_area.bottom() - constrained_bounds.y()));
-      }
+      const display::Display display = screen->GetDisplayNearestView(
+          GetTopLevelRenderWidgetHostView()->GetNativeView());
+      work_area = display.work_area();
+    }
+    // When a popup is placed above its anchor rect (e.g. a <select> near the
+    // bottom of the screen), clip its top to the line of death instead of
+    // shifting it down over the anchor, as long as there is at least as much
+    // space above the anchor as below it. Keeping the bottom at or above
+    // `anchor_rect->y()` also allows anchor-placed platforms (Wayland) to keep
+    // flipping the popup above the anchor.
+    if (anchor_rect && constrained_bounds.bottom() > *line_of_death &&
+        constrained_bounds.bottom() <= anchor_rect->y() &&
+        (work_area.IsEmpty() ||
+         base::ClampSub(anchor_rect->y(), *line_of_death) >=
+             base::ClampSub(work_area.bottom(), anchor_rect->bottom()))) {
+      const int new_height =
+          base::ClampSub(constrained_bounds.bottom(), *line_of_death);
+      constrained_bounds.set_y(*line_of_death);
+      constrained_bounds.set_height(new_height);
+    } else {
+      constrained_bounds.set_y(*line_of_death);
+    }
+    if (!work_area.IsEmpty() &&
+        constrained_bounds.bottom() > work_area.bottom()) {
+      constrained_bounds.set_height(
+          std::max(0, work_area.bottom() - constrained_bounds.y()));
     }
   }
   return constrained_bounds;
+}
+
+std::optional<int> WebContentsImpl::GetPopupLineOfDeath() {
+  if (!base::FeatureList::IsEnabled(
+          blink::features::kLimitPopupWidgetHostPosition)) {
+    return std::nullopt;
+  }
+  RenderWidgetHostView* view = GetTopLevelRenderWidgetHostView();
+  if (!view) {
+    return std::nullopt;
+  }
+  return view->GetViewBounds().y();
 }
 
 void WebContentsImpl::ShowCreatedWidget(ChildProcessId process_id,
@@ -6283,6 +6358,21 @@ void WebContentsImpl::ShowCreatedWidget(ChildProcessId process_id,
           : nullptr;
   if (!creator_rfh || !creator_rfh->IsActive() ||
       WebContents::FromRenderFrameHost(creator_rfh) != this) {
+    render_widget_host_impl->ShutdownAndDestroyWidget(true);
+    return;
+  }
+
+  // Do not show a popup widget unless its creator is the focused frame. On
+  // Aura, a popup widget receives the tab's keyboard input while it's open, so
+  // a popup opened by a frame that doesn't have focus could take keystrokes
+  // meant for the focused (possibly cross-site) frame. A frame tree keeps its
+  // focused frame when focus moves to another frame tree (e.g. from a
+  // <webview> guest to its embedder), so also check that the creator's frame
+  // tree is the focused one. See https://crbug.com/573982579.
+  if (base::FeatureList::IsEnabled(
+          features::kPopupWidgetRequiresFocusedCreator) &&
+      (GetFocusedFrameTree() != creator_rfh->frame_tree() ||
+       creator_rfh != GetFocusedFrameInFrameTree(creator_rfh))) {
     render_widget_host_impl->ShutdownAndDestroyWidget(true);
     return;
   }
@@ -6337,7 +6427,10 @@ void WebContentsImpl::ShowCreatedWidget(ChildProcessId process_id,
                   bottom_right.y() - origin.y());
   }
 
-  transformed_rect = ConstrainPopupBounds(transformed_rect);
+  transformed_anchor_rect =
+      ConstrainPopupAnchorRect(transformed_anchor_rect, GetPopupLineOfDeath());
+  transformed_rect =
+      ConstrainPopupBoundsInternal(transformed_rect, transformed_anchor_rect);
 
   // A background tab cannot show a popup over the active tab.
   if (GetVisibility() != Visibility::VISIBLE) {
@@ -6444,6 +6537,24 @@ void WebContentsImpl::ClosePopupWidgetsForFrame(
   std::vector<base::WeakPtr<RenderWidgetHostImpl>> widgets_to_destroy;
   for (const auto& [_, host] : created_widgets_) {
     if (host->GetPopupCreatorFrameId() == creator_frame_id) {
+      widgets_to_destroy.push_back(host->GetWeakPtr());
+    }
+  }
+  for (base::WeakPtr<RenderWidgetHostImpl>& widget : widgets_to_destroy) {
+    if (widget) {
+      widget->ShutdownAndDestroyWidget(true);
+    }
+  }
+}
+
+void WebContentsImpl::ClosePopupWidgetsNotCreatedByFrame(
+    const RenderFrameHostImpl& focused_frame) {
+  GlobalRenderFrameHostId focused_frame_id = focused_frame.GetGlobalId();
+  std::vector<base::WeakPtr<RenderWidgetHostImpl>> widgets_to_destroy;
+  for (const auto& [_, host] : created_widgets_) {
+    std::optional<GlobalRenderFrameHostId> creator_frame_id =
+        host->GetPopupCreatorFrameId();
+    if (creator_frame_id && *creator_frame_id != focused_frame_id) {
       widgets_to_destroy.push_back(host->GetWeakPtr());
     }
   }
@@ -8735,6 +8846,14 @@ void WebContentsImpl::DidNavigateMainFramePostCommit(
       // page.
       ClearTargetURL();
 
+      // Reset cached mouse targets so stale mouse-down, capture, or autoscroll
+      // mouse-up state cannot persist across a primary main-frame navigation
+      // (including same-site or BFCache navigations where the view may
+      // survive).
+      if (rwh_input_event_router_) {
+        rwh_input_event_router_->ResetMouseTargets();
+      }
+
       // Run the post-commit tasks on the new View.
       if (rwhvb) {
         rwhvb->OnNewViewDidNavigatePostCommit();
@@ -10542,6 +10661,18 @@ void WebContentsImpl::Close() {
 
 void WebContentsImpl::SetWindowRect(const gfx::Rect& new_bounds) {
   OPTIONAL_TRACE_EVENT0("content", "WebContentsImpl::SetWindowRect");
+  if (GetPictureInPictureOptions().has_value()) {
+    // Document Picture-in-Picture windows cannot be moved programmatically and
+    // require transient user activation to resize. When kMoveResizeWindowToIPCs
+    // is enabled (default), resizes arrive via ResizeWindowTo() and legacy
+    // SetWindowRect() requests are dropped.
+    if (!base::FeatureList::IsEnabled(
+            blink::features::kMoveResizeWindowToIPCs) &&
+        !new_bounds.size().IsEmpty()) {
+      ResizeWindowTo(new_bounds.size());
+    }
+    return;
+  }
   if (!delegate_) {
     return;
   }
@@ -10571,6 +10702,10 @@ void WebContentsImpl::SetWindowRect(const gfx::Rect& new_bounds) {
 
 void WebContentsImpl::MoveWindowTo(const gfx::Point& origin) {
   OPTIONAL_TRACE_EVENT0("content", "WebContentsImpl::MoveWindowTo");
+  // Document Picture-in-Picture windows cannot be moved programmatically.
+  if (GetPictureInPictureOptions().has_value()) {
+    return;
+  }
   if (!delegate_) {
     return;
   }
@@ -10588,6 +10723,13 @@ void WebContentsImpl::MoveWindowTo(const gfx::Point& origin) {
 
 void WebContentsImpl::ResizeWindowTo(const gfx::Size& size) {
   OPTIONAL_TRACE_EVENT0("content", "WebContentsImpl::ResizeWindowTo");
+  // Resizing a Document Picture-in-Picture window requires and consumes
+  // transient user activation. Enforced here in the browser process so a
+  // compromised renderer cannot bypass the renderer-side check.
+  if (GetPictureInPictureOptions().has_value() &&
+      !GetPrimaryMainFrame()->ConsumeTransientUserActivation()) {
+    return;
+  }
   if (!delegate_) {
     return;
   }
@@ -10893,6 +11035,10 @@ void WebContentsImpl::SetSupportsForwardTransitionAnimation(bool supports) {
   supports_forward_transition_animation_ = supports;
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+bool WebContentsImpl::IsForInitialWebUI() const {
+  return is_for_initial_webui_;
+}
 
 void WebContentsImpl::DidChangeName(RenderFrameHostImpl* render_frame_host,
                                     const std::string& name) {
@@ -11216,6 +11362,15 @@ void WebContentsImpl::SetFocusedFrame(FrameTreeNode* node,
     // A SurfaceEmbed child is not an outermost WebContents and cannot take
     // focus through a renderer request alone.
     SetFocusedFrameTree(&node->frame_tree());
+  }
+
+  // Close any popup widgets that weren't created by the newly focused frame.
+  // The renderer doesn't always close its popup when its frame loses focus
+  // (and a compromised renderer may never do so), and a popup that stays open
+  // keeps receiving keyboard input on Aura. See https://crbug.com/573982579.
+  if (base::FeatureList::IsEnabled(
+          features::kPopupWidgetRequiresFocusedCreator)) {
+    ClosePopupWidgetsNotCreatedByFrame(*node->current_frame_host());
   }
 
   CloseListenerManager::DidChangeFocusedFrame(this);
@@ -11555,8 +11710,14 @@ void WebContentsImpl::RendererUnresponsive(
     }
   }
 
+  base::WeakPtr<WebContentsImpl> weak_this = weak_factory_.GetWeakPtr();
+  base::WeakPtr<RenderWidgetHostImpl> weak_rwh =
+      render_widget_host->GetWeakPtr();
   observers_.NotifyObservers(&WebContentsObserver::OnRendererUnresponsive,
                              render_widget_host->GetProcess());
+  if (!weak_this || !weak_rwh) {
+    return;
+  }
   if (delegate_) {
     delegate_->RendererUnresponsive(this, render_widget_host,
                                     std::move(hang_monitor_restarter));
@@ -11567,8 +11728,14 @@ void WebContentsImpl::RendererResponsive(
     RenderWidgetHostImpl* render_widget_host) {
   OPTIONAL_TRACE_EVENT1("content", "WebContentsImpl::RenderResponsive",
                         "render_widget_host", render_widget_host);
+  base::WeakPtr<WebContentsImpl> weak_this = weak_factory_.GetWeakPtr();
+  base::WeakPtr<RenderWidgetHostImpl> weak_rwh =
+      render_widget_host->GetWeakPtr();
   observers_.NotifyObservers(&WebContentsObserver::OnRendererResponsive,
                              render_widget_host->GetProcess());
+  if (!weak_this || !weak_rwh) {
+    return;
+  }
 
   if (delegate_) {
     delegate_->RendererResponsive(this, render_widget_host);

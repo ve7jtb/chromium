@@ -381,16 +381,8 @@ public class KeyboardShortcutsTest {
     @SmallTest
     @Features.DisableFeatures({ChromeFeatureList.TAB_SEARCH_FOR_DESKTOP})
     public void testTabSearchSideUI_disabled() {
-        // Primary shortcut: Ctrl+Shift+A
         assertTrue(
                 keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON, true));
-        verify(mMenuOrKeyboardActionController, times(1))
-                .onMenuOrKeyboardAction(/* id= */ eq(R.id.tab_search), /* fromMenu= */ eq(false));
-
-        // Alternate shortcut: Alt+Shift+A
-        clearInvocations(mMenuOrKeyboardActionController);
-        assertTrue(
-                keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON, true));
         verify(mMenuOrKeyboardActionController, times(1))
                 .onMenuOrKeyboardAction(/* id= */ eq(R.id.tab_search), /* fromMenu= */ eq(false));
     }
@@ -399,17 +391,8 @@ public class KeyboardShortcutsTest {
     @SmallTest
     @Features.EnableFeatures({ChromeFeatureList.TAB_SEARCH_FOR_DESKTOP})
     public void testTabSearchSideUI_enabled() {
-        // Primary shortcut: Ctrl+Shift+A
         assertTrue(
                 keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON, true));
-        verify(mMenuOrKeyboardActionController, times(1))
-                .onMenuOrKeyboardAction(
-                        /* id= */ eq(R.id.tab_search_side_ui), /* fromMenu= */ eq(false));
-
-        // Alternate shortcut: Alt+Shift+A
-        clearInvocations(mMenuOrKeyboardActionController);
-        assertTrue(
-                keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON, true));
         verify(mMenuOrKeyboardActionController, times(1))
                 .onMenuOrKeyboardAction(
                         /* id= */ eq(R.id.tab_search_side_ui), /* fromMenu= */ eq(false));
@@ -715,6 +698,34 @@ public class KeyboardShortcutsTest {
                 R.string.keyboard_shortcut_toggle_vertical_tabs_collapse,
                 KeyEvent.KEYCODE_L,
                 ctrlShift);
+    }
+
+    @Test
+    @SmallTest
+    @Features.EnableFeatures({
+        UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS,
+        ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE
+    })
+    public void testCreateShortcutGroup_UnifiedShortcuts_FullscreenEnabled() {
+        NativeLibraryTestUtils.loadNativeLibraryNoBrowserProcess();
+        Context ctx = ApplicationProvider.getApplicationContext();
+        KeyboardShortcutGroup webpageGroup = KeyboardShortcuts.createShortcutGroup(ctx).get(3);
+        assertShortcut(
+                webpageGroup,
+                R.string.keyboard_shortcut_toggle_fullscreen,
+                KeyEvent.KEYCODE_F11,
+                /* expectedModifiers= */ 0);
+    }
+
+    @Test
+    @SmallTest
+    @Features.EnableFeatures(UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS)
+    @Features.DisableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
+    public void testCreateShortcutGroup_UnifiedShortcuts_FullscreenDisabled() {
+        NativeLibraryTestUtils.loadNativeLibraryNoBrowserProcess();
+        Context ctx = ApplicationProvider.getApplicationContext();
+        KeyboardShortcutGroup webpageGroup = KeyboardShortcuts.createShortcutGroup(ctx).get(3);
+        assertNull(findShortcut(webpageGroup, R.string.keyboard_shortcut_toggle_fullscreen));
     }
 
     private static void assertShortcut(

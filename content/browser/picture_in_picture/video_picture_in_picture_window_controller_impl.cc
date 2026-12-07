@@ -108,8 +108,25 @@ void VideoPictureInPictureWindowControllerImpl::FocusInitiator() {
 }
 
 void VideoPictureInPictureWindowControllerImpl::Close(bool should_pause_video) {
-  if (!window_ || !window_->IsVisible())
+  // Nothing to close if the overlay window was never created or has already
+  // been destroyed.
+  if (!window_) {
     return;
+  }
+
+  // `WebContentsDestroyed()` closes `window_` directly, so ignore `Close()`
+  // once `WebContents` destruction has started.
+  if (!web_contents() || web_contents()->IsBeingDestroyed()) {
+    return;
+  }
+
+  // Return early if `WebContents` already exited PiP (including re-entrant
+  // `Close()` calls from `ExitPictureInPicture()`). Do not check `IsVisible()`
+  // alone, as `window_` can be hidden while `WebContents` is still in PiP.
+  if (!window_->IsVisible() &&
+      !GetWebContentsImpl()->HasPictureInPictureVideo()) {
+    return;
+  }
 
   window_->Hide();
   // The call to `Hide()` may cause `window_` to be cleared.
@@ -415,6 +432,14 @@ void VideoPictureInPictureWindowControllerImpl::OnServiceDeleted(
   active_session_ = nullptr;
   pip_session_media_position_ = std::nullopt;
   is_immersive_ = false;
+
+  // `Shutdown()` asks the `WebContentsDelegate` to exit PiP, which normally
+  // closes the window and clears `HasPictureInPictureVideo`. Clear it here too
+  // in case there is no delegate or it does not close the window. Skip this if
+  // `WebContents` is already being destroyed.
+  if (web_contents() && !web_contents()->IsBeingDestroyed()) {
+    GetWebContentsImpl()->SetHasPictureInPictureVideo(false);
+  }
 }
 
 void VideoPictureInPictureWindowControllerImpl::SetShowPlayPauseButton(
@@ -535,46 +560,34 @@ void VideoPictureInPictureWindowControllerImpl::MediaSessionInfoChanged(
 }
 
 void VideoPictureInPictureWindowControllerImpl::MediaSessionActionsChanged(
-    const std::set<media_session::mojom::MediaSessionAction>& actions) {
+    media_session::MediaSessionActionSet actions) {
   // TODO(crbug.com/40608570): Currently, the first Media Session to be created
   // (independently of the frame) will be used. This means, we could show a
   // Skip Ad button for a PiP video from another frame. Ideally, we should have
   // a Media Session per frame, not per tab. This is not implemented yet.
 
   media_session_action_pause_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kPause) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kPause);
   media_session_action_play_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kPlay) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kPlay);
   media_session_action_skip_ad_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kSkipAd) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kSkipAd);
   media_session_action_next_track_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kNextTrack) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kNextTrack);
   media_session_action_previous_track_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kPreviousTrack) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kPreviousTrack);
   media_session_action_toggle_microphone_handled_ =
-      actions.find(
-          media_session::mojom::MediaSessionAction::kToggleMicrophone) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kToggleMicrophone);
   media_session_action_toggle_camera_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kToggleCamera) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kToggleCamera);
   media_session_action_hang_up_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kHangUp) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kHangUp);
   media_session_action_previous_slide_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kPreviousSlide) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kPreviousSlide);
   media_session_action_next_slide_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kNextSlide) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kNextSlide);
   media_session_action_seek_to_handled_ =
-      actions.find(media_session::mojom::MediaSessionAction::kSeekTo) !=
-      actions.end();
+      actions.Has(media_session::mojom::MediaSessionAction::kSeekTo);
 
   if (!window_)
     return;

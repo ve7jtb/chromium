@@ -25,7 +25,6 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/execution_engine.h"
@@ -45,6 +44,7 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/task_id.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/tabs/public/tab_interface.h"
@@ -510,7 +510,7 @@ IN_PROC_BROWSER_TEST_F(ExecutionEngineDispatcherBrowserTest,
       base::BindLambdaForTesting([](std::optional<ToolResultWithLatencyInfo>)
                                      -> ExecutionEngineDispatcher::NextAction {
         return std::make_unique<FakeToolRequest>(
-            ToolResult::Success(FakeStepResultData(21)));
+            ToolResult(FakeStepResultData(21)));
       }),
       base::BindLambdaForTesting([](std::optional<ToolResultWithLatencyInfo>
                                         prev_result)
@@ -519,7 +519,7 @@ IN_PROC_BROWSER_TEST_F(ExecutionEngineDispatcherBrowserTest,
         int prev =
             prev_result->tool_result.data()->As<FakeStepResultData>()->value;
         return std::make_unique<FakeToolRequest>(
-            ToolResult::Success(FakeStepResultData(prev * 2)));
+            ToolResult(FakeStepResultData(prev * 2)));
       }),
       base::BindLambdaForTesting([&](std::optional<ToolResultWithLatencyInfo>
                                          prev_result)
@@ -550,7 +550,7 @@ IN_PROC_BROWSER_TEST_F(ExecutionEngineDispatcherBrowserTest,
 
   ToolRequestPtr composite = MakeFakeCompositeToolRequest({
       StepLoggingToolRequest(execution_log, "step_1"),
-      ReturnResult(ToolResult::Success(FakeStepResultData(99))),
+      ReturnResult(ToolResult(FakeStepResultData(99))),
   });
 
   ActResultFuture result;
@@ -579,13 +579,12 @@ IN_PROC_BROWSER_TEST_F(ExecutionEngineDispatcherBrowserTest,
                   StepLoggingToolRequest(
                       execution_log, "failing_sub_tool",
                       mojom::ActionResultCode::kElementOffscreen),
-                  ReturnResult(ToolResult::Error(ToolError(error_code)),
+                  ReturnResult(ToolResult(ToolError(error_code)),
                                "InnerComposite"),
                   ExpectStepNotCalled(),
               },
               "InnerComposite"),
-          ReturnResult(ToolResult::Error(ToolError(error_code)),
-                       "OuterComposite"),
+          ReturnResult(ToolResult(ToolError(error_code)), "OuterComposite"),
           ExpectStepNotCalled(),
       },
       "OuterComposite");
@@ -812,7 +811,7 @@ IN_PROC_BROWSER_TEST_P(ExecutionEngineDispatcherImplicitOriginGrantBrowserTest,
               [](std::optional<ToolResultWithLatencyInfo> prev_result)
                   -> ExecutionEngineDispatcher::NextAction {
                 if (!prev_result->tool_result.Ok()) {
-                  return MakeCompositeResult(ToolResult::Error(
+                  return MakeCompositeResult(ToolResult(
                       ToolError(prev_result->tool_result.error()->code)));
                 }
                 return MakeCompositeResult(ToolResult::Success());

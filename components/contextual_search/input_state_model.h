@@ -98,6 +98,12 @@ class InputStateModel {
   void SetIdentityState(bool is_signed_in,
                         bool browser_identity_matches_aim_identity);
 
+  // Sets whether the embedder can show a Drive picker (true by default) and
+  // re-evaluates allowed and disabled inputs.
+  // TODO(crbug.com/594104452): See if Drive eligibility can be server-driven
+  // so clients cannot override server-side eligibility.
+  void SetDrivePickerAvailable(bool available);
+
   // Set a new tool.
   void SetActiveTool(omnibox::ToolKey tool);
 
@@ -147,6 +153,11 @@ class InputStateModel {
     return server_srp_input_mode_;
   }
 
+  // Returns whether the current attachments may go to SRP under the SRP input
+  // mode in effect, regardless of AI Mode, tools and models. Always false
+  // without dynamic AIM fulfillment.
+  bool CanAttachmentsGoToSrp() const;
+
   // Enters AI Mode without picking a model, e.g. for the Omnibox AI Mode
   // button. With dynamic AIM fulfillment, routing then shows the default model,
   // including once the models arrive or the model opts in later.
@@ -181,7 +192,7 @@ class InputStateModel {
   const std::optional<LensCrop>& lens_crop() const { return lens_crop_; }
   uint64_t lens_crop_sequence() const { return lens_crop_sequence_; }
 
-  // Gets the `PrefService`.
+  // Sets the `PrefService`.
   void SetPrefService(PrefService* pref_service);
 
   // Returns the effective input types. This includes explicitly uploaded
@@ -203,6 +214,13 @@ class InputStateModel {
   // Updates `state_.will_fulfill_in_aim`, `aim_mode_active_` and the shown
   // model. Called by `UpdateDisabledState()`.
   void RecomputeRouting();
+
+  // Returns the session's attachments counted by kind.
+  AttachmentCounts GetAttachmentCounts() const;
+
+  // Returns the server's SRP input mode if it's used, otherwise the
+  // `srp_input_mode` param.
+  SrpInputMode GetSrpInputMode() const;
 
   //  Helper method to update `disabled_tools` based on `rule_set_`.
   void UpdateDisabledTools();
@@ -261,6 +279,8 @@ class InputStateModel {
   // Default and personalized hint texts from the `SearchboxConfig`.
   std::string default_hint_text_;
   std::string personalized_hint_text_;
+
+  bool is_drive_picker_available_ = true;
   bool has_valid_config_ = false;
   GURL current_url_;
 

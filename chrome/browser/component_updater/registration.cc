@@ -81,8 +81,12 @@
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
-#include "chrome/browser/component_updater/translate_kit_component_installer.h"
 #include "chrome/browser/component_updater/translate_kit_language_pack_component_installer.h"
+#if BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/on_device_translation/component_update_util.h"
+#else
+#include "chrome/browser/component_updater/translate_kit_component_installer.h"
+#endif  // BUILDFLAG(IS_ANDROID)
 #endif  // BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
 
 #if BUILDFLAG(ENABLE_WIDEVINE_CDM_COMPONENT)
@@ -121,8 +125,6 @@ void DeleteOldComponents(const base::FilePath& user_data_dir) {
            FILE_PATH_LITERAL(
                "ProbabilisticRevealTokenRegistry"),  // Remove in M148+
            FILE_PATH_LITERAL("AutofillStates"),      // Remove in M153+
-           FILE_PATH_LITERAL(
-               "Fingerprinting Protection Filter"),    // Remove in M156+
            FILE_PATH_LITERAL("PlusAddressBlocklist"),  // Remove in M158+
            FILE_PATH_LITERAL("HistorySearch"),         // Remove in M160+
            FILE_PATH_LITERAL(
@@ -206,16 +208,27 @@ void RegisterComponentsForUpdate() {
   RegisterCommerceHeuristicsComponent(cus);
 
 #if BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
-  // TODO(crbug.com/364795294): Support other platforms.
+#if BUILDFLAG(IS_ANDROID)
+  // On Android, the TranslateKit library ships in Chrome's base APK and
+  // language packs are only downloaded on demand. Skip registering pack
+  // updates while the API is disabled so control and rollback groups do no
+  // background update work.
+  if (on_device_translation::ShouldRegisterLanguagePackUpdates()) {
+    RegisterTranslateKitLanguagePackComponentsForUpdate(
+        cus, g_browser_process->local_state(),
+        /*resume_unfinished_downloads=*/false);
+  }
+#else
   RegisterTranslateKitComponent(cus, g_browser_process->local_state(),
                                 /*force_install=*/false,
                                 /*registered_callback=*/base::OnceClosure(),
                                 /*on_ready_callback=*/base::DoNothing());
   RegisterTranslateKitLanguagePackComponentsForUpdate(
       cus, g_browser_process->local_state(),
-      /*resume_unfinished_downloads=*/!BUILDFLAG(IS_ANDROID));
+      /*resume_unfinished_downloads=*/true);
   RegisterTranslateKitLanguagePackComponentsForAutoDownload(
       cus, g_browser_process->local_state());
+#endif  // BUILDFLAG(IS_ANDROID)
 #endif  // BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \

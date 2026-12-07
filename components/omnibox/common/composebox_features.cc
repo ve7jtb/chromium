@@ -44,7 +44,7 @@ BASE_FEATURE(kComposeboxRealboxOutsideClick, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSuggestRequestSendsMultifileCgiParam,
              base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kComposeboxUnselectMatchOnTabExit,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kComposeboxPersonalizedHintText,
              base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kComposeboxImageFileSizeLimit, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -99,7 +99,7 @@ const base::FeatureParam<std::string> kDynamicAimFulfillmentSrpInputMode(
 const base::FeatureParam<bool> kDynamicAimFulfillmentUseServerInputRules(
     &kDynamicAimFulfillment,
     "use_server_input_rules",
-    false);
+    true);
 
 bool IsDynamicAimFulfillmentEnabledForRealbox() {
   return base::FeatureList::IsEnabled(kDynamicAimFulfillment) &&

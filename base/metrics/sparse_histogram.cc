@@ -29,6 +29,10 @@ typedef HistogramBase::Count32 Count32;
 // static
 HistogramBase* SparseHistogram::FactoryGet(std::string_view name,
                                            int32_t flags) {
+  if (name.empty() || name.size() > HistogramBase::kMaxNameLength) {
+    DLOG(ERROR) << "Histogram name is empty or exceeds kMaxNameLength";
+    return DummyHistogram::GetInstance();
+  }
   uint64_t name_hash = HashMetricName(name);
   HistogramBase* histogram = StatisticsRecorder::FindHistogram(name_hash, name);
   if (!histogram) {
@@ -95,11 +99,11 @@ HistogramBase* SparseHistogram::FactoryGet(std::string_view name,
 // static
 std::unique_ptr<HistogramBase> SparseHistogram::PersistentCreate(
     PersistentHistogramAllocator* allocator,
-    DurableStringView durable_name,
+    HistogramBase::NameStorage name,
     uint64_t name_hash,
     HistogramSamples::Metadata* meta,
     HistogramSamples::Metadata* logged_meta) {
-  return WrapUnique(new SparseHistogram(allocator, durable_name, name_hash,
+  return WrapUnique(new SparseHistogram(allocator, std::move(name), name_hash,
                                         meta, logged_meta));
 }
 
@@ -214,20 +218,21 @@ void SparseHistogram::SerializeInfoImpl(Pickle* pickle) const {
   pickle->WriteInt(flags());
 }
 
-SparseHistogram::SparseHistogram(DurableStringView durable_name,
+SparseHistogram::SparseHistogram(HistogramBase::NameStorage name,
                                  uint64_t name_hash)
-    : HistogramBase(durable_name),
+    : HistogramBase(std::move(name)),
       unlogged_samples_(new SampleMap(name_hash)),
       logged_samples_(new SampleMap(unlogged_samples_->id())) {
-  DCHECK_EQ(name_hash, HashMetricName(*durable_name)) << "Name hash mismatch";
+  DCHECK_EQ(name_hash, HashMetricName(histogram_name()))
+      << "Name hash mismatch";
 }
 
 SparseHistogram::SparseHistogram(PersistentHistogramAllocator* allocator,
-                                 DurableStringView durable_name,
+                                 HistogramBase::NameStorage name,
                                  uint64_t name_hash,
                                  HistogramSamples::Metadata* meta,
                                  HistogramSamples::Metadata* logged_meta)
-    : HistogramBase(durable_name),
+    : HistogramBase(std::move(name)),
       // While other histogram types maintain a static vector of values with
       // sufficient space for both "active" and "logged" samples, with each
       // SampleVector being given the appropriate half, sparse histograms
@@ -242,7 +247,8 @@ SparseHistogram::SparseHistogram(PersistentHistogramAllocator* allocator,
       logged_samples_(new PersistentSampleMap(unlogged_samples_->id() + 1,
                                               allocator,
                                               logged_meta)) {
-  DCHECK_EQ(name_hash, HashMetricName(*durable_name)) << "Name hash mismatch";
+  DCHECK_EQ(name_hash, HashMetricName(histogram_name()))
+      << "Name hash mismatch";
 }
 
 HistogramBase* SparseHistogram::DeserializeInfoImpl(PickleIterator* iter,

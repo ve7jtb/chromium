@@ -19,7 +19,6 @@
 #include "chrome/browser/glic/gemini_enterprise/geic_enabling.h"
 #include "chrome/browser/glic/gemini_enterprise/geic_fre.h"
 #include "chrome/browser/glic/gemini_enterprise/geic_pref_names.h"
-#include "chrome/browser/glic/glic_metrics.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/host.h"
@@ -27,8 +26,8 @@
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_provider.h"
 #include "chrome/browser/glic/public/glic_provider_latch.h"
-#include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/glic/service/glic_instance_impl.h"
+#include "chrome/browser/glic/service/metrics/metrics_types.h"
 #include "chrome/browser/glic/test_support/glic_api_test.h"
 #include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "chrome/browser/profiles/profile.h"
@@ -92,6 +91,11 @@ IN_PROC_BROWSER_TEST_F(GlicGeicApiBrowserTest, testGeicAuthTab) {
   ExecuteJsTest();
 }
 
+IN_PROC_BROWSER_TEST_F(GlicGeicApiBrowserTest, testGeicActorApisDisabled) {
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+}
+
 // crbug.com/582296507: GE auth flows that used `window.open()` never completed
 // in the side panel, since the guest gets no handle to the opened tab:
 // `MaybeHandleGlicWindowCreation()` opens it in a new tab or popup instead.
@@ -119,14 +123,9 @@ IN_PROC_BROWSER_TEST_F(GlicGeicApiBrowserTest,
   tabs::TabInterface* auth_tab = tab_list->GetActiveTab();
   ASSERT_TRUE(auth_tab);
   EXPECT_NE(auth_tab->GetHandle(), window_open_handle);
-  // TODO(b/590221698): Enable on Android. `AUTO_TOPLEVEL` still maps to
-  // `FROM_CHROME_UI` -> `MaybeDaisyChainNewTab()` on Desktop Android, so the
-  // auth tab still daisy-chains there.
-#if !BUILDFLAG(IS_ANDROID)
   EXPECT_EQ(GetInstanceForTab(auth_tab), nullptr);
   EXPECT_FALSE(GetOnlyGlicInstance()->GetSharingManager()->IsTabPinned(
       auth_tab->GetHandle()));
-#endif  // !BUILDFLAG(IS_ANDROID)
   EXPECT_EQ(auth_tab->GetContents()->GetVisibleURL(),
             GURL("https://accounts.google.com/signin"));
 
@@ -368,6 +367,54 @@ IN_PROC_BROWSER_TEST_F(GlicGeicFreApiBrowserTest,
                                       1);
 }
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
+// Verifies the `enterprise.gemini.google.com` hostname works end-to-end
+// through the GEiC URL allowlist without `--geic-allow-any-guest-url` and
+// completes `geic.completed_fre`.
+class GlicGeicEnterpriseGeminiFreApiBrowserTest
+    : public GlicGeicFreApiBrowserTest {
+ public:
+  GlicGeicEnterpriseGeminiFreApiBrowserTest() {
+    embedded_https_test_server().SetCertHostnames(
+        {"enterprise.gemini.google.com", "127.0.0.1"});
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    GlicApiBrowserTest::SetUpCommandLine(command_line);
+    GURL::Replacements replacements;
+    replacements.SetHostStr("enterprise.gemini.google.com");
+    command_line->AppendSwitchASCII(
+        geic::kGeicGuestURLSwitch,
+        GetGuestURL().ReplaceComponents(replacements).spec());
+  }
+
+  void SetUpOnMainThread() override {
+    GlicGeicFreApiBrowserTest::SetUpOnMainThread();
+    host_resolver()->AddRule("enterprise.gemini.google.com", "127.0.0.1");
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(GlicGeicEnterpriseGeminiFreApiBrowserTest,
+                       testGeicSetOnboardingCompleted) {
+  ASSERT_EQ(GlicProviderLatch::GetProviderForTesting(*GetProfile()),
+            GlicProvider::kGeminiEnterprise);
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+
+  ASSERT_FALSE(GlicEnabling::HasConsentedForProfile(GetProfile()));
+
+  ContinueJsTest();
+
+  EXPECT_TRUE(GlicEnabling::HasConsentedForProfile(GetProfile()));
+  EXPECT_EQ(geic::GetFreStatus(GetProfile()),
+            geic::prefs::GeicFreStatus::kCompleted);
+  EXPECT_EQ(GetProfile()->GetPrefs()->GetInteger(prefs::kGlicCompletedFre),
+            std::to_underlying(prefs::FreStatus::kNotStarted));
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+        // BUILDFLAG(IS_CHROMEOS)
+
 IN_PROC_BROWSER_TEST_F(GlicGeicApiBrowserTest,
                        testGeicRolloutStagesSuppressedBySwitch) {
   ASSERT_OK(OpenGlicForActiveTab());
@@ -466,18 +513,8 @@ IN_PROC_BROWSER_TEST_F(GlicGeicRolloutStageApiBrowserTest,
       "autopush");
 }
 
-class GlicGeicPinOnBindApiBrowserTest : public GlicGeicApiBrowserTest {
- public:
-  GlicGeicPinOnBindApiBrowserTest() {
-    pin_on_bind_feature_list_.InitAndEnableFeature(features::kGeicPinOnBind);
-  }
-
- private:
-  base::test::ScopedFeatureList pin_on_bind_feature_list_;
-};
-
-IN_PROC_BROWSER_TEST_F(GlicGeicPinOnBindApiBrowserTest,
-                       testGeicCreateTabPinOnBind) {
+// Verified with default-enabled `kGeicPinOnBind`.
+IN_PROC_BROWSER_TEST_F(GlicGeicApiBrowserTest, testGeicCreateTabPinOnBind) {
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   tabs::TabInterface* original_tab = GetTabListInterface()->GetActiveTab();
   ASSERT_TRUE(original_tab);
@@ -495,8 +532,7 @@ IN_PROC_BROWSER_TEST_F(GlicGeicPinOnBindApiBrowserTest,
       pinned_tab->GetHandle()));
 }
 
-IN_PROC_BROWSER_TEST_F(GlicGeicPinOnBindApiBrowserTest,
-                       testGeicLinkClickPinOnBind) {
+IN_PROC_BROWSER_TEST_F(GlicGeicApiBrowserTest, testGeicLinkClickPinOnBind) {
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   tabs::TabInterface* original_tab = GetTabListInterface()->GetActiveTab();
   ASSERT_TRUE(original_tab);
@@ -513,12 +549,7 @@ IN_PROC_BROWSER_TEST_F(GlicGeicPinOnBindApiBrowserTest,
       instance->GetSharingManagerInternal().IsTabPinned(new_tab->GetHandle()));
 }
 
-// TODO(b/590221698): Enable on Android. `AUTO_TOPLEVEL` still maps to
-// `FROM_CHROME_UI` -> `MaybeDaisyChainNewTab()` on Desktop Android, so the
-// auth tab still daisy-chains there.
-#if !BUILDFLAG(IS_ANDROID)
-IN_PROC_BROWSER_TEST_F(GlicGeicPinOnBindApiBrowserTest,
-                       testGeicAuthTabDoesNotPin) {
+IN_PROC_BROWSER_TEST_F(GlicGeicApiBrowserTest, testGeicAuthTabDoesNotPin) {
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   tabs::TabInterface* original_tab = GetTabListInterface()->GetActiveTab();
   ASSERT_TRUE(original_tab);
@@ -549,7 +580,6 @@ IN_PROC_BROWSER_TEST_F(GlicGeicPinOnBindApiBrowserTest,
   EXPECT_FALSE(instance->GetSharingManagerInternal().IsTabPinned(
       oauth_tab->GetHandle()));
 }
-#endif  // !BUILDFLAG(IS_ANDROID)
 
 }  // namespace
 }  // namespace glic

@@ -59,6 +59,7 @@ source_set("core") {
     "//chrome/browser/new_tab_page/modules/v2/calendar:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/v2/tab_groups:mojo_bindings",
+    "//chrome/browser/new_tab_page/modules/widget_platform:mojo_bindings",
     "//chrome/browser/search/background",
     "//chrome/browser/themes",
     "//chrome/browser/ui/search",
@@ -86,6 +87,7 @@ source_set("core") {
   ]
   if (!is_android) {
     public_deps += [
+      "//chrome/browser/launchpad/mojom:mojo_bindings",
       "//chrome/browser/ui/views/new_tab_footer",
       "//chrome/browser/ui/webui/new_tab_page/ntp_promo:mojo_bindings",
     ]
@@ -157,6 +159,8 @@ source_set("core") {
     "//components/policy/core/browser",
     "//components/search",
     "//components/search_engines",
+    "//components/signin/public/base",
+    "//components/signin/public/identity_manager",
     "//components/strings:components_strings_grit",
     "//components/sync",
     "//content/public/common",
@@ -177,11 +181,13 @@ source_set("core") {
 
   if (!is_android) {
     deps += [
+      "//chrome/browser/launchpad",
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/user_education",
       "//chrome/browser/ui/views/side_panel",
       "//chrome/browser/ui/views/side_panel/customize_chrome",
       "//chrome/browser/ui/webui/browser_command",
+      "//chrome/browser/ui/webui/launchpad",
       "//chrome/browser/ui/webui/new_tab_page/ntp_promo",
       "//chrome/browser/ui/webui/util",
       "//chrome/browser/ui/webui_browser",
@@ -213,6 +219,7 @@ source_set("new_tab_page") {
     "//chrome/browser/new_tab_page/modules/v2/calendar:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/v2/tab_groups:mojo_bindings",
+    "//chrome/browser/new_tab_page/modules/widget_platform:mojo_bindings",
     "//chrome/browser/search/background",
     "//chrome/browser/themes",
     "//chrome/browser/ui/webui/customize_buttons:mojo_bindings",
@@ -239,6 +246,7 @@ source_set("new_tab_page") {
   ]
   if (!is_android) {
     public_deps += [
+      "//chrome/browser/launchpad/mojom:mojo_bindings",
       "//chrome/browser/ui/webui/new_tab_page/ntp_promo:mojo_bindings",
       "//components/user_education/webui",
     ]
@@ -323,6 +331,7 @@ source_set("unit_tests") {
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/search/background",
     "//chrome/browser/search_engines",
+    "//chrome/browser/signin:identity_test_support",
     "//chrome/browser/themes",
     "//chrome/browser/ui/color:color_headers",
     "//chrome/browser/ui/webui/cr_components/most_visited",
@@ -338,6 +347,9 @@ source_set("unit_tests") {
     "//components/search_provider_logos",
     "//components/segmentation_platform/embedder/default_model",
     "//components/segmentation_platform/public:test_support",
+    "//components/signin/public/base",
+    "//components/signin/public/identity_manager",
+    "//components/signin/public/identity_manager:test_support",
     "//components/themes",
     "//components/user_education/common",
     "//components/variations:test_support",

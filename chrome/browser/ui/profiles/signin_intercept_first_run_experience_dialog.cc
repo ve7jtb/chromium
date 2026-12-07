@@ -5,18 +5,19 @@
 #include "chrome/browser/ui/profiles/signin_intercept_first_run_experience_dialog.h"
 
 #include "base/check_op.h"
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notreached.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/enterprise/signin/profile_management_disclaimer_service.h"
-#include "chrome/browser/enterprise/signin/profile_management_disclaimer_service_factory.h"
 #include "chrome/browser/enterprise/util/managed_browser_utils.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/search/background/ntp_custom_background_service.h"
+#include "chrome/browser/search/background/ntp_custom_background_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
+#include "chrome/browser/themes/theme_helper.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -32,18 +33,25 @@
 #include "chrome/common/webui_url_constants.h"
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/base/signin_metrics.h"
-#include "components/signin/public/base/signin_switches.h"
-#include "components/sync/base/features.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/base/mojom/themes.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
 namespace {
 
-void RecordDialogEvent(
-    SigninInterceptFirstRunExperienceDialog::DialogEvent event) {
-  base::UmaHistogramEnumeration("Signin.Intercept.FRE.Event", event);
+bool HasCustomTheme(Profile* profile, ThemeService* theme_service) {
+  NtpCustomBackgroundService* ntp_custom_background_service =
+      NtpCustomBackgroundServiceFactory::GetForProfile(profile);
+  return theme_service->GetThemeID() != ThemeHelper::kDefaultThemeID ||
+         // Checked separately because grayscale theme also uses
+         // `kDefaultThemeID`.
+         theme_service->GetIsGrayscale() ||
+         // Checked separately because a custom NTP background can be set with
+         // `kDefaultThemeID`.
+         (ntp_custom_background_service &&
+          ntp_custom_background_service->GetCustomBackground().has_value());
 }
 
 }  // namespace
@@ -91,9 +99,7 @@ SigninInterceptFirstRunExperienceDialog::
     InterceptHistorySyncOptinHelperDelegate::
         InterceptHistorySyncOptinHelperDelegate(
             base::WeakPtr<SigninInterceptFirstRunExperienceDialog> dialog)
-    : dialog_(std::move(dialog)) {
-  CHECK(base::FeatureList::IsEnabled(syncer::kUnoPhase2FollowUp));
-}
+    : dialog_(std::move(dialog)) {}
 
 SigninInterceptFirstRunExperienceDialog::
     InterceptHistorySyncOptinHelperDelegate::
@@ -129,7 +135,7 @@ void SigninInterceptFirstRunExperienceDialog::
   CHECK(!history_sync_optin_flow_completed_callback->is_null());
 
   PrefService* local_state = g_browser_process->local_state();
-  if (dialog_->is_forced_intercept_ ||
+  if (dialog_->options_.is_forced_intercept ||
       (local_state && !local_state->GetBoolean(prefs::kPromotionsEnabled))) {
     // Don't show the history sync promo if
     // - the user went through the forced interception, or
@@ -152,21 +158,24 @@ void SigninInterceptFirstRunExperienceDialog::
 
   auto record_history_sync_optin_choice_callback =
       HistorySyncOptinHelper::FlowCompletedCallback(base::BindOnce(
-          [](HistorySyncOptinHelper::ScreenChoiceResult screen_choice_result) {
+          [](base::WeakPtr<SigninInterceptFirstRunExperienceDialog> dialog,
+             HistorySyncOptinHelper::ScreenChoiceResult screen_choice_result) {
+            if (!dialog) {
+              return;
+            }
             switch (screen_choice_result) {
               case HistorySyncOptinHelper::ScreenChoiceResult::kAccepted:
-                RecordDialogEvent(SigninInterceptFirstRunExperienceDialog::
-                                      DialogEvent::kHistorySyncOptinAccept);
+                dialog->RecordDialogEvent(DialogEvent::kHistorySyncOptinAccept);
                 break;
               case HistorySyncOptinHelper::ScreenChoiceResult::kDeclined:
-                RecordDialogEvent(SigninInterceptFirstRunExperienceDialog::
-                                      DialogEvent::kHistorySyncOptinReject);
+                dialog->RecordDialogEvent(DialogEvent::kHistorySyncOptinReject);
                 break;
               case HistorySyncOptinHelper::ScreenChoiceResult::kScreenSkipped:
               case HistorySyncOptinHelper::ScreenChoiceResult::kDismissed:
                 break;
             }
-          }));
+          },
+          dialog_));
 
   std::vector<HistorySyncOptinHelper::FlowCompletedCallback> callbacks;
   callbacks.emplace_back(std::move(history_sync_optin_flow_completed_callback));
@@ -193,7 +202,7 @@ void SigninInterceptFirstRunExperienceDialog::
       next_step = Step::kWaitForSyncedTheme;
       break;
     case HistorySyncOptinHelper::ScreenChoiceResult::kDismissed:
-      next_step = Step::kProfileSwitchIPHAndCloseModal;
+      next_step = Step::kCloseModal;
       break;
   }
   if (dialog_) {
@@ -217,50 +226,30 @@ SigninInterceptFirstRunExperienceDialog::
 }
 
 SigninInterceptFirstRunExperienceDialog::
-    SigninInterceptFirstRunExperienceDialog(BrowserWindowInterface* browser,
-                                            const CoreAccountId& account_id,
-                                            bool is_forced_intercept,
-                                            base::OnceClosure on_close_callback)
+    SigninInterceptFirstRunExperienceDialog(
+        BrowserWindowInterface* browser,
+        const CoreAccountId& account_id,
+        signin_metrics::AccessPoint access_point,
+        const SigninInterceptFirstRunExperienceOptions& options,
+        base::OnceClosure on_close_callback)
     : SigninModalDialog(std::move(on_close_callback)),
       browser_(browser),
       account_id_(account_id),
-      is_forced_intercept_(is_forced_intercept) {
+      access_point_(access_point),
+      options_(options) {
   // This is a brand new profile. There should be no enterprise confirmation
   // screens offering the option to create another profile. This class handles
   // management.
   auto_accept_management_ =
       enterprise_util::EnabledAutomaticManagementDisclaimerAcceptanceUntilReset(
           browser_->GetProfile());
-
-  if (!base::FeatureList::IsEnabled(switches::kEnforceManagementDisclaimer)) {
-    // Trigger the disclaimer service to auto-approve the management and fetch
-    // the applicable policies.
-    auto* profile_management_disclaimer_service =
-        ProfileManagementDisclaimerServiceFactory::GetForProfile(
-            browser_->GetProfile());
-    CHECK(profile_management_disclaimer_service);
-    const CoreAccountId account_id_of_ongoing_management_flow =
-        profile_management_disclaimer_service
-            ->GetAccountBeingConsideredForManagementIfAny();
-    // If another account is being made managed then we cannot invoke
-    // `EnsureManagedProfileForAccount` for the present account. However for a
-    // newly created profile this case should not happen.
-    // TODO(crbug.com/418143300): Maybe track this case with a metric.
-    if (account_id_of_ongoing_management_flow.empty() ||
-        account_id_of_ongoing_management_flow == account_id_) {
-      profile_management_disclaimer_service->EnsureManagedProfileForAccount(
-          account_id_,
-          signin_metrics::AccessPoint::kSigninInterceptFirstRunExperience,
-          base::DoNothing());
-    }
-  }
 }
 
 void SigninInterceptFirstRunExperienceDialog::Show() {
   RecordDialogEvent(DialogEvent::kStart);
-  Step next_step = base::FeatureList::IsEnabled(syncer::kUnoPhase2FollowUp)
-                       ? Step::kStartHistorySyncOptin
-                       : Step::kWaitForSyncedTheme;
+  Step next_step = options_.skip_history_sync_optin
+                       ? Step::kWaitForSyncedTheme
+                       : Step::kStartHistorySyncOptin;
   DoNextStep(Step::kStart, next_step);
 }
 
@@ -307,11 +296,9 @@ void SigninInterceptFirstRunExperienceDialog::DoNextStep(
     case Step::kStart:
       NOTREACHED();
     case Step::kStartHistorySyncOptin:
-      CHECK(base::FeatureList::IsEnabled(syncer::kUnoPhase2FollowUp));
       DoStartHistorySync();
       return;
     case Step::kShowHistorySyncScreen:
-      CHECK(base::FeatureList::IsEnabled(syncer::kUnoPhase2FollowUp));
       DoShowHistorySyncOptin();
       return;
     case Step::kWaitForSyncedTheme:
@@ -320,8 +307,8 @@ void SigninInterceptFirstRunExperienceDialog::DoNextStep(
     case Step::kProfileCustomization:
       DoProfileCustomization();
       return;
-    case Step::kProfileSwitchIPHAndCloseModal:
-      DoProfileSwitchIPHAndCloseModal();
+    case Step::kCloseModal:
+      DoCloseModal();
       return;
   }
 }
@@ -341,7 +328,7 @@ void SigninInterceptFirstRunExperienceDialog::DoStartHistorySync() {
   CHECK(history_sync_optin_service);
   history_sync_optin_service->StartHistorySyncOptinFlow(
       extended_account_info, std::move(history_sync_optin_delegate),
-      signin_metrics::AccessPoint::kSigninInterceptFirstRunExperience);
+      access_point_);
 }
 
 void SigninInterceptFirstRunExperienceDialog::DoShowHistorySyncOptin() {
@@ -374,8 +361,7 @@ void SigninInterceptFirstRunExperienceDialog::DoProfileCustomization() {
           ->UsingPolicyTheme()) {
     // Show the profile switch IPH that is normally shown after the
     // customization bubble.
-    DoNextStep(Step::kProfileCustomization,
-               Step::kProfileSwitchIPHAndCloseModal);
+    DoNextStep(Step::kProfileCustomization, Step::kCloseModal);
     return;
   }
 
@@ -391,7 +377,8 @@ void SigninInterceptFirstRunExperienceDialog::DoProfileCustomization() {
             browser_, ProfileCustomizationStyle::kSignedInProfileCreation,
             // TODO(crbug.com/351333491) Clarify if we want the IPH when a new
             // profile is created following a context-signin.
-            /*show_supervised_user_iph=*/false));
+            /*show_supervised_user_iph=*/false,
+            /*show_profile_switch_iph=*/options_.show_profile_switch_iph));
     return;
   }
 
@@ -401,10 +388,24 @@ void SigninInterceptFirstRunExperienceDialog::DoProfileCustomization() {
   dialog_delegate_->ResizeNativeView(ProfileCustomizationUI::kPreferredHeight);
 }
 
-void SigninInterceptFirstRunExperienceDialog::
-    DoProfileSwitchIPHAndCloseModal() {
-  AvatarToolbarIphController::From(browser_)->MaybeShowProfileSwitchIPH();
+void SigninInterceptFirstRunExperienceDialog::DoCloseModal() {
+  if (options_.show_profile_switch_iph) {
+    AvatarToolbarIphController::From(browser_)->MaybeShowProfileSwitchIPH();
+  }
   CloseModalDialog();
+}
+
+void SigninInterceptFirstRunExperienceDialog::RecordDialogEvent(
+    DialogEvent event) const {
+  // `Signin.Intercept.FRE.Event` is scoped to sign-in interception flows.
+  // TODO(crbug.com/585132335): Record dialog events for non-intercept flows
+  // (e.g. keyed by `access_point_` or a dedicated entry-point enum mapped from
+  // it).
+  if (access_point_ !=
+      signin_metrics::AccessPoint::kSigninInterceptFirstRunExperience) {
+    return;
+  }
+  base::UmaHistogramEnumeration("Signin.Intercept.FRE.Event", event);
 }
 
 void SigninInterceptFirstRunExperienceDialog::SetDialogDelegate(
@@ -437,19 +438,41 @@ void SigninInterceptFirstRunExperienceDialog::PreloadProfileCustomizationUI() {
                      base::Unretained(this)));
 }
 
+void SigninInterceptFirstRunExperienceDialog::MaybeApplyDefaultProfileColor(
+    ThemeService* theme_service) {
+  if (options_.default_profile_color.has_value() &&
+      !theme_service->UsingPolicyTheme() &&
+      !HasCustomTheme(browser_->GetProfile(), theme_service)) {
+    theme_service->SetUserColorAndBrowserColorVariant(
+        *options_.default_profile_color,
+        ui::mojom::BrowserColorVariant::kTonalSpot);
+  }
+}
+
 void SigninInterceptFirstRunExperienceDialog::OnSyncedThemeReady(
     ProfileCustomizationSyncedThemeWaiter::Outcome outcome) {
   synced_theme_waiter_.reset();
+  Profile* profile = browser_->GetProfile();
+  ThemeService* theme_service = ThemeServiceFactory::GetForProfile(profile);
   Step next_step;
   switch (outcome) {
     case ProfileCustomizationSyncedThemeWaiter::Outcome::kSyncSuccess:
+      if (options_.skip_profile_customization_if_synced_theme &&
+          HasCustomTheme(profile, theme_service)) {
+        next_step = Step::kCloseModal;
+      } else {
+        MaybeApplyDefaultProfileColor(theme_service);
+        next_step = Step::kProfileCustomization;
+      }
+      break;
     case ProfileCustomizationSyncedThemeWaiter::Outcome::kSyncCannotStart:
+      MaybeApplyDefaultProfileColor(theme_service);
       next_step = Step::kProfileCustomization;
       break;
     case ProfileCustomizationSyncedThemeWaiter::Outcome::
         kSyncPassphraseRequired:
     case ProfileCustomizationSyncedThemeWaiter::Outcome::kTimeout:
-      next_step = Step::kProfileSwitchIPHAndCloseModal;
+      next_step = Step::kCloseModal;
       break;
   }
   DoNextStep(Step::kWaitForSyncedTheme, next_step);
@@ -466,5 +489,5 @@ void SigninInterceptFirstRunExperienceDialog::
       RecordDialogEvent(DialogEvent::kProfileCustomizationClickSkip);
       break;
   }
-  DoNextStep(Step::kProfileCustomization, Step::kProfileSwitchIPHAndCloseModal);
+  DoNextStep(Step::kProfileCustomization, Step::kCloseModal);
 }

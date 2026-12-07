@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/webui/organizer_panel/tab_groups_organizer_page_handler.h"
 
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -13,6 +14,7 @@
 
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
 #include "base/strings/utf_string_conversions.h"
@@ -47,11 +49,6 @@
 #include "ui/views/widget/widget.h"
 
 namespace {
-
-struct SortableTabGroup {
-  organizer_panel::mojom::TabGroupPtr group;
-  base::Time last_used_time;
-};
 
 base::Time GetLastUsedTime(TabStripModel* tab_strip_model,
                            const TabGroup* tab_group) {
@@ -114,8 +111,9 @@ organizer_panel::mojom::TabGroupPtr CreateMojoTabGroup(
           group.title(), group.saved_tabs().size()));
   tab_group->color = group.color();
   tab_group->is_open = group.local_group_id().has_value();
+  tab_group->last_active_time = GetLastUsedTime(group);
   tab_group->last_active_elapsed_text =
-      organizer_panel::GetLastActiveElapsedText(GetLastUsedTime(group));
+      organizer_panel::GetLastActiveElapsedText(tab_group->last_active_time);
   return tab_group;
 }
 
@@ -127,8 +125,9 @@ organizer_panel::mojom::TabGroupPtr CreateMojoTabGroup(const TabGroup* group) {
           group->visual_data()->title(), group->tab_count()));
   tab_group->color = group->visual_data()->color();
   tab_group->is_open = true;
+  tab_group->last_active_time = GetLastUsedTime(group);
   tab_group->last_active_elapsed_text =
-      organizer_panel::GetLastActiveElapsedText(GetLastUsedTime(group));
+      organizer_panel::GetLastActiveElapsedText(tab_group->last_active_time);
   return tab_group;
 }
 
@@ -160,14 +159,12 @@ TabGroupsOrganizerPageHandler::TabGroupsOrganizerPageHandler(
 
 TabGroupsOrganizerPageHandler::~TabGroupsOrganizerPageHandler() {
   TabStripModelObserver::StopObservingAll(this);
-  if (on_menu_closed_callback_) {
-    std::move(on_menu_closed_callback_).Run();
-  }
+  OnContextMenuClosed();
 }
 
 void TabGroupsOrganizerPageHandler::GetTabGroups(
     GetTabGroupsCallback callback) {
-  std::vector<SortableTabGroup> sortable_groups;
+  std::vector<organizer_panel::mojom::TabGroupPtr> tab_groups;
 
   if (tab_group_sync_service_) {
     std::vector<tab_groups::SavedTabGroup> groups =
@@ -176,24 +173,20 @@ void TabGroupsOrganizerPageHandler::GetTabGroups(
       if (group.saved_tabs().empty()) {
         continue;
       }
-      base::Time last_used_time = GetLastUsedTime(group);
-      sortable_groups.push_back({CreateMojoTabGroup(group), last_used_time});
+      tab_groups.push_back(CreateMojoTabGroup(group));
     }
   }
 
   if (ProfileBrowserCollection* browser_collection =
           ProfileBrowserCollection::GetForProfile(profile_)) {
     browser_collection->ForEach(
-        [this, &sortable_groups](BrowserWindowInterface* browser) {
+        [this, &tab_groups](BrowserWindowInterface* browser) {
           TabStripModel* tab_strip_model = browser->GetTabStripModel();
           if (tab_strip_model && tab_strip_model->SupportsTabGroups()) {
             for (const tab_groups::TabGroupId& group_id :
                  tab_strip_model->group_model()->ListTabGroups()) {
               if (const TabGroup* tab_group = GetUnsavedTabGroup(group_id)) {
-                base::Time last_used_time =
-                    GetLastUsedTime(tab_strip_model, tab_group);
-                sortable_groups.push_back(
-                    {CreateMojoTabGroup(tab_group), last_used_time});
+                tab_groups.push_back(CreateMojoTabGroup(tab_group));
               }
             }
           }
@@ -201,30 +194,27 @@ void TabGroupsOrganizerPageHandler::GetTabGroups(
         });
   }
 
-  std::ranges::sort(sortable_groups,
-                    [](const SortableTabGroup& a, const SortableTabGroup& b) {
-                      return a.last_used_time > b.last_used_time;
-                    });
-
-  std::vector<organizer_panel::mojom::TabGroupPtr> tab_groups;
-  tab_groups.reserve(sortable_groups.size());
-  for (SortableTabGroup& entry : sortable_groups) {
-    tab_groups.push_back(std::move(entry.group));
-  }
+  std::ranges::sort(tab_groups, std::ranges::greater(),
+                    &organizer_panel::mojom::TabGroup::last_active_time);
 
   std::move(callback).Run(std::move(tab_groups));
 }
 
-void TabGroupsOrganizerPageHandler::OpenTabGroup(const std::string& id) {
+void TabGroupsOrganizerPageHandler::OpenTabGroup(
+    const std::string& id,
+    OpenTabGroupCallback callback) {
+  base::ScopedClosureRunner callback_runner(std::move(callback));
+  BrowserWindowInterface* browser =
+      webui::GetBrowserWindowInterface(web_contents_);
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+    return;
+  }
+
   const base::Uuid uuid = base::Uuid::ParseLowercase(id);
   if (tab_group_sync_service_ && uuid.is_valid()) {
     const std::optional<tab_groups::SavedTabGroup> group =
         tab_group_sync_service_->GetGroup(uuid);
     if (group && !group->saved_tabs().empty()) {
-      BrowserWindowInterface* browser =
-          webui::GetBrowserWindowInterface(web_contents_);
-      CHECK(browser);
-
       if (auto* organizer_controller =
               OrganizerPanelController::From(browser)) {
         organizer_controller->SetCloseAction(
@@ -241,13 +231,9 @@ void TabGroupsOrganizerPageHandler::OpenTabGroup(const std::string& id) {
   std::optional<tab_groups::LocalTabGroupID> group_id =
       tab_groups::LocalTabGroupIDFromString(id);
   if (group_id && GetUnsavedTabGroup(*group_id)) {
-    if (BrowserWindowInterface* browser =
-            webui::GetBrowserWindowInterface(web_contents_)) {
-      if (auto* organizer_controller =
-              OrganizerPanelController::From(browser)) {
-        organizer_controller->SetCloseAction(
-            OrganizerPanelCloseAction::kOpenTabGroup);
-      }
+    if (auto* organizer_controller = OrganizerPanelController::From(browser)) {
+      organizer_controller->SetCloseAction(
+          OrganizerPanelCloseAction::kOpenTabGroup);
     }
     tab_groups::SavedTabGroupUtils::FocusFirstTabOrWindowInOpenGroup(*group_id);
   }
@@ -257,8 +243,12 @@ void TabGroupsOrganizerPageHandler::ShowContextMenu(
     const std::string& group_id,
     const gfx::Rect& anchor_rect,
     ShowContextMenuCallback callback) {
+  auto weak_this = weak_ptr_factory_.GetWeakPtr();
   // If the menu was already open, close it.
   OnContextMenuClosed();
+  if (!weak_this) {
+    return;
+  }
 
   on_menu_closed_callback_ = std::move(callback);
 
@@ -286,7 +276,16 @@ void TabGroupsOrganizerPageHandler::ShowContextMenu(
 
   BrowserWindowInterface* browser =
       webui::GetBrowserWindowInterface(web_contents_);
-  if (!browser) {
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+    OnContextMenuClosed();
+    return;
+  }
+
+  OrganizerPanelController* organizer_controller =
+      OrganizerPanelController::From(browser);
+  if (organizer_controller &&
+      web_contents_ == organizer_controller->web_contents() &&
+      !organizer_controller->IsOrganizerPanelVisible()) {
     OnContextMenuClosed();
     return;
   }
@@ -326,19 +325,27 @@ void TabGroupsOrganizerPageHandler::ShowContextMenu(
   tab_groups::saved_tab_groups::metrics::RecordTabGroupContextMenuAccessed(
       tab_groups::saved_tab_groups::metrics::SavedTabGroupOpenedSubmenuDesktop::
           kOrganizerPanel);
-  if (auto* organizer_controller = OrganizerPanelController::From(browser)) {
+  if (organizer_controller) {
     organizer_controller->SetCloseAction(
         OrganizerPanelCloseAction::kOpenTabGroupMenu);
+    organizer_panel_subscription_ =
+        organizer_controller->RegisterOnStateChanged(base::BindRepeating(
+            &TabGroupsOrganizerPageHandler::OnOrganizerPanelStateChanged,
+            base::Unretained(this)));
   }
   context_menu_runner_->RunMenuAt(widget, nullptr, screen_rect,
                                   views::MenuAnchorPosition::kTopLeft,
                                   ui::mojom::MenuSourceType::kNone);
+  if (weak_this && on_menu_closed_callback_ &&
+      (!context_menu_runner_ || !context_menu_runner_->IsRunning())) {
+    OnContextMenuClosed();
+  }
 }
 
 void TabGroupsOrganizerPageHandler::CreateNewTabGroup() {
   BrowserWindowInterface* browser =
       webui::GetBrowserWindowInterface(web_contents_);
-  if (!browser) {
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
     return;
   }
 
@@ -444,12 +451,21 @@ void TabGroupsOrganizerPageHandler::OnTabGroupChanged(
           TabGroupChange::TabGroupCreationReason::kInsertedFromAnotherTabstrip;
   const bool is_visuals_changed =
       change.type == TabGroupChange::kVisualsChanged &&
-      change.GetVisualsChange()->new_visuals;
+      change.GetVisualsChange()->new_visuals.has_value();
   if (!is_reattached && !is_visuals_changed) {
     return;
   }
   if (const TabGroup* tab_group = GetUnsavedTabGroup(change.group)) {
     page_->TabGroupUpdated(CreateMojoTabGroup(tab_group));
+  }
+}
+
+void TabGroupsOrganizerPageHandler::OnOrganizerPanelStateChanged(
+    OrganizerPanelController* controller) {
+  CHECK(controller);
+  if (!controller->IsOrganizerPanelVisible() && context_menu_runner_ &&
+      context_menu_runner_->IsRunning()) {
+    OnContextMenuClosed();
   }
 }
 
@@ -468,14 +484,23 @@ void TabGroupsOrganizerPageHandler::OnContextMenuCommandExecuted(
 }
 
 void TabGroupsOrganizerPageHandler::OnContextMenuClosed() {
-  if (on_menu_closed_callback_) {
-    std::move(on_menu_closed_callback_).Run();
-  }
+  organizer_panel_subscription_ = {};
 
-  if (context_menu_runner_ && context_menu_runner_->IsRunning()) {
-    context_menu_runner_->Cancel();
+  // Move state to locals before cancelling `runner` so re-entrant
+  // `OnContextMenuClosed()` calls during `Cancel()` are no-ops, `runner` is
+  // destroyed before `menu_model` (which it holds a raw pointer to), and
+  // `callback` runs after the menu has finished closing with no member
+  // accesses left on `this`.
+  auto callback = std::move(on_menu_closed_callback_);
+  auto menu_model = std::move(menu_model_);
+  if (auto runner = std::move(context_menu_runner_)) {
+    if (runner->IsRunning()) {
+      runner->Cancel();
+    }
   }
-  context_menu_runner_.reset();
+  if (callback) {
+    std::move(callback).Run();
+  }
 }
 
 int TabGroupsOrganizerPageHandler::GetAndIncrementLatestCommandId() {

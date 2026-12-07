@@ -8,6 +8,7 @@ source_set("commands") {
     "activity_service_share_url_command.h",
     "activity_service_share_url_command.mm",
     "actor_overlay_commands.h",
+    "actuation_form_suggestions_commands.h",
     "add_contacts_commands.h",
     "app_bar_commands.h",
     "autofill_commands.h",
@@ -23,6 +24,7 @@ source_set("commands") {
     "contextual_panel_entrypoint_iph_commands.h",
     "contextual_sheet_commands.h",
     "country_code_picker_commands.h",
+    "credential_bottom_sheet_commands.h",
     "credential_provider_promo_commands.h",
     "custom_leading_view_type.h",
     "docking_promo_commands.h",
@@ -171,7 +173,6 @@ source_set("shared_group_last_tab_commands") {
     "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/model/web_state_list:utils",
-    "//ios/chrome/browser/tab_switcher/ui_bundled:tab_group_confirmation",
     "//ios/web/public",
   ]
 }

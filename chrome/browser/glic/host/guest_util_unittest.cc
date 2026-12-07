@@ -16,9 +16,12 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/glic_features.mojom-features.h"
+#include "chrome/browser/glic/host/glic_webui.mojom.h"
+#include "chrome/browser/glic/host/guest_util_internal.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
@@ -42,7 +45,12 @@
 #include "components/skills/features.h"
 #include "components/skills/public/skills_prefs.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/common/content_features.h"
 #include "content/public/test/browser_task_environment.h"
+#include "content/public/test/mock_navigation_handle.h"
+#include "content/public/test/test_renderer_host.h"
+#include "content/public/test/web_contents_tester.h"
 #include "net/base/url_util.h"
 #include "pdf/buildflags.h"
 #include "services/network/test/test_url_loader_factory.h"
@@ -233,21 +241,8 @@ TEST_F(GuestUtilMultiInstanceTest, GetGlicGuestURLs) {
 }
 
 TEST_F(GuestUtilMultiInstanceTest,
-       GetGlicGuestURLWithSignedInAccount_NoWebviewDisabled) {
+       GetGlicGuestURLWithSignedInAccount_SessionIndex0) {
   ScopedBrowserLocale scoped_locale("en");
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kGlicNoWebview);
-
-  TestingProfile* profile =
-      CreateTestingProfileWithPrimaryAccount("user@gmail.com");
-  EXPECT_EQ(GURL("https://www.example.com/glic?hl=en"), GetGuestURL(profile));
-}
-
-TEST_F(GuestUtilMultiInstanceTest,
-       GetGlicGuestURLWithSignedInAccount_SessionIndex0_NoWebviewEnabled) {
-  ScopedBrowserLocale scoped_locale("en");
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kGlicNoWebview);
 
   // When the primary account is at session index 0 in the cookie jar, authuser
   // is omitted to avoid an unnecessary HTTP 302 redirect.
@@ -256,12 +251,9 @@ TEST_F(GuestUtilMultiInstanceTest,
   EXPECT_EQ(GURL("https://www.example.com/glic?hl=en"), GetGuestURL(profile));
 }
 
-TEST_F(
-    GuestUtilMultiInstanceTest,
-    GetGlicGuestURLWithSignedInAccount_NonZeroSessionIndex_NoWebviewEnabled) {
+TEST_F(GuestUtilMultiInstanceTest,
+       GetGlicGuestURLWithSignedInAccount_NonZeroSessionIndex) {
   ScopedBrowserLocale scoped_locale("en");
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kGlicNoWebview);
 
   // When the primary account is at a non-zero session index, authuser is
   // appended for disambiguation.
@@ -273,10 +265,8 @@ TEST_F(
 }
 
 TEST_F(GuestUtilMultiInstanceTest,
-       GetGlicGuestURLWithSignedInAccount_NotInCookieJar_NoWebviewEnabled) {
+       GetGlicGuestURLWithSignedInAccount_NotInCookieJar) {
   ScopedBrowserLocale scoped_locale("en");
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kGlicNoWebview);
 
   // When the primary account is not found in the cookie jar, disambiguation
   // is required and authuser is appended.
@@ -288,10 +278,8 @@ TEST_F(GuestUtilMultiInstanceTest,
 }
 
 TEST_F(GuestUtilMultiInstanceTest,
-       GetGlicGuestURLWithSignedInAccount_StaleCookies_NoWebviewEnabled) {
+       GetGlicGuestURLWithSignedInAccount_StaleCookies) {
   ScopedBrowserLocale scoped_locale("en");
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kGlicNoWebview);
 
   // Even if the primary account is at session index 0, if the cookie jar is not
   // fresh, do not trust the cookie list and append authuser.
@@ -304,11 +292,8 @@ TEST_F(GuestUtilMultiInstanceTest,
       GetGuestURL(profile));
 }
 
-TEST_F(GuestUtilMultiInstanceTest,
-       GetGlicGuestURLWithSignedOutAccount_NoWebviewEnabled) {
+TEST_F(GuestUtilMultiInstanceTest, GetGlicGuestURLWithSignedOutAccount) {
   ScopedBrowserLocale scoped_locale("en");
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kGlicNoWebview);
 
   EXPECT_EQ(GURL("https://www.example.com/glic?hl=en"),
             GetGuestURL(CreateTestingProfile()));
@@ -318,9 +303,7 @@ TEST_F(GuestUtilMultiInstanceTest,
        GetGlicGuestURLWithSignedInAccount_SetAuthUserDisabled) {
   ScopedBrowserLocale scoped_locale("en");
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      /*enabled_features=*/{features::kGlicNoWebview},
-      /*disabled_features=*/{features::kGlicSetAuthUser});
+  feature_list.InitAndDisableFeature(features::kGlicSetAuthUser);
 
   TestingProfile* profile =
       CreateTestingProfileWithPrimaryAccount("user@gmail.com");
@@ -330,8 +313,6 @@ TEST_F(GuestUtilMultiInstanceTest,
 TEST_F(GuestUtilMultiInstanceTest,
        GetGlicGuestURLDoesNotOverwriteExistingAuthUser) {
   ScopedBrowserLocale scoped_locale("en");
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kGlicNoWebview);
 
   base::test::ScopedCommandLine scoped_command_line;
   scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
@@ -712,23 +693,7 @@ TEST_F(GuestUtilMultiInstanceTest,
 }
 
 TEST_F(GuestUtilMultiInstanceTest,
-       PopulateGlobalClientInitialState_NoWebviewDisabled) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kGlicNoWebview);
-
-  TestingProfile* profile = CreateTestingProfile();
-  auto state = mojom::WebClientInitialState::New();
-  PopulateGlobalClientInitialState(state.get(), profile);
-
-  EXPECT_THAT(state->host_capabilities,
-              Not(Contains(mojom::HostCapability::kNoWebview)));
-}
-
-TEST_F(GuestUtilMultiInstanceTest,
-       PopulateGlobalClientInitialState_NoWebviewEnabled) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kGlicNoWebview);
-
+       PopulateGlobalClientInitialState_NoWebviewCapability) {
   TestingProfile* profile = CreateTestingProfile();
   auto state = mojom::WebClientInitialState::New();
   PopulateGlobalClientInitialState(state.get(), profile);
@@ -922,6 +887,72 @@ TEST_F(GuestUtilTest, IsOriginAllowedGlicApiWildcardMatching) {
       url::Origin::Create(GURL("http://dog.com/party")), &profile_));
 }
 
+TEST_F(GuestUtilTest, GetGuestOriginBlockedReason) {
+  ScopedBrowserLocale scoped_locale("en");
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeaturesAndParameters(
+      {{features::kGlicURLConfig,
+        {{features::kGlicGuestURL.name, "http://localhost:8000/glic"}}}},
+      {});
+
+  // Unknown blocked URL.
+  EXPECT_EQ(GetGuestOriginBlockedReason(GURL(), &profile_),
+            ClientLoadErrorReason::kGuestOriginBlocked);
+  EXPECT_EQ(GetGuestOriginBlockedReason(GURL("not a url"), &profile_),
+            ClientLoadErrorReason::kGuestOriginBlocked);
+
+  // Empty-document and other non-HTTP(S) schemes.
+  EXPECT_EQ(GetGuestOriginBlockedReason(GURL("about:blank"), &profile_),
+            ClientLoadErrorReason::kGuestOriginBlockedNonHttp);
+  EXPECT_EQ(GetGuestOriginBlockedReason(GURL("chrome://newtab/"), &profile_),
+            ClientLoadErrorReason::kGuestOriginBlockedNonHttp);
+  EXPECT_EQ(GetGuestOriginBlockedReason(GURL("data:text/html,hi"), &profile_),
+            ClientLoadErrorReason::kGuestOriginBlockedNonHttp);
+
+  // The configured guest origin itself (here an HTTP dev URL that the
+  // PrivilegedWebContents HTTPS guardrail rejects without --glic-dev).
+  EXPECT_EQ(GetGuestOriginBlockedReason(
+                GURL("http://localhost:8000/glic?hl=en"), &profile_),
+            ClientLoadErrorReason::kGuestOriginBlockedGuestOrigin);
+  EXPECT_EQ(GetGuestOriginBlockedReason(GURL("http://localhost:8000/other"),
+                                        &profile_),
+            ClientLoadErrorReason::kGuestOriginBlockedGuestOrigin);
+  // A different port is a different origin.
+  EXPECT_EQ(GetGuestOriginBlockedReason(GURL("http://localhost:8001/glic"),
+                                        &profile_),
+            ClientLoadErrorReason::kGuestOriginBlocked);
+
+  // Google-associated domains outside the guest allowlist.
+  EXPECT_EQ(
+      GetGuestOriginBlockedReason(
+          GURL("https://accounts.youtube.com/accounts/SetSID"), &profile_),
+      ClientLoadErrorReason::kGuestOriginBlockedGoogleDomain);
+  EXPECT_EQ(GetGuestOriginBlockedReason(
+                GURL("https://support.google.com/gemini"), &profile_),
+            ClientLoadErrorReason::kGuestOriginBlockedGoogleDomain);
+  EXPECT_EQ(GetGuestOriginBlockedReason(GURL("https://accounts.google.de/"),
+                                        &profile_),
+            ClientLoadErrorReason::kGuestOriginBlockedGoogleDomain);
+  // The `.google` TLD.
+  EXPECT_EQ(GetGuestOriginBlockedReason(
+                GURL("https://discoveryengine.cloud.google/"), &profile_),
+            ClientLoadErrorReason::kGuestOriginBlockedGoogleDomain);
+  EXPECT_EQ(
+      GetGuestOriginBlockedReason(GURL("https://gemini.google/"), &profile_),
+      ClientLoadErrorReason::kGuestOriginBlockedGoogleDomain);
+  EXPECT_EQ(GetGuestOriginBlockedReason(GURL("https://notgoogle.example/"),
+                                        &profile_),
+            ClientLoadErrorReason::kGuestOriginBlocked);
+
+  // Everything else is a third-party origin.
+  EXPECT_EQ(
+      GetGuestOriginBlockedReason(GURL("https://evil.example.com/"), &profile_),
+      ClientLoadErrorReason::kGuestOriginBlocked);
+  EXPECT_EQ(GetGuestOriginBlockedReason(
+                GURL("https://login.microsoftonline.com/"), &profile_),
+            ClientLoadErrorReason::kGuestOriginBlocked);
+}
+
 TEST_F(GuestUtilTest, IsOriginAllowedGlicApiPortMatching) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitWithFeaturesAndParameters(
@@ -1104,30 +1135,50 @@ TEST_F(GuestUtilTest, PopulateGlobalClientInitialState_OnboardingArm2) {
 
 TEST_F(GuestUtilMultiInstanceTest,
        PopulateGlobalClientInitialState_ConsumerOnlyCapabilitiesForGemini) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      {features::kGlicCaptureRegion, features::kGlicDynamicChromeTools}, {});
+  TestingProfile* profile = CreateTestingProfile();
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        {features::kGlicCaptureRegion, features::kGlicDynamicChromeTools,
+         features::kGlicLiveMode},
+        {});
 
-  auto state = mojom::WebClientInitialState::New();
-  PopulateGlobalClientInitialState(state.get(), CreateTestingProfile());
+    auto state = mojom::WebClientInitialState::New();
+    PopulateGlobalClientInitialState(state.get(), profile);
 
-  EXPECT_TRUE(state->enable_capture_region);
+    EXPECT_TRUE(state->enable_capture_region);
+    EXPECT_THAT(state->host_capabilities,
+                Not(Contains(mojom::HostCapability::kNoLiveMode)));
 #if !BUILDFLAG(IS_ANDROID)
-  EXPECT_THAT(state->host_capabilities,
-              Contains(mojom::HostCapability::kChromeTools));
+    EXPECT_THAT(state->host_capabilities,
+                Contains(mojom::HostCapability::kChromeTools));
 #else
-  EXPECT_THAT(state->host_capabilities,
-              Not(Contains(mojom::HostCapability::kChromeTools)));
+    EXPECT_THAT(state->host_capabilities,
+                Not(Contains(mojom::HostCapability::kChromeTools)));
 #endif
+  }
+
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({}, {features::kGlicLiveMode});
+
+    auto state = mojom::WebClientInitialState::New();
+    PopulateGlobalClientInitialState(state.get(), profile);
+
+    EXPECT_THAT(state->host_capabilities,
+                Contains(mojom::HostCapability::kNoLiveMode));
+  }
 }
 
-// The capture region (selection overlay) and Chrome tools are consumer-only.
+// The capture region (selection overlay), Chrome tools, and live mode are
+// consumer-only.
 TEST_F(GuestUtilMultiInstanceTest,
        PopulateGlobalClientInitialState_NoConsumerOnlyCapabilitiesForGeic) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures({features::kGeic, features::kGlicCaptureRegion,
-                                 features::kGlicDynamicChromeTools},
-                                {});
+  feature_list.InitWithFeatures(
+      {features::kGeic, features::kGlicCaptureRegion,
+       features::kGlicDynamicChromeTools, features::kGlicLiveMode},
+      {});
   TestingProfile* profile = CreateTestingProfileWithGeicPolicyUrl(
       "https://business.gemini.google/home/cid/abc123");
   ASSERT_EQ(GetGlicProviderSpec(profile).GetSettingsSectionId(),
@@ -1139,6 +1190,99 @@ TEST_F(GuestUtilMultiInstanceTest,
   EXPECT_FALSE(state->enable_capture_region);
   EXPECT_THAT(state->host_capabilities,
               Not(Contains(mojom::HostCapability::kChromeTools)));
+  EXPECT_THAT(state->host_capabilities,
+              Contains(mojom::HostCapability::kNoLiveMode));
+}
+
+TEST_F(GuestUtilMultiInstanceTest,
+       PopulateGlobalClientInitialState_ActorEnabledForGemini) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kGlicActor, features::kGlicWebActuationSetting,
+       glic::mojom::features::kGlicActorTabContext,
+       features::kGlicActorAutofillOneTimePassword,
+       features::kFedCmEmbedderInitiatedLogin, actor::kActorExecuteJsTool},
+      {});
+
+  auto state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(state.get(), CreateTestingProfile());
+
+  EXPECT_TRUE(state->enable_act_in_focused_tab);
+  EXPECT_TRUE(state->enable_get_context_actor);
+  EXPECT_TRUE(state->enable_web_actuation_setting_feature);
+  EXPECT_TRUE(state->enable_gmail_otp_opt_in);
+  EXPECT_TRUE(state->enable_gmail_otp_confirmation);
+  EXPECT_THAT(state->host_capabilities,
+              Contains(mojom::HostCapability::kAutoLoginSignInWithGoogle));
+  EXPECT_THAT(state->host_capabilities,
+              Contains(mojom::HostCapability::kAttemptOtpFilling));
+  EXPECT_THAT(state->host_capabilities,
+              Contains(mojom::HostCapability::kExecuteJs));
+}
+
+TEST_F(GuestUtilMultiInstanceTest,
+       PopulateGlobalClientInitialState_ActorDisabledForGeic) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kGeic, features::kGlicActor,
+       features::kGlicWebActuationSetting,
+       glic::mojom::features::kGlicActorTabContext,
+       features::kGlicActorAutofillOneTimePassword,
+       features::kFedCmEmbedderInitiatedLogin, actor::kActorExecuteJsTool},
+      {features::kGeicActuation});
+  TestingProfile* profile = CreateTestingProfileWithGeicPolicyUrl(
+      "https://business.gemini.google/home/cid/abc123");
+  ASSERT_EQ(GetGlicProviderSpec(profile).GetSettingsSectionId(),
+            kGeminiEnterpriseSettingsSectionId);
+
+  auto state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(state.get(), profile);
+
+  EXPECT_FALSE(state->enable_act_in_focused_tab);
+  EXPECT_FALSE(state->enable_get_context_actor);
+  EXPECT_FALSE(state->enable_web_actuation_setting_feature);
+  EXPECT_FALSE(state->actuation_on_web_setting_enabled);
+  EXPECT_FALSE(state->can_act_on_web);
+  EXPECT_FALSE(state->enable_gmail_otp_opt_in);
+  EXPECT_FALSE(state->enable_gmail_otp_confirmation);
+  EXPECT_THAT(state->host_capabilities,
+              Not(Contains(mojom::HostCapability::kAutoLoginSignInWithGoogle)));
+  EXPECT_THAT(state->host_capabilities,
+              Not(Contains(mojom::HostCapability::kAttemptOtpFilling)));
+  EXPECT_THAT(state->host_capabilities,
+              Not(Contains(mojom::HostCapability::kExecuteJs)));
+}
+
+TEST_F(GuestUtilMultiInstanceTest,
+       PopulateGlobalClientInitialState_ActorEnabledForGeicWithFlag) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kGeic, features::kGeicActuation, features::kGlicActor,
+       features::kGlicWebActuationSetting,
+       glic::mojom::features::kGlicActorTabContext,
+       features::kGlicActorAutofillOneTimePassword,
+       features::kFedCmEmbedderInitiatedLogin, actor::kActorExecuteJsTool},
+      {});
+  TestingProfile* profile = CreateTestingProfileWithGeicPolicyUrl(
+      "https://business.gemini.google/home/cid/abc123",
+      "geic_actuation_profile");
+  ASSERT_EQ(GetGlicProviderSpec(profile).GetSettingsSectionId(),
+            kGeminiEnterpriseSettingsSectionId);
+
+  auto state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(state.get(), profile);
+
+  EXPECT_TRUE(state->enable_act_in_focused_tab);
+  EXPECT_TRUE(state->enable_get_context_actor);
+  EXPECT_TRUE(state->enable_web_actuation_setting_feature);
+  EXPECT_TRUE(state->enable_gmail_otp_opt_in);
+  EXPECT_TRUE(state->enable_gmail_otp_confirmation);
+  EXPECT_THAT(state->host_capabilities,
+              Contains(mojom::HostCapability::kAutoLoginSignInWithGoogle));
+  EXPECT_THAT(state->host_capabilities,
+              Contains(mojom::HostCapability::kAttemptOtpFilling));
+  EXPECT_THAT(state->host_capabilities,
+              Contains(mojom::HostCapability::kExecuteJs));
 }
 
 TEST_F(GuestUtilMultiInstanceTest,
@@ -1172,22 +1316,65 @@ TEST_F(GuestUtilMultiInstanceTest,
   EXPECT_FALSE(IsOriginAllowedGlicApi(paired_auth_origin, profile));
 }
 
-TEST_F(
-    GuestUtilMultiInstanceTest,
-    IsGuestOriginAllowedDeniesPairedWorkforceAuthOriginWhenThrottleDisabled) {
+// A blocked guest navigation is classified as `kSignInRequired` (with the
+// paired Workforce Auth Portal URL) when its redirect chain visited the
+// portal, and otherwise as `kOriginBlocked` with the blocked navigation's own
+// URL (which `GetGuestOriginBlockedReason()` then classifies further).
+TEST_F(GuestUtilMultiInstanceTest, ClassifyBlockedGuestNavigation) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      /*enabled_features=*/{features::kGeic},
-      /*disabled_features=*/{features::kGlicDisconnectedWebview});
+  feature_list.InitAndEnableFeature(features::kGeic);
   TestingProfile* profile = CreateTestingProfileWithGeicPolicyUrl(
       "https://vertexaisearch.cloud.google/home/cid/abc123");
+  content::RenderViewHostTestEnabler rvh_enabler;
+  std::unique_ptr<content::WebContents> web_contents =
+      content::WebContentsTester::CreateTestWebContents(profile, nullptr);
 
-  const url::Origin paired_auth_origin =
-      url::Origin::Create(GURL("https://auth.cloud.google"));
-  EXPECT_TRUE(IsPairedWorkforceAuthOrigin(paired_auth_origin, profile));
-  EXPECT_FALSE(IsGuestOriginAllowed(paired_auth_origin, profile));
+  const GURL side_panel_url("https://vertexaisearch.cloud.google/side-panel");
+  const GURL third_party_url("https://login.microsoftonline.com/common");
+  const GURL google_domain_url("https://accounts.youtube.com/accounts/SetSID");
+  const GURL workforce_auth_url("https://auth.cloud.google/signin?x=1");
+
+  // Direct redirect to an off-allowlist third-party origin.
+  {
+    content::MockNavigationHandle handle(web_contents.get());
+    handle.set_url(third_party_url);
+    handle.set_redirect_chain({side_panel_url, third_party_url});
+    BlockedGuestNavigation blocked = ClassifyBlockedGuestNavigation(handle);
+    EXPECT_EQ(blocked.page_type, mojom::GuestPageType::kOriginBlocked);
+    EXPECT_EQ(blocked.blocked_url, third_party_url);
+  }
+
+  // Direct redirect to a Google-associated domain outside the allowlist.
+  {
+    content::MockNavigationHandle handle(web_contents.get());
+    handle.set_url(google_domain_url);
+    handle.set_redirect_chain({side_panel_url, google_domain_url});
+    BlockedGuestNavigation blocked = ClassifyBlockedGuestNavigation(handle);
+    EXPECT_EQ(blocked.page_type, mojom::GuestPageType::kOriginBlocked);
+    EXPECT_EQ(blocked.blocked_url, google_domain_url);
+  }
+
+  // Non-HTTP(S) navigation (e.g. "Go back" from an interstitial).
+  {
+    content::MockNavigationHandle handle(web_contents.get());
+    handle.set_url(GURL("about:blank"));
+    handle.set_redirect_chain({GURL("about:blank")});
+    BlockedGuestNavigation blocked = ClassifyBlockedGuestNavigation(handle);
+    EXPECT_EQ(blocked.page_type, mojom::GuestPageType::kOriginBlocked);
+    EXPECT_EQ(blocked.blocked_url, GURL("about:blank"));
+  }
+
+  // Redirect to a third-party IdP via the paired Workforce Auth Portal.
+  {
+    content::MockNavigationHandle handle(web_contents.get());
+    handle.set_url(third_party_url);
+    handle.set_redirect_chain(
+        {side_panel_url, workforce_auth_url, third_party_url});
+    BlockedGuestNavigation blocked = ClassifyBlockedGuestNavigation(handle);
+    EXPECT_EQ(blocked.page_type, mojom::GuestPageType::kSignInRequired);
+    EXPECT_EQ(blocked.blocked_url, workforce_auth_url);
+  }
 }
-
 }  // namespace
 
 }  // namespace glic

@@ -43,8 +43,8 @@ from unittest.mock import patch
 MOCK_WEB_TESTS = '/mock-checkout/' + RELATIVE_WEB_TESTS
 MANIFEST_INSTALL_CMD = [
     'python3',
-    '/mock-checkout/third_party/wpt_tools/wpt/wpt',
-    '--venv=/mock-checkout/third_party/wpt_tools/wpt/_venv3',
+    '/mock-checkout/third_party/wpt_tools/src/wpt',
+    '--venv=/mock-checkout/third_party/wpt_tools/src/_venv3',
     '--skip-venv-setup',
     'manifest',
     '-v',
@@ -668,8 +668,11 @@ class TestImporterTest(LoggingTestCase):
                 NOAUTOREVERT=true
                 No-Export: true
                 Validate-Test-Flakiness: skip
-                Cq-Include-Trybots: luci.chromium.try:cq-builder-a
-                Cq-Include-Trybots: luci.chromium.try:cq-builder-b
+                Cq-Include-Trybots: luci.chromium.try:linux-blink-rel
+                Cq-Include-Trybots: luci.chromium.try:mac13.arm64-blink-rel
+                Cq-Include-Trybots: luci.chromium.try:mac14.arm64-blink-rel
+                Cq-Include-Trybots: luci.chromium.try:mac15.arm64-blink-rel
+                Cq-Include-Trybots: luci.chromium.try:mac26-arm64-blink-rel
                 """),
         )
 
@@ -708,8 +711,11 @@ class TestImporterTest(LoggingTestCase):
                 NOAUTOREVERT=true
                 No-Export: true
                 Validate-Test-Flakiness: skip
-                Cq-Include-Trybots: luci.chromium.try:cq-builder-a
-                Cq-Include-Trybots: luci.chromium.try:cq-builder-b
+                Cq-Include-Trybots: luci.chromium.try:linux-blink-rel
+                Cq-Include-Trybots: luci.chromium.try:mac13.arm64-blink-rel
+                Cq-Include-Trybots: luci.chromium.try:mac14.arm64-blink-rel
+                Cq-Include-Trybots: luci.chromium.try:mac15.arm64-blink-rel
+                Cq-Include-Trybots: luci.chromium.try:mac26-arm64-blink-rel
                 """),
             ),
         )

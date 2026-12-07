@@ -4,9 +4,10 @@
 
 #include "third_party/blink/renderer/platform/fonts/font_global_context.h"
 
+#include "base/feature_list.h"
 #include "base/memory/ptr_util.h"
+#include "base/memory_coordinator/memory_limit.h"
 #include "base/memory_coordinator/traits.h"
-#include "base/memory_coordinator/utils.h"
 #include "base/no_destructor.h"
 #include "third_party/blink/renderer/platform/fonts/font_cache.h"
 #include "third_party/blink/renderer/platform/fonts/font_unique_name_lookup.h"
@@ -15,6 +16,10 @@
 #include "third_party/blink/renderer/platform/wtf/thread_specific.h"
 
 namespace blink {
+
+// TODO(crbug.com/590420973): Remove after launch.
+BASE_FEATURE(kFontCacheReleaseMemoryWithoutClientInvalidation,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 ThreadSpecific<Persistent<FontGlobalContext>>&
 GetThreadSpecificFontGlobalContextPool() {
@@ -35,7 +40,7 @@ namespace {
 constexpr base::MemoryConsumerTraits kFontGlobalContextTraits(
     // Platform font metadata cache; footprint under 10MB.
     base::MemoryConsumerTraits::EstimatedMemoryUsage::kSmall,
-    // Invalidation walks the maps, reading the entries being freed.
+    // Clearing the caches walks the containers and reads entries being freed.
     base::MemoryConsumerTraits::ReleaseMemoryDataAccess::kReads,
     // Data structures can be reconstructed from descriptions.
     base::MemoryConsumerTraits::InformationRetention::kLossless,
@@ -45,9 +50,11 @@ constexpr base::MemoryConsumerTraits kFontGlobalContextTraits(
     base::MemoryConsumerTraits::SupportsMemoryLimit::kNo,
     // Low CPU overhead to recreate from system font handles.
     base::MemoryConsumerTraits::RecreateMemoryCost::kCheap,
+    // TODO(crbug.com/441951621): Split into separate consumers for the Oilpan
+    // font data cache (kV8Heap) and the native typeface cache (kNativeHeap).
     // Caches hold references to GC-managed objects.
-    base::MemoryConsumerTraits::ReleaseGCReferences::kYes,
-    // Performs a one-shot invalidation under pressure.
+    base::MemoryConsumerTraits::MemoryType::kV8Heap,
+    // Performs a one-shot cache release under pressure.
     base::MemoryConsumerTraits::IsStateful::kNo);
 
 }  // namespace
@@ -110,8 +117,13 @@ void FontGlobalContext::Init() {
 void FontGlobalContext::OnUpdateMemoryLimit() {}
 
 void FontGlobalContext::OnReleaseMemory() {
-  if (memory_limit() <= base::kModerateMemoryPressureThreshold) {
-    font_cache_.Invalidate();
+  if (memory_limit() <= base::MemoryLimit::ModeratePressureThreshold()) {
+    if (base::FeatureList::IsEnabled(
+            kFontCacheReleaseMemoryWithoutClientInvalidation)) {
+      font_cache_.ReleaseMemory();
+    } else {
+      font_cache_.Invalidate();
+    }
   }
 }
 

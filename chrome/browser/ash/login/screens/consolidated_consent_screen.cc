@@ -219,8 +219,9 @@ bool ConsolidatedConsentScreen::MaybeSkip(WizardContext& context) {
   // the screen.
 
   // Do not skip the screen if ARC negotiaition is needed.
-  if (arc::IsArcTermsOfServiceOobeNegotiationNeeded())
+  if (arc::IsArcTermsOfServiceOobeNegotiationNeeded(local_state_.get())) {
     return false;
+  }
 
   // Skip the screen if the user is affiliated.
   if (IsOnboardingUserAffiliated(context)) {
@@ -249,7 +250,8 @@ void ConsolidatedConsentScreen::ShowImpl() {
   data.Set("isPrivacyHubLocationEnabled",
            ash::features::IsCrosPrivacyHubLocationEnabled());
   // If ARC is enabled, show the ARC ToS and the related opt-ins.
-  data.Set("isArcEnabled", arc::IsArcTermsOfServiceOobeNegotiationNeeded());
+  data.Set("isArcEnabled",
+           arc::IsArcTermsOfServiceOobeNegotiationNeeded(local_state_.get()));
   // In demo mode, don't show any opt-ins related to ARC and allow showing the
   // offline ARC ToS if the online version failed to load.
   data.Set("isDemo", arc::IsArcDemoModeSetupFlow());
@@ -288,7 +290,7 @@ void ConsolidatedConsentScreen::HideImpl() {
 }
 
 void ConsolidatedConsentScreen::OnUserAction(const base::ListValue& args) {
-  const std::string& action_id = args[0].GetString();
+  std::string_view action_id = args[0].GetStr();
   if (action_id == kBackDemoButtonClicked) {
     exit_callback_.Run(Result::BACK_DEMO);
   } else if (action_id == kAcceptButtonClicked) {
@@ -296,7 +298,7 @@ void ConsolidatedConsentScreen::OnUserAction(const base::ListValue& args) {
     const bool enable_usage = args[1].GetBool();
     const bool enable_backup = args[2].GetBool();
     const bool enable_location = args[3].GetBool();
-    const std::string& tos_content = args[4].GetString();
+    std::string_view tos_content = args[4].GetStr();
     const bool enable_recovery = args[5].GetBool();
     OnAccept(enable_usage, enable_backup, enable_location, tos_content,
              enable_recovery);
@@ -379,7 +381,7 @@ void ConsolidatedConsentScreen::OnOwnershipStatusCheckDone(
   const bool is_negotiation_needed =
       ash::features::IsCrosPrivacyHubLocationEnabled()
           ? true
-          : arc::IsArcTermsOfServiceOobeNegotiationNeeded();
+          : arc::IsArcTermsOfServiceOobeNegotiationNeeded(local_state_.get());
 
   if (!is_demo && is_negotiation_needed) {
     // Enable ARC to match ArcSessionManager logic. ArcSessionManager expects
@@ -390,7 +392,7 @@ void ConsolidatedConsentScreen::OnOwnershipStatusCheckDone(
     Profile* profile = ProfileManager::GetActiveUserProfile();
     CHECK(profile, base::NotFatalUntil::M161);
 
-    if (arc::IsArcTermsOfServiceOobeNegotiationNeeded()) {
+    if (arc::IsArcTermsOfServiceOobeNegotiationNeeded(local_state_.get())) {
       arc::SetArcPlayStoreEnabledForProfile(profile, true);
     }
 
@@ -520,14 +522,14 @@ void ConsolidatedConsentScreen::NotifyConsolidatedConsentAcceptForTesting() {
 void ConsolidatedConsentScreen::OnAccept(bool enable_stats_usage,
                                          bool enable_backup_restore,
                                          bool enable_location_services,
-                                         const std::string& tos_content,
+                                         std::string_view tos_content,
                                          bool enable_recovery) {
   ReportUsageOptIn(enable_stats_usage);
 
   context()->recovery_setup.recovery_factor_opted_in = enable_recovery;
 
   if (arc::IsArcDemoModeSetupFlow() ||
-      !arc::IsArcTermsOfServiceOobeNegotiationNeeded()) {
+      !arc::IsArcTermsOfServiceOobeNegotiationNeeded(local_state_.get())) {
     for (auto& observer : observer_list_) {
       observer.OnConsolidatedConsentAccept();
     }

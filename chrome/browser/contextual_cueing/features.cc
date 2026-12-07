@@ -9,7 +9,6 @@ namespace contextual_cueing {
 BASE_FEATURE(kContextualCueingV2, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kContextualCueingV2EnforceAgeRestriction,
              base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kContextualCueingV2MultiSource, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kContextualCueingV2AllowOverridingUcbScoring,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -21,7 +20,7 @@ const base::FeatureParam<double> kEduClassifierThreshold(
 const base::FeatureParam<double> kShoppingClassifierThreshold(
     &kContextualCueingV2,
     "ContextualCueingV2ShoppingClassifierThreshold",
-    0.5);
+    0.9);
 
 const base::FeatureParam<bool> kDiscardShoppingPdfs(
     &kContextualCueingV2,
@@ -56,7 +55,7 @@ const base::FeatureParam<int> kMinPageCountBetweenNudges(
 const base::FeatureParam<base::TimeDelta> kMinTimeBetweenNudges(
     &kContextualCueingV2,
     "ContextualCueingV2MinTimeBetweenNudges",
-    base::Minutes(10));
+    base::Hours(8));
 
 // Cap number of cues shown to a user to be at most `kCueCapCount` in
 // `kCueCapTime` duration.
@@ -97,37 +96,37 @@ const base::FeatureParam<double> kDismissBackoffMultiplierBase(
 const base::FeatureParam<base::TimeDelta> kClickBackoffTime(
     &kContextualCueingV2,
     "ContextualCueingV2ClickBackoffTime",
-    base::Hours(1));
+    base::Hours(4));
 
 const base::FeatureParam<bool> kUsePrivateAi(&kContextualCueingV2,
                                              "ContextualCueingV2UsePrivateAi",
                                              true);
 
 const base::FeatureParam<base::TimeDelta> kAnnotationTimeout(
-    &kContextualCueingV2MultiSource,
+    &kContextualCueingV2,
     "ContextualCueingV2MultiSourceAnnotationTimeout",
     base::Seconds(300));
 
 // UCB scorer hyperparameters. Defaults are a reasonable starting point;
 // tune via Finch once multi-source experiments are running.
 const base::FeatureParam<double> kUcbExplorationWeight(
-    &kContextualCueingV2MultiSource,
+    &kContextualCueingV2,
     "ContextualCueingV2MultiSourceUcbExplorationWeight",
     1.414);
 const base::FeatureParam<double> kUcbAlpha(
-    &kContextualCueingV2MultiSource,
+    &kContextualCueingV2,
     "ContextualCueingV2MultiSourceUcbAlpha",
     1.0);
 const base::FeatureParam<double> kUcbBeta(
-    &kContextualCueingV2MultiSource,
+    &kContextualCueingV2,
     "ContextualCueingV2MultiSourceUcbBeta",
     0.5);
 const base::FeatureParam<double> kUcbGamma(
-    &kContextualCueingV2MultiSource,
+    &kContextualCueingV2,
     "ContextualCueingV2MultiSourceUcbGamma",
     1.0);
 const base::FeatureParam<int> kUcbMaxExploreImpressions(
-    &kContextualCueingV2MultiSource,
+    &kContextualCueingV2,
     "ContextualCueingV2MultiSourceUcbMaxExploreImpressions",
     50);
 
@@ -157,7 +156,7 @@ const base::FeatureParam<bool> kShouldShowCueInSplitView(
 const base::FeatureParam<bool> kEnablePrivateInsightsLogging(
     &kContextualCueingV2,
     "ContextualCueingV2EnablePrivateInsightsLogging",
-    false);
+    true);
 
 const base::FeatureParam<base::TimeDelta> kAnchoredMessageTimeout(
     &kContextualCueingV2,

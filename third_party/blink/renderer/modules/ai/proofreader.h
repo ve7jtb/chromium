@@ -21,6 +21,7 @@
 #include "third_party/blink/renderer/modules/ai/ai_metrics.h"
 #include "third_party/blink/renderer/modules/ai/ai_utils.h"
 #include "third_party/blink/renderer/modules/ai/availability.h"
+#include "third_party/blink/renderer/modules/modules_export.h"
 #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
 #include "third_party/blink/renderer/platform/mojo/heap_mojo_remote.h"
 
@@ -39,8 +40,8 @@ struct Correction {
 };
 
 // The class that represents a proofreader object.
-class Proofreader final : public ScriptWrappable,
-                          public ExecutionContextClient {
+class MODULES_EXPORT Proofreader final : public ScriptWrappable,
+                                         public ExecutionContextClient {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
@@ -99,6 +100,7 @@ class Proofreader final : public ScriptWrappable,
       ScriptState* script_state,
       AbortSignal* signal,
       const String& input,
+      bool is_ad_script_in_stack,
       const String& corrected_input,
       mojom::blink::ModelExecutionContextInfoPtr context_info);
 
@@ -115,7 +117,8 @@ class Proofreader final : public ScriptWrappable,
                            AbortSignal* signal,
                            ProofreadResult* proofread_result,
                            Vector<Correction> corrections,
-                           const String& input);
+                           const String& input,
+                           bool is_ad_script_in_stack);
 
   void OnLabelsComplete(
       ScriptPromiseResolver<ProofreadResult>* resolver,

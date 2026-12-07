@@ -29,7 +29,8 @@ GlicLoadingPlaceholderController::~GlicLoadingPlaceholderController() {
 
 void GlicLoadingPlaceholderController::Configure(
     GlicLoadingPlaceholderView::Mode mode,
-    base::RepeatingClosure close_callback) {
+    base::RepeatingClosure close_callback,
+    base::RepeatingClosure interaction_callback) {
   views::FocusManager* focus_manager = glic_view_->GetFocusManager();
   const views::View* focused_view =
       focus_manager ? focus_manager->GetFocusedView() : nullptr;
@@ -43,6 +44,7 @@ void GlicLoadingPlaceholderController::Configure(
 
   mode_ = mode;
   close_callback_ = std::move(close_callback);
+  interaction_callback_ = std::move(interaction_callback);
   if (placeholder_view_) {
     glic_view_->RemoveChildViewT(std::exchange(placeholder_view_, nullptr));
   }
@@ -85,6 +87,13 @@ void GlicLoadingPlaceholderController::SetShowing(bool showing) {
     EnsurePlaceholderView();
   }
   if (placeholder_view_) {
+    // Hiding a focused view advances focus by tab traversal, which would send
+    // the WebContents a SetInitialFocus. If the page has nothing focusable, the
+    // renderer replies with TakeFocus, which can re-activate Glic after the
+    // user has switched away. Focus is handed off explicitly below instead.
+    if (placeholder_had_focus && focus_manager) {
+      focus_manager->ClearFocus();
+    }
     placeholder_view_->SetVisible(showing);
     placeholder_view_->SetBoundsRect(glic_view_->GetContentsBounds());
   }
@@ -102,8 +111,7 @@ void GlicLoadingPlaceholderController::SetShowing(bool showing) {
       if (content::WebContents* web_contents = glic_view_->web_contents()) {
         restore_focus_on_web_contents_attach_ = false;
         restore_stored_focus_on_web_contents_attach_ = false;
-        glic_view_->RequestFocus();
-        web_contents->Focus();
+        RestoreFocusToWebContents(web_contents);
       } else {
         restore_focus_on_web_contents_attach_ = true;
       }
@@ -131,21 +139,27 @@ void GlicLoadingPlaceholderController::OnWebContentsAttached(
   glic_view_->holder()->SetVisible(!is_showing_);
   UpdateLoadingCapturer();
   if (new_web_contents && !is_showing_) {
-    if (restore_focus_on_web_contents_attach_) {
+    if (restore_focus_on_web_contents_attach_ ||
+        restore_stored_focus_on_web_contents_attach_) {
       restore_focus_on_web_contents_attach_ = false;
       restore_stored_focus_on_web_contents_attach_ = false;
-      glic_view_->RequestFocus();
-      new_web_contents->Focus();
-    } else if (restore_stored_focus_on_web_contents_attach_) {
-      restore_stored_focus_on_web_contents_attach_ = false;
-      if (glic_view_->GetWidget() && glic_view_->GetWidget()->IsActive()) {
-        glic_view_->RequestFocus();
-        new_web_contents->Focus();
-      } else if (views::FocusManager* focus_manager =
-                     glic_view_->GetFocusManager()) {
-        focus_manager->SetStoredFocusView(&glic_view_.get());
-      }
+      RestoreFocusToWebContents(new_web_contents);
     }
+  }
+}
+
+void GlicLoadingPlaceholderController::RestoreFocusToWebContents(
+    content::WebContents* web_contents) {
+  // Only take focus if the Glic widget is still active. If the user moved focus
+  // to another window while loading, focusing here would activate Glic again;
+  // store the focus instead so it lands on the contents when Glic is next
+  // activated.
+  if (glic_view_->GetWidget() && glic_view_->GetWidget()->IsActive()) {
+    glic_view_->RequestFocus();
+    web_contents->Focus();
+  } else if (views::FocusManager* focus_manager =
+                 glic_view_->GetFocusManager()) {
+    focus_manager->SetStoredFocusView(&glic_view_.get());
   }
 }
 
@@ -194,8 +208,8 @@ void GlicLoadingPlaceholderController::EnsurePlaceholderView() {
   if (placeholder_view_) {
     return;
   }
-  auto placeholder =
-      std::make_unique<GlicLoadingPlaceholderView>(mode_, close_callback_);
+  auto placeholder = std::make_unique<GlicLoadingPlaceholderView>(
+      mode_, close_callback_, interaction_callback_);
   placeholder->SetBackgroundRoundedCorners(
       glic_view_->background_rounded_corners());
   placeholder->SetBoundsRect(glic_view_->GetContentsBounds());

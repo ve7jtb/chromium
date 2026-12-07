@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/web_applications/navigation_capturing_process.h"
 
+#include <optional>
+#include <string_view>
 #include <utility>
 
 #include "base/check.h"
@@ -54,11 +56,13 @@
 #include "components/services/app_service/public/cpp/app_launch_params.h"
 #include "components/services/app_service/public/cpp/app_launch_util.h"
 #include "components/webapps/browser/navigation_capturing_log.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/site_isolation_policy.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
+#include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
 #include "third_party/blink/public/mojom/manifest/display_mode.mojom-shared.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
@@ -66,7 +70,6 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h"
-#include "chrome/browser/web_applications/chromeos_web_app_experiments.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 namespace web_app {
@@ -152,7 +155,7 @@ BrowserWindowInterface* CreateWebAppWindowFromNavigationParams(
   return created_browser;
 }
 
-void ReparentToAppBrowser(content::WebContents* old_web_contents,
+bool ReparentToAppBrowser(content::WebContents* old_web_contents,
                           const webapps::AppId& app_id,
                           blink::mojom::DisplayMode target_display_mode,
                           const GURL& target_url) {
@@ -187,11 +190,16 @@ void ReparentToAppBrowser(content::WebContents* old_web_contents,
                            gfx::Rect(), main_browser->GetProfile(),
                            /*user_gesture=*/true));
   }
+  if (!target_browser) {
+    return false;
+  }
   CHECK(AppBrowserController::IsWebApp(target_browser));
+  auto target_browser_weak = target_browser->GetWeakPtr();
   ReparentWebContentsIntoBrowserImpl(main_browser, old_web_contents,
                                      target_browser,
                                      AppBrowserController::From(target_browser)
                                          ->IsUrlInHomeTabScope(target_url));
+  return !!target_browser_weak;
 }
 
 BrowserWindowInterface* FindNormalBrowser(const Profile& profile) {
@@ -209,7 +217,7 @@ BrowserWindowInterface* FindNormalBrowser(const Profile& profile) {
   return normal_browser;
 }
 
-void ReparentWebContentsToTabbedBrowser(
+bool ReparentWebContentsToTabbedBrowser(
     content::WebContents* old_web_contents,
     ui::mojom::WindowOpenDisposition disposition,
     BrowserWindowInterface* navigate_params_browser) {
@@ -241,8 +249,13 @@ void ReparentWebContentsToTabbedBrowser(
                                       /*user_gesture=*/true)
           : existing_browser_window;
 
+  if (!target_browser_window) {
+    return false;
+  }
+  auto target_browser_weak = target_browser_window->GetWeakPtr();
   ReparentWebContentsIntoBrowserImpl(
       source_browser, old_web_contents, target_browser_window);
+  return !!target_browser_weak;
 }
 
 // Record the result of navigation capturing before redirection happens or a
@@ -252,7 +265,7 @@ void RecordInitialNavigationCapturingResult(
   base::UmaHistogramEnumeration("Webapp.NavigationCapturing.Result", result);
 }
 
-content::NavigationThrottle::ThrottleAction
+std::optional<content::NavigationThrottle::ThrottleAction>
 ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
     content::WebContents* old_web_contents,
     const webapps::AppId& app_id,
@@ -265,20 +278,30 @@ ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
 
   if (registrar.AppMatches(app_id, WebAppFilter::IsIsolatedApp() |
                                        WebAppFilter::IsIsolatedSubApp())) {
-    LaunchWebAppCallback callback =
-        base::IgnoreArgs<base::WeakPtr<BrowserWindowInterface>,
-                         base::WeakPtr<content::WebContents>,
-                         apps::LaunchContainer>(base::BindOnce(
-            &content::WebContents::Close, old_web_contents->GetWeakPtr()));
+    if (GetBrowserWindowCreationStatusForProfile(*provider.profile()) !=
+        BrowserWindowInterface::CreationStatus::kOk) {
+      return std::nullopt;
+    }
+    LaunchWebAppCallback callback = base::BindOnce(
+        [](base::WeakPtr<content::WebContents> old_contents,
+           base::WeakPtr<BrowserWindowInterface> browser,
+           base::WeakPtr<content::WebContents> new_contents,
+           apps::LaunchContainer container) {
+          if (old_contents && new_contents) {
+            old_contents->Close();
+          }
+        },
+        old_web_contents->GetWeakPtr());
     provider.scheduler().LaunchApp(
         app_id, target_url, std::move(callback),
         apps::LaunchSource::kFromNavigationCapturing);
     return content::NavigationThrottle::CANCEL;
-  } else {
-    ReparentToAppBrowser(old_web_contents, app_id, target_display_mode,
-                         target_url);
-    return content::NavigationThrottle::PROCEED;
   }
+  if (!ReparentToAppBrowser(old_web_contents, app_id, target_display_mode,
+                            target_url)) {
+    return std::nullopt;
+  }
+  return content::NavigationThrottle::PROCEED;
 }
 
 void LaunchIsolatedWebAppInNewWindow(web_app::WebAppProvider* provider,
@@ -327,7 +350,41 @@ bool IsCrossIwaNavigation(
   return false;
 }
 
+content::RenderFrameHost* GetMainFrameToInsert(const NavigateParams& params) {
+  return params.contents_to_insert
+             ? params.contents_to_insert->GetPrimaryMainFrame()
+             : nullptr;
+}
+
 }  // namespace
+
+bool HasInheritedSandboxFlags(const NavigateParams& params) {
+  if (!base::FeatureList::IsEnabled(
+          apps::features::kPwaNavigationCapturingRespectSandboxFlags)) {
+    return false;
+  }
+  content::RenderFrameHost* main_frame = GetMainFrameToInsert(params);
+  if (content::RenderFrameHost* opener = GetOpener(params)) {
+    // With an opener, the new contents clone the opener's CSP, which can have
+    // `allow-popups-to-escape-sandbox`. Thus check only the propagating flag.
+    // A deferred popup keeps that flag on `main_frame` if the opener changed.
+    constexpr network::mojom::WebSandboxFlags kPropagates =
+        network::mojom::WebSandboxFlags::kPropagatesToAuxiliaryBrowsingContexts;
+    return opener->IsSandboxed(kPropagates) ||
+           (main_frame && main_frame->IsSandboxed(kPropagates));
+  }
+  // A noopener popup gets empty policies, so its flags come only from the
+  // sandbox that the opener frame propagates.
+  return main_frame &&
+         main_frame->IsSandboxed(network::mojom::WebSandboxFlags::kAll);
+}
+
+bool HasInheritedSandboxFlags(content::NavigationHandle& handle) {
+  return handle.SandboxFlagsInherited() !=
+             network::mojom::WebSandboxFlags::kNone &&
+         base::FeatureList::IsEnabled(
+             apps::features::kPwaNavigationCapturingRespectSandboxFlags);
+}
 
 NavigationCapturingOverride::~NavigationCapturingOverride() = default;
 
@@ -634,6 +691,10 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
                                        WebAppFilter::IsIsolatedSubApp())));
       BrowserWindowInterface* host_window =
           CreateWebAppWindowFromNavigationParams(*app_id, params);
+      if (!host_window) {
+        return CancelInitialNavigation(
+            NavigationCapturingInitialResult::kNavigationCanceled);
+      }
       return NoCapturingOverrideBrowser(host_window);
     }
 
@@ -677,6 +738,13 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
     return CapturingDisabled();
   }
 
+  // Do not capture navigations whose target frame inherits sandbox flags, as
+  // replacing the target WebContents or opening an app container would drop
+  // those restrictions.
+  if (HasInheritedSandboxFlags(params)) {
+    return CapturingDisabled();
+  }
+
   // Ensure that we proceed for a `first_navigation_app_display_mode_` to be
   // navigation captured only for the use-cases that are supported.
   if (first_navigation_app_display_mode_) {
@@ -710,38 +778,30 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
     debug_data_.Set("is_auxiliary_browsing_context", true);
     const GURL opener_url = opener->GetLastCommittedURL();
     debug_data_.Set("opener_url", opener_url.possibly_invalid_spec());
-    if (!navigation_capturing_settings_
+    if (!source_browser_app_id_.has_value() ||
+        !navigation_capturing_settings_
              ->ShouldAuxiliaryContextsKeepSameContainer(
                  source_browser_app_id_, opener_url, params.url)) {
       return CapturingDisabled();
     }
-    if (source_browser_app_id_.has_value()) {
-      // Isolated Web Apps have Cross-Origin Opener Policy = Same Site and they
-      // should never have opener relationship with any window.
-      // This case won't trigger for same-origin, because navigations to
-      // isolated-app:// are handled above in HandleIsolatedWebAppNavigation.
-      if (registrar.AppMatches(*source_browser_app_id_,
-                               WebAppFilter::IsIsolatedApp() |
-                                   WebAppFilter::IsIsolatedSubApp())) {
-        return CapturingDisabled();
-      }
 
-      BrowserWindowInterface* app_window =
-          CreateWebAppWindowFromNavigationParams(*source_browser_app_id_,
-                                                 params);
-
-      return AuxiliaryContextInAppWindow(app_window);
+    // Isolated Web Apps have Cross-Origin Opener Policy = Same Site and they
+    // should never have opener relationship with any window.
+    // This case won't trigger for same-origin, because navigations to
+    // isolated-app:// are handled above in HandleIsolatedWebAppNavigation.
+    if (registrar.AppMatches(
+            *source_browser_app_id_,
+            WebAppFilter::IsIsolatedApp() | WebAppFilter::IsIsolatedSubApp())) {
+      return CapturingDisabled();
     }
 
-#if BUILDFLAG(IS_CHROMEOS)
-    // This case is only reachable on CrOS for apps that were specifically
-    // opted in to the original version of auxiliary context capturing. The
-    // generally available version only captures auxiliary contexts created by a
-    // web app, and in the score of that same web app.
-    return AuxiliaryContext();
-#else
-    NOTREACHED();
-#endif
+    BrowserWindowInterface* app_window =
+        CreateWebAppWindowFromNavigationParams(*source_browser_app_id_, params);
+    if (!app_window) {
+      return CancelInitialNavigation(
+          NavigationCapturingInitialResult::kNavigationCanceled);
+    }
+    return AuxiliaryContextInAppWindow(app_window);
   }
   debug_data_.Set("is_auxiliary_browsing_context", false);
 
@@ -782,6 +842,10 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
         }
         app_host_window =
             CreateWebAppWindowFromNavigationParams(app_id, params);
+      }
+      if (!app_host_window) {
+        return CancelInitialNavigation(
+            NavigationCapturingInitialResult::kNavigationCanceled);
       }
       return ForcedNewAppContext(app_display_mode, app_host_window);
     }
@@ -834,6 +898,10 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
 
         app_host_window =
             CreateWebAppWindowFromNavigationParams(app_id, params);
+      }
+      if (!app_host_window) {
+        return CancelInitialNavigation(
+            NavigationCapturingInitialResult::kNavigationCanceled);
       }
       return ForcedNewAppContext(app_display_mode, app_host_window);
     }
@@ -908,6 +976,10 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
       } else {
         host_window = CreateWebAppWindowFromNavigationParams(app_id, params);
       }
+      if (!host_window) {
+        return CancelInitialNavigation(
+            NavigationCapturingInitialResult::kNavigationCanceled);
+      }
       CHECK(web_app::AppBrowserController::From(host_window));
       if (web_app::AppBrowserController::From(host_window)->has_tab_strip() &&
           web_app::AppBrowserController::From(host_window)
@@ -921,6 +993,10 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
       NOTREACHED();
   }
 
+  if (!host_window) {
+    return CancelInitialNavigation(
+        NavigationCapturingInitialResult::kNavigationCanceled);
+  }
   return CapturedNewClient(app_display_mode, host_window);
 }
 
@@ -985,12 +1061,33 @@ NavigationCapturingProcess::HandleIsolatedWebAppNavigation(
     return CapturingDisabled();
   }
 
+  // Cancel the navigation if the new contents inherit sandbox flags:
+  // - These contents can never load the app. Isolated Web Apps always send
+  //   `Cross-Origin-Opener-Policy: same-origin`, and content blocks a
+  //   navigation to a COOP document in a frame with inherited sandbox flags
+  //   (`kCoopSandboxedIFrameCannotNavigateToCoopPage`). A new app window or
+  //   tab would only show an error page.
+  // - Focus-existing and navigate-existing drop the new contents and send
+  //   launch params with the URL to the existing, unsandboxed app window.
+  //   Launch params must not reach the app for a sandboxed initiator.
+  // Popups do not get here: `kNewPopup` disables capturing above and keeps the
+  // contents in an app popup. Scope-extended https URLs do not get here either:
+  // `GetInitialNavigationParamsOverride()` handles them.
+  if (HasInheritedSandboxFlags(params)) {
+    return CancelInitialNavigation(
+        NavigationCapturingInitialResult::kNavigationCanceled);
+  }
+
   if (ui::PageTransitionCoreTypeIs(params.transition,
                                    ui::PAGE_TRANSITION_LINK) &&
       GetOpener(params)) {
     debug_data_.Set("is_auxiliary_browsing_context", true);
     BrowserWindowInterface* aux_window =
         CreateWebAppWindowFromNavigationParams(iwa_id, params);
+    if (!aux_window) {
+      return CancelInitialNavigation(
+          NavigationCapturingInitialResult::kNavigationCanceled);
+    }
     return AuxiliaryContextInAppWindow(aux_window);
   }
 
@@ -1002,9 +1099,13 @@ NavigationCapturingProcess::HandleIsolatedWebAppNavigation(
   // the intention to open the link in a new browsing context) should be
   // respected over the launch_handler configuration.
   if (is_user_modified_click()) {
-    return ForcedNewAppContext(
-        app_display_mode,
-        CreateWebAppWindowFromNavigationParams(iwa_id, params));
+    BrowserWindowInterface* host_window =
+        CreateWebAppWindowFromNavigationParams(iwa_id, params);
+    if (!host_window) {
+      return CancelInitialNavigation(
+          NavigationCapturingInitialResult::kNavigationCanceled);
+    }
+    return ForcedNewAppContext(app_display_mode, host_window);
   }
 
   ClientModeAndBrowser client_mode_and_browser =
@@ -1031,6 +1132,10 @@ NavigationCapturingProcess::HandleIsolatedWebAppNavigation(
                       base::ToString(LaunchHandler::ClientMode::kNavigateNew));
       BrowserWindowInterface* host_window =
           CreateWebAppWindowFromNavigationParams(iwa_id, params);
+      if (!host_window) {
+        return CancelInitialNavigation(
+            NavigationCapturingInitialResult::kNavigationCanceled);
+      }
       return CapturedNewClient(app_display_mode, host_window);
     }
   }
@@ -1171,6 +1276,13 @@ NavigationCapturingProcess::HandleRedirectImpl() {
   // - `<new_app_id>`: Updates launch state to new app.
   // - `std::nullopt`: Clears launch state.
 
+  if (GetBrowserWindowCreationStatusForProfile(*profile_) ==
+      BrowserWindowInterface::CreationStatus::kErrorShuttingDown) {
+    debug_data_.Set("!redirection_result", "shutting_down");
+    redirection_result_ = NavigationCapturingRedirectionResult::kNotHandled;
+    return {content::NavigationThrottle::PROCEED, std::nullopt};
+  }
+
   // Exit early if:
   // 1. If there were no redirects, then the only url in the redirect chain
   // should be the last url to go to.
@@ -1197,8 +1309,6 @@ NavigationCapturingProcess::HandleRedirectImpl() {
   // navigation handling flow.
   if (initial_nav_handling_result_ ==
           NavigationCapturingInitialResult::kNotHandled ||
-      initial_nav_handling_result_ ==
-          NavigationCapturingInitialResult::kAuxiliaryContextAppBrowserTab ||
       initial_nav_handling_result_ ==
           NavigationCapturingInitialResult::kAuxiliaryContextAppWindow) {
     debug_data_.Set("!redirection_result", "auxiliary_context_or_not_handled");
@@ -1235,6 +1345,23 @@ NavigationCapturingProcess::HandleRedirectImpl() {
   bool is_source_app_matching_final_target =
       target_app_id == source_browser_app_id_;
 
+  auto reparent_to_tabbed_browser =
+      [&](NavigationCapturingRedirectionResult result,
+          std::string_view debug_label) -> RedirectDecision {
+    debug_data_.Set("!redirection_result", "not handled");
+    redirection_result_ = NavigationCapturingRedirectionResult::kNotHandled;
+    auto self = weak_ptr_factory_.GetWeakPtr();
+    const bool reparented = ReparentWebContentsToTabbedBrowser(
+        web_contents_for_navigation, disposition_,
+        navigation_params_browser_.get());
+    if (self && reparented) {
+      debug_data_.Set("!redirection_result", debug_label);
+      redirection_result_ = result;
+    }
+    return {content::NavigationThrottle::PROCEED,
+            reparented ? target_app_id : std::nullopt};
+  };
+
   // First, handle cases where the final url is not in scope of any app. These
   // can mostly proceed as is, except for two cases where the initial navigation
   // ended up in an app window but should now be in a browser tab.
@@ -1243,12 +1370,9 @@ NavigationCapturingProcess::HandleRedirectImpl() {
             NavigationCapturingInitialResult::kForcedContextAppWindow ||
         initial_nav_handling_result_ ==
             NavigationCapturingInitialResult::kNewAppWindow) {
-      debug_data_.Set("!redirection_result", "Reparent, btab");
-      redirection_result_ =
-          NavigationCapturingRedirectionResult::kReparentBrowserTabToBrowserTab;
-      ReparentWebContentsToTabbedBrowser(web_contents_for_navigation,
-                                         disposition_,
-                                         navigation_params_browser_.get());
+      return reparent_to_tabbed_browser(
+          NavigationCapturingRedirectionResult::kReparentBrowserTabToBrowserTab,
+          "Reparent, btab");
     } else {
       debug_data_.Set("!redirection_result", "Noop1");
       redirection_result_ = NavigationCapturingRedirectionResult::kSameContext;
@@ -1261,6 +1385,22 @@ NavigationCapturingProcess::HandleRedirectImpl() {
       registrar.GetAppEffectiveDisplayMode(*target_app_id);
   CHECK(WebAppRegistrar::IsSupportedDisplayModeForNavigationCapture(
       target_display_mode));
+
+  auto reparent_to_app = [&](NavigationCapturingRedirectionResult result,
+                             std::string_view debug_label) -> RedirectDecision {
+    debug_data_.Set("!redirection_result", "not handled");
+    redirection_result_ = NavigationCapturingRedirectionResult::kNotHandled;
+    auto self = weak_ptr_factory_.GetWeakPtr();
+    auto action = ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
+        web_contents_for_navigation, *target_app_id, target_display_mode,
+        final_url);
+    if (self && action) {
+      debug_data_.Set("!redirection_result", debug_label);
+      redirection_result_ = result;
+    }
+    return {action.value_or(content::NavigationThrottle::PROCEED),
+            action ? target_app_id : std::nullopt};
+  };
 
   // For the remaining cases we know that the navigation ended up in scope of a
   // target application.
@@ -1276,23 +1416,14 @@ NavigationCapturingProcess::HandleRedirectImpl() {
     CHECK(first_navigation_app_id_.has_value());
     // standalone-app -> browser-tab-app.
     if (target_display_mode == blink::mojom::DisplayMode::kBrowser) {
-      debug_data_.Set("!redirection_result", "app to btab");
-      redirection_result_ =
-          NavigationCapturingRedirectionResult::kReparentAppToBrowserTab;
-      ReparentWebContentsToTabbedBrowser(web_contents_for_navigation,
-                                         disposition_,
-                                         navigation_params_browser_.get());
-      return {content::NavigationThrottle::PROCEED, *target_app_id};
+      return reparent_to_tabbed_browser(
+          NavigationCapturingRedirectionResult::kReparentAppToBrowserTab,
+          "app to btab");
     }
-    debug_data_.Set("!redirection_result", "app to app");
     // standalone-app -> standalone-app.
     CHECK(target_display_mode != blink::mojom::DisplayMode::kBrowser);
-    redirection_result_ =
-        NavigationCapturingRedirectionResult::kReparentAppToApp;
-    auto action = ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
-        web_contents_for_navigation, *target_app_id, target_display_mode,
-        final_url);
-    return {action, *target_app_id};
+    return reparent_to_app(
+        NavigationCapturingRedirectionResult::kReparentAppToApp, "app to app");
   }
   if (initial_nav_handling_result_ ==
       NavigationCapturingInitialResult::kForcedContextAppBrowserTab) {
@@ -1307,14 +1438,9 @@ NavigationCapturingProcess::HandleRedirectImpl() {
     // browser tab to an app window.
     CHECK(target_display_mode != blink::mojom::DisplayMode::kBrowser);
     if (source_browser_app_id_.has_value()) {
-      debug_data_.Set("!redirection_result", "btab to app");
-      redirection_result_ =
-          NavigationCapturingRedirectionResult::kReparentBrowserTabToApp;
-
-      auto action = ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
-          web_contents_for_navigation, *target_app_id, target_display_mode,
-          final_url);
-      return {action, *target_app_id};
+      return reparent_to_app(
+          NavigationCapturingRedirectionResult::kReparentBrowserTabToApp,
+          "btab to app");
     }
   }
 
@@ -1341,14 +1467,9 @@ NavigationCapturingProcess::HandleRedirectImpl() {
         return {content::NavigationThrottle::PROCEED, *target_app_id};
       }
       // browser-tab -> standalone app
-      debug_data_.Set("!redirection_result", "btab to app");
-      redirection_result_ =
-          NavigationCapturingRedirectionResult::kReparentBrowserTabToApp;
-
-      auto action = ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
-          web_contents_for_navigation, *target_app_id, target_display_mode,
-          final_url);
-      return {action, *target_app_id};
+      return reparent_to_app(
+          NavigationCapturingRedirectionResult::kReparentBrowserTabToApp,
+          "btab to app");
     }
   }
 
@@ -1386,26 +1507,16 @@ NavigationCapturingProcess::HandleRedirectImpl() {
     // Handle all cases that result in a standalone app.
     // (browser tab, browser-tab-app, or standalone-app -> standalone-app)
     if (target_display_mode != blink::mojom::DisplayMode::kBrowser) {
-      debug_data_.Set("!redirection_result", "app");
-      redirection_result_ =
-          NavigationCapturingRedirectionResult::kAppWindowOpened;
-
-      auto action = ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
-          web_contents_for_navigation, *target_app_id, target_display_mode,
-          final_url);
-      return {action, *target_app_id};
+      return reparent_to_app(
+          NavigationCapturingRedirectionResult::kAppWindowOpened, "app");
     }
     // Handle all cases that result in a browser-tab-app.
     // (browser tab, browser-tab-app, or standalone-app -> browser-tab-app)
     CHECK(target_display_mode == blink::mojom::DisplayMode::kBrowser);
     if (initial_nav_handling_result_ ==
         NavigationCapturingInitialResult::kNewAppWindow) {
-      debug_data_.Set("!redirection_result", "btab");
-      redirection_result_ =
-          NavigationCapturingRedirectionResult::kAppBrowserTabOpened;
-      ReparentWebContentsToTabbedBrowser(web_contents_for_navigation,
-                                         disposition_,
-                                         navigation_params_browser_.get());
+      return reparent_to_tabbed_browser(
+          NavigationCapturingRedirectionResult::kAppBrowserTabOpened, "btab");
     }
     return {content::NavigationThrottle::PROCEED, *target_app_id};
   }
@@ -1535,9 +1646,7 @@ void NavigationCapturingProcess::OnAttachedToNavigationHandle() {
       WebAppLaunchNavigationHandleUserData::GetOrCreateForNavigationHandle(
           *navigation_handle());
   if (initial_nav_handling_result_ !=
-          NavigationCapturingInitialResult::kAuxiliaryContextAppBrowserTab &&
-      initial_nav_handling_result_ !=
-          NavigationCapturingInitialResult::kAuxiliaryContextAppWindow) {
+      NavigationCapturingInitialResult::kAuxiliaryContextAppWindow) {
     // Omit launch params for auxiliary context - this isn't really a launch,
     // but an extension of an existing app.
     navigation_handle_user_data->SetLaunchParamsMetadata(
@@ -1556,40 +1665,22 @@ bool NavigationCapturingProcess::
           *first_navigation_app_display_mode_)) {
     return false;
   }
-  // Enabling the generic flag turns it on for all navigations.
-  if (base::FeatureList::IsEnabled(features::kPwaNavigationCapturing)) {
-    if (!features::kForcedOffCapturingAppsOnFirstNavigation.Get().empty() &&
-        first_navigation_app_id_.has_value()) {
-      std::vector<std::string> forced_capturing_off_app_ids = base::SplitString(
-          features::kForcedOffCapturingAppsOnFirstNavigation.Get(), ",",
-          base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
-      for (const std::string& forced_capturing_off_app_id :
-           forced_capturing_off_app_ids) {
-        if (first_navigation_app_id_ == forced_capturing_off_app_id) {
-          return false;
-        }
+  if (!base::FeatureList::IsEnabled(features::kPwaNavigationCapturing)) {
+    return false;
+  }
+  if (!features::kForcedOffCapturingAppsOnFirstNavigation.Get().empty() &&
+      first_navigation_app_id_.has_value()) {
+    std::vector<std::string> forced_capturing_off_app_ids = base::SplitString(
+        features::kForcedOffCapturingAppsOnFirstNavigation.Get(), ",",
+        base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+    for (const std::string& forced_capturing_off_app_id :
+         forced_capturing_off_app_ids) {
+      if (first_navigation_app_id_ == forced_capturing_off_app_id) {
+        return false;
       }
     }
-    return true;
   }
-
-#if BUILDFLAG(IS_CHROMEOS)
-  // Check application-specific flags.
-  if (first_navigation_app_id_.has_value() &&
-      ::web_app::ChromeOsWebAppExperiments::
-          IsNavigationCapturingReimplEnabledForTargetApp(
-              *first_navigation_app_id_)) {
-    return true;
-  }
-  if (source_browser_app_id_.has_value() &&
-      ::web_app::ChromeOsWebAppExperiments::
-          IsNavigationCapturingReimplEnabledForSourceApp(
-              *source_browser_app_id_, navigation_params_url_)) {
-    return true;
-  }
-#endif
-
-  return false;
+  return true;
 }
 
 NavigationCapturingProcess::ClientModeAndBrowser
@@ -1825,22 +1916,6 @@ NavigationCapturingProcess::NoCapturingOverrideBrowser(
       NavigationCapturingInitialResult::kOverrideBrowser;
   return NavigationCapturingOverride::CreateForNavigateNew(
       base::PassKey<NavigationCapturingProcess>(), browser);
-}
-
-NavigationCapturingProcess::MaybeNavigationCapturingOverride
-NavigationCapturingProcess::AuxiliaryContext() {
-  initial_nav_handling_result_ =
-      NavigationCapturingInitialResult::kAuxiliaryContextAppBrowserTab;
-  // Don't record debug information for ALL navigations unless expensive DCHECKs
-  // are enabled.
-#if EXPENSIVE_DCHECKS_ARE_ON()
-  debug_data_.Set("!result", "auxiliary context");
-#else
-  debug_data_.clear();
-#endif
-  CHECK_EQ(state_, PipelineState::kCreated);
-  state_ = PipelineState::kInitialOverrideCalculated;
-  return std::nullopt;
 }
 
 NavigationCapturingProcess::MaybeNavigationCapturingOverride
@@ -2081,9 +2156,7 @@ void NavigationCapturingProcess::SetLaunchedAppIdAndUpdateLaunchParams(
       return std::nullopt;
     }
     if (initial_nav_handling_result_ ==
-            NavigationCapturingInitialResult::kAuxiliaryContextAppBrowserTab ||
-        initial_nav_handling_result_ ==
-            NavigationCapturingInitialResult::kAuxiliaryContextAppWindow) {
+        NavigationCapturingInitialResult::kAuxiliaryContextAppWindow) {
       // Auxiliary contexts don't set `user_data->GetLaunchParams()`.
       return std::nullopt;
     }
@@ -2130,7 +2203,6 @@ bool NavigationCapturingProcess::InitialResultWasCaptured() const {
     case NavigationCapturingInitialResult::kForcedContextAppBrowserTab:
     case NavigationCapturingInitialResult::kNotHandled:
     case NavigationCapturingInitialResult::kAuxiliaryContextAppWindow:
-    case NavigationCapturingInitialResult::kAuxiliaryContextAppBrowserTab:
     case NavigationCapturingInitialResult::kOverrideBrowser:
     case NavigationCapturingInitialResult::kNavigationCanceled:
       return false;
@@ -2141,6 +2213,9 @@ bool NavigationCapturingProcess::InitialResultWasCaptured() const {
     case NavigationCapturingInitialResult::kFocusExistingAppBrowserTab:
     case NavigationCapturingInitialResult::kFocusExistingAppWindow:
       return true;
+    case NavigationCapturingInitialResult::kAuxiliaryContextAppBrowserTab:
+      // Obsolete: nothing sets this value anymore.
+      NOTREACHED();
   }
 }
 
@@ -2150,7 +2225,6 @@ bool NavigationCapturingProcess::IsHandledByNavigationCapturing() const {
     case NavigationCapturingInitialResult::kForcedContextAppWindow:
     case NavigationCapturingInitialResult::kForcedContextAppBrowserTab:
     case NavigationCapturingInitialResult::kAuxiliaryContextAppWindow:
-    case NavigationCapturingInitialResult::kAuxiliaryContextAppBrowserTab:
     case NavigationCapturingInitialResult::kNewAppWindow:
     case NavigationCapturingInitialResult::kNewAppBrowserTab:
     case NavigationCapturingInitialResult::kNavigateExistingAppBrowserTab:
@@ -2162,6 +2236,9 @@ bool NavigationCapturingProcess::IsHandledByNavigationCapturing() const {
     case NavigationCapturingInitialResult::kNotHandled:
     case NavigationCapturingInitialResult::kOverrideBrowser:
       return false;
+    case NavigationCapturingInitialResult::kAuxiliaryContextAppBrowserTab:
+      // Obsolete: nothing sets this value anymore.
+      NOTREACHED();
   }
 }
 

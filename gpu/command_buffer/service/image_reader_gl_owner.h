@@ -70,6 +70,8 @@ class GPU_GLES2_EXPORT ImageReaderGLOwner : public TextureOwner,
   bool OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
                     base::trace_event::ProcessMemoryDump* pmd) override;
 
+  static gl::ScopedJavaSurface CreateJaveSurfaceForTesting();
+
  protected:
   void ReleaseResources() override;
 
@@ -142,7 +144,7 @@ class GPU_GLES2_EXPORT ImageReaderGLOwner : public TextureOwner,
     gfx::Size size;
     size_t estimated_size_in_bytes = 0;
   };
-  using AImageRefMap = base::flat_map<AImage*, ImageRef>;
+  using AImageRefMap = base::flat_map<raw_ptr<AImage>, ImageRef>;
   AImageRefMap image_refs_ GUARDED_BY(lock_);
   std::atomic<size_t> total_estimated_size_in_bytes_ = 0;
 

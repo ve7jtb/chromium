@@ -161,6 +161,14 @@ IN_PROC_BROWSER_TEST_F(HistoryListTest, UpdatingHistoryResults) {
   RunTestCase("UpdatingHistoryResults");
 }
 
+IN_PROC_BROWSER_TEST_F(HistoryListTest, SessionBoundaries) {
+  RunTestCase("SessionBoundaries");
+}
+
+IN_PROC_BROWSER_TEST_F(HistoryListTest, SessionBoundariesInSearchResults) {
+  RunTestCase("SessionBoundariesInSearchResults");
+}
+
 IN_PROC_BROWSER_TEST_F(HistoryListTest, DeletingMultipleItemsFromView) {
   RunTestCase("DeletingMultipleItemsFromView");
 }
@@ -249,13 +257,7 @@ IN_PROC_BROWSER_TEST_F(HistoryListTest, AnnouncesExactMatches) {
   RunTestCase("AnnouncesExactMatches");
 }
 
-// TODO(crbug.com/589758966): Flaky on Desktop Android.
-#if BUILDFLAG(IS_DESKTOP_ANDROID)
-#define MAYBE_ScrollingLoadsMore DISABLED_ScrollingLoadsMore
-#else
-#define MAYBE_ScrollingLoadsMore ScrollingLoadsMore
-#endif  // BUILDFLAG(IS_DESKTOP_ANDROID)
-IN_PROC_BROWSER_TEST_F(HistoryListTest, MAYBE_ScrollingLoadsMore) {
+IN_PROC_BROWSER_TEST_F(HistoryListTest, ScrollingLoadsMore) {
   RunTestCase("ScrollingLoadsMore");
 }
 
@@ -369,5 +371,9 @@ class HistoryPageRefreshDisabledTest : public HistoryUIBrowserTest {
 IN_PROC_BROWSER_TEST_F(HistoryPageRefreshDisabledTest, Tabs) {
   RunTest("history/history_app_test.js",
           "runMochaSuite('HistoryPageRefreshDisabled')");
+}
+
+IN_PROC_BROWSER_TEST_F(HistoryPageRefreshDisabledTest, Item) {
+  RunTest("history/history_item_test.js", "mocha.run()");
 }
 #endif  // !BUILDFLAG(IS_ANDROID)

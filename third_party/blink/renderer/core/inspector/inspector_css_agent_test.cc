@@ -280,7 +280,7 @@ class InspectorCSSAgentTest : public PageTestBase {
     LocalFrame* frame = GetDocument().GetFrame();
     channel_.SetCSSAgent(attached_agent_);
     attached_agent_->Init(frame->GetProbeSink(), &dispatcher_, &session_state_,
-                          V8SessionHolder(), ClientIsTrusted(true));
+                          V8SessionHolder());
     frame->GetProbeSink()->AddInspectorCSSAgent(attached_agent_);
 
     audits_agent_ = MakeGarbageCollected<InspectorAuditsAgent>(
@@ -289,7 +289,7 @@ class InspectorCSSAgentTest : public PageTestBase {
         attached_agent_->inspected_frames_,
         /*web_autofill_client=*/nullptr);
     audits_agent_->Init(frame->GetProbeSink(), &dispatcher_, &session_state_,
-                        V8SessionHolder(), ClientIsTrusted(true));
+                        V8SessionHolder());
     audits_agent_->enable();
     return attached_agent_;
   }
@@ -1581,7 +1581,7 @@ TEST_P(PercentageResolutionTest, ResolvePercentagesSimple) {
   html_string.Append(value);
   html_string.Append(";\"></div>");
   GetElementById("outer")->SetInnerHTMLWithoutTrustedTypes(
-      html_string.ToString());
+      html_string.ReleaseString());
 
   UpdateAllLifecyclePhasesForTest();
 
@@ -1617,7 +1617,7 @@ TEST_P(PercentageResolutionTest, ResolvePercentagesEffectiveZoom) {
   html_string.Append(value);
   html_string.Append(";\"></div>");
   GetElementById("outer")->SetInnerHTMLWithoutTrustedTypes(
-      html_string.ToString());
+      html_string.ReleaseString());
 
   UpdateAllLifecyclePhasesForTest();
 

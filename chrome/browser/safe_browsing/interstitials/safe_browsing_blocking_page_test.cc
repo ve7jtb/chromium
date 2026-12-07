@@ -30,26 +30,21 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
-#include "base/test/simple_test_clock.h"
 #include "base/test/test_future.h"
 #include "base/values.h"
 #include "build/build_config.h"
-#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/interstitials/security_interstitial_idn_test.h"
 #include "chrome/browser/interstitials/security_interstitial_page_test_utils.h"
-#include "chrome/browser/password_manager/password_manager_test_base.h"
-#include "chrome/browser/password_manager/passwords_navigation_observer.h"
 #include "chrome/browser/policy/dm_token_utils.h"
 #include "chrome/browser/policy/policy_test_utils.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/renderer_context_menu/render_view_context_menu_test_util.h"
 #include "chrome/browser/safe_browsing/db/v5_search_hashes_cache_factory.h"
 #include "chrome/browser/safe_browsing/interstitials/safe_browsing_blocking_page_platform_test_helper.h"
-#include "chrome/browser/safe_browsing/interstitials/user_interaction_observer.h"
 #include "chrome/browser/safe_browsing/metrics_collector/safe_browsing_metrics_collector_factory.h"
 #include "chrome/browser/safe_browsing/realtime/chrome_enterprise_url_lookup_service_factory.h"
 #include "chrome/browser/safe_browsing/realtime/url_lookup_service_factory.h"
@@ -58,18 +53,15 @@
 #include "chrome/browser/ssl/cert_verifier_browser_test.h"
 #include "chrome/browser/ssl/chrome_security_state_util.h"
 #include "chrome/browser/ui/browser_commands.h"
-#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/hats/mock_trust_safety_sentiment_service.h"
 #include "chrome/browser/ui/hats/trust_safety_sentiment_service_factory.h"
 #include "chrome/browser/ui/safety_hub/safety_hub_util.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/location_bar/location_icon_view.h"
-#include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
-#include "chrome/browser/ui/views/page_info/page_info_bubble_view_base.h"
-#include "chrome/browser/ui/views/page_info/page_info_view_factory.h"
-#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+#include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
+#include "chrome/browser/web_applications/test/os_integration_test_override_impl.h"
+#include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
@@ -80,9 +72,6 @@
 #include "components/enterprise/isolated_mode/scoped_isolated_mode_override_for_testing.h"
 #include "components/google/core/common/google_util.h"
 #include "components/grit/components_resources.h"
-#include "components/omnibox/browser/omnibox_prefs.h"
-#include "components/page_info/core/features.h"
-#include "components/permissions/permission_util.h"
 #include "components/policy/core/common/policy_map.h"
 #include "components/policy/core/common/policy_types.h"
 #include "components/policy/policy_constants.h"
@@ -116,6 +105,7 @@
 #include "components/strings/grit/components_strings.h"
 #include "components/ukm/test_ukm_recorder.h"
 #include "components/unified_consent/pref_names.h"
+#include "components/webapps/common/web_app_id.h"
 #include "components/webui/chrome_urls/pref_names.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
@@ -124,13 +114,11 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
-#include "content/public/browser/render_view_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/prerender_test_util.h"
-#include "content/public/test/render_view_test.h"
 #include "content/public/test/test_frame_navigation_observer.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/test_utils.h"
@@ -145,9 +133,8 @@
 #include "third_party/blink/public/common/features.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
-#include "ui/events/test/test_event.h"
-#include "ui/views/bubble/bubble_dialog_delegate_view.h"
-#include "ui/views/controls/styled_label.h"
+#include "ui/views/widget/any_widget_observer.h"
+#include "ui/views/widget/widget.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_switches.h"
@@ -210,19 +197,6 @@ content::RenderFrameHost* GetRenderFrameHost(BrowserWindowInterface* browser) {
   return browser->GetTabStripModel()
       ->GetActiveWebContents()
       ->GetPrimaryMainFrame();
-}
-
-views::BubbleDialogDelegateView* OpenPageInfo(BrowserWindowInterface* browser) {
-  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
-  LocationIconView* location_icon_view =
-      browser_view->toolbar()->location_bar_view()->location_icon_view();
-  ui::test::TestEvent event;
-  location_icon_view->ShowBubble(event);
-  views::BubbleDialogDelegateView* page_info =
-      PageInfoBubbleViewBase::GetPageInfoBubbleForTesting(
-          browser->GetTabStripModel()->GetActiveWebContents());
-  page_info->set_close_on_deactivate(false);
-  return page_info;
 }
 
 bool WaitForReady(BrowserWindowInterface* browser) {
@@ -352,8 +326,7 @@ void AssertNoInterstitial(BrowserWindowInterface* browser) {
 // Tests the safe browsing blocking page in a browser.
 class SafeBrowsingBlockingPageBrowserTest
     : public CertVerifierBrowserTest,
-      public testing::WithParamInterface<
-          testing::tuple<SBThreatType, bool, bool, bool>> {
+      public testing::WithParamInterface<testing::tuple<SBThreatType, bool>> {
  public:
   SafeBrowsingBlockingPageBrowserTest()
       : https_server_(net::EmbeddedTestServer::TYPE_HTTPS) {
@@ -373,13 +346,6 @@ class SafeBrowsingBlockingPageBrowserTest
         create_warning_shown_csbrrs};
     std::vector<base::test::FeatureRef> disabled_features = {
         safe_browsing::kHashPrefixRealTimeLookupsSamplePing};
-    if (IsSberDeprecated()) {
-      enabled_features.push_back(base::test::FeatureRefAndParams(
-          safe_browsing::kExtendedReportingRemovePrefDependency, {}));
-    } else {
-      disabled_features.push_back(
-          safe_browsing::kExtendedReportingRemovePrefDependency);
-    }
     if (UseV5()) {
       enabled_features.push_back(base::test::FeatureRefAndParams(
           safe_browsing::kLocalListsUseSBv5, {}));
@@ -390,8 +356,7 @@ class SafeBrowsingBlockingPageBrowserTest
                                                        disabled_features);
   }
 
-  bool IsSberDeprecated() const { return std::get<2>(GetParam()); }
-  bool UseV5() const { return std::get<3>(GetParam()); }
+  bool UseV5() const { return std::get<1>(GetParam()); }
 
   SafeBrowsingBlockingPageBrowserTest(
       const SafeBrowsingBlockingPageBrowserTest&) = delete;
@@ -425,9 +390,7 @@ class SafeBrowsingBlockingPageBrowserTest
 
   void SetUpCommandLine(base::CommandLine* command_line) override {
     CertVerifierBrowserTest::SetUpCommandLine(command_line);
-    if (IsSiteIsolationEnabled()) {
-      content::IsolateAllSitesForTesting(command_line);
-    }
+    content::IsolateAllSitesForTesting(command_line);
     // TODO(crbug.com/40285326): This fails with the field trial testing config.
     command_line->AppendSwitch("disable-field-trial-config");
   }
@@ -443,7 +406,6 @@ class SafeBrowsingBlockingPageBrowserTest
   }
 
   SBThreatType GetThreatType() const { return std::get<0>(GetParam()); }
-  bool IsSiteIsolationEnabled() const { return std::get<1>(GetParam()); }
 
   void SetURLThreatType(const GURL& url, SBThreatType threat_type) {
     TestSafeBrowsingService* service = factory_.test_safe_browsing_service();
@@ -550,23 +512,16 @@ class SafeBrowsingBlockingPageBrowserTest
             ->app_locale());
   }
 
+  // With SBER deprecated, reporting from the interstitial is tied to Enhanced
+  // Protection rather than the Extended Reporting pref.
   void EnableExtendedReporting(bool enable) {
-    if (IsSberDeprecated()) {
-      SetSafeBrowsingState(browser()->GetProfile()->GetPrefs(),
-                           enable ? SafeBrowsingState::ENHANCED_PROTECTION
-                                  : SafeBrowsingState::STANDARD_PROTECTION);
-    } else {
-      SetExtendedReportingPrefForTests(browser()->GetProfile()->GetPrefs(),
-                                       enable);
-    }
+    SetSafeBrowsingState(browser()->GetProfile()->GetPrefs(),
+                         enable ? SafeBrowsingState::ENHANCED_PROTECTION
+                                : SafeBrowsingState::STANDARD_PROTECTION);
   }
 
   bool IsExtendedReportingEnabled() {
-    if (IsSberDeprecated()) {
-      return IsEnhancedProtectionEnabled(*browser()->GetProfile()->GetPrefs());
-    }
-    return ::safe_browsing::IsExtendedReportingEnabled(
-        *browser()->GetProfile()->GetPrefs());
+    return IsEnhancedProtectionEnabled(*browser()->GetProfile()->GetPrefs());
   }
 
   void SendCommand(
@@ -1413,39 +1368,6 @@ IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageBrowserTest, AllowlistUnsaved) {
   AssertNoInterstitial();
 }
 
-#if (BUILDFLAG(IS_MAC) && !defined(NDEBUG)) || defined(MEMORY_SANITIZER)
-// TODO(crbug.com/40721886): Address flay failure.
-#define MAYBE_VerifyClientReportSentOnSBERAndNotIncognito \
-  DISABLED_VerifyClientReportSentOnSBERAndNotIncognito
-#else
-#define MAYBE_VerifyClientReportSentOnSBERAndNotIncognito \
-  VerifyClientReportSentOnSBERAndNotIncognito
-#endif
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageBrowserTest,
-                       MAYBE_VerifyClientReportSentOnSBERAndNotIncognito) {
-  // This test verifies that client reports are sent under the legacy SBER
-  // reporting mechanism. With the deprecation of SBER, this functionality is
-  // being replaced by Enhanced Safe Browsing (ESB). The ESB equivalent of this
-  // test can be found in the VerifyHistogramsAndClientReport test within the
-  // SafeBrowsingBlockingPageAsyncChecksTimingTest suite.
-  if (IsSberDeprecated()) {
-    GTEST_SKIP() << "This test only applies to SBER logic.";
-  }
-  // The extended reporting opt-in is presented in the interstitial for malware,
-  // phishing, and UwS threats.
-  const bool expect_threat_details =
-      SafeBrowsingBlockingPage::ShouldReportThreatDetails(GetThreatType());
-
-  base::RunLoop threat_report_sent_loop;
-  if (expect_threat_details) {
-    SetReportSentCallback(threat_report_sent_loop.QuitClosure());
-  }
-
-  EnableExtendedReporting(true);
-  GURL url = SetupWarningAndNavigate(browser());  // not incognito
-  EXPECT_TRUE(report_sent());
-}
-
 IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageBrowserTest,
                        VerifyClientReportNotSentOnIncognito) {
   browser()->GetProfile()->GetPrefs()->SetBoolean(
@@ -1650,9 +1572,7 @@ INSTANTIATE_TEST_SUITE_P(
             SBThreatType::SB_THREAT_TYPE_URL_MALWARE,  // Threat types
             SBThreatType::SB_THREAT_TYPE_URL_PHISHING,
             SBThreatType::SB_THREAT_TYPE_URL_UNWANTED),
-        testing::Bool(),
-        testing::Bool(),
-        testing::Bool()));  // Isolate all sites, SBER deprecated, Use V5.
+        testing::Bool()));  // Use V5.
 
 // Check back and forward work correctly after clicking through an interstitial.
 #if (BUILDFLAG(IS_MAC) && !defined(NDEBUG)) || defined(MEMORY_SANITIZER)
@@ -1770,9 +1690,7 @@ INSTANTIATE_TEST_SUITE_P(
         testing::Values(
             SBThreatType::SB_THREAT_TYPE_URL_PHISHING,  // Threat types
             SBThreatType::SB_THREAT_TYPE_URL_CLIENT_SIDE_PHISHING),
-        testing::Bool(),
-        testing::Bool(),
-        testing::Bool()));  // Isolate all sites, SBER deprecated, Use V5.
+        testing::Bool()));  // Use V5.
 
 IN_PROC_BROWSER_TEST_P(AntiPhishingTelemetryBrowserTest,
                        CheckReportListsInteractions) {
@@ -1942,9 +1860,7 @@ INSTANTIATE_TEST_SUITE_P(
             SBThreatType::SB_THREAT_TYPE_URL_CLIENT_SIDE_PHISHING,
             SBThreatType::SB_THREAT_TYPE_URL_MALWARE,
             SBThreatType::SB_THREAT_TYPE_URL_UNWANTED),
-        testing::Bool(),
-        testing::Bool(),
-        testing::Bool()));  // Isolate all sites, SBER deprecated, Use V5.
+        testing::Bool()));  // Use V5.
 
 IN_PROC_BROWSER_TEST_P(TrustSafetySentimentSurveyV2BrowserTest,
                        TrustSafetySentimentTriggerredOnProceed) {
@@ -1989,9 +1905,7 @@ INSTANTIATE_TEST_SUITE_P(
             SBThreatType::SB_THREAT_TYPE_URL_MALWARE,
             SBThreatType::SB_THREAT_TYPE_URL_CLIENT_SIDE_PHISHING,
             SBThreatType::SB_THREAT_TYPE_URL_UNWANTED),
-        testing::Bool(),
-        testing::Bool(),
-        testing::Bool()));  // Isolate all sites, SBER deprecated, Use V5.
+        testing::Bool()));  // Use V5.
 
 IN_PROC_BROWSER_TEST_P(RedInterstitialUIBrowserTest,
                        TestInterstitialPageStringsEnhancedEnabled) {
@@ -2086,626 +2000,6 @@ IN_PROC_BROWSER_TEST_P(RedInterstitialUIBrowserTest,
       base::UTF16ToUTF8(l10n_util::GetStringUTF16(
           IDS_SAFE_BROWSING_ENHANCED_PROTECTION_MESSAGE)));
 }
-
-class SafeBrowsingBlockingPageDelayedWarningBrowserTest
-    : public InProcessBrowserTest,
-      public testing::WithParamInterface<
-          testing::tuple<bool /* IsolateAllSitesForTesting */,
-                         bool /* Show warning on mouse click */>> {
- public:
-  SafeBrowsingBlockingPageDelayedWarningBrowserTest() = default;
-
-  SafeBrowsingBlockingPageDelayedWarningBrowserTest(
-      const SafeBrowsingBlockingPageDelayedWarningBrowserTest&) = delete;
-  SafeBrowsingBlockingPageDelayedWarningBrowserTest& operator=(
-      const SafeBrowsingBlockingPageDelayedWarningBrowserTest&) = delete;
-
-  void SetUp() override {
-    std::vector<base::test::FeatureRefAndParams> enabled_features;
-    if (warning_on_mouse_click_enabled()) {
-      enabled_features.push_back(base::test::FeatureRefAndParams(
-          kDelayedWarnings, {{"mouse", "true"}}));
-    } else {
-      enabled_features.push_back(
-          base::test::FeatureRefAndParams(kDelayedWarnings, {}));
-    }
-
-    std::vector<base::test::FeatureRef> disabled_features;
-    GetAdditionalFeatures(&enabled_features, &disabled_features);
-
-    scoped_feature_list_.InitWithFeaturesAndParameters(enabled_features,
-                                                       disabled_features);
-    InProcessBrowserTest::SetUp();
-  }
-
-  void SetUpCommandLine(base::CommandLine* command_line) override {
-    if (testing::get<0>(GetParam())) {
-      content::IsolateAllSitesForTesting(command_line);
-    }
-    // TODO(crbug.com/40285326): This fails with the field trial testing config.
-    command_line->AppendSwitch("disable-field-trial-config");
-  }
-
-  void SetUpOnMainThread() override {
-    host_resolver()->AddRule("*", "127.0.0.1");
-    content::SetupCrossSiteRedirector(embedded_test_server());
-    ASSERT_TRUE(embedded_test_server()->Start());
-  }
-
-  void CreatedBrowserMainParts(
-      content::BrowserMainParts* browser_main_parts) override {
-    InProcessBrowserTest::CreatedBrowserMainParts(browser_main_parts);
-    // Test UI manager and test database manager should be set before
-    // the browser is started but after threads are created.
-    factory_.SetTestUIManager(new FakeSafeBrowsingUIManager(
-        std::make_unique<TestSafeBrowsingBlockingPageFactory>()));
-    factory_.SetTestDatabaseManager(
-        base::MakeRefCounted<FakeSafeBrowsingDatabaseManager>(
-            content::GetUIThreadTaskRunner({})));
-    SafeBrowsingService::RegisterFactory(&factory_);
-    ThreatDetails::RegisterFactory(&details_factory_);
-  }
-
-  static bool TypeAndWaitForInterstitial(BrowserWindowInterface* browser) {
-    // Type something. An interstitial should be shown.
-    content::WebContents* contents =
-        browser->GetTabStripModel()->GetActiveWebContents();
-    content::TestNavigationObserver observer(contents);
-    input::NativeWebKeyboardEvent event(
-        blink::WebKeyboardEvent::Type::kRawKeyDown,
-        blink::WebInputEvent::kNoModifiers,
-        blink::WebInputEvent::GetStaticTimeStampForTests());
-    event.text[0] = 'a';
-    content::RenderWidgetHost* rwh =
-        contents->GetPrimaryMainFrame()->GetRenderViewHost()->GetWidget();
-    rwh->ForwardKeyboardEvent(event);
-    observer.WaitForNavigationFinished();
-    return WaitForReady(browser);
-  }
-
-  static void MouseClick(BrowserWindowInterface* browser) {
-    blink::WebMouseEvent event(
-        blink::WebInputEvent::Type::kMouseDown,
-        blink::WebInputEvent::kNoModifiers,
-        blink::WebInputEvent::GetStaticTimeStampForTests());
-    event.button = blink::WebMouseEvent::Button::kLeft;
-    event.SetPositionInWidget(100, 100);
-    event.click_count = 1;
-    content::WebContents* contents =
-        browser->GetTabStripModel()->GetActiveWebContents();
-    content::RenderWidgetHost* rwh =
-        contents->GetPrimaryMainFrame()->GetRenderViewHost()->GetWidget();
-    rwh->ForwardMouseEvent(event);
-  }
-
-  static bool MouseClickAndWaitForInterstitial(
-      BrowserWindowInterface* browser) {
-    content::WebContents* contents =
-        browser->GetTabStripModel()->GetActiveWebContents();
-    content::TestNavigationObserver observer(contents);
-    MouseClick(browser);
-    observer.WaitForNavigationFinished();
-    return WaitForReady(browser);
-  }
-
-  static bool FullscreenAndWaitForInterstitial(
-      BrowserWindowInterface* browser) {
-    content::WebContents* contents =
-        browser->GetTabStripModel()->GetActiveWebContents();
-    content::TestNavigationObserver observer(contents);
-    const char* const kScript = "document.body.webkitRequestFullscreen()";
-    EXPECT_TRUE(content::ExecJs(contents, kScript));
-    observer.WaitForNavigationFinished();
-    return WaitForReady(browser);
-  }
-
-  static bool RequestPermissionAndWaitForInterstitial(
-      BrowserWindowInterface* browser) {
-    content::WebContents* contents =
-        browser->GetTabStripModel()->GetActiveWebContents();
-    content::TestNavigationObserver observer(contents);
-    const char* const kScript = "Notification.requestPermission(function(){})";
-    EXPECT_TRUE(content::ExecJs(contents, kScript));
-    observer.WaitForNavigationFinished();
-    return WaitForReady(browser);
-  }
-
-  static bool RequestDesktopCaptureAndWaitForInterstitial(
-      BrowserWindowInterface* browser) {
-    content::WebContents* contents =
-        browser->GetTabStripModel()->GetActiveWebContents();
-    content::TestNavigationObserver observer(contents);
-    const char* const kScript = "navigator.mediaDevices.getDisplayMedia()";
-    EXPECT_TRUE(content::ExecJs(contents, kScript,
-                                content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
-    observer.WaitForNavigationFinished();
-    return WaitForReady(browser);
-  }
-
- protected:
-  // Subclasses can override to enable/disable features in SetUp().
-  virtual void GetAdditionalFeatures(
-      std::vector<base::test::FeatureRefAndParams>* enabled_features,
-      std::vector<base::test::FeatureRef>* disabled_features) {}
-
-  // Initiates a download and waits for it to be completed or cancelled.
-  static void DownloadAndWaitForNavigation(BrowserWindowInterface* browser) {
-    content::WebContents* contents =
-        browser->GetTabStripModel()->GetActiveWebContents();
-    content::TestNavigationObserver observer(contents);
-    content::WebContentsConsoleObserver console_observer(contents);
-    console_observer.SetPattern(
-        "A SafeBrowsing warning is pending on this page*");
-
-    ASSERT_TRUE(ui_test_utils::NavigateToURL(
-        browser, GURL("data:application/octet-stream;base64,SGVsbG8=")));
-    observer.WaitForNavigationFinished();
-    ASSERT_TRUE(console_observer.Wait());
-
-    ASSERT_EQ(1u, console_observer.messages().size());
-  }
-
-  void NavigateAndAssertNoInterstitial() {
-    const GURL top_frame = embedded_test_server()->GetURL("/iframe.html");
-    SetURLThreatType(top_frame, SBThreatType::SB_THREAT_TYPE_URL_PHISHING);
-
-    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), top_frame));
-    AssertNoInterstitial(browser());
-  }
-
-  bool warning_on_mouse_click_enabled() const {
-    return testing::get<1>(GetParam());
-  }
-
-  void SetURLThreatType(const GURL& url, SBThreatType threat_type) {
-    TestSafeBrowsingService* service = factory_.test_safe_browsing_service();
-    ASSERT_TRUE(service);
-
-    static_cast<FakeSafeBrowsingDatabaseManager*>(
-        service->database_manager().get())
-        ->AddDangerousUrl(url, threat_type);
-  }
-
-  std::u16string GetSecuritySummaryTextFromPageInfo() {
-    auto* page_info = PageInfoBubbleView::GetPageInfoBubbleForTesting(
-        browser()->GetTabStripModel()->GetActiveWebContents());
-    auto* summary_label = page_info->GetViewByID(
-        PageInfoViewFactory::VIEW_ID_PAGE_INFO_SECURITY_SUMMARY_LABEL);
-    return static_cast<views::StyledLabel*>(summary_label)->GetText();
-  }
-
- protected:
-  base::test::ScopedFeatureList scoped_feature_list_;
-
- private:
-  TestSafeBrowsingServiceFactory factory_;
-  TestThreatDetailsFactory details_factory_;
-};
-
-#if BUILDFLAG(IS_WIN)
-// Flaky on Windows CI bots (e.g. win11-arm64-rel-tests). See
-// https://crbug.com/523387896.
-#define MAYBE_NoInteraction_WarningNotShown \
-  DISABLED_NoInteraction_WarningNotShown
-#else
-#define MAYBE_NoInteraction_WarningNotShown NoInteraction_WarningNotShown
-#endif
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       MAYBE_NoInteraction_WarningNotShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Navigate away without interacting with the page.
-  ASSERT_TRUE(
-      ui_test_utils::NavigateToURL(browser(), GURL(url::kAboutBlankURL)));
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       NotPhishing_WarningNotDelayed) {
-  base::HistogramTester histograms;
-
-  // Navigate to a non-phishing page. The warning should not be delayed.
-  const GURL url = embedded_test_server()->GetURL("/empty.html");
-  SetURLThreatType(url, SBThreatType::SB_THREAT_TYPE_URL_MALWARE);
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
-  EXPECT_TRUE(WaitForReady(browser()));
-
-  // Navigate to about:blank to "flush" metrics, if any.
-  ASSERT_TRUE(
-      ui_test_utils::NavigateToURL(browser(), GURL(url::kAboutBlankURL)));
-}
-
-// Close the tab while a user interaction observer is attached to the tab. It
-// shouldn't crash.
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       CloseTab_ShouldNotCrash) {
-  base::HistogramTester histograms;
-  chrome::NewTab(browser(), NewTabTypes::kNoUserAction);
-  NavigateAndAssertNoInterstitial();
-  chrome::CloseTab(browser());
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       KeyPress_WarningShown) {
-  constexpr int kTimeOnPage = 10;
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-  content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
-
-  // Inject a test clock to test the histogram that records the time on the
-  // delayed warning page before the warning shows or the user leaves the page.
-  base::SimpleTestClock clock;
-  SafeBrowsingUserInteractionObserver* observer =
-      SafeBrowsingUserInteractionObserver::FromWebContents(web_contents);
-  ASSERT_TRUE(observer);
-  clock.SetNow(observer->GetCreationTimeForTesting());
-  observer->SetClockForTesting(&clock);
-  clock.Advance(base::Seconds(kTimeOnPage));
-
-  // Type something. An interstitial should be shown.
-  EXPECT_TRUE(TypeAndWaitForInterstitial(browser()));
-
-  EXPECT_TRUE(ClickAndWaitForDetach(browser(), "primary-button"));
-  AssertNoInterstitial(browser());      // Assert the interstitial is gone
-  EXPECT_EQ(GURL(url::kAboutBlankURL),  // Back to "about:blank"
-            browser()
-                ->tab_strip_model()
-                ->GetActiveWebContents()
-                ->GetLastCommittedURL());
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       KeyPress_ESC_WarningNotShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Press ESC key. The interstitial should not be shown.
-  content::WebContents* contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
-  input::NativeWebKeyboardEvent event(
-      blink::WebKeyboardEvent::Type::kRawKeyDown,
-      blink::WebInputEvent::kNoModifiers,
-      blink::WebInputEvent::GetStaticTimeStampForTests());
-  event.windows_key_code = ui::VKEY_ESCAPE;
-  // Browser expects a non-synthesized event to have an os_event. Make the
-  // browser ignore this event instead.
-  event.skip_if_unhandled = true;
-  contents->GetPrimaryMainFrame()
-      ->GetRenderViewHost()
-      ->GetWidget()
-      ->ForwardKeyboardEvent(event);
-  AssertNoInterstitial(browser());
-
-  // Navigate to about:blank twice to "flush" metrics, if any. The delayed
-  // warning user interaction observer may not have been deleted after the first
-  // navigation.
-  ASSERT_TRUE(
-      ui_test_utils::NavigateToURL(browser(), GURL(url::kAboutBlankURL)));
-  ASSERT_TRUE(
-      ui_test_utils::NavigateToURL(browser(), GURL(url::kAboutBlankURL)));
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       KeyPress_ModifierKey_WarningNotShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Press CTRL+A key. The interstitial should not be shown because we ignore
-  // the CTRL modifier unless it's CTRL+C or CTRL+V.
-  content::WebContents* contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
-  input::NativeWebKeyboardEvent event(
-      blink::WebKeyboardEvent::Type::kRawKeyDown,
-      blink::WebInputEvent::kControlKey,
-      blink::WebInputEvent::GetStaticTimeStampForTests());
-  event.windows_key_code = ui::VKEY_A;
-  // Browser expects a non-synthesized event to have an os_event. Make the
-  // browser ignore this event instead.
-  event.skip_if_unhandled = true;
-  contents->GetPrimaryMainFrame()
-      ->GetRenderViewHost()
-      ->GetWidget()
-      ->ForwardKeyboardEvent(event);
-  AssertNoInterstitial(browser());
-
-  // Navigate to about:blank twice to "flush" metrics, if any. The delayed
-  // warning user interaction observer may not have been deleted after the first
-  // navigation.
-  ASSERT_TRUE(
-      ui_test_utils::NavigateToURL(browser(), GURL(url::kAboutBlankURL)));
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       KeyPress_CtrlC_WarningShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Press CTRL+C. The interstitial should be shown.
-  content::WebContents* contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
-  content::TestNavigationObserver observer(contents);
-
-  input::NativeWebKeyboardEvent event(
-      blink::WebKeyboardEvent::Type::kRawKeyDown,
-      blink::WebInputEvent::kControlKey,
-      blink::WebInputEvent::GetStaticTimeStampForTests());
-  event.windows_key_code = ui::VKEY_C;
-  event.native_key_code = ui::VKEY_C;
-  // We don't set event.skip_if_unhandled = true here because the event will be
-  // consumed by UserInteractionObserver and not passed to the browser.
-  contents->GetPrimaryMainFrame()
-      ->GetRenderViewHost()
-      ->GetWidget()
-      ->ForwardKeyboardEvent(event);
-
-  observer.WaitForNavigationFinished();
-  EXPECT_TRUE(WaitForReady(browser()));
-
-  EXPECT_TRUE(ClickAndWaitForDetach(browser(), "primary-button"));
-  AssertNoInterstitial(browser());      // Assert the interstitial is gone
-  EXPECT_EQ(GURL(url::kAboutBlankURL),  // Back to "about:blank"
-            browser()
-                ->tab_strip_model()
-                ->GetActiveWebContents()
-                ->GetLastCommittedURL());
-}
-
-// Similar to KeyPress_ESC_WarningNotShown, but a character key is pressed after
-// ESC. The warning should be shown.
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       KeyPress_ESCAndCharacterKey_WarningShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Press ESC key. The interstitial should not be shown.
-  content::WebContents* contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
-  input::NativeWebKeyboardEvent event(
-      blink::WebKeyboardEvent::Type::kRawKeyDown,
-      blink::WebInputEvent::kNoModifiers,
-      blink::WebInputEvent::GetStaticTimeStampForTests());
-  event.windows_key_code = ui::VKEY_ESCAPE;
-  // Browser expects a non-synthesized event to have an os_event. Make the
-  // browser ignore this event instead.
-  event.skip_if_unhandled = true;
-  contents->GetPrimaryMainFrame()
-      ->GetRenderViewHost()
-      ->GetWidget()
-      ->ForwardKeyboardEvent(event);
-  base::RunLoop().RunUntilIdle();
-  AssertNoInterstitial(browser());
-
-  // Now type something. The interstitial should be shown.
-  EXPECT_TRUE(TypeAndWaitForInterstitial(browser()));
-  EXPECT_TRUE(ClickAndWaitForDetach(browser(), "primary-button"));
-  AssertNoInterstitial(browser());      // Assert the interstitial is gone
-  EXPECT_EQ(GURL(url::kAboutBlankURL),  // Back to "about:blank"
-            browser()
-                ->tab_strip_model()
-                ->GetActiveWebContents()
-                ->GetLastCommittedURL());
-}
-
-// Disabled due to flakiness. https://crbug.com/332097746.
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       DISABLED_Fullscreen_WarningShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Page tries to enter fullscreen. An interstitial should be shown.
-  EXPECT_TRUE(FullscreenAndWaitForInterstitial(browser()));
-  EXPECT_FALSE(
-      browser()->tab_strip_model()->GetActiveWebContents()->IsFullscreen());
-
-  EXPECT_TRUE(ClickAndWaitForDetach(browser(), "primary-button"));
-  AssertNoInterstitial(browser());      // Assert the interstitial is gone
-  EXPECT_EQ(GURL(url::kAboutBlankURL),  // Back to "about:blank"
-            browser()
-                ->tab_strip_model()
-                ->GetActiveWebContents()
-                ->GetLastCommittedURL());
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       PermissionRequest_WarningShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Page tries to request a notification permission. The prompt should be
-  // cancelled and an interstitial should be shown.
-  EXPECT_TRUE(RequestPermissionAndWaitForInterstitial(browser()));
-
-  EXPECT_TRUE(ClickAndWaitForDetach(browser(), "primary-button"));
-  AssertNoInterstitial(browser());      // Assert the interstitial is gone
-  EXPECT_EQ(GURL(url::kAboutBlankURL),  // Back to "about:blank"
-            browser()
-                ->tab_strip_model()
-                ->GetActiveWebContents()
-                ->GetLastCommittedURL());
-
-  histograms.ExpectTotalCount("Permissions.Action.Notifications", 1);
-  histograms.ExpectBucketCount(
-      "Permissions.Action.Notifications",
-      static_cast<int>(permissions::PermissionAction::DENIED), 1);
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       JavaScriptDialog_WarningShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Page tries to show a JavaScript dialog. The dialog should be
-  // cancelled and an interstitial should be shown.
-  content::WebContents* contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
-  content::TestNavigationObserver observer(contents);
-  EXPECT_TRUE(content::ExecJs(contents, "alert('test')"));
-  observer.WaitForNavigationFinished();
-  EXPECT_TRUE(WaitForReady(browser()));
-
-  EXPECT_TRUE(ClickAndWaitForDetach(browser(), "primary-button"));
-  AssertNoInterstitial(browser());      // Assert the interstitial is gone
-  EXPECT_EQ(GURL(url::kAboutBlankURL),  // Back to "about:blank"
-            browser()
-                ->tab_strip_model()
-                ->GetActiveWebContents()
-                ->GetLastCommittedURL());
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       DesktopCaptureRequest_WarningShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Page tries to request a desktop capture permission. The request should be
-  // cancelled and an interstitial should be shown.
-  EXPECT_TRUE(RequestDesktopCaptureAndWaitForInterstitial(browser()));
-  EXPECT_FALSE(
-      browser()->tab_strip_model()->GetActiveWebContents()->IsFullscreen());
-
-  EXPECT_TRUE(ClickAndWaitForDetach(browser(), "primary-button"));
-  AssertNoInterstitial(browser());      // Assert the interstitial is gone
-  EXPECT_EQ(GURL(url::kAboutBlankURL),  // Back to "about:blank"
-            browser()
-                ->tab_strip_model()
-                ->GetActiveWebContents()
-                ->GetLastCommittedURL());
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       Paste_WarningShown) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Create a test context menu and send a paste command through it. This
-  // should show the delayed interstitial.
-  content::WebContents* contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
-  content::TestNavigationObserver observer(contents);
-  std::unique_ptr<TestRenderViewContextMenu> menu(
-      TestRenderViewContextMenu::Create(contents,
-                                        contents->GetLastCommittedURL()));
-  menu->ExecuteCommand(IDC_CONTENT_CONTEXT_PASTE, 0);
-  observer.WaitForNavigationFinished();
-  EXPECT_TRUE(WaitForReady(browser()));
-}
-
-// The user clicks on the page. Feature isn't configured to show a warning on
-// mouse clicks. We should record that the user interacted with the page, but
-// shouldn't shown an interstitial.
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       MouseClick_WarningNotShown) {
-  if (warning_on_mouse_click_enabled()) {
-    return;
-  }
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Click on the page. An interstitial shouldn't be shown because the feature
-  // parameter is off.
-  MouseClick(browser());
-  AssertNoInterstitial(browser());
-
-  // Navigate away to "flush" the metrics.
-  ASSERT_TRUE(
-      ui_test_utils::NavigateToURL(browser(), GURL(url::kAboutBlankURL)));
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       MouseClick_WarningShown) {
-  if (!warning_on_mouse_click_enabled()) {
-    return;
-  }
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Click on the page. An interstitial should be shown because the feature
-  // parameter is on.
-  EXPECT_TRUE(MouseClickAndWaitForInterstitial(browser()));
-
-  EXPECT_TRUE(ClickAndWaitForDetach(browser(), "primary-button"));
-  AssertNoInterstitial(browser());      // Assert the interstitial is gone
-  EXPECT_EQ(GURL(url::kAboutBlankURL),  // Back to "about:blank"
-            browser()
-                ->tab_strip_model()
-                ->GetActiveWebContents()
-                ->GetLastCommittedURL());
-}
-
-// This test initiates a download when a warning is delayed. The download should
-// be cancelled and the interstitial should not be shown.
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       Download_CancelledWithNoInterstitial) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  DownloadAndWaitForNavigation(browser());
-  AssertNoInterstitial(browser());
-
-  // Navigate away to "flush" the metrics.
-  ASSERT_TRUE(
-      ui_test_utils::NavigateToURL(browser(), GURL(url::kAboutBlankURL)));
-}
-
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       InteractionAfterNonCommittingNavigation_Interstitial) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  const GURL url_204 = embedded_test_server()->GetURL("/page204.html");
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url_204));
-  AssertNoInterstitial(browser());
-
-  EXPECT_TRUE(TypeAndWaitForInterstitial(browser()));
-
-  // Navigate away to "flush" the metrics.
-  ASSERT_TRUE(
-      ui_test_utils::NavigateToURL(browser(), GURL(url::kAboutBlankURL)));
-}
-
-// This test navigates to a page with password form and submits a password. The
-// warning should be delayed, the "Save Password" bubble should not be shown,
-// and a histogram entry for the password save should be recorded.
-IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-                       PasswordSaveDisabled) {
-  base::HistogramTester histograms;
-
-  // This is needed for tests using BubbleObserver
-  content::WebContents* contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
-
-  // Navigate to the page.
-  content::TestNavigationObserver observer1(contents);
-  const GURL url =
-      embedded_test_server()->GetURL("/password/password_form.html");
-  SetURLThreatType(url, SBThreatType::SB_THREAT_TYPE_URL_PHISHING);
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
-  observer1.Wait();
-
-  // Submit a password.
-  PasswordsNavigationObserver observer2(contents);
-  BubbleObserver prompt_observer(contents);
-  std::string fill_and_submit =
-      "document.getElementById('retry_password_field').value = 'pw';"
-      "document.getElementById('retry_submit_button').click()";
-  ASSERT_TRUE(content::ExecJs(contents, fill_and_submit));
-  ASSERT_TRUE(observer2.Wait());
-  EXPECT_FALSE(prompt_observer.IsSavePromptShownAutomatically());
-  PasswordManagerBrowserTestBase::WaitForPasswordStore(browser());
-  AssertNoInterstitial(browser());
-
-  // Navigate away to "flush" the metrics.
-  ASSERT_TRUE(
-      ui_test_utils::NavigateToURL(browser(), GURL(url::kAboutBlankURL)));
-}
-
-INSTANTIATE_TEST_SUITE_P(
-    SafeBrowsingBlockingPageWithDelayedWarningsBrowserTest,
-    SafeBrowsingBlockingPageDelayedWarningBrowserTest,
-    testing::Combine(
-        testing::Values(false, true), /* IsolateAllSitesForTesting */
-        testing::Values(false, true) /* Show warning on mouse click */));
 
 // Test that SafeBrowsingBlockingPage properly decodes IDN URLs that are
 // displayed.
@@ -4079,6 +3373,17 @@ class SafeBrowsingBlockingPageHashRealTimeCheckTest
     V5SearchHashesCacheFactory::GetForProfile(profile)
         ->CacheArtificialV5SearchHashesLookupVerdict(url.spec(), is_unsafe);
   }
+  // Caches a URL real-time lookup verdict for `url`. This lives here because
+  // the cache setter is private and only this fixture is a friend of
+  // VerdictCacheManager.
+  void SetUpUrlRealTimeVerdict(
+      const GURL& url,
+      Profile* profile,
+      RTLookupResponse::ThreatInfo::VerdictType verdict_type) {
+    VerdictCacheManagerFactory::GetForProfile(profile)
+        ->CacheArtificialRealTimeUrlVerdict(url.spec(), verdict_type,
+                                            /*threat_type=*/std::nullopt);
+  }
   void SetUpAndNavigateToUrlInBrowser(BrowserWindowInterface* target_browser,
                                       bool is_unsafe) {
     GURL url = embedded_test_server()->GetURL("/empty.html");
@@ -4216,34 +3521,112 @@ IN_PROC_BROWSER_TEST_F(SafeBrowsingBlockingPageHashRealTimeCheckFeatureOffTest,
       "interstitial.phishing.decision.from_hash_prefix_real_time_check_v5",
       /*expected_count=*/0);
 }
-IN_PROC_BROWSER_TEST_F(SafeBrowsingBlockingPageHashRealTimeCheckTest,
-                       TriggerClientSafeBrowsingReportRequest) {
-  if (base::FeatureList::IsEnabled(kExtendedReportingRemovePrefDependency)) {
-    // If the extended reporting pref dependency is removed, this test will not
-    // be run since it is testing HPRT lookup cases.
-    // TODO(crbug.com/362530516): Remove this test case and add a new test for
-    // sampled HPRT lookups.
-    return;
-  }
-  SetExtendedReportingPrefForTests(browser()->GetProfile()->GetPrefs(), true);
-  SetUpAndNavigateToUrl(/*is_unsafe=*/true);
-  ASSERT_TRUE(IsShowingInterstitial());
 
-  // Verify correct CSBRR is sent.
-  auto threat_report_sent_runner = std::make_unique<base::RunLoop>();
-  SetReportSentCallback(threat_report_sent_runner->QuitClosure());
-  EXPECT_TRUE(ClickAndWaitForDetach(browser(), "proceed-link"));
-  ASSERT_FALSE(IsShowingInterstitial());
-  threat_report_sent_runner->Run();
-  std::string serialized_report = GetReportSent();
+// Tests the background hash-prefix real-time lookup that Enhanced Protection
+// users send alongside a sample of their URL real-time lookups. Both verdicts
+// are served from local caches, and the sample rate is pinned so the result is
+// deterministic.
+class SafeBrowsingBlockingPageBackgroundHashRealTimeCheckTest
+    : public SafeBrowsingBlockingPageHashRealTimeCheckTest {
+ protected:
+  void InitFeatures() override {
+    scoped_feature_list_.InitWithFeaturesAndParameters(
+        /*enabled_features=*/
+        {{kHashPrefixRealTimeLookups, {}},
+         {kHashPrefixRealTimeLookupsSamplePing,
+          {{"HashPrefixRealTimeLookupsSampleRate", GetSampleRate()}}}},
+        /*disabled_features=*/{});
+  }
+
+  // Percentage of eligible URL real-time lookups that also send a background
+  // hash-prefix real-time lookup.
+  virtual std::string GetSampleRate() { return "100"; }
+
+  // Enables Enhanced Protection and caches a SAFE URL real-time verdict and a
+  // phishing hash-prefix real-time verdict for `url`.
+  void SetUpDiscrepantVerdicts(const GURL& url) {
+    Profile* profile = browser()->GetProfile();
+    SetSafeBrowsingState(profile->GetPrefs(),
+                         SafeBrowsingState::ENHANCED_PROTECTION);
+    SetUpUrlRealTimeVerdict(url, profile, RTLookupResponse::ThreatInfo::SAFE);
+    SetUpVerdict(url, profile, /*is_unsafe=*/true);
+  }
+
+  void NavigateAndWaitForChecks(const GURL& url) {
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
+    SafeBrowsingBlockingPageTestHelper::MaybeWaitForAsyncChecksToComplete(
+        browser()->GetTabStripModel()->GetActiveWebContents(),
+        factory_.test_safe_browsing_service()->ui_manager().get(),
+        /*wait_for_load_stop=*/true);
+  }
+};
+
+class SafeBrowsingBlockingPageBackgroundHashRealTimeCheckNotSampledTest
+    : public SafeBrowsingBlockingPageBackgroundHashRealTimeCheckTest {
+ protected:
+  std::string GetSampleRate() override { return "0"; }
+};
+
+IN_PROC_BROWSER_TEST_F(SafeBrowsingBlockingPageBackgroundHashRealTimeCheckTest,
+                       SendsDiscrepancyReportWhenVerdictsDiffer) {
+  base::HistogramTester histogram_tester;
+  GURL url = embedded_test_server()->GetURL("/empty.html");
+  SetUpDiscrepantVerdicts(url);
+
+  base::RunLoop report_sent_loop;
+  SetReportSentCallback(report_sent_loop.QuitClosure());
+  NavigateAndWaitForChecks(url);
+  report_sent_loop.Run();
+
+  // The URL real-time verdict is the one that's enforced. The background
+  // lookup is only used for comparison, so no warning is shown.
+  EXPECT_FALSE(IsShowingInterstitial());
+
   ClientSafeBrowsingReportRequest report;
-  ASSERT_TRUE(report.ParseFromString(serialized_report));
-  EXPECT_EQ(report.type(),
-            ClientSafeBrowsingReportRequest_ReportType_URL_PHISHING);
-  EXPECT_EQ(
-      report.client_properties().url_api_type(),
-      ClientSafeBrowsingReportRequest_SafeBrowsingUrlApiType_PVER5_NATIVE_REAL_TIME);
-  EXPECT_EQ(report.client_properties().is_async_check(), true);
+  ASSERT_TRUE(report.ParseFromString(GetReportSent()));
+  EXPECT_EQ(report.type(), ClientSafeBrowsingReportRequest::
+                               URL_REALTIME_AND_HASH_REALTIME_DISCREPANCY);
+  EXPECT_EQ(report.url(), url.spec());
+  EXPECT_EQ(report.url_real_time_and_hash_real_time_discrepancy_info()
+                .url_realtime_threat_type(),
+            ClientSafeBrowsingReportRequest::
+                UrlRealTimeAndHashRealTimeDiscrepancyInfo::SAFE_OR_OTHER);
+  EXPECT_EQ(report.url_real_time_and_hash_real_time_discrepancy_info()
+                .hash_realtime_threat_type(),
+            ClientSafeBrowsingReportRequest::
+                UrlRealTimeAndHashRealTimeDiscrepancyInfo::PHISHING);
+
+  histogram_tester.ExpectUniqueSample(
+      "SafeBrowsing.CheckUrl."
+      "UrlRealTimeWithBackgroundHashRealTimeMechanismTriggered",
+      /*sample=*/true,
+      /*expected_bucket_count=*/1);
+  histogram_tester.ExpectUniqueSample(
+      "SafeBrowsing.URTAndBackgroundHPRT.Result",
+      /*sample=*/3,  // URTAndBackgroundHPRTResult::UrtSafeAndHprtUnsafe
+      /*expected_bucket_count=*/1);
+}
+
+IN_PROC_BROWSER_TEST_F(
+    SafeBrowsingBlockingPageBackgroundHashRealTimeCheckNotSampledTest,
+    NoBackgroundLookupWhenNotSampled) {
+  base::HistogramTester histogram_tester;
+  GURL url = embedded_test_server()->GetURL("/empty.html");
+  SetUpDiscrepantVerdicts(url);
+
+  NavigateAndWaitForChecks(url);
+
+  EXPECT_FALSE(IsShowingInterstitial());
+  // The URL real-time lookup still runs, but without the background lookup,
+  // so nothing gets compared and no discrepancy report is sent.
+  histogram_tester.ExpectUniqueSample(
+      "SafeBrowsing.CheckUrl."
+      "UrlRealTimeWithBackgroundHashRealTimeMechanismTriggered",
+      /*sample=*/false,
+      /*expected_bucket_count=*/1);
+  histogram_tester.ExpectTotalCount("SafeBrowsing.URTAndBackgroundHPRT.Result",
+                                    /*expected_count=*/0);
+  EXPECT_TRUE(GetReportSent().empty());
 }
 
 class SafeBrowsingBlockingPageHashRealTimeCheckIncognitoTest
@@ -4466,9 +3849,7 @@ INSTANTIATE_TEST_SUITE_P(
             SBThreatType::SB_THREAT_TYPE_URL_MALWARE,  // Threat types
             SBThreatType::SB_THREAT_TYPE_URL_PHISHING,
             SBThreatType::SB_THREAT_TYPE_URL_UNWANTED),
-        testing::Bool(),
-        testing::Bool(),
-        testing::Bool()));  // Isolate all sites, SBER deprecated, Use V5.
+        testing::Bool()));  // Use V5.
 
 // Attempt to prerender an unsafe page. The prerender navigation should be
 // cancelled and should not affect the security state of the primary page.
@@ -4486,82 +3867,12 @@ IN_PROC_BROWSER_TEST_P(SafeBrowsingPrerenderBrowserTest, UnsafePrerender) {
       /*PrerenderFinalStatus::kBlockedByClient=*/28, 1);
 }
 
-class SafeBrowsingBlockingPageDelayedWarningPrerenderingBrowserTest
-    : public SafeBrowsingBlockingPageDelayedWarningBrowserTest {
- public:
-  SafeBrowsingBlockingPageDelayedWarningPrerenderingBrowserTest() = default;
-  ~SafeBrowsingBlockingPageDelayedWarningPrerenderingBrowserTest() override =
-      default;
-
-  void SetUpCommandLine(base::CommandLine* command_line) override {
-    SafeBrowsingBlockingPageDelayedWarningBrowserTest::SetUpCommandLine(
-        command_line);
-    // |prerender_helper_| has a ScopedFeatureList so we needed to delay its
-    // creation until now because
-    // SafeBrowsingBlockingPageDelayedWarningBrowserTest also uses a
-    // ScopedFeatureList and initialization order matters.
-    prerender_helper_ = std::make_unique<content::test::PrerenderTestHelper>(
-        base::BindRepeating(
-            &SafeBrowsingBlockingPageDelayedWarningPrerenderingBrowserTest::
-                GetWebContents,
-            base::Unretained(this)));
-  }
-
-  void SetUpOnMainThread() override {
-    prerender_helper_->RegisterServerRequestMonitor(embedded_test_server());
-    SafeBrowsingBlockingPageDelayedWarningBrowserTest::SetUpOnMainThread();
-  }
-
-  content::test::PrerenderTestHelper& prerender_helper() {
-    return *prerender_helper_;
-  }
-
-  content::WebContents* GetWebContents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
-  }
-
- private:
-  std::unique_ptr<content::test::PrerenderTestHelper> prerender_helper_;
-};
-
-INSTANTIATE_TEST_SUITE_P(
-    All,
-    SafeBrowsingBlockingPageDelayedWarningPrerenderingBrowserTest,
-    testing::Combine(testing::Bool(), /* IsolateAllSitesForTesting */
-                     testing::Bool() /* Show warning on mouse click */));
-
-// This test loads a page in the prerender to ensure that the prerendering
-// navigation is skipped at DidFinishNavigation() from
-// SafeBrowsingUserInteractionObserver.
-IN_PROC_BROWSER_TEST_P(
-    SafeBrowsingBlockingPageDelayedWarningPrerenderingBrowserTest,
-    DoNotRecordMetricsInPrerendering) {
-  base::HistogramTester histograms;
-  NavigateAndAssertNoInterstitial();
-
-  // Load a page in the prerender.
-  GURL prerender_url = embedded_test_server()->GetURL("/simple.html");
-  prerender_helper().AddPrerender(prerender_url);
-
-  // Activating the prerendered page causes "flush" metrics.
-  prerender_helper().NavigatePrimaryPage(prerender_url);
-}
-
 class WarningShownTimestampCSBRRDisabledBrowserTest
     : public SafeBrowsingBlockingPageBrowserTest {
  public:
   WarningShownTimestampCSBRRDisabledBrowserTest() {
-    std::vector<base::test::FeatureRef> enabled_features;
-    std::vector<base::test::FeatureRef> disabled_features = {
-        safe_browsing::kAddWarningShownTSToClientSafeBrowsingReport};
-    if (IsSberDeprecated()) {
-      enabled_features.push_back(
-          safe_browsing::kExtendedReportingRemovePrefDependency);
-    } else {
-      disabled_features.push_back(
-          safe_browsing::kExtendedReportingRemovePrefDependency);
-    }
-    scoped_feature_list_.InitWithFeatures(enabled_features, disabled_features);
+    scoped_feature_list_.InitAndDisableFeature(
+        safe_browsing::kAddWarningShownTSToClientSafeBrowsingReport);
   }
   ~WarningShownTimestampCSBRRDisabledBrowserTest() override = default;
 
@@ -4596,9 +3907,7 @@ INSTANTIATE_TEST_SUITE_P(
         testing::Values(
             SBThreatType::SB_THREAT_TYPE_URL_PHISHING,  // Threat types
             SBThreatType::SB_THREAT_TYPE_URL_CLIENT_SIDE_PHISHING),
-        testing::Bool(),
-        testing::Bool(),
-        testing::Bool()));  // Isolate all sites, SBER deprecated, Use V5.
+        testing::Bool()));  // Use V5.
 
 IN_PROC_BROWSER_TEST_P(WarningShownTimestampCSBRRDisabledBrowserTest,
                        TimestampNotInCSBRRClickedThroughBlockingPage) {
@@ -4767,6 +4076,98 @@ IN_PROC_BROWSER_TEST_P(SafeBrowsingBlockingPageBrowserTest,
 
   // Interstitial should still display in the background tab.
   EXPECT_TRUE(IsShowingInterstitial(interstitial_tab));
+}
+
+class SafeBrowsingBlockingPageWebAppBrowserTest : public InProcessBrowserTest {
+ public:
+  SafeBrowsingBlockingPageWebAppBrowserTest() = default;
+  SafeBrowsingBlockingPageWebAppBrowserTest(
+      const SafeBrowsingBlockingPageWebAppBrowserTest&) = delete;
+  SafeBrowsingBlockingPageWebAppBrowserTest& operator=(
+      const SafeBrowsingBlockingPageWebAppBrowserTest&) = delete;
+
+  void SetUpOnMainThread() override {
+    ASSERT_TRUE(embedded_test_server()->Start());
+  }
+
+  void CreatedBrowserMainParts(
+      content::BrowserMainParts* browser_main_parts) override {
+    InProcessBrowserTest::CreatedBrowserMainParts(browser_main_parts);
+    // Test UI manager and test database manager should be set before
+    // the browser is started but after threads are created.
+    factory_.SetTestUIManager(new FakeSafeBrowsingUIManager(
+        std::make_unique<TestSafeBrowsingBlockingPageFactory>()));
+    db_manager_ = base::MakeRefCounted<FakeSafeBrowsingDatabaseManager>(
+        content::GetUIThreadTaskRunner({}));
+    factory_.SetTestDatabaseManager(db_manager_);
+    SafeBrowsingService::RegisterFactory(&factory_);
+  }
+
+  void TearDown() override {
+    InProcessBrowserTest::TearDown();
+    SafeBrowsingService::RegisterFactory(nullptr);
+  }
+
+ protected:
+  FakeSafeBrowsingDatabaseManager* db_manager() { return db_manager_.get(); }
+
+ private:
+  TestSafeBrowsingServiceFactory factory_;
+  scoped_refptr<FakeSafeBrowsingDatabaseManager> db_manager_;
+  web_app::OsIntegrationTestOverrideBlockingRegistration faked_os_integration_;
+};
+
+IN_PROC_BROWSER_TEST_F(SafeBrowsingBlockingPageWebAppBrowserTest,
+                       ProceedInWebAppTargetWindowClosedOnShow) {
+  Profile* profile = browser()->GetProfile();
+  // Keep an OTR window open so closing the other windows doesn't exit Chrome.
+  BrowserWindowInterface* keep_alive_browser = CreateIncognitoBrowser(profile);
+  ASSERT_TRUE(keep_alive_browser);
+
+  // Open the web app and close the initial tabbed browser so `OpenInChrome()`
+  // creates and shows a new one.
+  const GURL start_url = embedded_test_server()->GetURL("/title1.html");
+  webapps::AppId app_id =
+      web_app::test::InstallDummyWebApp(profile, "Sample App", start_url);
+  BrowserWindowInterface* app_browser =
+      web_app::LaunchWebAppBrowserAndWait(profile, app_id);
+  ASSERT_TRUE(app_browser);
+  CloseBrowserSynchronously(browser());
+
+  // Navigate to a flagged URL in the app window to trigger the interstitial.
+  const GURL unsafe_url = embedded_test_server()->GetURL("/empty.html");
+  db_manager()->AddDangerousUrl(unsafe_url,
+                                SBThreatType::SB_THREAT_TYPE_URL_MALWARE);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(app_browser, unsafe_url));
+  ASSERT_TRUE(WaitForReady(app_browser));
+
+  WebContents* app_tab =
+      app_browser->GetTabStripModel()->GetActiveWebContents();
+
+  // Set up an observer to synchronously close the target browser on show.
+  bool closed_target_widget = false;
+  views::AnyWidgetObserver observer(views::test::AnyWidgetTestPasskey{});
+  observer.set_shown_callback(base::BindLambdaForTesting(
+      [profile, &closed_target_widget](views::Widget* widget) {
+        BrowserView* browser_view = BrowserView::GetBrowserViewForNativeWindow(
+            widget->GetNativeWindow());
+        if (browser_view && browser_view->browser()->GetProfile() == profile &&
+            browser_view->browser()->GetType() ==
+                BrowserWindowInterface::TYPE_NORMAL) {
+          closed_target_widget = true;
+          widget->CloseNow();
+        }
+      }));
+
+  // Proceed via the JS controller shared by all security interstitials, using
+  // `ExecuteScriptAsync()` since the tab closes synchronously during proceed.
+  content::WebContentsDestroyedWatcher destroyed_watcher(app_tab);
+  content::ExecuteScriptAsync(
+      app_tab, "window.certificateErrorPageController.proceed();");
+  destroyed_watcher.Wait();
+
+  // Verify the target window closed.
+  EXPECT_TRUE(closed_target_widget);
 }
 
 }  // namespace safe_browsing

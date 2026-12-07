@@ -362,6 +362,7 @@ class EslintTsTest(unittest.TestCase):
       'connectedCallback',
       'disconnectedCallback',
       'willUpdate',
+      'firstUpdated',
       'updated',
     ]
 
@@ -2039,6 +2040,66 @@ class EslintTsTest(unittest.TestCase):
         'methodName': 'exprParentMethod_',
         'className': 'ExtendedViaExprParentElement',
       },
+    ]
+    for e in non_errors:
+      self.assertFalse(
+        e in str(context.exception), f'Found unexpected error: {e}'
+      )
+
+  def testWebUiEslintPlugin_UseAssertNotReachedCase(self):
+    with self.assertRaises(RuntimeError) as context:
+      self._run_test(
+        ["with_webui_plugin_use_assert_not_reached_case_violations.ts"]
+      )
+
+    _EXPECTED_STRING = "@webui-eslint/use-assert-not-reached-case"
+    self.assertTrue(_EXPECTED_STRING in str(context.exception))
+
+    _EXPECTED_ERROR = (
+      "Switch statements on enum types must call "
+      "assertNotReachedCase(%(discriminant)s) in the 'default' clause"
+    )
+
+    errors = [
+      _EXPECTED_ERROR % {'discriminant': 'valAssertNotReached'},
+      _EXPECTED_ERROR % {'discriminant': 'valFallbackReturn'},
+      _EXPECTED_ERROR % {'discriminant': 'valFallbackBreak'},
+      _EXPECTED_ERROR % {'discriminant': 'valEmptyDefault'},
+      _EXPECTED_ERROR % {'discriminant': 'valBlockDefault'},
+      _EXPECTED_ERROR % {'discriminant': 'valMojom'},
+      _EXPECTED_ERROR % {'discriminant': 'valNullable'},
+      _EXPECTED_ERROR % {'discriminant': 'valAsNever'},
+      _EXPECTED_ERROR % {'discriminant': 'this.accessorProp'},
+      _EXPECTED_ERROR % {'discriminant': 'this.holder!.propEnum'},
+      _EXPECTED_ERROR % {'discriminant': 'this.getterProp'},
+    ]
+    for e in errors:
+      self.assertTrue(
+        e in str(context.exception), f"Didn't find expected error: {e}"
+      )
+
+    non_errors = [
+      _EXPECTED_ERROR % {'discriminant': 'valValidDirect'},
+      _EXPECTED_ERROR % {'discriminant': 'valValidMsg'},
+      _EXPECTED_ERROR % {'discriminant': 'valValidReturn'},
+      _EXPECTED_ERROR % {'discriminant': 'valValidBlock'},
+      _EXPECTED_ERROR % {'discriminant': 'valValidNullable'},
+      _EXPECTED_ERROR % {'discriminant': 'valUnion.kind'},
+      _EXPECTED_ERROR % {'discriminant': 'valNoDefault'},
+      _EXPECTED_ERROR % {'discriminant': 'valString'},
+      _EXPECTED_ERROR % {'discriminant': 'valNumber'},
+      _EXPECTED_ERROR % {'discriminant': 'valStrUnion'},
+      _EXPECTED_ERROR % {'discriminant': 'valSubset'},
+      _EXPECTED_ERROR % {'discriminant': 'valTwoEnums'},
+      _EXPECTED_ERROR % {'discriminant': 'valWidenedNum'},
+      _EXPECTED_ERROR % {'discriminant': 'valWidenedStr'},
+      _EXPECTED_ERROR % {'discriminant': 'valEmpty'},
+      _EXPECTED_ERROR % {'discriminant': 'valAny'},
+      _EXPECTED_ERROR % {'discriminant': 'valUnknown'},
+      _EXPECTED_ERROR % {'discriminant': 'getNumEnum()'},
+      _EXPECTED_ERROR % {'discriminant': 'valOptHolder?.propEnum'},
+      _EXPECTED_ERROR % {'discriminant': 'valNonNullArg!'},
+      _EXPECTED_ERROR % {'discriminant': 'this.validGetterProp'},
     ]
     for e in non_errors:
       self.assertFalse(

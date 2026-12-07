@@ -8,6 +8,7 @@
 
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/renderer_host/chrome_navigation_ui_data.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/page_navigator.h"
@@ -84,6 +85,12 @@ void NavigateParams::FillNavigateParamsFromOpenURLParams(
   this->internal_scroll_to_text_fragment =
       params.internal_scroll_to_text_fragment;
   this->started_by_ad = params.started_by_ad;
+  this->navigation_ui_data =
+      params.navigation_ui_data
+          ? ChromeNavigationUIData::CloneUnboundOrNew(
+                static_cast<const ChromeNavigationUIData*>(
+                    params.navigation_ui_data.get()))
+          : nullptr;
 
   // Implementation notes:
   //   The following NavigateParams don't have an equivalent in OpenURLParams:
@@ -106,4 +113,39 @@ void NavigateParams::FillNavigateParamsFromOpenURLParams(
   //
   //   The following OpenURLParams don't have an equivalent in NavigateParams:
   //     triggering_event_info
+}
+
+bool NavigateParams::TargetsPrimaryMainFrameOf(
+    content::WebContents& target_contents) const {
+  content::RenderFrameHost* primary_main_frame =
+      target_contents.GetPrimaryMainFrame();
+  if (!frame_tree_node_id.is_null()) {
+    return frame_tree_node_id == primary_main_frame->GetFrameTreeNodeId();
+  }
+
+  if (frame_name.empty() || primary_main_frame->GetFrameName() == frame_name) {
+    return true;
+  }
+
+  // Mirror `NavigationControllerImpl::GetTargetFrameTreeNodeForNavigation()`
+  // and `FrameTree::FindByName()`: search the primary `FrameTree` (skipping
+  // inner frame trees such as fenced frames and guest views). If a subframe
+  // matches `frame_name`, this navigates that subframe; if no frame matches,
+  // `//content` falls back to the primary main frame.
+  bool targets_subframe = false;
+  primary_main_frame->ForEachRenderFrameHostWithAction(
+      [&](content::RenderFrameHost* rfh) {
+        if (rfh == primary_main_frame) {
+          return content::RenderFrameHost::FrameIterationAction::kContinue;
+        }
+        if (rfh->GetMainFrame() != primary_main_frame) {
+          return content::RenderFrameHost::FrameIterationAction::kSkipChildren;
+        }
+        if (rfh->GetFrameName() == frame_name) {
+          targets_subframe = true;
+          return content::RenderFrameHost::FrameIterationAction::kStop;
+        }
+        return content::RenderFrameHost::FrameIterationAction::kContinue;
+      });
+  return !targets_subframe;
 }

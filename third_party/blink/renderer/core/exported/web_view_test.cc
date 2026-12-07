@@ -1000,14 +1000,16 @@ void WebViewTest::TestAutoResize(
 
   WebLocalFrameImpl* frame = web_view->MainFrameImpl();
   LocalFrameView* frame_view = frame->GetFrame()->View();
-  frame_view->UpdateStyleAndLayout();
+  frame->GetFrame()->GetDocument()->UpdateStyleAndLayout(
+      DocumentUpdateReason::kTest);
   EXPECT_FALSE(frame_view->LayoutPending());
   EXPECT_FALSE(frame_view->NeedsLayout());
 
   web_view->EnableAutoResizeMode(min_auto_resize, max_auto_resize);
   EXPECT_TRUE(frame_view->LayoutPending());
   EXPECT_TRUE(frame_view->NeedsLayout());
-  frame_view->UpdateStyleAndLayout();
+  frame->GetFrame()->GetDocument()->UpdateStyleAndLayout(
+      DocumentUpdateReason::kTest);
 
   EXPECT_TRUE(frame->GetFrame()->GetDocument()->IsHTMLDocument());
 
@@ -1151,10 +1153,12 @@ TEST_F(WebViewTest, AutoResizeUsesScrollWidthForGridOverflow) {
 
   WebLocalFrameImpl* frame = web_view->MainFrameImpl();
   LocalFrameView* frame_view = frame->GetFrame()->View();
-  frame_view->UpdateStyleAndLayout();
+  frame->GetFrame()->GetDocument()->UpdateStyleAndLayout(
+      DocumentUpdateReason::kTest);
 
   web_view->EnableAutoResizeMode(gfx::Size(25, 25), gfx::Size(800, 600));
-  frame_view->UpdateStyleAndLayout();
+  frame->GetFrame()->GetDocument()->UpdateStyleAndLayout(
+      DocumentUpdateReason::kTest);
 
   const int scroll_width =
       frame->GetFrame()->GetDocument()->documentElement()->scrollWidth();
@@ -1241,7 +1245,8 @@ TEST_F(WebViewTest, AutoResizeDoesNotResetWithoutLayout) {
   EXPECT_EQ(200, client.GetTestData().Width());
   const int resize_count = client.ResizeCount();
 
-  frame->GetFrame()->View()->UpdateStyleAndLayout();
+  frame->GetFrame()->GetDocument()->UpdateStyleAndLayout(
+      DocumentUpdateReason::kTest);
 
   EXPECT_EQ(200, client.GetTestData().Width());
   EXPECT_EQ(resize_count, client.ResizeCount());
@@ -6348,7 +6353,8 @@ class CreateChildCounterFrameClient
   WebLocalFrame* CreateChildFrame(
       mojom::blink::TreeScopeType,
       const WebString& name,
-      const WebString& fallback_name,
+      const WebString& unique_name,
+      bool is_created_by_script,
       const FramePolicy&,
       const WebFrameOwnerProperties&,
       FrameOwnerElementType,
@@ -6371,7 +6377,8 @@ class CreateChildCounterFrameClient
 WebLocalFrame* CreateChildCounterFrameClient::CreateChildFrame(
     mojom::blink::TreeScopeType scope,
     const WebString& name,
-    const WebString& fallback_name,
+    const WebString& unique_name,
+    bool is_created_by_script,
     const FramePolicy& frame_policy,
     const WebFrameOwnerProperties& frame_owner_properties,
     FrameOwnerElementType frame_owner_element_type,
@@ -6386,9 +6393,10 @@ WebLocalFrame* CreateChildCounterFrameClient::CreateChildFrame(
         complete_initialization) {
   ++count_;
   return TestWebFrameClient::CreateChildFrame(
-      scope, name, fallback_name, frame_policy, frame_owner_properties,
-      frame_owner_element_type, std::move(policy_container_bind_params),
-      document_ukm_source_id, complete_initialization);
+      scope, name, unique_name, is_created_by_script, frame_policy,
+      frame_owner_properties, frame_owner_element_type,
+      std::move(policy_container_bind_params), document_ukm_source_id,
+      complete_initialization);
 }
 
 TEST_F(WebViewTest, ChangeDisplayMode) {
@@ -7613,6 +7621,47 @@ TEST_F(WebViewTest, SetFromStringsRespectsTouchEmulation) {
   EXPECT_FALSE(settings.GetScrollAnimatorEnabled());
   web_settings->SetFromStrings("scrollAnimatorEnabled", "true");
   EXPECT_TRUE(settings.GetScrollAnimatorEnabled());
+}
+
+// Like other emulated settings, the scrollbar type from --blink-settings must
+// not clobber an active emulation override, and is restored afterwards.
+TEST_F(WebViewTest, SetFromStringsRespectsScrollbarTypeEmulation) {
+  if (!IsScrollbarTypeOverrideSupported(
+          mojom::ScrollbarTypeOverride::kClassic)) {
+    GTEST_SKIP();
+  }
+  WebViewImpl* web_view_impl = web_view_helper_.Initialize();
+  Settings& settings = web_view_impl->GetPage()->GetSettings();
+  WebSettings* web_settings = web_view_impl->GetSettings();
+
+  const String kOverlay = String::Number(
+      static_cast<int>(mojom::blink::ScrollbarTypeOverride::kOverlay));
+  web_settings->SetFromStrings("scrollbarTypeOverride", kOverlay);
+  EXPECT_EQ(mojom::blink::ScrollbarTypeOverride::kOverlay,
+            settings.GetScrollbarTypeOverride());
+
+  DeviceEmulationParams params;
+  params.scrollbar_type_override = mojom::ScrollbarTypeOverride::kClassic;
+  web_view_impl->EnableDeviceEmulation(params);
+  EXPECT_EQ(mojom::blink::ScrollbarTypeOverride::kClassic,
+            settings.GetScrollbarTypeOverride());
+
+  // Re-applying the command line keeps the override visible.
+  web_settings->SetFromStrings("scrollbarTypeOverride", kOverlay);
+  EXPECT_EQ(mojom::blink::ScrollbarTypeOverride::kClassic,
+            settings.GetScrollbarTypeOverride());
+
+  // Emulation without an explicit scrollbar type uses the embedder value.
+  params.scrollbar_type_override = mojom::ScrollbarTypeOverride::kDefault;
+  web_view_impl->EnableDeviceEmulation(params);
+  EXPECT_EQ(mojom::blink::ScrollbarTypeOverride::kOverlay,
+            settings.GetScrollbarTypeOverride());
+
+  params.scrollbar_type_override = mojom::ScrollbarTypeOverride::kClassic;
+  web_view_impl->EnableDeviceEmulation(params);
+  web_view_impl->DisableDeviceEmulation();
+  EXPECT_EQ(mojom::blink::ScrollbarTypeOverride::kOverlay,
+            settings.GetScrollbarTypeOverride());
 }
 
 TEST_F(WebViewTest, ApplyWebPreferencesSkipsPrewarmingEmptyFontFamilies) {

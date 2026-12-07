@@ -16,17 +16,17 @@
 #import "base/metrics/histogram_functions.h"
 #import "base/notreached.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/values.h"
 #import "components/crash/core/common/crash_key.h"
 #import "components/feature_engagement/public/tracker.h"
 #import "components/prefs/pref_service.h"
 #import "components/signin/public/base/signin_switches.h"
-#import "components/sync/service/sync_service.h"
 #import "ios/chrome/app/tests_hook.h"
 #import "ios/chrome/browser/app_store_rating/coordinator/app_store_rating_display_handler.h"
 #import "ios/chrome/browser/app_store_rating/model/features.h"
 #import "ios/chrome/browser/authentication/account_switching_promo/coordinator/account_switching_promo_display_handler.h"
 #import "ios/chrome/browser/authentication/signin/fullscreen_promo/coordinator/fullscreen_signin_promo_display_handler.h"
-#import "ios/chrome/browser/authentication/ui_bundled/signin/features.h"
+#import "ios/chrome/browser/authentication/signin/fullscreen_promo/public/features.h"
 #import "ios/chrome/browser/credential_provider_promo/ui_bundled/credential_provider_promo_display_handler.h"
 #import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/default_browser/promo/model/default_browser_off_cycle_promo_display_handler.h"
@@ -39,6 +39,7 @@
 #import "ios/chrome/browser/default_browser/promo/tailored/ui/made_for_ios_default_browser_promo_view_provider.h"
 #import "ios/chrome/browser/default_browser/promo/tailored/ui/stay_safe_default_browser_promo_view_provider.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
+#import "ios/chrome/browser/first_run/coordinator/deferred_first_run_promo_display_handler.h"
 #import "ios/chrome/browser/first_run/public/features.h"
 #import "ios/chrome/browser/home_customization/coordinator/home_customization_ephemeral_theme_promo_display_handler.h"
 #import "ios/chrome/browser/home_customization/model/home_background_customization_service.h"
@@ -51,6 +52,7 @@
 #import "ios/chrome/browser/promos_manager/coordinator/promos_manager_coordinator+Testing.h"
 #import "ios/chrome/browser/promos_manager/coordinator/promos_manager_mediator.h"
 #import "ios/chrome/browser/promos_manager/coordinator/standard_promo_alert_provider.h"
+#import "ios/chrome/browser/promos_manager/coordinator/standard_promo_alert_util.h"
 #import "ios/chrome/browser/promos_manager/coordinator/standard_promo_display_handler.h"
 #import "ios/chrome/browser/promos_manager/coordinator/standard_promo_view_provider.h"
 #import "ios/chrome/browser/promos_manager/model/constants.h"
@@ -60,6 +62,7 @@
 #import "ios/chrome/browser/promos_manager/public/utils.h"
 #import "ios/chrome/browser/safari_data_import/coordinator/safari_data_import_reminder_promo_display_handler.h"
 #import "ios/chrome/browser/safari_data_import/model/features.h"
+#import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
@@ -74,16 +77,13 @@
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
-#import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/whats_new/coordinator/promo/whats_new_promo_display_handler.h"
 #import "ios/chrome/browser/whats_new/coordinator/whats_new_util.h"
 #import "ios/chrome/common/ui/confirmation_alert/confirmation_alert_action_handler.h"
 #import "ios/chrome/common/ui/confirmation_alert/confirmation_alert_view_controller.h"
 #import "ios/chrome/common/ui/promo_style/promo_style_view_controller.h"
 #import "ios/chrome/common/ui/promo_style/promo_style_view_controller_delegate.h"
-#import "ios/chrome/grit/ios_strings.h"
 #import "ios/public/provider/chrome/browser/signin/choice_api.h"
-#import "ui/base/l10n/l10n_util_mac.h"
 
 @interface PromosManagerCoordinator () <
     ConfirmationAlertActionHandler,
@@ -346,48 +346,16 @@
     DCHECK([alertProvider
         respondsToSelector:@selector(standardPromoAlertDefaultAction)]);
 
-    UIAlertController* alert = [UIAlertController
-        alertControllerWithTitle:alertProvider.title
-                         message:alertProvider.message
-                  preferredStyle:UIAlertControllerStyleAlert];
-
-    NSString* defaultActionButtonText =
-        [alertProvider respondsToSelector:@selector(defaultActionButtonText)]
-            ? alertProvider.defaultActionButtonText
-            : l10n_util::GetNSString(
-                  IDS_IOS_PROMOS_MANAGER_ALERT_PROMO_DEFAULT_PRIMARY_BUTTON_TEXT);
-    NSString* cancelActionButtonText =
-        [alertProvider respondsToSelector:@selector(cancelActionButtonText)]
-            ? alertProvider.cancelActionButtonText
-            : l10n_util::GetNSString(
-                  IDS_IOS_PROMOS_MANAGER_ALERT_PROMO_DEFAULT_CANCEL_BUTTON_TEXT);
-
-    UIAlertAction* defaultAction = [UIAlertAction
-        actionWithTitle:defaultActionButtonText
-                  style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction* action) {
-                  if ([alertProvider respondsToSelector:@selector
-                                     (standardPromoAlertDefaultAction)]) {
-                    [alertProvider standardPromoAlertDefaultAction];
-                  }
-
-                  [self dismissViewControllers];
-                }];
-
-    UIAlertAction* cancelAction = [UIAlertAction
-        actionWithTitle:cancelActionButtonText
-                  style:UIAlertActionStyleCancel
-                handler:^(UIAlertAction* action) {
-                  if ([alertProvider respondsToSelector:@selector
-                                     (standardPromoAlertCancelAction)]) {
-                    [alertProvider standardPromoAlertCancelAction];
-                  }
-                  [self dismissViewControllers];
-                }];
-
-    [alert addAction:defaultAction];
-    [alert addAction:cancelAction];
-    alert.preferredAction = defaultAction;
+    __weak __typeof(self) weakSelf = self;
+    __weak id<StandardPromoAlertProvider> weakAlertProvider = alertProvider;
+    PromoAlertActionBlock defaultActionBlock = ^(UIAlertAction* action) {
+      [weakSelf alertDefaultActionTappedForProvider:weakAlertProvider];
+    };
+    PromoAlertActionBlock cancelActionBlock = ^(UIAlertAction* action) {
+      [weakSelf alertCancelActionTappedForProvider:weakAlertProvider];
+    };
+    UIAlertController* alert = CreateStandardPromoAlert(
+        alertProvider, defaultActionBlock, cancelActionBlock);
 
     [self.baseViewController presentViewController:alert
                                           animated:YES
@@ -573,6 +541,31 @@
   [self promoWasDismissed];
 }
 
+// Runs the default action of `alertProvider`, then records the promo as
+// dismissed.
+- (void)alertDefaultActionTappedForProvider:
+    (id<StandardPromoAlertProvider>)alertProvider {
+  if ([alertProvider
+          respondsToSelector:@selector(standardPromoAlertDefaultAction)]) {
+    [alertProvider standardPromoAlertDefaultAction];
+  }
+
+  [self dismissViewControllers];
+}
+
+// Runs the cancel action of `alertProvider`, if any, then records the promo as
+// dismissed.
+- (void)alertCancelActionTappedForProvider:
+    (id<StandardPromoAlertProvider>)alertProvider {
+  if ([alertProvider
+          respondsToSelector:@selector(standardPromoAlertCancelAction)]) {
+    [alertProvider standardPromoAlertCancelAction];
+  }
+
+  [self dismissViewControllers];
+}
+
+// LINT.IfChange(PromosManagerRegisteredPromos)
 - (void)registerStandardPromoDisplayHandlerPromos {
   // App Store rating promo handler.
   if (IsAppStoreRatingEnabled()) {
@@ -587,7 +580,6 @@
   // Credentials provider promo handler.
   _displayHandlerPromos[promos_manager::Promo::CredentialProviderExtension] =
       [[CredentialProviderPromoDisplayHandler alloc] init];
-
 
   // Default browser promo handler.
   _displayHandlerPromos[promos_manager::Promo::DefaultBrowser] =
@@ -630,6 +622,17 @@
     _displayHandlerPromos[promos_manager::Promo::LevelUp] =
         [[LevelUpPromoDisplayHandler alloc]
             initWithLevelUpCommandsHandler:levelUpHandler];
+  }
+
+  // Deferred First Run promo handler. Check `kFirstRunDeferredScreens` before
+  // `IsFREAblationEnabled()` to avoid activating the trial for users without
+  // deferred screens.
+  PrefService* localState = GetApplicationContext()->GetLocalState();
+  CHECK(localState);
+  if (!localState->GetList(prefs::kFirstRunDeferredScreens).empty() &&
+      first_run::IsFREAblationEnabled()) {
+    _displayHandlerPromos[promos_manager::Promo::DeferredFirstRun] =
+        [[DeferredFirstRunPromoDisplayHandler alloc] init];
   }
 
   // Ephemeral theme promo handler.
@@ -684,11 +687,11 @@
   // Post-restore sign-in promo handler.
   PostRestoreSignInProvider* postRestoreSignInProvider =
       [[PostRestoreSignInProvider alloc]
-            initWithSyncService:SyncServiceFactory::GetForProfile(profile)
-          authenticationService:AuthenticationServiceFactory::GetForProfile(
-                                    profile)
-                identityManager:IdentityManagerFactory::GetForProfile(profile)
-                    prefService:profile->GetPrefs()];
+          initWithAuthenticationService:AuthenticationServiceFactory::
+                                            GetForProfile(profile)
+                        identityManager:IdentityManagerFactory::GetForProfile(
+                                            profile)
+                            prefService:profile->GetPrefs()];
   postRestoreSignInProvider.sceneSignInHandler = HandlerForProtocol(
       self.browser->GetCommandDispatcher(), SceneSignInCommands);
   _alertProviderPromos[promos_manager::Promo::PostRestoreSignInAlert] =
@@ -716,6 +719,9 @@
   [self registerBanneredPromoViewProviderPromos];
   [self registerStandardPromoAlertProviderPromos];
 }
+// LINT.ThenChange(
+//   /ios/chrome/browser/catalogs/ui/promos_manager_catalog_view_controller.mm:PromosManagerRegisteredPromos
+// )
 
 - (PromoConfigsSet)promoConfigs {
   PromoConfigsSet result;

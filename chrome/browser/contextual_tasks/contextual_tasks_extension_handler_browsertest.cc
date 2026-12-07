@@ -1041,6 +1041,33 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionHandlerBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionHandlerBrowserTest,
+                       AddTabContext_RejectsTabFromDifferentProfile) {
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
+  tabs::TabInterface* incognito_tab =
+      TabListInterface::From(incognito_browser)->GetActiveTab();
+  ASSERT_NE(incognito_tab, nullptr);
+  ASSERT_NE(incognito_tab->GetProfile(), browser()->GetProfile());
+
+  for (bool delay_upload : {true, false}) {
+    SCOPED_TRACE(delay_upload ? "delay_upload" : "immediate_upload");
+    base::test::TestFuture<base::expected<
+        base::UnguessableToken, contextual_search::ContextUploadErrorType>>
+        future;
+    static_cast<searchbox::mojom::PageHandler*>(handler_)->AddTabContext(
+        incognito_tab->GetHandle().raw_value(), delay_upload,
+        searchbox::mojom::TabAttachmentSource::kContextMenu,
+        future.GetCallback());
+    const base::expected<base::UnguessableToken,
+                         contextual_search::ContextUploadErrorType>& result =
+        future.Get();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(
+        result.error(),
+        contextual_search::ContextUploadErrorType::kBrowserProcessingError);
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionHandlerBrowserTest,
                        AddTabContext_InvalidTabId) {
   base::RunLoop run_loop;
   static_cast<searchbox::mojom::PageHandler*>(handler_)->AddTabContext(
@@ -4212,6 +4239,13 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionHandlerBrowserTest,
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto client_message = wrapper.As<lens::ClientToSearchMessage>();
         ASSERT_TRUE(client_message.has_value());
+        ASSERT_TRUE(client_message->has_on_context_library_state_changed());
+        EXPECT_EQ(
+            client_message->on_context_library_state_changed().tab_count(), 1);
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto client_message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(client_message.has_value());
         ASSERT_TRUE(client_message->has_on_context_state_changed());
         EXPECT_EQ(client_message->on_context_state_changed().context_state(),
                   lens::ClientToSearchMessage::OnContextStateChanged::
@@ -4241,6 +4275,13 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionHandlerBrowserTest,
             client_message->inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
         EXPECT_FALSE(client_message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto client_message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(client_message.has_value());
+        ASSERT_TRUE(client_message->has_on_context_library_state_changed());
+        EXPECT_EQ(
+            client_message->on_context_library_state_changed().tab_count(), 0);
       })
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto client_message = wrapper.As<lens::ClientToSearchMessage>();
@@ -5601,6 +5642,12 @@ IN_PROC_BROWSER_TEST_F(
             message->inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
         EXPECT_TRUE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
         mount_run_loop.Quit();
       });
   SendUpdateThreadContextLibrary(library);
@@ -5670,6 +5717,12 @@ IN_PROC_BROWSER_TEST_F(
             message->inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
         EXPECT_TRUE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
         mount_run_loop.Quit();
       });
 
@@ -5840,14 +5893,17 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionHandlerBrowserTest,
   contextual_search::FileInfo file_info;
   file_info.file_token = base::UnguessableToken::Create();
   AttachActiveTab(file_info.file_token);
-  ASSERT_EQ(dispatched_messages.size(), 2u);
+  ASSERT_EQ(dispatched_messages.size(), 3u);
   ASSERT_TRUE(dispatched_messages[0].has_inject_chrome_input());
   EXPECT_EQ(dispatched_messages[0].inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
   EXPECT_TRUE(dispatched_messages[0].inject_chrome_input().is_active());
-  ASSERT_TRUE(dispatched_messages[1].has_on_context_state_changed());
+  ASSERT_TRUE(dispatched_messages[1].has_on_context_library_state_changed());
   EXPECT_EQ(
-      dispatched_messages[1].on_context_state_changed().context_state(),
+      dispatched_messages[1].on_context_library_state_changed().tab_count(), 1);
+  ASSERT_TRUE(dispatched_messages[2].has_on_context_state_changed());
+  EXPECT_EQ(
+      dispatched_messages[2].on_context_state_changed().context_state(),
       lens::ClientToSearchMessage::OnContextStateChanged::CONTEXT_STATE_READY);
   dispatched_messages.clear();
 
@@ -5898,7 +5954,7 @@ IN_PROC_BROWSER_TEST_F(
   int32_t tab_id = active_tab->GetHandle().raw_value();
 
   // 1. Adding a tab emits CONTEXT_LIBRARY mount followed by
-  // CONTEXT_STATE_UPLOADING.
+  // OnContextLibraryStateChanged(1) and CONTEXT_STATE_UPLOADING.
   base::RunLoop add_run_loop;
   base::UnguessableToken token;
   EXPECT_CALL(mock_page_, PostSearchMessage(_))
@@ -5910,6 +5966,12 @@ IN_PROC_BROWSER_TEST_F(
             message->inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
         EXPECT_TRUE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
       })
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
@@ -6022,6 +6084,12 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionHandlerBrowserTest,
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
         ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
         ASSERT_TRUE(message->has_on_context_state_changed());
         EXPECT_EQ(message->on_context_state_changed().context_state(),
                   lens::ClientToSearchMessage::OnContextStateChanged::
@@ -6041,6 +6109,12 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionHandlerBrowserTest,
         ASSERT_TRUE(message.has_value());
         ASSERT_TRUE(message->has_inject_chrome_input());
         EXPECT_FALSE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 0);
       })
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
@@ -6093,6 +6167,12 @@ IN_PROC_BROWSER_TEST_F(
         auto message = wrapper.As<lens::ClientToSearchMessage>();
         ASSERT_TRUE(message.has_value());
         EXPECT_TRUE(message->has_inject_chrome_input());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
       })
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
@@ -6206,6 +6286,12 @@ IN_PROC_BROWSER_TEST_F(
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
         ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
         ASSERT_TRUE(message->has_on_context_state_changed());
         EXPECT_EQ(message->on_context_state_changed().context_state(),
                   lens::ClientToSearchMessage::OnContextStateChanged::
@@ -6291,6 +6377,12 @@ IN_PROC_BROWSER_TEST_F(
             message->inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
         EXPECT_TRUE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
       })
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
@@ -6678,6 +6770,12 @@ IN_PROC_BROWSER_TEST_F(
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
         ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
         ASSERT_TRUE(message->has_on_context_state_changed());
         EXPECT_EQ(message->on_context_state_changed().context_state(),
                   lens::ClientToSearchMessage::OnContextStateChanged::
@@ -6690,12 +6788,25 @@ IN_PROC_BROWSER_TEST_F(
   mock_session_handle_->AddPendingDelayedTab(123, GURL("https://example.com"),
                                              "Example");
   context_library_run_loop.Run();
+  testing::Mock::VerifyAndClearExpectations(&mock_page_);
+
+  base::RunLoop restored_run_loop;
+  EXPECT_CALL(mock_page_, PostSearchMessage(_))
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 2);
+        restored_run_loop.Quit();
+      });
 
   contextual_search::TabInfo restored_tab;
   restored_tab.tab_id = 456;
   restored_tab.url = GURL("https://example.com/restored");
   restored_tab.title = "Restored";
   mock_session_handle_->SetRestoredTabs({restored_tab});
+  restored_run_loop.Run();
+  testing::Mock::VerifyAndClearExpectations(&mock_page_);
   auto* user_data =
       ContextualTasksWebContentsUserData::FromWebContents(web_contents_);
   ASSERT_NE(user_data, nullptr);
@@ -6705,7 +6816,8 @@ IN_PROC_BROWSER_TEST_F(
   // Step 2: AIM sends OnPageChanged (e.g. on soft navigation to a new
   // thread or zero state). Chrome clears the Lens crop, closes Lens, clears
   // selected tabs, and emits unmount (LENS_CHIP, is_active=false), context
-  // library unmount (CONTEXT_LIBRARY, is_active=false) + CONTEXT_STATE_NONE.
+  // library unmount (CONTEXT_LIBRARY, is_active=false) +
+  // OnContextLibraryStateChanged(0) + CONTEXT_STATE_NONE.
   EXPECT_CALL(*mock_lens_controller_, lens_overlay_controller())
       .WillRepeatedly(Return(mock_lens_overlay_controller_.get()));
   EXPECT_CALL(*mock_lens_overlay_controller_, ClearRegionSelection()).Times(1);
@@ -6743,6 +6855,12 @@ IN_PROC_BROWSER_TEST_F(
             message->inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
         EXPECT_FALSE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 0);
       })
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
@@ -6822,9 +6940,9 @@ IN_PROC_BROWSER_TEST_F(
   ON_CALL(*mock_session_handle_, search_session_id())
       .WillByDefault(Return("test_suggest_session"));
 
-  // 1. Adding an explicit tab starts uploading: emits CONTEXT_LIBRARY mount
-  // and CONTEXT_STATE_UPLOADING, but does not emit OnSuggestInputsChanged while
-  // the upload is still in flight.
+  // 1. Adding an explicit tab starts uploading: emits CONTEXT_LIBRARY mount,
+  // OnContextLibraryStateChanged(1), and CONTEXT_STATE_UPLOADING, but does not
+  // emit OnSuggestInputsChanged while the upload is still in flight.
   base::RunLoop add_run_loop;
   base::UnguessableToken token1;
   EXPECT_CALL(mock_page_, PostSearchMessage(_))
@@ -6836,6 +6954,12 @@ IN_PROC_BROWSER_TEST_F(
             message->inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
         EXPECT_TRUE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
       })
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
@@ -6910,7 +7034,8 @@ IN_PROC_BROWSER_TEST_F(
   ready_run_loop.Run();
 
   // 3. Deleting the tab context emits CONTEXT_LIBRARY unmount,
-  // CONTEXT_STATE_NONE, and OnSuggestInputsChanged with empty added_contexts.
+  // OnContextLibraryStateChanged(0), CONTEXT_STATE_NONE, and
+  // OnSuggestInputsChanged with empty added_contexts.
   base::RunLoop delete_run_loop;
   EXPECT_CALL(mock_page_, PostSearchMessage(_))
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
@@ -6918,6 +7043,12 @@ IN_PROC_BROWSER_TEST_F(
         ASSERT_TRUE(message.has_value());
         ASSERT_TRUE(message->has_inject_chrome_input());
         EXPECT_FALSE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 0);
       })
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
@@ -6949,6 +7080,12 @@ IN_PROC_BROWSER_TEST_F(
         auto message = wrapper.As<lens::ClientToSearchMessage>();
         ASSERT_TRUE(message.has_value());
         EXPECT_TRUE(message->has_inject_chrome_input());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
       })
       .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
@@ -7101,22 +7238,25 @@ IN_PROC_BROWSER_TEST_F(
   std::vector<uint8_t> resp_bytes(resp_str.begin(), resp_str.end());
 
   EXPECT_TRUE(user_data->OnSearchMessageReceived(resp_bytes));
-  ASSERT_EQ(dispatched_messages.size(), 4u);
+  ASSERT_EQ(dispatched_messages.size(), 5u);
   EXPECT_TRUE(dispatched_messages[0].has_inject_chrome_input());
   EXPECT_EQ(dispatched_messages[0].inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
   EXPECT_TRUE(dispatched_messages[0].inject_chrome_input().is_active());
-  ASSERT_TRUE(dispatched_messages[1].has_on_context_state_changed());
-  EXPECT_EQ(dispatched_messages[1].on_context_state_changed().context_state(),
+  ASSERT_TRUE(dispatched_messages[1].has_on_context_library_state_changed());
+  EXPECT_EQ(
+      dispatched_messages[1].on_context_library_state_changed().tab_count(), 1);
+  ASSERT_TRUE(dispatched_messages[2].has_on_context_state_changed());
+  EXPECT_EQ(dispatched_messages[2].on_context_state_changed().context_state(),
             lens::ClientToSearchMessage::OnContextStateChanged::
                 CONTEXT_STATE_UPLOADING);
-  ASSERT_TRUE(dispatched_messages[2].has_on_context_state_changed());
+  ASSERT_TRUE(dispatched_messages[3].has_on_context_state_changed());
   EXPECT_EQ(
-      dispatched_messages[2].on_context_state_changed().context_state(),
+      dispatched_messages[3].on_context_state_changed().context_state(),
       lens::ClientToSearchMessage::OnContextStateChanged::CONTEXT_STATE_READY);
-  ASSERT_TRUE(dispatched_messages[3].has_on_suggest_inputs_changed());
+  ASSERT_TRUE(dispatched_messages[4].has_on_suggest_inputs_changed());
   const auto& suggest_inputs =
-      dispatched_messages[3].on_suggest_inputs_changed();
+      dispatched_messages[4].on_suggest_inputs_changed();
   ASSERT_EQ(suggest_inputs.added_contexts_size(), 1);
   EXPECT_EQ(suggest_inputs.added_contexts(0).search_session_id(),
             "zero_iframe_suggest_session");
@@ -7432,6 +7572,13 @@ IN_PROC_BROWSER_TEST_F(
               lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
           EXPECT_EQ(message->inject_chrome_input().is_active(), active);
         })
+        .WillOnce([active](mojo_base::ProtoWrapper wrapper) {
+          auto message = wrapper.As<lens::ClientToSearchMessage>();
+          ASSERT_TRUE(message.has_value());
+          ASSERT_TRUE(message->has_on_context_library_state_changed());
+          EXPECT_EQ(message->on_context_library_state_changed().tab_count(),
+                    active ? 1 : 0);
+        })
         .WillOnce([active, &loop](mojo_base::ProtoWrapper wrapper) {
           auto message = wrapper.As<lens::ClientToSearchMessage>();
           ASSERT_TRUE(message.has_value());
@@ -7516,6 +7663,12 @@ IN_PROC_BROWSER_TEST_F(
             message->inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
         EXPECT_FALSE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 0);
       })
       .WillOnce([&unmount_loop](mojo_base::ProtoWrapper wrapper) {
         auto message = wrapper.As<lens::ClientToSearchMessage>();
@@ -7908,6 +8061,12 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionHandlerBrowserTest,
             message->inject_chrome_input().input_type(),
             lens::ClientToSearchMessage::InjectChromeInput::CONTEXT_LIBRARY);
         EXPECT_TRUE(message->inject_chrome_input().is_active());
+      })
+      .WillOnce([&](mojo_base::ProtoWrapper wrapper) {
+        auto message = wrapper.As<lens::ClientToSearchMessage>();
+        ASSERT_TRUE(message.has_value());
+        ASSERT_TRUE(message->has_on_context_library_state_changed());
+        EXPECT_EQ(message->on_context_library_state_changed().tab_count(), 1);
         handshake_run_loop.Quit();
       });
 
@@ -8583,6 +8742,10 @@ class ContextualTasksExtensionHandlerPageEligibilityBrowserTest
  private:
   std::unique_ptr<net::test_server::HttpResponse> HandleTestRequest(
       const net::test_server::HttpRequest& request) {
+    if (request.relative_url == "/conditional-pending") {
+      return std::make_unique<net::test_server::HungAfterHeadersHttpResponse>(
+          base::StringPairs{{"Content-Type", "text/html"}});
+    }
     auto response = std::make_unique<net::test_server::BasicHttpResponse>();
     response->set_code(net::HTTP_OK);
     response->set_content_type("text/html");
@@ -8782,6 +8945,62 @@ IN_PROC_BROWSER_TEST_F(
 
 IN_PROC_BROWSER_TEST_F(
     ContextualTasksExtensionHandlerPageEligibilityBrowserTest,
+    UpdatesTabPickerAndTabContextOnBackgroundDynamicMetaTagChange) {
+  const GURL public_url = embedded_test_server()->GetURL("/conditional-public");
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), public_url,
+      ui::mojom::WindowOpenDisposition::kNewBackgroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  auto* tab_list = TabListInterface::From(browser());
+  ASSERT_EQ(tab_list->GetTabCount(), 2);
+  tabs::TabInterface* background_tab = tab_list->GetTab(1);
+  ASSERT_NE(background_tab, nullptr);
+  ASSERT_NE(tab_list->GetActiveTab(), background_tab);
+  WaitForTabEligibility(
+      background_tab,
+      optimization_guide::PageContextEligibilityStatus::kEligible);
+  ASSERT_EQ(FetchRecentTabs().size(), 1u);
+
+  // Dynamically flip `<meta name="sensitivity">` to `"restricted"` on the
+  // inactive background tab and verify eligibility, `OnTabContextUpdated()`,
+  // and `TAB_PICKER` (`false`) update while the tab stays in the background.
+  bool saw_tab_picker_hidden = false;
+  EXPECT_CALL(mock_page_, PostSearchMessage(_))
+      .WillRepeatedly([&](mojo_base::ProtoWrapper wrapper) {
+        auto msg = wrapper.As<lens::ClientToSearchMessage>();
+        if (msg.has_value() && msg->has_inject_chrome_input() &&
+            msg->inject_chrome_input().input_type() ==
+                lens::ClientToSearchMessage::InjectChromeInput::TAB_PICKER &&
+            !msg->inject_chrome_input().is_active()) {
+          saw_tab_picker_hidden = true;
+        }
+      });
+  base::RunLoop context_updated_loop;
+  EXPECT_CALL(mock_page_, OnTabContextUpdated(_, _, _))
+      .WillOnce([&context_updated_loop](
+                    std::vector<searchbox::mojom::TabInfoPtr> /*tabs*/,
+                    const std::vector<int32_t>& /*submitted_tab_ids*/,
+                    mojom::SmartTabSharingStatePtr /*sts*/) {
+        context_updated_loop.Quit();
+      });
+
+  ASSERT_TRUE(content::ExecJs(
+      background_tab->GetContents(),
+      "document.querySelector('meta[name=\"sensitivity\"]').content = "
+      "'restricted';"));
+  context_updated_loop.Run();
+  mock_page_.FlushForTesting();
+  EXPECT_EQ(tabs::PageContextEligibilityHelper::From(background_tab)
+                ->IsPageContextEligible(),
+            optimization_guide::PageContextEligibilityStatus::kNotEligible);
+  EXPECT_TRUE(saw_tab_picker_hidden);
+  EXPECT_TRUE(FetchRecentTabs().empty());
+  testing::Mock::VerifyAndClearExpectations(&mock_page_);
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksExtensionHandlerPageEligibilityBrowserTest,
     GetRecentTabs_IncludesAttachedIneligibleTabUntilDeselected) {
   const GURL ineligible_url = embedded_test_server()->GetURL("/ineligible-doc");
   ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
@@ -8895,17 +9114,24 @@ IN_PROC_BROWSER_TEST_F(
 
   auto* unknown_helper = tabs::PageContextEligibilityHelper::From(unknown_tab);
   ASSERT_NE(unknown_helper, nullptr);
-  // Simulate a new primary page commit on the background tab so the helper
-  // resets its cached status to `kUnknown` while async eligibility loading is
-  // still pending on the task runner.
-  static_cast<content::WebContentsObserver*>(unknown_helper)
-      ->PrimaryPageChanged(unknown_tab->GetContents()->GetPrimaryPage());
+  // Navigate the background tab to a conditional `<meta>`-tag page whose body
+  // hangs after headers so the navigation commits and resets current
+  // eligibility to `kUnknown` while `DOMContentLoaded` metadata is pending.
+  const GURL pending_url =
+      embedded_test_server()->GetURL("/conditional-pending");
+  content::TestNavigationObserver nav_observer(unknown_tab->GetContents());
+  unknown_tab->GetContents()->GetController().LoadURL(
+      pending_url, content::Referrer(), ui::PAGE_TRANSITION_TYPED,
+      std::string());
+  nav_observer.WaitForNavigationFinished();
   EXPECT_EQ(unknown_helper->IsPageContextEligible(),
             optimization_guide::PageContextEligibilityStatus::kUnknown);
+  EXPECT_EQ(unknown_helper->GetLastKnownPageContextEligibility(),
+            optimization_guide::PageContextEligibilityStatus::kEligible);
 
   std::vector<searchbox::mojom::TabInfoPtr> tabs = FetchRecentTabs();
   ASSERT_EQ(tabs.size(), 1u);
-  EXPECT_EQ(tabs[0]->url, unknown_url);
+  EXPECT_EQ(tabs[0]->url, pending_url);
 }
 
 class ContextualTasksExtensionHandlerDogfoodFeedbackBrowserTest

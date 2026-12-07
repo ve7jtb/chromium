@@ -7,7 +7,6 @@
 #include <memory>
 #include <utility>
 
-#include "ash/constants/ash_features.h"
 #include "ash/constants/ash_pref_names.h"
 #include "ash/constants/ash_switches.h"
 #include "ash/public/cpp/keyboard/keyboard_controller.h"
@@ -23,7 +22,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/scoped_chromeos_version_info.h"
-#include "base/test/scoped_feature_list.h"
+#include "base/test/scoped_command_line.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "build/config/chromebox_for_meetings/buildflags.h"
@@ -68,6 +67,7 @@
 #include "chromeos/ash/components/browser_context_helper/browser_context_types.h"
 #include "chromeos/ash/components/dbus/biod/biod_client.h"
 #include "chromeos/ash/components/dbus/dbus_thread_manager.h"
+#include "chromeos/ash/components/dbus/device_management/install_attributes_client.h"
 #include "chromeos/ash/components/dbus/dlcservice/dlcservice_client.h"
 #include "chromeos/ash/components/dbus/oobe_config/fake_oobe_configuration_client.h"
 #include "chromeos/ash/components/dbus/oobe_config/oobe_configuration_client.h"
@@ -323,10 +323,10 @@ class WizardControllerTestBase : public ::testing::Test {
 
     test_context_factories_ = std::make_unique<ui::TestContextFactories>(
         /*enable_pixel_output=*/false);
-    ash_test_helper_ = std::make_unique<AshTestHelper>(
-        test_context_factories_->GetContextFactory());
+    ash_test_helper_ = std::make_unique<AshTestHelper>();
     ash_test_helper_->SetUp(
-        {.local_state = TestingBrowserProcess::GetGlobal()->local_state()});
+        {.local_state = TestingBrowserProcess::GetGlobal()->local_state(),
+         .context_factory = test_context_factories_->GetContextFactory()});
 
     // Initialize TimezoneResolverManager here because it depends on
     // SystemLocationProvider, which is initialized in AshTestHelper::SetUp.
@@ -589,7 +589,8 @@ class WizardControllerTest : public WizardControllerTestBase {
   void SetOobeConfiguration(const std::string& config) {
     static_cast<FakeOobeConfigurationClient*>(OobeConfigurationClient::Get())
         ->SetConfiguration(config);
-    OobeConfiguration::Get()->CheckConfiguration();
+    OobeConfiguration::Get()->CheckConfiguration(
+        /*is_device_registered=*/false);
   }
 
   template <typename... Args>
@@ -834,17 +835,11 @@ TEST_F(WizardControllerAfterRollbackTest, ImportNetworkConfigAfterRollback) {
   const base::Value& network = (*network_list)[0];
   ASSERT_TRUE(network.is_dict());
 
-  const std::string* guid = network.GetDict().FindString("GUID");
-  ASSERT_TRUE(guid);
-  EXPECT_EQ(*guid, "wpa-psk-network-guid");
+  EXPECT_EQ(network.GetDict().FindStr("GUID"), "wpa-psk-network-guid");
 }
 
 class WizardControllerDeviceMigrationTest : public WizardControllerTest {
  public:
-  WizardControllerDeviceMigrationTest() {
-    feature_list_.InitAndEnableFeature(ash::features::kDeviceMoveConfigSave);
-  }
-
   void SetUp() override {
     WizardControllerTest::SetUp();
     rollback_network_config::OverrideInProcessInstanceForTesting(
@@ -879,8 +874,6 @@ class WizardControllerDeviceMigrationTest : public WizardControllerTest {
        \"Passphrase\": \"wpa-psk-network-passphrase\"
     }}]}"
   })";
-
-  base::test::ScopedFeatureList feature_list_;
 };
 
 #if !BUILDFLAG(PLATFORM_CFM)

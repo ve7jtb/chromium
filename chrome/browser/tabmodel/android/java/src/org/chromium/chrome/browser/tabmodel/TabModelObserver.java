@@ -10,6 +10,7 @@ import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
+import org.chromium.chrome.browser.tabmodel.undo.UndoClosureCallback;
 import org.chromium.components.split_tabs.SplitTabId;
 import org.chromium.components.split_tabs.SplitTabVisualData;
 
@@ -234,8 +235,8 @@ public interface TabModelObserver {
      * when the tabs associated with a particular closure commit to closing.
      *
      * <p>TODO(crbug.com/557182836): Remove this overload once observers migrate to {@link
-     * #onFinishingMultipleTabClosure(List, boolean, int, Runnable, boolean, boolean)} and {@link
-     * #onTabCloseCommitted}.
+     * #onFinishingMultipleTabClosure(List, boolean, int, UndoClosureCallback, boolean, boolean)}
+     * and {@link #onTabCloseCommitted}.
      *
      * @param tabs The list of {@link Tab} that were closed.
      * @param canRestore Whether the closed tabs can be restored to the TabRestoreService.
@@ -254,8 +255,9 @@ public interface TabModelObserver {
      * @param canRestore Whether the closed tabs can be restored to the TabRestoreService.
      * @param closingSource The tab closing source, e.g. the tablet tab strip, or {@link
      *     TabClosingSource#UNKNOWN} if not known when the closure is finalized.
-     * @param undoRunnable The runnable supplied with the closure to run if it is undone, or null if
-     *     none was supplied or it is not known when the closure is finalized.
+     * @param undoCallback The {@link UndoClosureCallback} supplied with the closure to run if it is
+     *     undone (receiving a mapping from pre-close tab IDs to restored tab IDs), or null if none
+     *     was supplied or it is not known when the closure is finalized.
      * @param isAllTabs Whether the closure was a close-all; false if not known when the closure is
      *     finalized.
      * @param isUndoable Whether the closure is undoable and is being finalized while {@code tabs}
@@ -265,7 +267,7 @@ public interface TabModelObserver {
             List<Tab> tabs,
             boolean canRestore,
             @TabClosingSource int closingSource,
-            @Nullable Runnable undoRunnable,
+            @Nullable UndoClosureCallback undoCallback,
             boolean isAllTabs,
             boolean isUndoable) {
         onFinishingMultipleTabClosure(tabs, canRestore);
@@ -287,11 +289,30 @@ public interface TabModelObserver {
     /**
      * Called when a Split View is removed from the {@link TabModel}.
      *
+     * <p>When removal is triggered by closing or removing one or more of the Split View's tabs,
+     * this is invoked before {@link #didRemoveTabForClosure(Tab)} or {@link #tabRemoved(Tab)},
+     * after the removed tab(s) have already been detached from the {@link TabModel} (though they
+     * have not yet been destroyed).
+     *
      * @param splitId The {@link SplitTabId} of the removed Split View.
      * @param tabs The {@link Tab}s that belonged to the Split View, ordered by their pane position
-     *     prior to removal (matching their contiguous index order in the {@link TabModel}).
+     *     prior to removal (matching their prior contiguous index order in the {@link TabModel}).
      */
     default void onSplitTabRemoved(SplitTabId splitId, List<Tab> tabs) {}
+
+    /**
+     * Called when the visual data of a Split View in the {@link TabModel} changes.
+     *
+     * <p>Observers must not mutate Split Views in this method.
+     *
+     * @param splitId The {@link SplitTabId} of the Split View whose visual data changed.
+     * @param oldVisualData The {@link SplitTabVisualData} before the change.
+     * @param newVisualData The {@link SplitTabVisualData} after the change.
+     */
+    default void onSplitTabVisualsChanged(
+            SplitTabId splitId,
+            SplitTabVisualData oldVisualData,
+            SplitTabVisualData newVisualData) {}
 
     // Misc
 

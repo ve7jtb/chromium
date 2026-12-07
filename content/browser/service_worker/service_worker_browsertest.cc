@@ -42,9 +42,7 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
-#include "base/test/scoped_run_loop_timeout.h"
 #include "base/test/test_future.h"
-#include "base/test/test_timeouts.h"
 #include "base/test/with_feature_override.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
@@ -119,6 +117,7 @@
 #include "content/test/mock_commit_deferring_condition.h"
 #include "media/media_buildflags.h"
 #include "net/base/features.h"
+#include "net/base/host_port_pair.h"
 #include "net/base/test_completion_callback.h"
 #include "net/base/url_util.h"
 #include "net/cert/cert_status_flags.h"
@@ -134,6 +133,7 @@
 #include "net/test/embedded_test_server/http_response.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/network/public/cpp/features.h"
+#include "services/network/public/cpp/network_switches.h"
 #include "services/network/public/cpp/parsed_headers.h"
 #include "services/network/public/mojom/fetch_api.mojom.h"
 #include "services/network/public/mojom/service_worker_router_info.mojom-shared.h"
@@ -4425,6 +4425,7 @@ class TestDedicatedWorkerFactoryClient
   bool has_service_worker_container() const {
     return has_service_worker_container_;
   }
+  bool has_controller() const { return has_controller_; }
 
   // blink::mojom::DedicatedWorkerHostFactoryClient:
   void OnWorkerHostCreated(
@@ -4455,6 +4456,8 @@ class TestDedicatedWorkerFactoryClient
       const std::optional<url::Origin>& updated_origin) override {
     load_started_ = true;
     has_service_worker_container_ = !service_worker_container_info.is_null();
+    has_controller_ =
+        controller_info && controller_info->remote_controller.is_valid();
     if (main_script_load_params && main_script_load_params->response_head) {
       has_side_data_writer_ = main_script_load_params->response_head
                                   ->cache_storage_side_data_writer.is_valid();
@@ -4473,6 +4476,7 @@ class TestDedicatedWorkerFactoryClient
   bool load_failed_ = false;
   bool has_side_data_writer_ = false;
   bool has_service_worker_container_ = false;
+  bool has_controller_ = false;
   mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker>
       browser_interface_broker_;
   mojo::PendingRemote<blink::mojom::DedicatedWorkerHost> host_;
@@ -4512,7 +4516,8 @@ IN_PROC_BROWSER_TEST_F(
         factory->CreateWorkerHostAndStartScriptLoad(
             blink::DedicatedWorkerToken(), script_url,
             network::mojom::CredentialsMode::kSameOrigin, std::move(settings),
-            mojo::NullRemote(), client.BindNewPipeAndPassRemote());
+            mojo::NullRemote(), client.BindNewPipeAndPassRemote(),
+            /*allow_parameter=*/{});
         client.WaitUntilFinished();
       };
 
@@ -4558,6 +4563,339 @@ IN_PROC_BROWSER_TEST_F(
   // receives a ServiceWorker container or a `CacheStorageSideDataWriter`.
   EXPECT_FALSE(sandboxed_client.load_started());
   EXPECT_TRUE(sandboxed_client.load_failed());
+}
+
+class ServiceWorkerV8CodeCacheCrossOriginWorkerTest
+    : public ServiceWorkerV8CodeCacheForCacheStorageTest {
+ public:
+  void SetUpOnMainThread() override {
+    host_resolver()->AddRule("*", "127.0.0.1");
+    ServiceWorkerV8CodeCacheForCacheStorageTest::SetUpOnMainThread();
+  }
+};
+
+// Verify that a frame on a same-site sibling origin (`b.a.test`) cannot
+// intercept or receive ServiceWorker capabilities or cached responses from an
+// origin-isolated sibling origin (`a.a.test`) via direct dedicated worker
+// script loads or HTTP / ServiceWorker 302 redirects, while same-origin
+// redirects and `data:` workers continue to succeed.
+IN_PROC_BROWSER_TEST_F(ServiceWorkerV8CodeCacheCrossOriginWorkerTest,
+                       CrossOriginWorkerScriptNotInterceptedByServiceWorker) {
+  net::EmbeddedTestServer https_server(net::EmbeddedTestServer::TYPE_HTTPS);
+  https_server.SetSSLConfig(net::EmbeddedTestServer::CERT_TEST_NAMES);
+  https_server.RegisterRequestHandler(base::BindRepeating(
+      [](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        const auto host_it = request.headers.find("Host");
+        const std::string host =
+            host_it != request.headers.end() ? host_it->second : std::string();
+        const bool is_isolated_origin = base::StartsWith(host, "a.a.test");
+
+        auto add_isolation_headers =
+            [&](net::test_server::BasicHttpResponse& response) {
+              if (is_isolated_origin) {
+                response.AddCustomHeader("Cross-Origin-Opener-Policy",
+                                         "same-origin");
+                response.AddCustomHeader("Cross-Origin-Embedder-Policy",
+                                         "require-corp");
+                response.AddCustomHeader("Origin-Agent-Cluster", "?1");
+                response.AddCustomHeader("Cross-Origin-Resource-Policy",
+                                         "same-origin");
+              }
+            };
+
+        if (request.relative_url == "/isolated/page.html" ||
+            request.relative_url == "/sibling/page.html") {
+          auto response =
+              std::make_unique<net::test_server::BasicHttpResponse>();
+          response->set_code(net::HTTP_OK);
+          response->set_content_type("text/html");
+          response->set_content("<!doctype html><title>ready</title>");
+          add_isolation_headers(*response);
+          return response;
+        }
+        if (request.relative_url == "/isolated/sw.js") {
+          auto response =
+              std::make_unique<net::test_server::BasicHttpResponse>();
+          response->set_code(net::HTTP_OK);
+          response->set_content_type("text/javascript");
+          response->set_content(R"(
+            const CACHE = 'app-v1';
+            let interceptedCount = 0;
+            self.addEventListener('install', e => {
+              e.waitUntil(
+                  caches.open(CACHE)
+                      .then(c => c.addAll(['/isolated/cached_worker.js']))
+                      .then(() => self.skipWaiting()));
+            });
+            self.addEventListener('activate', e => {
+              e.waitUntil(self.clients.claim());
+            });
+            self.addEventListener('fetch', e => {
+              if (new URL(e.request.url).pathname === '/isolated/count') {
+                e.respondWith(new Response(String(interceptedCount)));
+                return;
+              }
+              interceptedCount++;
+              e.respondWith(
+                  caches.match(e.request).then(r => r || fetch(e.request)));
+            });
+          )");
+          add_isolation_headers(*response);
+          return response;
+        }
+        if (request.relative_url == "/isolated/cached_worker.js") {
+          auto response =
+              std::make_unique<net::test_server::BasicHttpResponse>();
+          response->set_code(net::HTTP_OK);
+          response->set_content_type("text/javascript");
+          response->set_content("self.postMessage('ok');");
+          add_isolation_headers(*response);
+          return response;
+        }
+        if (request.relative_url == "/sibling/local_worker.js") {
+          auto response =
+              std::make_unique<net::test_server::BasicHttpResponse>();
+          response->set_code(net::HTTP_OK);
+          response->set_content_type("text/javascript");
+          response->set_content(R"(
+            if ('postMessage' in self) {
+              self.postMessage('same_origin_ok');
+            }
+            self.onconnect = e => e.ports[0].postMessage('same_origin_ok');
+          )");
+          return response;
+        }
+        if (base::StartsWith(request.relative_url, "/sibling/sw.js")) {
+          auto response =
+              std::make_unique<net::test_server::BasicHttpResponse>();
+          response->set_code(net::HTTP_OK);
+          response->set_content_type("text/javascript");
+          response->set_content(R"(
+            const target = new URL(location.href).searchParams.get('target');
+            self.addEventListener('install', () => self.skipWaiting());
+            self.addEventListener('activate', e => {
+              e.waitUntil(self.clients.claim());
+            });
+            self.addEventListener('fetch', e => {
+              const reqPath = new URL(e.request.url).pathname;
+              if (reqPath === '/sibling/sw_cross_redirect.js') {
+                e.respondWith(Response.redirect(target, 302));
+              } else if (reqPath === '/sibling/sw_same_redirect.js') {
+                e.respondWith(
+                    Response.redirect('/sibling/local_worker.js', 302));
+              }
+            });
+          )");
+          return response;
+        }
+        if (base::StartsWith(request.relative_url, "/redirect?target=")) {
+          auto response =
+              std::make_unique<net::test_server::BasicHttpResponse>();
+          response->set_code(net::HTTP_FOUND);
+          response->AddCustomHeader(
+              "Location",
+              request.relative_url.substr(strlen("/redirect?target=")));
+          add_isolation_headers(*response);
+          return response;
+        }
+        return nullptr;
+      }));
+  ASSERT_TRUE(https_server.Start());
+
+  const GURL isolated_page_url =
+      https_server.GetURL("a.a.test", "/isolated/page.html");
+  const GURL isolated_script_url =
+      https_server.GetURL("a.a.test", "/isolated/cached_worker.js");
+  const GURL sibling_page_url =
+      https_server.GetURL("b.a.test", "/sibling/page.html");
+
+  // 1. Navigate to `a.a.test` and activate its cache-first Service Worker.
+  ASSERT_TRUE(NavigateToURL(shell(), isolated_page_url));
+  auto* isolated_rfh = static_cast<RenderFrameHostImpl*>(
+      shell()->web_contents()->GetPrimaryMainFrame());
+  ASSERT_EQ(true, EvalJs(isolated_rfh, "self.crossOriginIsolated"));
+  ASSERT_EQ("activated", EvalJs(isolated_rfh, R"(
+    (async () => {
+      const reg = await navigator.serviceWorker.register('/isolated/sw.js');
+      const sw = reg.installing || reg.waiting || reg.active;
+      if (sw.state !== 'activated') {
+        await new Promise(resolve => {
+          sw.addEventListener('statechange', () => {
+            if (sw.state === 'activated') resolve();
+          });
+        });
+      }
+      return sw.state;
+    })()
+  )"));
+
+  // Open `b.a.test` in a second shell and verify the two same-site origins run
+  // in distinct renderer processes.
+  Shell* sibling_shell = CreateBrowser();
+  ASSERT_TRUE(NavigateToURL(sibling_shell, sibling_page_url));
+  auto* sibling_rfh = static_cast<RenderFrameHostImpl*>(
+      sibling_shell->web_contents()->GetPrimaryMainFrame());
+  ASSERT_NE(isolated_rfh->GetProcess(), sibling_rfh->GetProcess());
+  ASSERT_FALSE(isolated_rfh->GetLastCommittedOrigin().IsSameOriginWith(
+      sibling_rfh->GetLastCommittedOrigin()));
+  ASSERT_EQ(net::SchemefulSite(isolated_rfh->GetLastCommittedOrigin()),
+            net::SchemefulSite(sibling_rfh->GetLastCommittedOrigin()));
+
+  auto start_worker_load =
+      [](RenderFrameHostImpl* rfh, const GURL& target_url,
+         TestDedicatedWorkerFactoryClient& client,
+         mojo::Remote<blink::mojom::DedicatedWorkerHostFactory>& factory) {
+        rfh->CreateDedicatedWorkerHostFactory(
+            factory.BindNewPipeAndPassReceiver());
+        auto settings = blink::mojom::FetchClientSettingsObject::New();
+        settings->policy_container_policies =
+            blink::mojom::PolicyContainerPolicies::New();
+        settings->outgoing_referrer = rfh->GetLastCommittedURL();
+        factory->CreateWorkerHostAndStartScriptLoad(
+            blink::DedicatedWorkerToken(), target_url,
+            network::mojom::CredentialsMode::kSameOrigin, std::move(settings),
+            mojo::NullRemote(), client.BindNewPipeAndPassRemote(),
+            /*allow_parameter=*/{});
+        client.WaitUntilFinished();
+      };
+
+  // 2. Positive check: `a.a.test` loading its own cached worker script, a
+  // same-origin redirect, and a `data:` worker all succeed.
+  {
+    mojo::Remote<blink::mojom::DedicatedWorkerHostFactory> factory;
+    TestDedicatedWorkerFactoryClient client;
+    start_worker_load(isolated_rfh, isolated_script_url, client, factory);
+    EXPECT_TRUE(client.load_started());
+    EXPECT_FALSE(client.load_failed());
+    EXPECT_TRUE(client.has_service_worker_container());
+    EXPECT_TRUE(client.has_controller());
+    EXPECT_TRUE(client.has_side_data_writer());
+  }
+  {
+    const GURL same_origin_redirect_url = https_server.GetURL(
+        "a.a.test", "/redirect?target=" + isolated_script_url.spec());
+    mojo::Remote<blink::mojom::DedicatedWorkerHostFactory> factory;
+    TestDedicatedWorkerFactoryClient client;
+    start_worker_load(isolated_rfh, same_origin_redirect_url, client, factory);
+    EXPECT_TRUE(client.load_started());
+    EXPECT_FALSE(client.load_failed());
+    EXPECT_TRUE(client.has_controller());
+  }
+  {
+    mojo::Remote<blink::mojom::DedicatedWorkerHostFactory> factory;
+    TestDedicatedWorkerFactoryClient client;
+    start_worker_load(isolated_rfh,
+                      GURL("data:text/javascript,self.postMessage('ok');"),
+                      client, factory);
+    EXPECT_TRUE(client.load_started());
+    EXPECT_FALSE(client.load_failed());
+  }
+  ASSERT_EQ("2", EvalJs(isolated_rfh,
+                        "fetch('/isolated/count').then(r => r.text())"));
+
+  // 3. Negative check (direct cross-origin URL): `b.a.test` requesting
+  // `a.a.test`'s cached worker script must fail without receiving a
+  // ServiceWorker container, controller, or side-data writer.
+  {
+    mojo::Remote<blink::mojom::DedicatedWorkerHostFactory> factory;
+    TestDedicatedWorkerFactoryClient client;
+    start_worker_load(sibling_rfh, isolated_script_url, client, factory);
+    EXPECT_FALSE(client.load_started());
+    EXPECT_TRUE(client.load_failed());
+    EXPECT_FALSE(client.has_service_worker_container());
+    EXPECT_FALSE(client.has_controller());
+    EXPECT_FALSE(client.has_side_data_writer());
+  }
+
+  // 4. Negative check (HTTP 302 cross-origin redirect): `b.a.test` requesting
+  // a same-origin URL that HTTP 302-redirects to `a.a.test`'s cached worker
+  // script must fail for both DedicatedWorker and SharedWorker.
+  const GURL cross_origin_redirect_url = https_server.GetURL(
+      "b.a.test", "/redirect?target=" + isolated_script_url.spec());
+  {
+    mojo::Remote<blink::mojom::DedicatedWorkerHostFactory> factory;
+    TestDedicatedWorkerFactoryClient client;
+    start_worker_load(sibling_rfh, cross_origin_redirect_url, client, factory);
+    EXPECT_FALSE(client.load_started());
+    EXPECT_TRUE(client.load_failed());
+    EXPECT_FALSE(client.has_service_worker_container());
+    EXPECT_FALSE(client.has_controller());
+    EXPECT_FALSE(client.has_side_data_writer());
+  }
+  if (EvalJs(sibling_rfh, "'SharedWorker' in window").ExtractBool()) {
+    EXPECT_EQ("error",
+              EvalJs(sibling_rfh, JsReplace(R"(
+      new Promise(resolve => {
+        const w = new SharedWorker($1);
+        w.onerror = () => resolve('error');
+        w.port.onmessage = e => resolve('message:' + e.data);
+      })
+    )",
+                                            cross_origin_redirect_url)));
+  }
+
+  // 5. Negative & positive check (ServiceWorker 302 redirects): a ServiceWorker
+  // on `b.a.test` can redirect worker loads same-origin, but cross-origin
+  // redirects to `a.a.test` fail for both DedicatedWorker and SharedWorker.
+  ASSERT_EQ("activated", EvalJs(sibling_rfh, JsReplace(R"(
+    (async () => {
+      const reg = await navigator.serviceWorker.register(
+          '/sibling/sw.js?target=' + encodeURIComponent($1));
+      const sw = reg.installing || reg.waiting || reg.active;
+      if (sw.state !== 'activated') {
+        await new Promise(resolve => {
+          sw.addEventListener('statechange', () => {
+            if (sw.state === 'activated') resolve();
+          });
+        });
+      }
+      if (!navigator.serviceWorker.controller) {
+        await new Promise(resolve => {
+          navigator.serviceWorker.addEventListener(
+              'controllerchange', resolve, {once: true});
+        });
+      }
+      return sw.state;
+    })()
+  )",
+                                                       isolated_script_url)));
+
+  EXPECT_EQ("same_origin_ok", EvalJs(sibling_rfh, R"(
+    new Promise(resolve => {
+      const w = new Worker('/sibling/sw_same_redirect.js');
+      w.onmessage = e => resolve(e.data);
+      w.onerror = () => resolve('error');
+    })
+  )"));
+  EXPECT_EQ("error", EvalJs(sibling_rfh, R"(
+    new Promise(resolve => {
+      const w = new Worker('/sibling/sw_cross_redirect.js');
+      w.onmessage = e => resolve(e.data);
+      w.onerror = () => resolve('error');
+    })
+  )"));
+  if (EvalJs(sibling_rfh, "'SharedWorker' in window").ExtractBool()) {
+    EXPECT_EQ("same_origin_ok", EvalJs(sibling_rfh, R"(
+      new Promise(resolve => {
+        const w = new SharedWorker('/sibling/sw_same_redirect.js');
+        w.port.onmessage = e => resolve(e.data);
+        w.onerror = () => resolve('error');
+      })
+    )"));
+    EXPECT_EQ("error", EvalJs(sibling_rfh, R"(
+      new Promise(resolve => {
+        const w = new SharedWorker('/sibling/sw_cross_redirect.js');
+        w.port.onmessage = e => resolve(e.data);
+        w.onerror = () => resolve('error');
+      })
+    )"));
+  }
+
+  // Confirm `a.a.test`'s ServiceWorker never received any fetch events from
+  // `b.a.test`'s direct or redirected worker requests.
+  EXPECT_EQ("2", EvalJs(isolated_rfh,
+                        "fetch('/isolated/count').then(r => r.text())"));
 }
 
 // ServiceWorkerDisableWebSecurityTests check the behavior when the web security
@@ -6593,24 +6931,6 @@ class ServiceWorkerStaticRouterRaceNetworkAndFetchHandlerSourceBrowserTest
     return it->second.size();
   }
 
-  void WaitForRequest(const std::string& relative_url) {
-    base::RunLoop run_loop;
-    {
-      base::AutoLock auto_lock(request_log_lock_);
-      if (request_log_.contains(relative_url)) {
-        return;
-      }
-      request_quit_closures_[relative_url] = run_loop.QuitClosure();
-    }
-
-    base::test::ScopedRunLoopTimeout timeout(
-        FROM_HERE, TestTimeouts::action_timeout());
-    run_loop.Run();
-
-    base::AutoLock auto_lock(request_log_lock_);
-    request_quit_closures_.erase(relative_url);
-  }
-
   net::EmbeddedTestServer* https_server() { return https_server_.get(); }
 
   ukm::TestAutoSetUkmRecorder& test_ukm_recorder() {
@@ -6729,19 +7049,8 @@ class ServiceWorkerStaticRouterRaceNetworkAndFetchHandlerSourceBrowserTest
         base::Unretained(this)));
   }
   void MonitorRequestHandler(const net::test_server::HttpRequest& request) {
-    base::OnceClosure quit_closure;
-    {
-      base::AutoLock auto_lock(request_log_lock_);
-      request_log_[request.relative_url].push_back(request);
-      auto it = request_quit_closures_.find(request.relative_url);
-      if (it != request_quit_closures_.end()) {
-        quit_closure = std::move(it->second);
-        request_quit_closures_.erase(it);
-      }
-    }
-    if (quit_closure) {
-      std::move(quit_closure).Run();
-    }
+    base::AutoLock auto_lock(request_log_lock_);
+    request_log_[request.relative_url].push_back(request);
   }
 
   scoped_refptr<ServiceWorkerVersion> RegisterRaceNetworkRequestServiceWorker(
@@ -6769,8 +7078,6 @@ class ServiceWorkerStaticRouterRaceNetworkAndFetchHandlerSourceBrowserTest
 
   mutable base::Lock request_log_lock_;
   std::map<std::string, std::vector<net::test_server::HttpRequest>> request_log_
-      GUARDED_BY(request_log_lock_);
-  std::map<std::string, base::OnceClosure> request_quit_closures_
       GUARDED_BY(request_log_lock_);
   std::unique_ptr<net::EmbeddedTestServer> https_server_;
   std::unique_ptr<ukm::TestAutoSetUkmRecorder> test_ukm_recorder_;
@@ -7688,22 +7995,56 @@ IN_PROC_BROWSER_TEST_P(
 IN_PROC_BROWSER_TEST_P(
     ServiceWorkerStaticRouterRaceNetworkAndFetchHandlerSourceBrowserTest,
     Subresource_FetchHandler_Wins_Redirect) {
-  SetupAndRegisterServiceWorker();
-  ReloadBlockUntilNavigationsComplete(shell(), 1);
-
+  // Hold the raced network request on the server until the fetch handler
+  // starts committing its response so ServiceWorkerSubresourceLoader does not
+  // self-delete and cancel the raced URLLoader before the request reaches
+  // EmbeddedTestServer.
   const std::string path =
-      "/service_worker/mock_response?server_redirect&server_slow&sw_respond";
+      "/service_worker/controllable_redirect?sw_deferred_stream_respond";
   const std::string path_after_redirect =
-      "/service_worker/mock_response?&server_slow&sw_respond";
+      "/service_worker/controllable_redirect_target";
+  net::test_server::ControllableHttpResponse controllable_response(
+      embedded_test_server(), path);
+
+  SetupAndRegisterServiceWorker();
+  WorkerRunningStatusObserver observer(public_context());
+  ReloadBlockUntilNavigationsComplete(shell(), 1);
+  observer.WaitUntilRunning();
+
+  ASSERT_TRUE(ExecJs(GetPrimaryMainFrame(),
+                     JsReplace("window.responsePromise = fetch($1);", path),
+                     EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  controllable_response.WaitForRequest();
+
+  // Release the fetch handler's response headers while keeping its body stream
+  // open so the subresource loader stays alive to receive the 307 redirect on
+  // the losing raced network request.
+  EXPECT_EQ("fetch-handler", EvalJs(GetPrimaryMainFrame(), R"(
+              (async () => {
+                navigator.serviceWorker.controller.postMessage(
+                    'start_deferred_response');
+                const response = await window.responsePromise;
+                window.bodyPromise = response.text();
+                return response.headers.get('X-Response-From');
+              })()
+            )"));
+
+  controllable_response.Send(
+      net::HTTP_TEMPORARY_REDIRECT, "text/plain", "", {},
+      {"Content-Length: 0", "Location: " + path_after_redirect});
+  controllable_response.Done();
 
   EXPECT_EQ("[ServiceWorkerRaceNetworkRequest] Response from the fetch handler",
-            EvalJs(GetPrimaryMainFrame(),
-                   "fetch('" + path + "').then(response => response.text())"));
-  WaitForRequest(path);
-  // The first request is deduped.
+            EvalJs(GetPrimaryMainFrame(), R"(
+              (async () => {
+                navigator.serviceWorker.controller.postMessage(
+                    'finish_deferred_response');
+                return await window.bodyPromise;
+              })()
+            )"));
+  // The raced network request reached the server once, and the redirect target
+  // was never requested because the fetch handler won the race.
   EXPECT_EQ(1, GetRequestCount(path));
-  // Fetch handler handles the second request, and respond with a cached
-  // resource. RaceNetworkRequest is not triggered.
   EXPECT_EQ(0, GetRequestCount(path_after_redirect));
 }
 
@@ -8688,7 +9029,12 @@ class ServiceWorkerStaticRouterBrowserTest : public ServiceWorkerBrowserTest {
     kRaceNetworkAndFetch,
   };
 
-  ServiceWorkerStaticRouterBrowserTest() = default;
+  ServiceWorkerStaticRouterBrowserTest() {
+    // Explicitly enable automatic worker startup because tests in this fixture
+    // assert that behavior even when field trial configs disable the feature.
+    feature_list_.InitAndEnableFeature(
+        features::kServiceWorkerStaticRouterStartServiceWorker);
+  }
   ~ServiceWorkerStaticRouterBrowserTest() override = default;
 
   void SetUpOnMainThread() override {
@@ -8876,6 +9222,7 @@ class ServiceWorkerStaticRouterBrowserTest : public ServiceWorkerBrowserTest {
     request_log_[request.relative_url].push_back(request);
   }
 
+  base::test::ScopedFeatureList feature_list_;
   std::map<std::string, std::vector<net::test_server::HttpRequest>>
       request_log_;
   scoped_refptr<ServiceWorkerVersion> active_version_;
@@ -10534,6 +10881,173 @@ IN_PROC_BROWSER_TEST_P(ServiceWorkerSyntheticResponseBrowserTest,
       static_cast<int>(ServiceWorkerMetrics::SyntheticResponseEligibility::
                            kNotEligibleByIntercepted), 1);
 }
+
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA)
+// `PRE_` browser tests are not supported on Android or Fuchsia
+// (crbug.com/40200835).
+//
+// End-to-end test that a synthetic response header persisted in one browser
+// session (`PRE_` test) produces a synthetic response on the first navigation
+// of the next session (main test), without a header-mismatch fallback reload.
+// It runs in the `network_service` processing mode, in which the persisted
+// header is compared against a real HTTPS response in the network service; the
+// browser-side comparison of the other modes is covered by
+// `ServiceWorkerSyntheticResponseManagerTest`.
+class ServiceWorkerSyntheticResponsePersistenceBrowserTest
+    : public ServiceWorkerBrowserTest {
+ public:
+  static constexpr std::string_view kAllowedScope =
+      "https://synthetic-response.test/service_worker/"
+      "synthetic_response?query=";
+  static constexpr std::string_view kInitialUrl =
+      "https://synthetic-response.test/service_worker/"
+      "synthetic_response?query=foo";
+  static constexpr std::string_view kPostRestartUrl =
+      "https://synthetic-response.test/service_worker/"
+      "synthetic_response?query=foo&after_restart";
+
+  ServiceWorkerSyntheticResponsePersistenceBrowserTest() {
+    feature_list_.InitWithFeaturesAndParameters(
+        {{blink::features::kServiceWorkerSyntheticResponse,
+          {{blink::features::kServiceWorkerSyntheticResponseAllowedUrl.name,
+            std::string(kAllowedScope)},
+           {blink::features::kServiceWorkerSyntheticResponseOffMainThread.name,
+            "network_service"},
+           {blink::features::
+                kServiceWorkerSyntheticResponsePersistHeadersAcrossSessions
+                    .name,
+            "true"}}},
+         {network::features::kURLLoaderUseProvidedResponseBodyStream, {}},
+         // `kNetworkService` mode compares cached headers (whose `Set-Cookie`
+         // was stripped on the browser-bound Mojo IPC) against raw pre-IPC
+         // `HttpResponseHeaders`. Include `set-cookie` in `ignored_headers` to
+         // match field trial configurations.
+         {network::features::kServiceWorkerSyntheticResponseHeaderCheck,
+          {{network::features::kServiceWorkerSyntheticResponseIgnoredHeaders
+                .name,
+            "date,alt-svc,p3p,strict-transport-security,set-cookie"}}}},
+        {});
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    ServiceWorkerBrowserTest::SetUpCommandLine(command_line);
+    mock_cert_verifier_.SetUpCommandLine(command_line);
+    https_server_ = std::make_unique<net::EmbeddedTestServer>(
+        net::EmbeddedTestServer::TYPE_HTTPS);
+    ASSERT_TRUE(https_server_->InitializeAndListen());
+    // Map the canonical port-free origin `synthetic-response.test` to this
+    // process's ephemeral `EmbeddedTestServer` port so `PRE_` and main runs
+    // share identical scope URLs without port collisions.
+    command_line->AppendSwitchASCII(
+        network::switches::kHostResolverRules,
+        base::StrCat(
+            {"MAP synthetic-response.test ",
+             net::HostPortPair::FromURL(https_server_->base_url()).ToString(),
+             ",EXCLUDE localhost"}));
+  }
+
+  void SetUpInProcessBrowserTestFixture() override {
+    ServiceWorkerBrowserTest::SetUpInProcessBrowserTestFixture();
+    mock_cert_verifier_.SetUpInProcessBrowserTestFixture();
+  }
+
+  void TearDownInProcessBrowserTestFixture() override {
+    ServiceWorkerBrowserTest::TearDownInProcessBrowserTestFixture();
+    mock_cert_verifier_.TearDownInProcessBrowserTestFixture();
+    ASSERT_TRUE(https_server_->ShutdownAndWaitUntilComplete());
+  }
+
+  void SetUpOnMainThread() override {
+    mock_cert_verifier_.mock_cert_verifier()->set_default_result(net::OK);
+    https_server_->RegisterRequestHandler(base::BindRepeating(
+        [](const net::test_server::HttpRequest& request)
+            -> std::unique_ptr<net::test_server::HttpResponse> {
+          if (!request.GetURL().GetPath().contains(
+                  "/service_worker/synthetic_response")) {
+            return nullptr;
+          }
+          const bool after_restart =
+              request.GetURL().GetQuery().contains("after_restart");
+          // Rotate `Date` and `Set-Cookie` across restarts while keeping
+          // end-to-end `Cache-Control` and `Content-Security-Policy` headers
+          // consistent across `NetworkService` and `HttpResponseInfo` pickles.
+          std::string headers = base::StrCat({
+              "HTTP/1.1 200 OK\r\n"
+              "Connection: close\r\n"
+              "Content-Type: text/html\r\n"
+              "Cache-Control: private, max-age=0\r\n"
+              "Service-Worker-Synthetic-Response: ?1\r\n"
+              "Content-Security-Policy: script-src 'unsafe-inline'\r\n",
+              after_restart ? "Date: Sat, 28 Jun 2025 10:50:00 JST\r\n"
+                              "Set-Cookie: sid=session2; Secure; HttpOnly\r\n"
+                            : "Date: Fri, 27 Jun 2025 10:50:00 JST\r\n"
+                              "Set-Cookie: sid=session1; Secure; HttpOnly\r\n",
+          });
+          return std::make_unique<net::test_server::RawHttpResponse>(
+              headers, after_restart
+                           ? "[SyntheticResponse] persisted across restart"
+                           : "[SyntheticResponse] initial capture");
+        }));
+    https_server_->StartAcceptingConnections();
+    ServiceWorkerBrowserTest::SetUpOnMainThread();
+    mock_content_browser_client_ = std::make_unique<MockContentBrowserClient>();
+    mock_content_browser_client_->set_synthetic_response_enabled(true);
+  }
+
+  void TearDownOnMainThread() override {
+    mock_content_browser_client_.reset();
+    ServiceWorkerBrowserTest::TearDownOnMainThread();
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+  ContentMockCertVerifier mock_cert_verifier_;
+  std::unique_ptr<net::EmbeddedTestServer> https_server_;
+  std::unique_ptr<MockContentBrowserClient> mock_content_browser_client_;
+};
+
+IN_PROC_BROWSER_TEST_F(ServiceWorkerSyntheticResponsePersistenceBrowserTest,
+                       PRE_PersistHeadersAcrossSessions) {
+  base::HistogramTester histogram_tester;
+  ASSERT_TRUE(NavigateToURL(shell(), GURL(kInitialUrl)));
+  EXPECT_EQ("[SyntheticResponse] initial capture",
+            EvalJs(shell()->web_contents()->GetPrimaryMainFrame(),
+                   "document.body.innerText;"));
+  histogram_tester.ExpectUniqueSample(
+      "ServiceWorker.SyntheticResponse.Eligibility",
+      static_cast<int>(ServiceWorkerMetrics::SyntheticResponseEligibility::
+                           kNotEligibleByNoHeaderStored),
+      1);
+  // Ensure the asynchronous LevelDB write commits before browser shutdown.
+  wrapper()->context()->registry().GetRemoteStorageControl().FlushForTesting();
+}
+
+IN_PROC_BROWSER_TEST_F(ServiceWorkerSyntheticResponsePersistenceBrowserTest,
+                       PersistHeadersAcrossSessions) {
+  base::HistogramTester histogram_tester;
+  ASSERT_TRUE(NavigateToURL(shell(), GURL(kPostRestartUrl)));
+  FetchHistogramsFromChildProcesses();
+
+  // Synthetic response fires on the first cold navigation after restart with
+  // consistent headers and zero `<meta refresh>` fallback reloads.
+  histogram_tester.ExpectUniqueSample(
+      "ServiceWorker.SyntheticResponse.Eligibility",
+      static_cast<int>(
+          ServiceWorkerMetrics::SyntheticResponseEligibility::kEligible),
+      1);
+  histogram_tester.ExpectUniqueSample(
+      "Network.SyntheticResponse.IsHeaderConsistent", true, 1);
+  histogram_tester.ExpectTotalCount(
+      "ServiceWorker.SyntheticResponse.ReloadReason", 0);
+  histogram_tester.ExpectTotalCount(
+      "ServiceWorker.SyntheticResponse.WriteFallbackBodyResult", 0);
+  EXPECT_EQ(true, EvalJs(shell()->web_contents()->GetPrimaryMainFrame(),
+                         "!!navigator.serviceWorker.controller"));
+  EXPECT_EQ("[SyntheticResponse] persisted across restart",
+            EvalJs(shell()->web_contents()->GetPrimaryMainFrame(),
+                   "document.body.innerText;"));
+}
+#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA)
 
 IN_PROC_BROWSER_TEST_F(ServiceWorkerBrowserTest,
                        StoppedServiceWorkerWakesUpOnSubresource) {

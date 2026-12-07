@@ -424,11 +424,13 @@
 #include "chrome/browser/ash/net/ash_proxy_monitor.h"
 #include "chrome/browser/ash/net/network_throttling_observer.h"
 #include "chrome/browser/ash/net/secure_dns_manager.h"
+#include "chrome/browser/ash/net/system_client_cert_network_observer.h"
 #include "chrome/browser/ash/net/system_proxy_manager.h"
 #include "chrome/browser/ash/performance/doze_mode_power_status_scheduler.h"
 #include "chrome/browser/ash/platform_keys/key_permissions/key_permissions_manager_impl.h"
 #include "chrome/browser/ash/policy/core/browser_policy_connector_ash.h"
 #include "chrome/browser/ash/policy/core/device_cloud_policy_manager_ash.h"
+#include "chrome/browser/ash/policy/dlp/dlp_rules_manager_impl.h"
 #include "chrome/browser/ash/policy/enrollment/enrollment_requisition_manager.h"
 #include "chrome/browser/ash/policy/enrollment/enrollment_state_fetcher.h"
 #include "chrome/browser/ash/policy/handlers/adb_sideloading_allowance_mode_policy_handler.h"
@@ -458,7 +460,6 @@
 #include "chrome/browser/chromeos/enterprise/cloud_storage/pref_utils.h"
 #include "chrome/browser/chromeos/extensions/echo_private/echo_private_api_util.h"
 #include "chrome/browser/chromeos/extensions/login_screen/login/login_api_prefs.h"
-#include "chrome/browser/chromeos/policy/dlp/dlp_rules_manager_impl.h"
 #include "chrome/browser/component_updater/metadata_table_chromeos.h"
 #include "chrome/browser/device_identity/chromeos/device_oauth2_token_store_chromeos.h"
 #include "chrome/browser/extensions/api/document_scan/profile_prefs_registry_util.h"
@@ -501,6 +502,7 @@
 #include "chromeos/ash/components/system/scheduler_configuration_manager_base.h"
 #include "chromeos/ash/components/timezone/timezone_resolver.h"
 #include "chromeos/ash/experiences/arc/arc_prefs.h"
+#include "chromeos/ash/experiences/policy/restriction_schedule/post_logout_notification_controller.h"
 #include "chromeos/ash/services/auth_factor_config/auth_factor_config.h"
 #include "chromeos/ash/services/bluetooth_config/bluetooth_power_controller_impl.h"
 #include "chromeos/ash/services/bluetooth_config/device_name_manager_impl.h"
@@ -1232,6 +1234,14 @@ inline constexpr char
 inline constexpr char kPrivacySandboxRelatedWebsiteSetsEnabled[] =
     "privacy_sandbox.first_party_sets_enabled";
 
+#if BUILDFLAG(IS_ANDROID)
+// Deprecated 12/2026.
+inline constexpr char kUmaCellDataUse[] =
+    "user_experience_metrics.uma_cell_datause";
+inline constexpr char kUserCellDataUse[] =
+    "user_experience_metrics.user_call_datause";
+#endif  // BUILDFLAG(IS_ANDROID)
+
 #if !BUILDFLAG(IS_ANDROID)
 // Deprecated 11/2026.
 constexpr char kObsoleteAccessibilityAXTreeFixingEnabled[] =
@@ -1246,6 +1256,26 @@ constexpr char kDefaultSupervisedUserFilteringBehavior[] =
 
 // Deprecated 11/2026.
 inline constexpr char kLomProfileId[] = "private_metrics.lom.profile_id";
+
+#if BUILDFLAG(IS_ANDROID)
+// Deprecated 11/2026.
+constexpr char kFeedOnDeviceUserActionsCollector[] =
+    "feed.user_actions_collection";
+#endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(ENABLE_WEBUI_NTP)
+// Deprecated 12/2026.
+constexpr char kNtpToolChipsVisible[] = "NewTabPage.ToolChipsVisible";
+#endif  // BUILDFLAG(ENABLE_WEBUI_NTP)
+
+// Deprecated 12/2026.
+constexpr char kNtpPromoPrefDisabled[] = "in_product_help.ntp_promos.disabled";
+
+#if BUILDFLAG(IS_CHROMEOS)
+// Deprecated 12/2026.
+constexpr char kPrintingOAuth2AuthorizationServers[] =
+    "printing.oauth2_authorization_servers";
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
 // Register local state used only for migration (clearing or moving to a new
 // key).
@@ -1342,6 +1372,17 @@ void RegisterLocalStatePrefsForMigration(PrefRegistrySimple* registry) {
 
   // Deprecated 11/2026.
   registry->RegisterUint64Pref(kPumaRcClientId, 0u);
+
+#if BUILDFLAG(IS_ANDROID)
+  // Deprecated 12/2026.
+  registry->RegisterDictionaryPref(kUmaCellDataUse);
+  registry->RegisterDictionaryPref(kUserCellDataUse);
+#endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_CHROMEOS)
+  // Deprecated 12/2026.
+  registry->RegisterDictionaryPref(kPrintingOAuth2AuthorizationServers);
+#endif  // BUILDFLAG(IS_CHROMEOS)
 }
 
 // Register prefs used only for migration (clearing or moving to a new key).
@@ -1809,6 +1850,19 @@ void RegisterProfilePrefsForMigration(
 
   // Deprecated 11/2026.
   registry->RegisterUint64Pref(kLomProfileId, 0u);
+
+#if BUILDFLAG(IS_ANDROID)
+  // Deprecated 11/2026.
+  registry->RegisterListPref(kFeedOnDeviceUserActionsCollector);
+#endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(ENABLE_WEBUI_NTP)
+  // Deprecated 12/2026.
+  registry->RegisterBooleanPref(kNtpToolChipsVisible, true);
+#endif  // BUILDFLAG(ENABLE_WEBUI_NTP)
+
+  // Deprecated 12/2026.
+  registry->RegisterBooleanPref(kNtpPromoPrefDisabled, false);
 }
 
 }  // namespace
@@ -1857,7 +1911,6 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   language::GeoLanguageProvider::RegisterLocalStatePrefs(registry);
   language::UlpLanguageCodeLocator::RegisterLocalStatePrefs(registry);
   memory::EnterpriseMemoryLimitPrefObserver::RegisterPrefs(registry);
-  metrics::RegisterDemographicsLocalStatePrefs(registry);
   metrics::TabStatsTracker::RegisterPrefs(registry);
   network_time::NetworkTimeTracker::RegisterPrefs(registry);
   omnibox::RegisterLocalStatePrefs(registry);
@@ -2014,6 +2067,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   ash::StartupUtils::RegisterPrefs(registry);
   ash::StatsReportingController::RegisterLocalStatePrefs(registry);
   ash::system::AutomaticRebootManager::RegisterPrefs(registry);
+  ash::SystemClientCertNetworkObserver::RegisterLocalStatePrefs(registry);
   ash::TimeZoneResolver::RegisterPrefs(registry);
   ash::UserImageManagerImpl::RegisterPrefs(registry);
   ash::UserSessionManager::RegisterPrefs(registry);
@@ -2030,6 +2084,8 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   policy::DeviceCloudPolicyManagerAsh::RegisterPrefs(registry);
   policy::DeviceRestrictionScheduleController::RegisterLocalStatePrefs(
       registry);
+  policy::restriction_schedule::PostLogoutNotificationController::
+      RegisterLocalStatePrefs(registry);
   policy::DeviceStatusCollector::RegisterPrefs(registry);
   policy::EnrollmentRequisitionManager::RegisterPrefs(registry);
   policy::EnrollmentStateFetcher::RegisterPrefs(registry);
@@ -2226,6 +2282,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   permissions::RegisterProfilePrefs(registry);
   content_settings::RegisterMediaCaptureProfilePrefs(registry);
   PlatformNotificationServiceImpl::RegisterProfilePrefs(registry);
+  policy::BrowserPolicyConnector::RegisterProfilePrefs(registry);
   policy::URLBlocklistManager::RegisterProfilePrefs(registry);
   PolicyUI::RegisterProfilePrefs(registry);
   PrefProxyConfigTrackerImpl::RegisterProfilePrefs(registry);
@@ -2257,6 +2314,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   // official Dictation shortcuts are finalized.
   registry->RegisterStringPref(prefs::kVoiceTypingPressAndHoldHotkey,
                                "Ctrl+Shift+Alt+D");
+  registry->RegisterBooleanPref(prefs::kVoiceTypingOnDeviceEnabled, false);
 
 #if !BUILDFLAG(IS_ANDROID)
   indigo::prefs::RegisterProfilePrefs(registry);
@@ -2850,6 +2908,12 @@ void MigrateObsoleteLocalStatePrefs(PrefService* local_state) {
   // Added 11/2026.
   local_state->ClearPref(kPumaRcClientId);
 
+#if BUILDFLAG(IS_ANDROID)
+  // Added 12/2026.
+  local_state->ClearPref(kUmaCellDataUse);
+  local_state->ClearPref(kUserCellDataUse);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 #if BUILDFLAG(IS_CHROMEOS)
   // Added 11/2026. User-set secure DNS settings are stored in profile prefs;
   // Local State holds policy-provided DoH configuration only.
@@ -2860,6 +2924,9 @@ void MigrateObsoleteLocalStatePrefs(PrefService* local_state) {
     local_state->ClearPref(ash::prefs::kDnsOverHttpsSalt);
     local_state->ClearPref(ash::prefs::kDnsOverHttpsTemplatesWithIdentifiers);
   }
+
+  // Added 12/2026.
+  local_state->ClearPref(kPrintingOAuth2AuthorizationServers);
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
   // Please don't delete the following line. It is used by PRESUBMIT.py.
@@ -2890,6 +2957,14 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
   // Do not remove: `SigninPrefs::MigrateObsoleteSigninPrefs()` should remain
   // active; obsolete per-account prefs are cleaned up internally within it.
   SigninPrefs(*profile_prefs).MigrateObsoleteSigninPrefs();
+
+#if BUILDFLAG(IS_ANDROID)
+  // Do not remove: `android::MigrateSharedPreferencesToProfilePrefs()` should
+  // remain active; obsolete SharedPreferences migrations are added and removed
+  // within it.
+  ::android::MigrateSharedPreferencesToProfilePrefs(profile_prefs,
+                                                    profile_path);
+#endif  // BUILDFLAG(IS_ANDROID)
 
   // Added 10/2025.
   profile_prefs->ClearPref(kSessionRestoreTurnOffFromRestartInfoBarTimesShown);
@@ -3343,6 +3418,19 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
 
   // Added 11/2026.
   profile_prefs->ClearPref(kLomProfileId);
+
+#if BUILDFLAG(IS_ANDROID)
+  // Added 11/2026.
+  profile_prefs->ClearPref(kFeedOnDeviceUserActionsCollector);
+#endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(ENABLE_WEBUI_NTP)
+  // Added 12/2026.
+  profile_prefs->ClearPref(kNtpToolChipsVisible);
+#endif  // BUILDFLAG(ENABLE_WEBUI_NTP)
+
+  // Added 12/2026.
+  profile_prefs->ClearPref(kNtpPromoPrefDisabled);
 
   // Please don't delete the following line. It is used by PRESUBMIT.py.
   // END_MIGRATE_OBSOLETE_PROFILE_PREFS

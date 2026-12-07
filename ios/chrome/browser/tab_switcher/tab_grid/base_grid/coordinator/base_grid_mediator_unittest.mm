@@ -58,6 +58,8 @@
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/test/fake_tab_grid_toolbars_mediator.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_group_item.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_switcher_item.h"
+#import "ios/chrome/browser/tab_switcher/ui_bundled/test/drag_drop_test_util.h"
+#import "ios/chrome/browser/tab_switcher/ui_bundled/test/fake_drop_placeholder_context.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/test/fake_tab_collection_consumer.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/web_state_tab_switcher_item.h"
 #import "ios/chrome/grit/ios_strings.h"
@@ -844,53 +846,37 @@ TEST_P(BaseGridMediatorTest, SelectedTabAndGroupWithGroup) {
   EXPECT_NSEQ(@"My group", groups.children[0].title);
 }
 
-// Tests that ungrouping a group correctly deletes the group.
-TEST_P(BaseGridMediatorTest, UnGroup) {
-  WebStateList* web_state_list = browser_->GetWebStateList();
-  TabGroupId tab_group_id = TabGroupId::GenerateNew();
-  web_state_list->CreateGroup({1}, {}, tab_group_id);
-  const TabGroup* group = web_state_list->GetGroupOfWebStateAt(1);
-
-  std::optional<SavedTabGroup> saved_group =
-      tab_group_sync_service_->GetGroup(tab_group_id);
-  ASSERT_TRUE(saved_group.has_value());
-  ASSERT_EQ(tab_group_id, saved_group->local_group_id().value());
-  EXPECT_EQ(1u, web_state_list->GetGroups().size());
-  EXPECT_EQ(3, web_state_list->count());
-
-  [mediator_ ungroupTabGroup:group];
-  std::optional<SavedTabGroup> updated_group =
-      tab_group_sync_service_->GetGroup(saved_group->saved_guid());
-  ASSERT_FALSE(updated_group.has_value());
-  EXPECT_EQ(0u, web_state_list->GetGroups().size());
-  EXPECT_EQ(3, web_state_list->count());
-}
-
-// Tests that ungrouping a group from another browser (e.g from Search)
-// correctly deletes the group.
-TEST_P(BaseGridMediatorTest, UnGroupFromAnotherBrowser) {
-  mode_holder_.mode = TabGridMode::kSearch;
-
+// Tests that `didConfirmTabGroupActionWithSearchItem:` removes the item from
+// the consumer only in search mode.
+TEST_P(BaseGridMediatorTest, DidPerformActionOnTabGroupSearchItem) {
   WebStateList* other_web_state_list = other_browser_->GetWebStateList();
   WebStateListBuilderFromDescription builder(other_web_state_list);
   ASSERT_TRUE(builder.BuildWebStateListFromDescription(
-      "| a b c d e f g", other_browser_->GetProfile()));
+      "| [ 0 a ]", other_browser_->GetProfile()));
+  const TabGroup* group = builder.GetTabGroupForIdentifier('0');
+  GridItemIdentifier* item = [GridItemIdentifier groupIdentifier:group];
 
-  TabGroupId tab_group_id = TabGroupId::GenerateNew();
-  other_web_state_list->CreateGroup({1}, {}, tab_group_id);
-  const TabGroup* group = other_web_state_list->GetGroupOfWebStateAt(1);
-  std::optional<SavedTabGroup> saved_group =
-      tab_group_sync_service_->GetGroup(tab_group_id);
-  ASSERT_TRUE(saved_group.has_value());
-  EXPECT_EQ(1u, other_web_state_list->GetGroups().size());
-  EXPECT_EQ(7, other_web_state_list->count());
+  // Track `removeItemWithIdentifier:selectedItemIdentifier:` calls by setting
+  // a sentinel selected item on `consumer_`.
+  GridItemIdentifier* sentinel =
+      [GridItemIdentifier inactiveTabsButtonIdentifier];
+  consumer_.selectedItem = sentinel;
 
-  [mediator_ ungroupTabGroup:group];
-  std::optional<SavedTabGroup> updated_group =
-      tab_group_sync_service_->GetGroup(saved_group->saved_guid());
-  ASSERT_FALSE(updated_group.has_value());
-  EXPECT_EQ(0u, other_web_state_list->GetGroups().size());
-  EXPECT_EQ(7, other_web_state_list->count());
+  // Outside search mode, `removeItemWithIdentifier:selectedItemIdentifier:` is
+  // not called.
+  mode_holder_.mode = TabGridMode::kNormal;
+  [mediator_ didConfirmTabGroupActionWithSearchItem:item];
+  EXPECT_EQ(sentinel, consumer_.selectedItem);
+
+  // In search mode with a `nil` item, removal is not called.
+  mode_holder_.mode = TabGridMode::kSearch;
+  [mediator_ didConfirmTabGroupActionWithSearchItem:nil];
+  EXPECT_EQ(sentinel, consumer_.selectedItem);
+
+  // In search mode with a non-nil item, `removeItemWithIdentifier:` is called
+  // with `selectedItemIdentifier:nil`, clearing `consumer_.selectedItem`.
+  [mediator_ didConfirmTabGroupActionWithSearchItem:item];
+  EXPECT_EQ(nil, consumer_.selectedItem);
 }
 
 // Tests that closing the last tab of a selected group clears the selection.
@@ -1282,6 +1268,102 @@ TEST_P(BaseGridMediatorTest, DropExternalURL) {
   EXPECT_EQ(GURL(kDraggedUrl),
             web_state->GetNavigationManager()->GetPendingItem()->GetURL());
   ExpectThatDragItemOriginMetricLogged(DragItemOrigin::kOther);
+}
+
+// Tests that dropping an external HTTP URL in the grid opens a new tab.
+TEST_P(BaseGridMediatorTest, DropExternalHTTPURL) {
+  WebStateList* web_state_list = browser_->GetWebStateList();
+  CloseAllWebStates(*web_state_list, WebStateList::ClosingReason::kDefault);
+  WebStateListBuilderFromDescription builder(web_state_list);
+  ASSERT_TRUE(builder.BuildWebStateListFromDescription("| a* b c ",
+                                                       browser_->GetProfile()));
+
+  NSItemProvider* item_provider = [[NSItemProvider alloc]
+      initWithObject:[NSURL URLWithString:@"http://example.com"]];
+  FakeDropPlaceholderContext* placeholder_context =
+      [[FakeDropPlaceholderContext alloc] init];
+
+  [mediator_ dropItemFromProvider:item_provider
+                          toIndex:1
+               placeholderContext:placeholder_context];
+
+  ASSERT_TRUE(base::test::ios::WaitUntilConditionOrTimeout(
+      base::Seconds(1), ^bool(void) {
+        return placeholder_context.placeholderDeleted &&
+               web_state_list->count() == 4;
+      }));
+  web::WebState* web_state = web_state_list->GetWebStateAt(1);
+  ASSERT_TRUE(web_state->GetNavigationManager()->GetPendingItem());
+  EXPECT_EQ(GURL("http://example.com"),
+            web_state->GetNavigationManager()->GetPendingItem()->GetURL());
+  ExpectThatDragItemOriginMetricLogged(DragItemOrigin::kOther);
+}
+
+// Tests that dropping external URLs with non-HTTP/HTTPS schemes is rejected
+// and deletes the placeholder without opening a tab.
+TEST_P(BaseGridMediatorTest, DropExternalDisallowedURLs) {
+  WebStateList* web_state_list = browser_->GetWebStateList();
+  CloseAllWebStates(*web_state_list, WebStateList::ClosingReason::kDefault);
+  WebStateListBuilderFromDescription builder(web_state_list);
+  ASSERT_TRUE(builder.BuildWebStateListFromDescription("| a* b c ",
+                                                       browser_->GetProfile()));
+
+  NSArray<NSString*>* disallowed_urls = @[
+    @"javascript:alert(1)",
+    @"chrome://settings",
+    @"file:///etc/passwd",
+    @"data:text/html,<h1>test</h1>",
+  ];
+
+  for (NSString* url_string in disallowed_urls) {
+    NSItemProvider* item_provider = [[NSItemProvider alloc]
+        initWithObject:[NSURL URLWithString:url_string]];
+    ASSERT_TRUE([item_provider canLoadObjectOfClass:[NSURL class]]);
+    ASSERT_TRUE(ItemProviderLoadsURL(item_provider))
+        << base::SysNSStringToUTF8(url_string);
+
+    FakeDropPlaceholderContext* placeholder_context =
+        [[FakeDropPlaceholderContext alloc] init];
+    [mediator_ dropItemFromProvider:item_provider
+                            toIndex:1
+                 placeholderContext:placeholder_context];
+
+    ASSERT_TRUE(base::test::ios::WaitUntilConditionOrTimeout(
+        base::Seconds(1),
+        ^bool(void) {
+          return placeholder_context.placeholderDeleted;
+        }))
+        << base::SysNSStringToUTF8(url_string);
+    EXPECT_EQ(3, web_state_list->count())
+        << base::SysNSStringToUTF8(url_string);
+    histogram_tester_.ExpectTotalCount(kUmaGridViewDragOrigin, 0);
+  }
+}
+
+// Tests that when loading a dropped `NSItemProvider` fails with an `NSError`,
+// the placeholder is still deleted without opening a tab.
+TEST_P(BaseGridMediatorTest, DropExternalProviderErrorDeletesPlaceholder) {
+  WebStateList* web_state_list = browser_->GetWebStateList();
+  CloseAllWebStates(*web_state_list, WebStateList::ClosingReason::kDefault);
+  WebStateListBuilderFromDescription builder(web_state_list);
+  ASSERT_TRUE(builder.BuildWebStateListFromDescription("| a* b c ",
+                                                       browser_->GetProfile()));
+
+  NSItemProvider* item_provider = CreateFailingURLItemProvider();
+  ASSERT_TRUE([item_provider canLoadObjectOfClass:[NSURL class]]);
+
+  FakeDropPlaceholderContext* placeholder_context =
+      [[FakeDropPlaceholderContext alloc] init];
+  [mediator_ dropItemFromProvider:item_provider
+                          toIndex:1
+               placeholderContext:placeholder_context];
+
+  ASSERT_TRUE(base::test::ios::WaitUntilConditionOrTimeout(
+      base::Seconds(1), ^bool(void) {
+        return placeholder_context.placeholderDeleted;
+      }));
+  EXPECT_EQ(3, web_state_list->count());
+  histogram_tester_.ExpectTotalCount(kUmaGridViewDragOrigin, 0);
 }
 
 // Tests that `fetchTabSnapshotAndFavicon:completion:` is calling `completion`

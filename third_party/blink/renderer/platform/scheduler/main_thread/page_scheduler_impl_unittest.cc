@@ -8,10 +8,13 @@
 
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/location.h"
+#include "base/memory/raw_ptr.h"
 #include "base/metrics/field_trial.h"
 #include "base/metrics/field_trial_param_associator.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/task/sequence_manager/task_time_observer.h"
 #include "base/task/sequence_manager/test/fake_task.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -84,9 +87,20 @@ class MockPageSchedulerDelegate : public PageScheduler::Delegate {
  public:
   MockPageSchedulerDelegate() {}
 
+  void SetOnSetPageFrozenCallback(
+      base::RepeatingCallback<void(bool)> callback) {
+    on_set_page_frozen_callback_ = std::move(callback);
+  }
+
  private:
-  void OnSetPageFrozen(bool is_frozen) override {}
+  void OnSetPageFrozen(bool is_frozen) override {
+    if (on_set_page_frozen_callback_) {
+      on_set_page_frozen_callback_.Run(is_frozen);
+    }
+  }
   bool IsOrdinary() const override { return true; }
+
+  base::RepeatingCallback<void(bool)> on_set_page_frozen_callback_;
 };
 
 class PageSchedulerImplTest : public testing::Test {
@@ -1044,6 +1058,74 @@ TEST_F(PageSchedulerImplTestWithVirtualTime,
   EXPECT_THAT(run_order, ElementsAre(1));
 }
 
+// A hidden cross-origin frame would normally be throttled. Throttling and
+// pausing virtual time both control the queue's fence, so frames must not be
+// throttled while virtual time is enabled. Regression test for
+// crbug.com/583203332.
+TEST_F(PageSchedulerImplTestWithVirtualTime,
+       HiddenCrossOriginFrameNotThrottledWhenVirtualTimeIsPaused) {
+  Vector<int> run_order;
+
+  std::unique_ptr<FrameSchedulerImpl> frame_scheduler =
+      CreateFrameScheduler(page_scheduler_.get(), nullptr,
+                           /*is_in_embedded_frame_tree=*/false,
+                           FrameScheduler::FrameType::kSubframe);
+  frame_scheduler->SetCrossOriginToNearestMainFrame(true);
+  frame_scheduler->SetFrameVisible(false);
+  scoped_refptr<MainThreadTaskQueue> task_queue =
+      ThrottleableTaskQueueForScheduler(frame_scheduler.get());
+  EXPECT_TRUE(task_queue->IsThrottled());
+
+  VirtualTimeController* vtc = page_scheduler_->GetVirtualTimeController();
+  vtc->EnableVirtualTime(base::Time());
+  EXPECT_FALSE(task_queue->IsThrottled());
+
+  vtc->SetVirtualTimePolicy(VirtualTimePolicy::kPause);
+  task_queue->GetTaskRunnerWithDefaultTaskType()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&RunOrderTask, 1, base::Unretained(&run_order)));
+  task_environment_.RunUntilIdle();
+  EXPECT_TRUE(run_order.empty());
+
+  vtc->SetVirtualTimePolicy(VirtualTimePolicy::kAdvance);
+  task_environment_.RunUntilIdle();
+  EXPECT_THAT(run_order, ElementsAre(1));
+}
+
+// A frame that becomes hidden and cross-origin while virtual time is paused
+// must not be throttled: throttling would replace the virtual time fence and
+// let tasks run while virtual time is paused.
+TEST_F(PageSchedulerImplTestWithVirtualTime,
+       FrameHiddenWhileVirtualTimeIsPausedIsNotThrottled) {
+  Vector<int> run_order;
+
+  std::unique_ptr<FrameSchedulerImpl> frame_scheduler =
+      CreateFrameScheduler(page_scheduler_.get(), nullptr,
+                           /*is_in_embedded_frame_tree=*/false,
+                           FrameScheduler::FrameType::kSubframe);
+  scoped_refptr<MainThreadTaskQueue> task_queue =
+      ThrottleableTaskQueueForScheduler(frame_scheduler.get());
+
+  VirtualTimeController* vtc = page_scheduler_->GetVirtualTimeController();
+  vtc->EnableVirtualTime(base::Time());
+  vtc->SetVirtualTimePolicy(VirtualTimePolicy::kPause);
+
+  task_queue->GetTaskRunnerWithDefaultTaskType()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&RunOrderTask, 1, base::Unretained(&run_order)));
+
+  frame_scheduler->SetCrossOriginToNearestMainFrame(true);
+  frame_scheduler->SetFrameVisible(false);
+  EXPECT_FALSE(task_queue->IsThrottled());
+
+  task_environment_.RunUntilIdle();
+  EXPECT_TRUE(run_order.empty());
+
+  vtc->SetVirtualTimePolicy(VirtualTimePolicy::kAdvance);
+  task_environment_.RunUntilIdle();
+  EXPECT_THAT(run_order, ElementsAre(1));
+}
+
 TEST_F(PageSchedulerImplTestWithVirtualTime,
        VirtualTimeBudgetExhaustedCallback) {
   Vector<base::TimeTicks> real_times;
@@ -1627,6 +1709,78 @@ TEST_F(PageSchedulerImplTestWithMockTime, PageFrozenOnlyWhileNotVisible) {
   task_environment_.FastForwardBy(delay_for_background_tab_freezing() +
                                   kEpsilon);
   EXPECT_FALSE(page_scheduler_->IsFrozen());
+}
+
+TEST_F(PageSchedulerImplTestWithMockTime,
+       FreezeTimerNotifiesTaskTimeObservers) {
+  class FreezeTaskTimeObserver
+      : public base::sequence_manager::TaskTimeObserver {
+   public:
+    explicit FreezeTaskTimeObserver(MainThreadSchedulerImpl* scheduler)
+        : scheduler_(scheduler) {}
+    ~FreezeTaskTimeObserver() override { Unregister(); }
+
+    void Register() {
+      ASSERT_FALSE(is_registered_);
+      scheduler_->AddTaskTimeObserver(this);
+      is_registered_ = true;
+    }
+
+    void Unregister() {
+      if (is_registered_) {
+        scheduler_->RemoveTaskTimeObserver(this);
+        is_registered_ = false;
+      }
+    }
+
+    void WillProcessTask(base::TimeTicks start_time) override {
+      will_process_task_called_ = true;
+    }
+
+    void DidProcessTask(base::TimeTicks start_time,
+                        base::TimeTicks end_time,
+                        base::TimeTicks desired_execution_time) override {
+      did_process_task_called_ = true;
+      Unregister();
+    }
+
+    bool WillProcessTaskCalled() const { return will_process_task_called_; }
+    bool DidProcessTaskCalled() const { return did_process_task_called_; }
+
+   private:
+    raw_ptr<MainThreadSchedulerImpl> scheduler_;
+    bool is_registered_ = false;
+    bool will_process_task_called_ = false;
+    bool did_process_task_called_ = false;
+  };
+
+  ASSERT_TRUE(base::FeatureList::IsEnabled(blink::features::kStopInBackground));
+  FreezeTaskTimeObserver observer(task_environment_.GetMainThreadScheduler());
+  page_scheduler_delegate_->SetOnSetPageFrozenCallback(base::BindRepeating(
+      [](FreezeTaskTimeObserver* observer, bool is_frozen) {
+        if (is_frozen) {
+          observer->Register();
+        }
+      },
+      base::Unretained(&observer)));
+
+  page_scheduler_->SetPageVisible(false);
+  task_environment_.FastForwardBy(delay_for_background_tab_freezing() +
+                                  kEpsilon);
+  // Reset the delegate callback before `observer` goes out of scope.
+  page_scheduler_delegate_->SetOnSetPageFrozenCallback(base::NullCallback());
+  ASSERT_TRUE(page_scheduler_->IsFrozen());
+
+  // DidProcessTask should have been called at the end of the freeze timer task.
+  EXPECT_TRUE(observer.DidProcessTaskCalled());
+
+  // Subsequent normal tasks must not observe a stale observer registered during
+  // freezing.
+  agent_group_scheduler_->DefaultTaskRunner()->PostTask(FROM_HERE,
+                                                        base::DoNothing());
+  task_environment_.FastForwardUntilNoTasksRemain();
+
+  EXPECT_FALSE(observer.WillProcessTaskCalled());
 }
 
 }  // namespace page_scheduler_impl_unittest

@@ -9,8 +9,6 @@
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/metrics/histogram_functions.h"
-#include "base/metrics/user_metrics.h"
-#include "base/metrics/user_metrics_action.h"
 #include "chrome/browser/ui/accelerator_table.h"
 #include "chrome/browser/ui/android/browser_command_delegate_android.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -51,12 +49,11 @@ bool BrowserShortcutManagerAndroid::AcceleratorPressed(
   }
 
   int command_id = it->second;
-  base::UmaHistogramSparse("Browser.Shortcuts.TriggeredCommandId", command_id);
-
   // ExecuteCommand() returns false when the command is disabled or unhandled
   // so the event keeps propagating (required for Escape).
   if (command_delegate_->ExecuteCommand(command_id)) {
-    base::RecordAction(base::UserMetricsAction("MobileKeyboardShortcutUsed"));
+    base::UmaHistogramSparse("Browser.Shortcuts.TriggeredCommandId",
+                             command_id);
     return true;
   }
   return false;
@@ -75,11 +72,9 @@ int32_t BrowserShortcutManagerAndroid::PreHandleKeyEvent(
     return static_cast<int32_t>(ui::KeyEventPreHandleResult::kNotHandled);
   }
 
-  if (accelerator_manager_->HasPriorityHandler(*accelerator)) {
-    return static_cast<int32_t>(
-        accelerator_manager_->ProcessAccelerator(*accelerator)
-            ? ui::KeyEventPreHandleResult::kHandled
-            : ui::KeyEventPreHandleResult::kNotHandled);
+  if (accelerator_manager_->ProcessAccelerator(
+          *accelerator, ui::AcceleratorManager::kHighPriority)) {
+    return static_cast<int32_t>(ui::KeyEventPreHandleResult::kHandled);
   }
 
   // In non-tabbed windows (Custom Tabs and Webapps), do not intercept shortcuts
@@ -95,7 +90,8 @@ int32_t BrowserShortcutManagerAndroid::PreHandleKeyEvent(
   if (it == accelerator_table_.end() ||
       command_delegate_->IsReservedCommand(it->second)) {
     return static_cast<int32_t>(
-        accelerator_manager_->ProcessAccelerator(*accelerator)
+        accelerator_manager_->ProcessAccelerator(
+            *accelerator, ui::AcceleratorManager::kNormalPriority)
             ? ui::KeyEventPreHandleResult::kHandled
             : ui::KeyEventPreHandleResult::kNotHandled);
   }

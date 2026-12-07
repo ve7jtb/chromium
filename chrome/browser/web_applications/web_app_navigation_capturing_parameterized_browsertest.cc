@@ -55,7 +55,6 @@
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
 #include "chrome/browser/ui/web_applications/web_app_browsertest_base.h"
-#include "chrome/browser/web_applications/link_capturing_features.h"
 #include "chrome/browser/web_applications/mojom/user_display_mode.mojom.h"
 #include "chrome/browser/web_applications/navigation_capturing_metrics.h"
 #include "chrome/browser/web_applications/scope_extension_info.h"
@@ -76,7 +75,6 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_navigation_observer.h"
@@ -235,9 +233,8 @@ constexpr char kValueTargetNoFrame[] = "NO_FRAME";
 enum class NavigationCapturing {
   kEnabled,
   kDisabled,
-  kEnabledViaClientMode,
   kMinValue = kEnabled,
-  kMaxValue = kEnabledViaClientMode
+  kMaxValue = kDisabled
 };
 
 constexpr std::string_view ToParamString(NavigationCapturing capturing) {
@@ -246,8 +243,6 @@ constexpr std::string_view ToParamString(NavigationCapturing capturing) {
       return "CaptureOn";
     case NavigationCapturing::kDisabled:
       return "CaptureOff";
-    case NavigationCapturing::kEnabledViaClientMode:
-      return "CaptureForSpecifiedClientMode";
   }
 }
 
@@ -454,7 +449,6 @@ enum class ClientModeCombination {
   kBothNavigateExisting,
   kBothFocusExisting,
   kAppANavigateExistingAppBFocusExisting,
-  kNotSpecified,
 };
 
 std::string ToParamString(ClientModeCombination client_mode_combo) {
@@ -469,8 +463,6 @@ std::string ToParamString(ClientModeCombination client_mode_combo) {
       return "NavigateExisting";
     case ClientModeCombination::kAppANavigateExistingAppBFocusExisting:
       return "AppANavigateExistingAppBFocusExisting";
-    case ClientModeCombination::kNotSpecified:
-      return "NotSpecifiedInManifest";
   }
 }
 
@@ -858,13 +850,6 @@ constexpr std::initializer_list<std::string_view> kDisabledFlakyTests = {
 #elif BUILDFLAG(IS_LINUX)
 #elif BUILDFLAG(IS_WIN)
     // TODO(crbug.com/521419451) Re-enable tests.
-    "AppANavigateExistingAppBFocusExisting_BothStandalone_"
-    "CaptureForSpecifiedClientMode_Tab_ScopeA2B_Direct_ViaButton_LeftClick_"
-    "WithoutOpener_TargetSelf",
-    "NavigateNew_AppAStandaloneAppBBrowser_CaptureForSpecifiedClientMode_Tab_"
-    "ScopeA2X_Direct_ViaButton_LeftClick_WithoutOpener_TargetNoFrame",
-    "NavigateNew_BothStandalone_CaptureForSpecifiedClientMode_Tab_ScopeA2X_"
-    "Direct_ViaLink_LeftClick_WithOpener_TargetFrame",
     "NavigateExisting_BothStandalone_CaptureOnWithSelfLinkCapture_Tab_ScopeA2B_"
     "ServerSideViaA_ViaButton_LeftClick_WithoutOpener_TargetBlank"
 #elif BUILDFLAG(IS_CHROMEOS)
@@ -906,12 +891,10 @@ class NavCaptureParameterizedBrowserTest
       public testing::WithParamInterface<NavigationCaptureTestParam> {
  public:
   NavCaptureParameterizedBrowserTest() {
-    std::string mode = "reimpl_default_on";
-
     const ::testing::TestInfo* const test_info =
         ::testing::UnitTest::GetInstance()->current_test_info();
     const char* param_name = test_info->value_param();
-    std::vector<base::test::FeatureRefAndParams> enabled_features;
+    std::vector<base::test::FeatureRef> enabled_features;
     bool is_parameterized_test =
         param_name != nullptr && std::string_view(param_name).length() > 0;
     if (is_parameterized_test) {
@@ -929,27 +912,20 @@ class NavCaptureParameterizedBrowserTest
 
       // GetParam() crashes unless this test is run as a parameterized test. The
       // 'Cleanup' tests are not parameterized.
-      if (GetNavigationCapturing() ==
-          NavigationCapturing::kEnabledViaClientMode) {
-        mode = "reimpl_on_via_client_mode";
-      }
       if (GetAppUserDisplayMode() ==
               AppUserDisplayMode::kAppAStandaloneAppBTabbed ||
           GetAppUserDisplayMode() ==
               AppUserDisplayMode::kAppAStandaloneAppBTabbedWithHome) {
-        enabled_features.emplace_back(blink::features::kDesktopPWAsTabStrip,
-                                      base::FieldTrialParams());
-        enabled_features.emplace_back(
-            blink::features::kDesktopPWAsTabStripCustomizations,
-            base::FieldTrialParams());
+        enabled_features.push_back(blink::features::kDesktopPWAsTabStrip);
+        enabled_features.push_back(
+            blink::features::kDesktopPWAsTabStripCustomizations);
       }
     }
-    enabled_features.emplace_back(
-        features::kPwaNavigationCapturing,
-        base::FieldTrialParams({{"link_capturing_state", mode}}));
-    scoped_feature_list_.InitWithFeaturesAndParameters(
-        /*enabled_features=*/enabled_features,
-        /*disabled_features=*/{});
+    if (!enabled_features.empty()) {
+      scoped_feature_list_.InitWithFeatures(
+          /*enabled_features=*/enabled_features,
+          /*disabled_features=*/{});
+    }
   }
 
   // Returns the expectations JSON file name without extension.
@@ -1525,8 +1501,7 @@ class NavCaptureParameterizedBrowserTest
 
   webapps::AppId InstallTestWebApp(
       const GURL& start_url,
-      std::optional<blink::mojom::ManifestLaunchHandler_ClientMode>
-          client_mode) {
+      blink::mojom::ManifestLaunchHandler_ClientMode client_mode) {
     GURL::Replacements replacements;
     replacements.SetQueryStr("dont_redirect");
     GURL real_start_url = start_url.ReplaceComponents(replacements);
@@ -1731,8 +1706,10 @@ class NavCaptureParameterizedBrowserTest
     // Install apps for scope A and B (note: scope X is deliberately excluded)
     // with the correct launch handling client modes defined.
 
-    std::optional<blink::mojom::ManifestLaunchHandler_ClientMode> client_mode_a;
-    std::optional<blink::mojom::ManifestLaunchHandler_ClientMode> client_mode_b;
+    blink::mojom::ManifestLaunchHandler_ClientMode client_mode_a =
+        blink::mojom::ManifestLaunchHandler_ClientMode::kAuto;
+    blink::mojom::ManifestLaunchHandler_ClientMode client_mode_b =
+        blink::mojom::ManifestLaunchHandler_ClientMode::kAuto;
     switch (GetClientModeCombination()) {
       case ClientModeCombination::kAuto:
         client_mode_a = blink::mojom::ManifestLaunchHandler_ClientMode::kAuto;
@@ -1762,8 +1739,6 @@ class NavCaptureParameterizedBrowserTest
         client_mode_b =
             blink::mojom::ManifestLaunchHandler_ClientMode::kFocusExisting;
         break;
-      case ClientModeCombination::kNotSpecified:
-        break;
     }
 
     const webapps::AppId app_a = InstallTestWebApp(
@@ -1773,7 +1748,6 @@ class NavCaptureParameterizedBrowserTest
 
     switch (GetNavigationCapturing()) {
       case NavigationCapturing::kEnabled:
-      case NavigationCapturing::kEnabledViaClientMode:
         break;
       case NavigationCapturing::kDisabled:
         ASSERT_EQ(apps::test::DisableLinkCapturingByUser(profile(), app_a),
@@ -2323,8 +2297,6 @@ INSTANTIATE_TEST_SUITE_P(
 
 // Use-case where redirection goes into a browser tab as an intermediate step
 // and ends up in an app window, triggered by a left click.
-// This should only happen when navigation capturing AND
-// kEnableAuxContextKeepSameContainer are both enabled.
 INSTANTIATE_TEST_SUITE_P(
     Redirection_OpenInApp_LeftClick,
     NavCaptureParameterizedBrowserTest,
@@ -2515,54 +2487,6 @@ INSTANTIATE_TEST_SUITE_P(
                      testing::Values(OpenerMode::kOpener,
                                      OpenerMode::kNoOpener),
                      testing::Values(NavigationTarget::kBlank)),
-    NavigationCaptureTestParamToString);
-
-// kEnabledViaClientMode should not capture when no client mode is specified.
-INSTANTIATE_TEST_SUITE_P(
-    ClientModeEnabledNoCapture,
-    NavCaptureParameterizedBrowserTest,
-    testing::Combine(
-        testing::Values(ClientModeCombination::kNotSpecified),
-        testing::Values(AppUserDisplayMode::kBothStandalone),
-        testing::Values(NavigationCapturing::kEnabledViaClientMode),
-        testing::Values(StartingPoint::kTab),
-        testing::Values(Destination::kScopeA2B),
-        testing::Values(RedirectType::kNone),
-        testing::Values(NavigationElement::kElementLink),
-        testing::Values(test::ClickMethod::kLeftClick),
-        testing::Values(OpenerMode::kNoOpener),
-        testing::Values(NavigationTarget::kBlank)),
-    NavigationCaptureTestParamToString);
-
-// kEnabledViaClientMode should capture when the client modes are specified
-// (including `auto`). Mimics the `All_LeftClick` tests to ensure all default
-// navigation capturing use-cases are covered.
-INSTANTIATE_TEST_SUITE_P(
-    ClientModeEnabledCaptured,
-    NavCaptureParameterizedBrowserTest,
-    testing::Combine(
-        testing::Values(
-            ClientModeCombination::kAuto,
-            ClientModeCombination::kBothNavigateNew,
-            ClientModeCombination::kBothNavigateExisting,
-            ClientModeCombination::kBothFocusExisting,
-            ClientModeCombination::kAppANavigateExistingAppBFocusExisting),
-        testing::Values(AppUserDisplayMode::kBothStandalone,
-                        AppUserDisplayMode::kAppAStandaloneAppBBrowser),
-        testing::Values(NavigationCapturing::kEnabledViaClientMode),
-        testing::Values(StartingPoint::kAppWindow, StartingPoint::kTab),
-        testing::Values(Destination::kScopeA2A,
-                        Destination::kScopeA2B,
-                        Destination::kScopeA2X),
-        testing::Values(RedirectType::kNone),
-        testing::Values(NavigationElement::kElementLink,
-                        NavigationElement::kElementButton),
-        testing::Values(test::ClickMethod::kLeftClick),
-        testing::Values(OpenerMode::kOpener, OpenerMode::kNoOpener),
-        testing::Values(NavigationTarget::kSelf,
-                        NavigationTarget::kFrame,
-                        NavigationTarget::kBlank,
-                        NavigationTarget::kNoFrame)),
     NavigationCaptureTestParamToString);
 
 INSTANTIATE_TEST_SUITE_P(

@@ -228,7 +228,7 @@ String MakeLargeMultilineText() {
     }
     builder.Append("abcdefghijklmnopqrstuvwxyz0123456789");
   }
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 String WrapInDiv(const StringView& style, const StringView& content) {
@@ -238,7 +238,7 @@ String WrapInDiv(const StringView& style, const StringView& content) {
     html << " style='" << style << "'";
   }
   html << ">" << content << "</div>";
-  return html.ToString();
+  return html.ReleaseString();
 }
 }  // namespace
 
@@ -761,16 +761,19 @@ TEST_F(InlineNodeTest, NeedsCollectInlinesOnSetText) {
   EXPECT_FALSE(next->GetLayoutObject()->NeedsCollectInlines());
 }
 
-// crbug.com/325306591
-// We had a crash in OffsetMapping building during SetTextWithOffset().
+// crbug.com/325306591, crbug.com/591244133
+// We had a crash in OffsetMapping building during SetTextWithOffset(), and
+// SetTextWithOffset() must not clear InlineNodeData when bailing out.
 TEST_F(InlineNodeTest, SetTextWithOffsetWithTextTransform) {
   SetBodyInnerHTML(R"HTML(
     <div id="container" style="text-transform:uppercase">&#xdf;X</div>)HTML");
 
   Element* container = GetElementById("container");
+  auto* block_flow = To<LayoutBlockFlow>(container->GetLayoutObject());
   auto* text = To<Text>(container->firstChild());
 
   text->deleteData(1, 1, ASSERT_NO_EXCEPTION);
+  EXPECT_TRUE(block_flow->GetInlineNodeData());
   UpdateAllLifecyclePhasesForTest();
   // Pass if no crash in InlineItemsBuilder.
 }
@@ -1809,6 +1812,64 @@ TEST_F(InlineNodeTest, NestedRubyMinMaxCrash) {
 <rt>test</rt></ruby>bar</div>)HTML");
   UpdateAllLifecyclePhasesForTest();
   // Pass if no crash in ComputeContentSize().
+}
+
+// crbug.com/591900986
+TEST_F(InlineNodeTest, NeedsCollectInlinesOnInsertAfterPreLayoutMeasure) {
+  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
+    <div id="measured">hello</div>
+    <div id="unmeasured">hello</div>
+  )HTML");
+  GetDocument().UpdateStyleAndLayoutTree();
+
+  auto* measured_block =
+      To<LayoutBlockFlow>(GetLayoutObjectByElementId("measured"));
+  auto* unmeasured_block =
+      To<LayoutBlockFlow>(GetLayoutObjectByElementId("unmeasured"));
+  ASSERT_TRUE(measured_block);
+  ASSERT_TRUE(unmeasured_block);
+  ASSERT_TRUE(measured_block->ChildrenInline());
+  ASSERT_FALSE(measured_block->EverHadLayout());
+  ASSERT_FALSE(measured_block->GetInlineNodeData());
+  ASSERT_FALSE(measured_block->NeedsCollectInlines());
+  ASSERT_FALSE(unmeasured_block->EverHadLayout());
+  ASSERT_FALSE(unmeasured_block->GetInlineNodeData());
+  ASSERT_FALSE(unmeasured_block->NeedsCollectInlines());
+
+  // Pre-layout intrinsic sizing populates InlineNodeData and clears
+  // NeedsCollectInlines without laying out the block.
+  ComputeMinMaxSizes(InlineNode(measured_block));
+  ASSERT_FALSE(measured_block->EverHadLayout());
+  ASSERT_TRUE(measured_block->GetInlineNodeData());
+  ASSERT_FALSE(measured_block->NeedsCollectInlines());
+
+  auto append_inline_block = [&](const char* parent_id, const char* child_id) {
+    Element* child = GetDocument().CreateRawElement(html_names::kSpanTag);
+    child->setAttribute(html_names::kIdAttr, AtomicString(child_id));
+    child->setAttribute(
+        html_names::kStyleAttr,
+        AtomicString("display: inline-block; width: 50px; height: 10px"));
+    GetElementById(parent_id)->appendChild(child);
+  };
+
+  append_inline_block("measured", "inserted_measured");
+  append_inline_block("unmeasured", "inserted_unmeasured");
+  GetDocument().UpdateStyleAndLayoutTree();
+
+  // Only the block with InlineNodeData needs to be marked NeedsCollectInlines
+  // upon child insertion before its first layout.
+  EXPECT_TRUE(measured_block->NeedsCollectInlines());
+  EXPECT_FALSE(unmeasured_block->NeedsCollectInlines());
+
+  UpdateAllLifecyclePhasesForTest();
+
+  for (const char* child_id : {"inserted_measured", "inserted_unmeasured"}) {
+    auto* child_box = To<LayoutBox>(GetLayoutObjectByElementId(child_id));
+    ASSERT_TRUE(child_box);
+    EXPECT_TRUE(child_box->EverHadLayout());
+    EXPECT_FALSE(child_box->NeedsLayout());
+    EXPECT_EQ(LayoutUnit(50), child_box->StitchedSize().width);
+  }
 }
 
 }  // namespace blink

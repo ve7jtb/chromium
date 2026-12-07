@@ -33,6 +33,7 @@
 #include "base/dcheck_is_on.h"
 #include "base/notreached.h"
 #include "base/types/pass_key.h"
+#include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom-blink.h"
 #include "third_party/blink/public/mojom/input/focus_type.mojom-blink-forward.h"
 #include "third_party/blink/renderer/core/core_export.h"
@@ -145,8 +146,18 @@ enum class CustomElementState : uint32_t {
 };
 
 enum class SlotChangeType {
+  // Direct change to this slot's assigned nodes or fallback content: enqueues
+  // a slotchange event and dirties this slot's shadow root for recalc.
   kSignalSlotChangeEvent,
+  // Direct change to this slot's fallback content on insertion (per spec, no
+  // slotchange event): dirties this slot's shadow root for recalc, then
+  // propagates kNestedSlotChange to any enclosing slot.
   kSuppressSlotChangeEvent,
+  // Propagated from a nested <slot> assigned to (or fallback of) this slot.
+  // This slot's direct assigned nodes and flat tree children did not change, so
+  // its shadow root does not need assignment recalc and no slotchange event is
+  // enqueued (it bubbles from the inner slot).
+  kNestedSlotChange,
 };
 
 // LinkHighlight determines the largest enclosing node with hand cursor set.
@@ -212,6 +223,7 @@ class CORE_EXPORT Node : public EventTarget {
   // Returns the existing DOMNodeID for the node if it has already been
   // assigned, otherwise, assigns a new DOMNodeID and return that.
   DOMNodeId GetDomNodeId();
+  DOMNodeIdType GetTypedDomNodeId() { return DOMNodeIdType(GetDomNodeId()); }
 
   // Returns the existing DOMNodeID for the node if it has already been
   // assigned, or kInvalidDOMNodeId if one hasn't been assigned. Defined in
@@ -855,10 +867,8 @@ class CORE_EXPORT Node : public EventTarget {
   // ---------------------------------------------------------------------------
   // Integration with layout tree
 
-  // As layoutObject() includes a branch you should avoid calling it repeatedly
-  // in hot code paths.
-  // Note that if a Node has a layoutObject, it's parentNode is guaranteed to
-  // have one as well.
+  // Note that if a Node has a LayoutObject, it's parentNode usually has one,
+  // but might not if the parent is display:contents.
   LayoutObject* GetLayoutObject() const { return layout_object_.Get(); }
   void SetLayoutObject(LayoutObject* layout_object) {
     layout_object_ = layout_object;

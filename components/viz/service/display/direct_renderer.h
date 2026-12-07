@@ -37,6 +37,7 @@
 
 namespace gfx {
 class ColorSpace;
+class RectF;
 }  // namespace gfx
 
 namespace gpu {
@@ -213,7 +214,6 @@ class VIZ_SERVICE_EXPORT DirectRenderer {
 
   struct RenderPassRequirements {
     gfx::Size size;
-    bool generate_mipmap = false;
     SharedImageFormat format;
     gfx::ColorSpace color_space;
     RenderPassAlphaType alpha_type = RenderPassAlphaType::kPremul;
@@ -248,6 +248,8 @@ class VIZ_SERVICE_EXPORT DirectRenderer {
 
   gfx::Size CalculateTextureSizeForRenderPass(
       const AggregatedRenderPass* render_pass) const;
+  gfx::RectF GetRenderPassLogicalBounds(
+      AggregatedRenderPassId render_pass_id) const;
   gfx::Size CalculateSizeForOutputSurface(
       const gfx::Size& device_viewport_size);
   RenderPassRequirements CalculateRenderPassRequirements(

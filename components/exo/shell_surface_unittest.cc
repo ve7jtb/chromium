@@ -33,6 +33,7 @@
 #include "base/test/mock_callback.h"
 #include "chromeos/ui/base/app_types.h"
 #include "chromeos/ui/base/window_properties.h"
+#include "chromeos/ui/wm/constants.h"
 #include "components/app_restore/window_properties.h"
 #include "components/exo/buffer.h"
 #include "components/exo/client_controlled_shell_surface.h"
@@ -50,6 +51,8 @@
 #include "components/exo/window_properties.h"
 #include "components/exo/wm_helper.h"
 #include "components/viz/common/resources/shared_image_format.h"
+#include "components/viz/service/surfaces/surface.h"
+#include "components/viz/service/surfaces/surface_manager.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/accessibility/ax_node_data.h"
@@ -1287,6 +1290,24 @@ TEST_F(ShellSurfaceTest, SetFullscreen) {
   EXPECT_FALSE(HasBackdrop());
   EXPECT_NE(GetContext()->bounds().ToString(),
             shell_surface->GetWidget()->GetWindowBoundsInScreen().ToString());
+}
+
+TEST_F(ShellSurfaceTest, NoFloatWhilePinned) {
+  auto shell_surface =
+      test::ShellSurfaceBuilder({256, 256}).BuildShellSurface();
+  aura::Window* window = shell_surface->GetWidget()->GetNativeWindow();
+  window->SetProperty(chromeos::kAppTypeKey, chromeos::AppType::CROSTINI_APP);
+
+  auto pinned_shell_surface =
+      test::ShellSurfaceBuilder({256, 256}).BuildShellSurface();
+  pinned_shell_surface->Pin(/*trusted=*/true);
+
+  shell_surface->SetFloatToLocation(chromeos::FloatStartLocation::kBottomRight);
+  EXPECT_FALSE(ash::WindowState::Get(window)->IsFloated());
+
+  pinned_shell_surface->Unpin();
+  shell_surface->SetFloatToLocation(chromeos::FloatStartLocation::kBottomRight);
+  EXPECT_TRUE(ash::WindowState::Get(window)->IsFloated());
 }
 
 TEST_F(ShellSurfaceTest, PreWidgetUnfullscreen) {

@@ -186,6 +186,7 @@ chromium-metrics-reviews@google.com.
   <variant name=".GeneratedPasswordSaved"/>
   <variant name=".GlicWindowResized"/>
   <variant name=".ImmersivePlaybackConfirmation"/>
+  <variant name=".InAppUpdate"/>
   <variant name=".InstallableAmbientBadge"/>
   <variant name=".IntranetRedirect"/>
   <variant name=".KnownInterceptionDisclosure"/>
@@ -293,6 +294,8 @@ chromium-metrics-reviews@google.com.
 
 <variants name="TabLaunchType">
   <variant name="AppWidget" summary="tabs opened from an app widget"/>
+  <variant name="AutoToplevel"
+      summary="tabs opened via automatic top-level navigation"/>
   <variant name="BookmarkBarBackground"
       summary="tabs opened from the bookmark bar which are opened in the
                background"/>
@@ -991,17 +994,6 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <!-- LINT.ThenChange(//components/browser_ui/device_lock/android/java/src/org/chromium/components/browser_ui/device_lock/DeviceLockActivityLauncher.java:DeviceLockSource) -->
-
-<histogram name="Android.Automotive.UiScalingFactor" units="%"
-    expires_after="2025-11-23">
-  <owner>twellington@chromium.org</owner>
-  <owner>clhager@google.com</owner>
-  <summary>
-    Records the scaling factor applied to the UI on an automotive device. This
-    value is recorded once per activity start as a percentage, with 134% being
-    the default scale-up.
-  </summary>
-</histogram>
 
 <histogram name="Android.BackgroundRestrictions.StandbyBucket"
     enum="StandbyBucket" expires_after="2023-04-30">
@@ -1737,7 +1729,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ChildProcessBinding.SetPriorityLatency"
-    units="microseconds" expires_after="2027-03-28">
+    units="microseconds" expires_after="2027-05-30">
   <owner>kawasin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -2078,7 +2070,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DefaultBrowserPromo.EntryPoint.{Source}"
-    enum="AndroidDefaultBrowserPromoOutcomeType" expires_after="2027-03-28">
+    enum="AndroidDefaultBrowserPromoOutcomeType" expires_after="2027-05-30">
   <owner>eleanorlee@google.com</owner>
   <owner>twellington@chromium.org</owner>
   <summary>
@@ -2874,7 +2866,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Handoff.Enabled.{UpdateType}" enum="Boolean"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>zheliooo@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -2883,6 +2875,44 @@ chromium-metrics-reviews@google.com.
     incognito) and there is an active tab.
   </summary>
   <token key="UpdateType" variants="HandoffEnableTrigger"/>
+</histogram>
+
+<histogram name="Android.Handoff.FormPropagation.ExtractionOutcome"
+    enum="HandoffFormExtractionOutcome" expires_after="2027-12-02">
+  <owner>zheliooo@google.com</owner>
+  <owner>clank-large-form-factors@google.com</owner>
+  <summary>
+    Records the outcome of extracting form field data on the sending device when
+    the OS requests Handoff activity data on a non-Incognito HTTP/HTTPS tab with
+    a live WebContents and form field propagation enabled (whether a populatable
+    PageContext payload was attached, or omitted due to empty form data, a
+    committed-URL mismatch, or exceeding the 4 KB payload cap).
+  </summary>
+</histogram>
+
+<histogram name="Android.Handoff.FormPropagation.PayloadSizeBytes"
+    units="bytes" expires_after="2027-12-02">
+  <owner>zheliooo@google.com</owner>
+  <owner>clank-large-form-factors@google.com</owner>
+  <summary>
+    Records the pre-cap byte size of the serialized PageContext protobuf on the
+    sending device when the OS requests Handoff data on a non-Incognito
+    HTTP/HTTPS tab with form field propagation enabled and non-empty form fields
+    were extracted (including payloads that exceed the 4 KB cap before they are
+    dropped).
+  </summary>
+</histogram>
+
+<histogram name="Android.Handoff.FormPropagation.ReceivedWithPageContext"
+    enum="Boolean" expires_after="2027-12-02">
+  <owner>zheliooo@google.com</owner>
+  <owner>clank-large-form-factors@google.com</owner>
+  <summary>
+    Records whether a valid incoming Handoff intent on the receiving device
+    contains a valid, trusted PageContext payload for form field restoration.
+    Recorded when a new tab is opened for a Handoff intent with form field
+    propagation enabled.
+  </summary>
 </histogram>
 
 <histogram name="Android.Handoff.ScrollPosition.AttachmentStatus"
@@ -2920,8 +2950,8 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="Android.HistoryPage.TimePeriodFilterSelected"
     enum="HistoryTimePeriodOptionId" expires_after="2027-05-06">
-  <owner>zalmashni@google.com</owner>
-  <owner>rainhard@chromium.org</owner>
+  <owner>aisulu@google.com</owner>
+  <owner>azamatmz@google.com</owner>
   <owner>chrome-browser-privacy-team@google.com</owner>
   <summary>
     Records the time period option the user selected in the time period filter
@@ -2990,9 +3020,10 @@ chromium-metrics-reviews@google.com.
   <owner>wylieb@google.com</owner>
   <owner>clank-hub-dev@google.com</owner>
   <summary>
-    Reports under which context (incognito or non-incognito) and visual
-    component (search box or loupe) Hub Search is entered through. This includes
-    tablet specific data which only has the loupe icon enabled.
+    Reports under which context (regular, incognito, or tab groups) and
+    entrypoint (search box, loupe, or keyboard shortcut) Hub Search is entered
+    through. This includes tablet specific data which only has the loupe icon
+    enabled.
   </summary>
 </histogram>
 
@@ -3112,17 +3143,46 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Android.InAppUpdate.Discovery.StalenessDays" units="days"
+<histogram name="Android.InAppUpdate.Discovery.Event"
+    enum="InAppUpdateDiscoveryEvent" expires_after="2027-03-10">
+  <owner>anunoy@chromium.org</owner>
+  <owner>chrome-counter-abuse-alerts@google.com</owner>
+  <summary>
+    Records whether Chrome for Android prompted the user about an available
+    flexible in-app update, or why it did not. Recorded once per deferred
+    startup check in which Google Play offers a flexible update, with exactly
+    one value per check.
+
+    Chrome supports two discovery UX modes (selected by discovery_mode):
+
+    * message: Enqueues a Chrome Message banner. Prompted means the message was
+    enqueued (pair with Android.Messages.TimeToFullyShow.InAppUpdate and
+    Android.Messages.DismissedWithoutFullyVisible for visibility).
+
+    * play_dialog: Launches Google Play's flexible update consent dialog
+    directly. Prompted means the dialog was started via
+    startUpdateFlowForResult(); launch failures record Start flow failed here
+    alongside the specific failure reason in
+    Android.InAppUpdate.Download.Result. Launch-context, UI-collision, and
+    start-failure buckets (5-11) are only recorded in this mode.
+  </summary>
+</histogram>
+
+<histogram name="Android.InAppUpdate.Discovery.StalenessDays2" units="days"
     expires_after="2027-03-10">
   <owner>anunoy@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
     Records how many days the available update had been known to Google Play on
-    this device (AppUpdateInfo.clientVersionStalenessDays()) when an in-app
-    update discovery prompt was shown in Chrome for Android. Recorded at the
-    same point as the discovery prompt impression, and not recorded when Play
-    does not report staleness. Values of 91 days or more are recorded in the
-    overflow bucket.
+    this device (AppUpdateInfo.clientVersionStalenessDays()) in Chrome for
+    Android. Recorded once per deferred startup check that records
+    Android.InAppUpdate.Discovery.Event and for which Google Play reports the
+    update's staleness, before the staleness threshold and backoff are applied,
+    so that the full distribution is visible whatever threshold is configured.
+    Not recorded when Play reports no staleness; the total of
+    Android.InAppUpdate.Discovery.Event minus the total of this histogram is the
+    number of checks with unknown staleness. Values of 91 days or more are
+    recorded in the overflow bucket.
   </summary>
 </histogram>
 
@@ -3803,7 +3863,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MaybeCopyContentAreaAsBitmap.Time" units="ms"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>chikamune@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <owner>clank-app-team@google.com</owner>
@@ -4066,7 +4126,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiInstance.WindowManager.DesktopWindowModeState"
-    enum="DesktopWindowModeState" expires_after="2027-03-28">
+    enum="DesktopWindowModeState" expires_after="2027-05-30">
   <owner>aishwaryarj@google.com</owner>
   <owner>wenyufu@chromium.org</owner>
   <owner>clank-large-form-factors@google.com</owner>
@@ -4501,6 +4561,67 @@ chromium-metrics-reviews@google.com.
     Recorded every time the user interacts with the ActionInSuggest, for the
     Action that the user interacted with. Not recorded if the user does not
     interact with ActionInSuggest.
+  </summary>
+</histogram>
+
+<histogram name="Android.Omnibox.ImeActionKeyDown.LeadTime" units="ms"
+    expires_after="2027-11-01">
+  <owner>bashi@chromium.org</owner>
+  <owner>chrome-prerendering@google.com</owner>
+  <summary>
+    The time from the touch-down on the soft keyboard (IME) action key (e.g.
+    Go/Search), as reported by the IME action key-down signal, to the Omnibox
+    activating its typed text, which happens when the key is released. This is
+    how much earlier than the Enter key-down trigger the signal can start a
+    search prefetch, i.e. the field hold time of the action key.
+
+    Recorded at most once per signal, when the typed Omnibox text is activated
+    in the same omnibox session after a signal carrying a valid touch-down
+    timestamp was received (i.e.
+    Android.Omnibox.ImeActionKeyDown.TimestampStatus is Valid). Signals whose
+    timestamp is missing or invalid do not record this histogram. If several
+    signals arrive before the activation, the time is measured from the last one
+    (and an invalid timestamp clears any prior valid timestamp). Only signals
+    received while the UrlBar is selected in an active omnibox session count:
+    other signals neither start nor clear the measurement. Not recorded if the
+    session ends without activating the typed text (e.g. a suggestion is tapped
+    instead). If the key press is cancelled (e.g. the finger slides off the key)
+    and the typed text is later activated without a new signal (e.g. with a
+    hardware Enter key), the sample also includes the time after the cancelled
+    press. Only recorded on Android with OmniboxSearchPrefetchOnImeActionKeyDown
+    enabled and an IME that supports the signal.
+  </summary>
+</histogram>
+
+<histogram name="Android.Omnibox.ImeActionKeyDown.Result"
+    enum="OmniboxImeActionKeyDownResult" expires_after="2027-11-01">
+  <owner>bashi@chromium.org</owner>
+  <owner>chrome-prerendering@google.com</owner>
+  <summary>
+    The outcome of the IME action key-down signal: whether the Omnibox started a
+    prefetch of the default match on touch-down of the soft keyboard (IME)
+    action key (e.g. Go/Search), or why the signal was dropped.
+
+    Recorded once for each signal received by the UrlBar, so a sample also means
+    that the user's IME supports the signal. If several drop reasons apply to a
+    signal, only the first one in enum order is recorded. Only recorded on
+    Android with OmniboxSearchPrefetchOnImeActionKeyDown enabled.
+  </summary>
+</histogram>
+
+<histogram name="Android.Omnibox.ImeActionKeyDown.TimestampStatus"
+    enum="OmniboxImeActionKeyDownTimestampStatus" expires_after="2027-11-01">
+  <owner>bashi@chromium.org</owner>
+  <owner>chrome-prerendering@google.com</owner>
+  <summary>
+    Validation status of the touch-down timestamp (&quot;downTimeMs&quot;)
+    carried by the IME action key-down signal Bundle: whether a valid positive,
+    non-future long timestamp was supplied, or why it was rejected (missing or
+    malformed Bundle, missing key, non-long value, non-positive value, or future
+    timestamp).
+
+    Recorded once for each signal received by the UrlBar. Only recorded on
+    Android with OmniboxSearchPrefetchOnImeActionKeyDown enabled.
   </summary>
 </histogram>
 
@@ -5513,7 +5634,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.DocumentLoad" enum="Boolean"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -5535,7 +5656,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.DocumentLoadResult.Detail"
-    enum="AndroidPdfLoadResult" expires_after="2027-03-28">
+    enum="AndroidPdfLoadResult" expires_after="2027-05-30">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -5570,7 +5691,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.DownloadUrlDecoded" enum="Boolean"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -5581,7 +5702,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.DownloadUrlEncoded" enum="Boolean"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -5591,7 +5712,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.FindInPageCounts" units="count"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -5646,7 +5767,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.SelectionMenuItem"
-    enum="AndroidPdfSelectionMenuItem" expires_after="2027-03-28">
+    enum="AndroidPdfSelectionMenuItem" expires_after="2027-05-30">
   <owner>rathomas@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -5656,7 +5777,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.ToolbarAction" enum="AndroidPdfToolbarAction"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>rathomas@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -5667,7 +5788,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.UriIsNull" enum="Boolean"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -6738,9 +6859,26 @@ chromium-metrics-reviews@google.com.
     from showing. It is recorded once when the Tab Picker opens with selectable
     tabs from the Fusebox attachment flow. It records before the Feature
     Engagement check, so it may emit even if the IPH is not ultimately shown. It
-    is not emitted when the Tab Picker opens with no selectable tabs, when
-    opened from non-Fusebox surfaces (such as Glic), or in other TabListEditor
-    surfaces (such as Tab Switcher or Tab Grid Dialog).
+    is not emitted when the Tab Picker opens with no selectable tabs, when tabs
+    are already preselected, when opened from non-Fusebox surfaces (such as
+    Glic), or in other TabListEditor surfaces (such as Tab Switcher or Tab Grid
+    Dialog).
+  </summary>
+</histogram>
+
+<histogram name="Android.TabListEditorIphController.SelectTabsIph.Converted"
+    enum="Boolean" expires_after="2027-05-01">
+  <owner>jkoblinsky@google.com</owner>
+  <owner>chrome-mobile-search@google.com</owner>
+  <summary>
+    Records whether at least one additional tab was selected in the Tab Picker
+    (beyond any tabs already selected before the picker was opened) during a
+    session in which the select-tabs IPH bubble was shown (measuring select-tabs
+    IPH CTR). Recorded once when the Tab Picker is hidden or destroyed if the
+    IPH bubble was shown (true only when submitted with at least one additional
+    tab; false on cancel/back, teardown, or if no additional tabs were
+    selected). Not recorded if the IPH bubble was not shown (e.g., suppressed by
+    Feature Engagement, anchor view unavailable, or no selectable tabs).
   </summary>
 </histogram>
 
@@ -7076,7 +7214,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.TabSwitcher.NullContextMenuCoordinatorIsIncognito"
-    enum="Boolean" expires_after="2027-03-27">
+    enum="Boolean" expires_after="2027-05-30">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -8275,7 +8413,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.CookieFixup.Url" enum="FixupResult"
-    expires_after="2027-01-05">
+    expires_after="2027-07-05">
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -8287,7 +8425,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.CookieFixup.Value" enum="FixupResult"
-    expires_after="2027-01-05">
+    expires_after="2027-07-05">
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -9232,7 +9370,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Preconnect.ConnectionDuration{Protocol}"
-    units="ms" expires_after="2027-01-01">
+    units="ms" expires_after="2027-07-01">
   <owner>peconn@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -9249,7 +9387,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Preconnect.Event"
-    enum="AndroidWebViewPreconnectEvent" expires_after="2027-01-01">
+    enum="AndroidWebViewPreconnectEvent" expires_after="2027-07-01">
   <owner>peconn@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -9299,7 +9437,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Preconnect.SessionCreationTime{Protocol}"
-    units="ms" expires_after="2027-01-01">
+    units="ms" expires_after="2027-07-01">
   <owner>peconn@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -9320,7 +9458,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Preconnect.SetupTime{Protocol}" units="ms"
-    expires_after="2027-01-01">
+    expires_after="2027-07-01">
   <owner>peconn@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -9895,23 +10033,8 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram
-    name="Android.WebView.Startup.ChromiumInitTime.WallClockTime{StartupMode}"
-    units="ms" expires_after="2026-06-30">
-  <owner>colibie@google.com</owner>
-  <owner>src/android_webview/OWNERS</owner>
-  <improvement direction="LOWER_IS_BETTER"/>
-  <summary>
-    The wall clock time it takes to start up Chromium. This is different from
-    (&quot;Android.WebView.Startup.CreationTime.StartChromiumLocked&quot;)
-    because for async startup, it includes the time spent in-between startup
-    tasks.
-  </summary>
-  <token key="StartupMode" variants="WebViewChromiumStartupMode"/>
-</histogram>
-
 <histogram name="Android.WebView.Startup.CreationTime.AssetsAddTime" units="ms"
-    expires_after="2027-05-01">
+    expires_after="2027-10-18">
   <owner>abhijithnair@chromium.org</owner>
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
@@ -9927,7 +10050,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Startup.CreationTime.CreateContextTime"
-    units="ms" expires_after="2027-05-01">
+    units="ms" expires_after="2027-10-18">
   <owner>abhijithnair@chromium.org</owner>
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
@@ -9944,7 +10067,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.WebView.Startup.CreationTime.FirstInstanceAfterGlobalStartup"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-10-18">
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -9963,7 +10086,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.WebView.Startup.CreationTime.FirstInstanceWithGlobalStartup"
-    units="ms" expires_after="2027-01-10">
+    units="ms" expires_after="2027-10-18">
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -9980,7 +10103,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Startup.CreationTime.GetClassLoaderTime"
-    units="ms" expires_after="2025-12-31">
+    units="ms" expires_after="2027-10-18">
   <owner>abhijithnair@chromium.org</owner>
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
@@ -9997,7 +10120,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.WebView.Startup.CreationTime.GetProviderClassForNameTime"
-    units="ms" expires_after="2027-05-01">
+    units="ms" expires_after="2027-10-18">
   <owner>abhijithnair@chromium.org</owner>
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
@@ -10029,7 +10152,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Startup.CreationTime.InitReason2"
-    enum="WebViewStartupCallSite" expires_after="2027-08-01">
+    enum="WebViewStartupCallSite" expires_after="2027-10-18">
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -10049,7 +10172,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Startup.CreationTime.NativeLoadTime"
-    units="ms" expires_after="2027-05-01">
+    units="ms" expires_after="2027-10-18">
   <owner>abhijithnair@chromium.org</owner>
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
@@ -10067,7 +10190,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Startup.CreationTime.NotFirstInstance"
-    units="ms" expires_after="2027-06-13">
+    units="ms" expires_after="2027-10-18">
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -10083,7 +10206,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Startup.CreationTime.Stage1.FactoryInit"
-    units="ms" expires_after="2027-05-16">
+    units="ms" expires_after="2027-10-18">
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -10138,7 +10261,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Startup.CreationTime.TotalFactoryInitTime"
-    units="ms" expires_after="2027-05-16">
+    units="ms" expires_after="2027-10-18">
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -10184,7 +10307,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Startup.CreationTime.waitForUIThreadInit"
-    units="ms" expires_after="2025-12-31">
+    units="ms" expires_after="2027-10-18">
   <owner>torne@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -10209,7 +10332,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Startup.NativeWebViewZygoteCheckTime"
-    units="ms" expires_after="2027-01-05">
+    units="ms" expires_after="2027-07-05">
   <owner>abhijithnair@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -10805,7 +10928,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ChromiumAndroidLinker.RelroNotSharedPercentage" units="%"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>pasko@chromium.org</owner>
   <owner>agrieve@chromium.org</owner>
   <summary>
@@ -10834,7 +10957,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ChromiumAndroidLinker.RelroSharingStatus2"
-    enum="RelroSharingStatus" expires_after="2027-03-28">
+    enum="RelroSharingStatus" expires_after="2027-05-30">
   <owner>lizeb@chromium.org</owner>
   <owner>pasko@chromium.org</owner>
   <summary>

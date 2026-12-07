@@ -168,6 +168,11 @@ export class HistoryAppElement extends HistoryAppElementBase {
       clientIds_: {type: Array},
       timePeriodOptions_: {type: Array},
       selectedTimePeriodOptionId_: {type: Number},
+      historyPageRefreshEnabled_: {
+        type: Boolean,
+        reflect: true,
+        attribute: 'history-page-refresh-enabled',
+      },
     };
   }
 
@@ -247,7 +252,7 @@ export class HistoryAppElement extends HistoryAppElementBase {
   protected accessor timePeriodOptions_: TimePeriodOption[] = [];
   protected accessor selectedTimePeriodOptionId_: TimePeriodOptionId =
       TimePeriodOptionId.kAllTime;
-  private readonly historyPageRefreshEnabled_: boolean =
+  private accessor historyPageRefreshEnabled_: boolean =
       loadTimeData.getBoolean('isHistoryPageRefreshEnabled');
 
   private callbackRouter_: PageCallbackRouter;
@@ -835,9 +840,20 @@ export class HistoryAppElement extends HistoryAppElementBase {
     this.historyClustersVisible_ = e.detail.value;
   }
 
-  protected onDomainFilterSelected_(e: CustomEvent<{domain: string}>) {
+  protected async onDomainFilterSelected_(e: CustomEvent<{domain: string}>) {
     this.domain_ = e.detail.domain;
     this.fireChangeQuery_();
+
+    // Move focus to the search field, otherwise it is lost: selecting a domain
+    // triggers a re-query, which replaces the focused history entry.
+    // While history entries are selected, the toolbar is hidden behind the
+    // selection overlay and cannot take focus, so clear the selection first.
+    if (this.$.toolbar.count > 0) {
+      this.unselectAll();
+      await this.$.toolbar.updateComplete;
+    }
+    // `showAndFocus()` focuses asynchronously, after the entry menu closes.
+    this.$.toolbar.searchField.showAndFocus();
   }
 
   protected onFilterChanged_(e: CustomEvent<{

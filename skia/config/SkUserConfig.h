@@ -147,7 +147,11 @@ SK_API void SkLog_FileLine(const char* file,
 
 #define SK_DISABLE_GRAPHITE_NONINTEGRAL_VARYINGS_FLAT_INTERPOLATION
 
+#define SK_GANESH_LEGACY_FRACTIONAL_NONAA_CLIP_RECT
+
 #define SK_LEGACY_LINEAR_INSET
+
+#define SK_USE_SHADER_FOR_INVERSE_M33_GRAPHITE
 
 // Packed 4:2:2 format support
 #define SK_ENABLE_YUVA_PACKED_422
@@ -159,6 +163,8 @@ SK_API void SkLog_FileLine(const char* file,
 #define SK_LEGACY_SCISSOR
 
 #define SK_LEGACY_SPECIAL_IMAGE_SAMPLING
+
+#define SK_LEGACY_SHADER_BLUR_1D_BOUNDS
 
 ///////////////////////// Imported from BUILD.gn and skia_common.gypi
 

@@ -25,7 +25,6 @@
 #include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
-#include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/webui_url_constants.h"
@@ -107,7 +106,7 @@ std::optional<std::string> DecodeDOMStorageValue(
       std::u16string u16_str(payload.size() / sizeof(char16_t), u'\0');
       base::as_writable_byte_span(u16_str).copy_from(payload);
       std::string utf8_str;
-      if (!base::UTF16ToUTF8(u16_str.data(), u16_str.size(), &utf8_str)) {
+      if (!base::UTF16ToUTF8(u16_str, &utf8_str)) {
         return std::nullopt;
       }
       return utf8_str;
@@ -208,8 +207,7 @@ class GlicLocalStorageMigrator {
 
 void MaybeMigrateGlicLocalStorage(content::BrowserContext* browser_context,
                                   GlicClientDataStorage* client_data_storage) {
-  if (!GlicKeyedService::IsNoWebviewEnabled(browser_context) ||
-      !base::FeatureList::IsEnabled(features::kGlicClientDataStorage) ||
+  if (!base::FeatureList::IsEnabled(features::kGlicClientDataStorage) ||
       !GlicEnabling::IsEnabledByGlobalCriteria()) {
     return;
   }

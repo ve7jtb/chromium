@@ -32,6 +32,7 @@
 #include "chrome/browser/signin/signin_browser_test_base.h"
 #include "chrome/browser/sync/send_tab_to_self_sync_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
+#include "chrome/browser/trusted_vault/trusted_vault_encryption_keys_tab_helper.h"
 #include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
@@ -39,6 +40,7 @@
 #include "chrome/browser/ui/global_error/global_error.h"
 #include "chrome/browser/ui/global_error/global_error_service.h"
 #include "chrome/browser/ui/global_error/global_error_service_factory.h"
+#include "chrome/browser/ui/profiles/profile_view_utils.h"
 #include "chrome/browser/ui/safety_hub/password_status_check_service.h"
 #include "chrome/browser/ui/safety_hub/password_status_check_service_factory.h"
 #include "chrome/browser/ui/safety_hub/safety_hub_test_util.h"
@@ -50,6 +52,7 @@
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/upgrade_detector/build_state.h"
 #include "chrome/browser/upgrade_detector/upgrade_detector.h"
+#include "chrome/browser/webauthn/passkey_unlock_error_strings.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -74,6 +77,8 @@
 #include "components/skills/features.h"
 #include "components/sync/base/features.h"
 #include "components/sync/test/test_sync_service.h"
+#include "components/trusted_vault/trusted_vault_client.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/actions/actions.h"
@@ -1262,6 +1267,65 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_FALSE(profile_menu->GetIndexOfCommandId(0).has_value());
 }
 
+class AppMenuModelPasskeysLockedTest : public AppMenuModelTest {
+ public:
+  void SetUpBrowserContextKeyedServices(
+      content::BrowserContext* context) override {
+    AppMenuModelTest::SetUpBrowserContextKeyedServices(context);
+    SyncServiceFactory::GetInstance()->SetTestingFactory(
+        context, base::BindRepeating([](content::BrowserContext* context)
+                                         -> std::unique_ptr<KeyedService> {
+          auto service = std::make_unique<syncer::TestSyncService>();
+          service->SetPasskeysLocked(true);
+          return service;
+        }));
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(AppMenuModelPasskeysLockedTest,
+                       ProfileSyncPasskeysLockedErrorShownAndOpensUnlockTab) {
+  signin::IdentityManager* identity_manager =
+      IdentityManagerFactory::GetForProfile(browser()->GetProfile());
+  signin::MakePrimaryAccountAvailable(identity_manager, "user@example.com",
+                                      signin::ConsentLevel::kSignin);
+
+  base::HistogramTester histogram_tester;
+  AppMenuModel model(this, browser());
+  model.Init();
+  const size_t profile_menu_index =
+      model.GetIndexOfCommandId(AppMenuModel::kProfileMenuPlaceholder).value();
+  ui::SimpleMenuModel* profile_menu = static_cast<ui::SimpleMenuModel*>(
+      model.GetSubmenuModelAt(profile_menu_index));
+
+  // Index 0 is the signed-in title, index 1 is the passkey unlock action row.
+  ASSERT_GE(profile_menu->GetItemCount(), 2u);
+  EXPECT_EQ(profile_menu->GetCommandIdAt(1), IDC_SHOW_PASSKEY_UNLOCK);
+  EXPECT_FALSE(IsOtherProfileCommand(profile_menu->GetCommandIdAt(1)));
+  EXPECT_EQ(profile_menu->GetLabelAt(1),
+            webauthn::GetPasskeyErrorProfileMenuButtonLabel());
+  EXPECT_TRUE(profile_menu->IsEnabledAt(1));
+  EXPECT_FALSE(profile_menu->GetIconAt(1).IsEmpty());
+
+  const int initial_tab_count = browser()->tab_strip_model()->count();
+  profile_menu->ActivatedAt(1);
+  EXPECT_EQ(browser()->tab_strip_model()->count(), initial_tab_count + 1);
+  content::WebContents* new_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  ASSERT_TRUE(new_contents);
+  TrustedVaultEncryptionKeysTabHelper* tab_helper =
+      TrustedVaultEncryptionKeysTabHelper::FromWebContents(new_contents);
+  ASSERT_TRUE(tab_helper);
+  EXPECT_EQ(tab_helper->user_action_trigger(),
+            trusted_vault::TrustedVaultUserActionTriggerForUMA::
+                kPasskeyUnlockAppMenu);
+  histogram_tester.ExpectBucketCount("WrenchMenu.MenuAction",
+                                     MENU_ACTION_SHOW_PASSKEY_UNLOCK, 1);
+  histogram_tester.ExpectBucketCount("WrenchMenu.MenuAction",
+                                     MENU_ACTION_SWITCH_TO_ANOTHER_PROFILE, 0);
+  histogram_tester.ExpectTotalCount("WrenchMenu.TimeToAction.ShowPasskeyUnlock",
+                                    1);
+}
+
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -1609,24 +1673,21 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelSendTabToSelfEnhancedEnabledTest,
   EXPECT_FALSE(save_and_share_menu->IsEnabledAt(send_tab_index.value()));
 }
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 class AppMenuModelSendTabToSelfSigninPromosTest
     : public AppMenuModelSendTabToSelfTest {
  public:
   AppMenuModelSendTabToSelfSigninPromosTest() {
     feature_list_.InitWithFeatures(
         {kSendTabToSelfEnhancedDesktopUIv2,
-         send_tab_to_self::kSendTabToSelfSubmenuSigninPromos,
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-         switches::kCrossDeviceSigninFromDesktopFollowup
-#endif
-        },
+         switches::kCrossDeviceSigninFromDesktopFollowup},
         {});
   }
 };
 
 // Tests that when `kOfferSignIn` is returned and
-// `kSendTabToSelfSubmenuSigninPromos` is enabled, the "Send to your device"
-// item in the Save and Share submenu is a submenu model.
+// `switches::kCrossDeviceSigninFromDesktopFollowup` is enabled, the "Send to
+// your device" item in the Save and Share submenu is a submenu model.
 IN_PROC_BROWSER_TEST_F(AppMenuModelSendTabToSelfSigninPromosTest,
                        SendTabToSelfSaveAndShareOfferSignIn) {
   auto* sync_service = static_cast<StubSendTabToSelfSyncService*>(
@@ -1654,8 +1715,8 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelSendTabToSelfSigninPromosTest,
 }
 
 // Tests that when `kOfferReauth` is returned and
-// `kSendTabToSelfSubmenuSigninPromos` is enabled, the "Send to your device"
-// item in the Save and Share submenu is a submenu model.
+// `switches::kCrossDeviceSigninFromDesktopFollowup` is enabled, the "Send to
+// your device" item in the Save and Share submenu is a submenu model.
 IN_PROC_BROWSER_TEST_F(AppMenuModelSendTabToSelfSigninPromosTest,
                        SendTabToSelfSaveAndShareOfferReauth) {
   auto* sync_service = static_cast<StubSendTabToSelfSyncService*>(
@@ -1682,10 +1743,8 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelSendTabToSelfSigninPromosTest,
   EXPECT_NE(nullptr, save_and_share_menu->GetSubmenuModelAt(send_tab_index));
 }
 
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-// Tests that when `kInformNoTargetDevice` is returned and both
-// `kSendTabToSelfSubmenuSigninPromos` and
-// `switches::kCrossDeviceSigninFromDesktopFollowup` are enabled, the "Send to
+// Tests that when `kInformNoTargetDevice` is returned and
+// `switches::kCrossDeviceSigninFromDesktopFollowup` is enabled, the "Send to
 // your device" item in the Save and Share submenu is a submenu model.
 IN_PROC_BROWSER_TEST_F(AppMenuModelSendTabToSelfSigninPromosTest,
                        SendTabToSelfSaveAndShareInformNoTargetDevice) {
@@ -1712,7 +1771,7 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelSendTabToSelfSigninPromosTest,
             save_and_share_menu->GetTypeAt(send_tab_index));
   EXPECT_NE(nullptr, save_and_share_menu->GetSubmenuModelAt(send_tab_index));
 }
-#endif
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // Simulates a pending normal update on an unmanaged browser so that the

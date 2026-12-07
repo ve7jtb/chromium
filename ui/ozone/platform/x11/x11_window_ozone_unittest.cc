@@ -628,14 +628,19 @@ TEST_F(X11WindowOzoneTest, MoveWithWindowManagerFrame) {
   // StaticGravity places the client window, not the frame, at the requested
   // position. The window manager may ignore the position (Openbox does while
   // windows of parallel test processes are there), so don't expect it.
-  EXPECT_NE(window.GetOuterBounds().origin(), gfx::Point(100, 100));
+  const gfx::Point outer_origin = window.GetOuterBounds().origin();
+  EXPECT_NE(outer_origin, gfx::Point(100, 100));
 
-  // Move the window like another X client would.
-  connection->ConfigureWindow(
-      {.window = static_cast<x11::Window>(widget), .x = 0, .y = 0});
+  // Move the window like another X client would. If the window manager placed
+  // the frame at the origin, moving it there would not change anything.
+  const gfx::Point target =
+      outer_origin.IsOrigin() ? gfx::Point(50, 50) : gfx::Point();
+  connection->ConfigureWindow({.window = static_cast<x11::Window>(widget),
+                               .x = target.x(),
+                               .y = target.y()});
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return window.GetBoundsInPixels().origin() != bounds.origin(); }));
-  EXPECT_EQ(window.GetBoundsInPixels().origin(), gfx::Point() + frame_offset);
+  EXPECT_EQ(window.GetBoundsInPixels().origin(), target + frame_offset);
 
   constexpr gfx::Point kOrigin(150, 120);
   window.SetBoundsInPixels(gfx::Rect(kOrigin, bounds.size()));

@@ -17,6 +17,7 @@
 #include "base/timer/timer.h"
 #include "base/types/expected.h"
 #include "chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.h"
+#include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/host/context/glic_page_context_fetcher.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/host.h"
@@ -232,21 +233,35 @@ class WaitForClientConnectedTask : public GlicInvokeTask,
   base::OnceClosure done_callback_;
 };
 
-// What WaitForClientReadyTask does when the client stops on a visible sign-in
-// panel (`Host::instance().IsShowing()`, `Host::client_load_state()` is
-// `kError` with `client_load_error_reason()` `kSignIn`). Unlike other load
-// failures, a visible sign-in panel has not given up: the client reloads and
-// becomes ready once the user signs in. When the panel is hidden, no sign-in
-// UI is visible to the user, so `kSignIn` fails immediately with
+// Whether `reason` is a panel that waits for the user rather than a failed
+// load: the sign-in panel (`kSignIn`) and the provider switch notice
+// (`kProviderSwitchNotice`). The client loads and becomes ready once the user
+// signs in or continues from the notice.
+bool IsUserActionPanel(ClientLoadErrorReason reason);
+
+// Whether the invocation only needs the panel shown or requires a ready web
+// client. Determines what WaitForClientReadyTask does when the client stops on
+// a visible user action panel (`Host::instance().IsShowing()`,
+// `Host::client_load_state()` is `kError` with an `IsUserActionPanel()`
+// `client_load_error_reason()`) or a visible relaunch panel for a pending
+// provider change (`kPendingProviderChange`). Unlike load failures, the panel
+// is showing what it should. A visible user action panel has not given up and
+// reloads once the user acts, whereas a pending provider change requires a
+// relaunch and cannot clear in place. When the panel is hidden, no such UI is
+// visible to the user, so these reasons fail immediately with
 // `GlicInvokeError::kClientLoadError`.
-enum class SignInBehavior {
-  // The task completes. An invocation with nothing to send the client is done
-  // once the panel shows what it should, and the sign-in panel is that.
-  kCompletes,
-  // The task keeps waiting for the user to sign in. An invocation that needs
-  // the client can do nothing before then; if the user never does, the
-  // invocation times out (GlicInvokeHandler reports that as kSignInRequired).
-  kWaits,
+enum class ClientReadyRequirement {
+  // The invocation only shows the panel. The task completes once the panel
+  // shows what it should, including a visible user action or relaunch panel.
+  kShowOnly,
+  // The invocation needs a ready client. On a user action panel the task keeps
+  // waiting for the user to act; if the user never does, the invocation times
+  // out (GlicInvokeHandler reports a sign-in panel as kSignInRequired). A
+  // client that loads behind a provider switch notice is reloaded once the user
+  // continues, so the task waits through that too rather than completing on a
+  // client about to go away. A pending provider change cannot clear without a
+  // relaunch, so it fails fast with `GlicInvokeError::kClientLoadError`.
+  kClientRequired,
 };
 
 // Task that waits for the client load state to reach kReady.
@@ -256,7 +271,7 @@ class WaitForClientReadyTask : public GlicInvokeTask, public Host::Observer {
 
   WaitForClientReadyTask(
       Host& host,
-      SignInBehavior sign_in_behavior,
+      ClientReadyRequirement client_ready_requirement,
       base::OnceCallback<void(GlicInvokeError)> error_callback);
   ~WaitForClientReadyTask() override;
   void Start(base::OnceClosure done_callback) override;
@@ -267,9 +282,13 @@ class WaitForClientReadyTask : public GlicInvokeTask, public Host::Observer {
  private:
   void OnWaitForLoadComplete(bool failed);
   void CheckState(ClientLoadState state);
+  // Whether a ready client is one that loaded behind a visible provider switch
+  // notice, which `ClientReadyRequirement::kClientRequired` waits through: it
+  // is reloaded when the user continues.
+  bool WaitsBehindProviderSwitchNotice() const;
 
   const base::raw_ref<Host> host_;
-  const SignInBehavior sign_in_behavior_;
+  const ClientReadyRequirement client_ready_requirement_;
   base::OnceCallback<void(GlicInvokeError)> error_callback_;
   base::ScopedObservation<Host, Host::Observer> observation_{this};
   base::OnceClosure done_callback_;

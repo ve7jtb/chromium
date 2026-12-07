@@ -4,7 +4,6 @@
 
 package org.chromium.chromecast.shell;
 
-import android.content.Context;
 import android.content.Intent;
 
 import org.chromium.base.Log;
@@ -14,7 +13,6 @@ import org.chromium.base.library_loader.LibraryProcessType;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.content_public.browser.BrowserStartupController;
 import org.chromium.content_public.browser.BrowserStartupController.StartupMetrics;
-import org.chromium.content_public.browser.DeviceUtils;
 import org.chromium.net.NetworkChangeNotifier;
 
 /** Static, one-time initialization for the browser process. */
@@ -28,7 +26,7 @@ public class CastBrowserHelper {
         return sIsBrowserInitialized;
     }
 
-    public static void initializeBrowserAsync(Context context, Intent intent) {
+    public static void initializeBrowserAsync(Intent intent) {
         ThreadUtils.checkUiThread();
         if (sIsBrowserInitialized) {
             return;
@@ -37,7 +35,6 @@ public class CastBrowserHelper {
         Log.d(TAG, "Performing one-time browser initialization asynchronously");
 
         CastCommandLineHelper.initCommandLine(intent);
-        DeviceUtils.updateDeviceSpecificUserAgentSwitch(context);
         LibraryLoader.getInstance().ensureInitialized();
 
         Log.d(TAG, "Loading BrowserStartupController...");

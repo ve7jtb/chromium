@@ -620,8 +620,6 @@ component("base") {
     "power_monitor/power_monitor.h",
     "power_monitor/power_monitor_device_source.cc",
     "power_monitor/power_monitor_device_source.h",
-    "power_monitor/power_monitor_features.cc",
-    "power_monitor/power_monitor_features.h",
     "power_monitor/power_monitor_source.cc",
     "power_monitor/power_monitor_source.h",
     "power_monitor/power_observer.h",
@@ -709,7 +707,6 @@ component("base") {
     "strings/abseil_string_number_conversions.cc",
     "strings/abseil_string_number_conversions.h",
     "strings/cstring_view.h",
-    "strings/durable_string_view.h",
     "strings/escape.cc",
     "strings/escape.h",
     "strings/join_string_internal.h",
@@ -1364,6 +1361,7 @@ component("base") {
       "os_compat_android.h",
       "power_monitor/energy_monitor_android.h",
       "process/process_android.cc",
+      "process/process_info_android.cc",
       "profiler/native_unwinder_android_map_delegate.h",
       "profiler/native_unwinder_android_memory_regions_map.h",
       "profiler/stack_sampler_android.cc",
@@ -2153,8 +2151,6 @@ component("base") {
       "apple/mach_logging.h",
       "apple/osstatus_logging.h",
       "apple/osstatus_logging.mm",
-      "apple/owned_objc.h",
-      "apple/owned_objc.mm",
       "apple/scoped_cffiledescriptorref.h",
       "apple/scoped_cftyperef.h",
       "apple/scoped_dispatch_object.h",
@@ -2436,8 +2432,10 @@ component("base") {
       "process/set_process_title_linux.h",
       "system/sys_info_linux.cc",
     ]
-    if (!is_cronet_build) {
-      # These dependencies are not required on Android.
+    if (!is_cronet_for_aosp_build) {
+      # Excluded for AOSP Cronet exports so host tools built in Soong do not
+      # pull in symbolize/xdg_user_dirs, while kept for Chromium-built Cronet
+      # host tools (e.g. tld_cleanup) that link base_paths_posix.cc.
       sources += [
         "nix/mime_util_xdg.cc",
         "nix/mime_util_xdg.h",
@@ -2721,10 +2719,16 @@ group("base_rust") {
     ":histogram",
     ":location",
     ":run_loop",
+    ":safe_conversions",
     ":sequenced",
     ":sequenced_task_runner",
     ":unguessable_token",
   ]
+}
+
+rust_static_library("safe_conversions") {
+  crate_root = "numerics/safe_conversions.rs"
+  sources = [ "numerics/safe_conversions.rs" ]
 }
 
 source_set("file_path_shim") {
@@ -2739,10 +2743,10 @@ rust_static_library("file_path") {
   crate_root = "files/file_path.rs"
   sources = [ "files/file_path.rs" ]
   allow_unsafe = true
-  deps = [
+  deps = [ "//third_party/rust/cxx/v1:lib" ]
+  cxx_deps = [
     ":file_path_shim",
     "//base",
-    "//third_party/rust/cxx/v1:lib",
   ]
   cxx_bindings = [ "files/file_path.rs" ]
 }
@@ -2798,7 +2802,7 @@ rust_static_library("run_loop") {
   crate_root = "run_loop.rs"
   cxx_bindings = [ "run_loop.rs" ]
   allow_unsafe = true
-  deps = [
+  cxx_deps = [
     ":run_loop_shim",
     "//base",
   ]
@@ -2817,10 +2821,10 @@ rust_static_library("file") {
   crate_root = "files/file.rs"
   cxx_bindings = [ "files/file.rs" ]
   allow_unsafe = true
-  deps = [
+  deps = [ "//third_party/rust/anyhow/v1:lib" ]
+  cxx_deps = [
     ":file_shim",
     "//base",
-    "//third_party/rust/anyhow/v1:lib",
   ]
 }
 
@@ -2837,7 +2841,7 @@ rust_static_library("command_line") {
   crate_root = "command_line.rs"
   cxx_bindings = [ "command_line.rs" ]
   allow_unsafe = true
-  deps = [
+  cxx_deps = [
     ":command_line_shim",
     "//base",
   ]
@@ -2856,9 +2860,9 @@ rust_static_library("dump_without_crashing") {
   crate_root = "debug/dump_without_crashing.rs"
   cxx_bindings = [ "debug/dump_without_crashing.rs" ]
   allow_unsafe = true
-  deps = [
+  deps = [ ":location" ]
+  cxx_deps = [
     ":dump_without_crashing_shim",
-    ":location",
     "//base",
   ]
 }
@@ -2868,7 +2872,7 @@ rust_static_library("feature") {
   crate_root = "feature.rs"
   cxx_bindings = [ "feature.rs" ]
   allow_unsafe = true
-  deps = [
+  cxx_deps = [
     ":feature_shim",
     "//base",
   ]
@@ -2890,10 +2894,8 @@ rust_static_library("unguessable_token") {
   crate_root = "unguessable_token.rs"
   cxx_bindings = [ "unguessable_token.rs" ]
   allow_unsafe = true
-  deps = [
-    "//base",
-    "//third_party/rust/subtle/v2:lib",
-  ]
+  deps = [ "//third_party/rust/subtle/v2:lib" ]
+  cxx_deps = [ "//base" ]
 }
 
 rust_static_library("location") {
@@ -2901,7 +2903,7 @@ rust_static_library("location") {
   crate_root = "location.rs"
   cxx_bindings = [ "location.rs" ]
   allow_unsafe = true
-  deps = [ "//base" ]
+  cxx_deps = [ "//base" ]
 }
 
 rust_static_library("histogram") {
@@ -2909,8 +2911,8 @@ rust_static_library("histogram") {
   crate_root = "metrics/histogram.rs"
   cxx_bindings = [ "metrics/histogram.rs" ]
   allow_unsafe = true
-  deps = [
-    ":histogram_enum_macro",
+  deps = [ ":histogram_enum_macro" ]
+  cxx_deps = [
     ":histogram_shim",
     "//base",
   ]
@@ -2946,7 +2948,7 @@ rust_static_library("sequenced") {
   crate_root = "task/sequenced.rs"
   cxx_bindings = [ "task/thread_lock.rs" ]
   allow_unsafe = true
-  deps = [ "//base" ]
+  cxx_deps = [ "//base" ]
 }
 
 rust_static_library("sequenced_task_runner") {
@@ -2958,6 +2960,8 @@ rust_static_library("sequenced_task_runner") {
     ":callback",
     ":run_loop",
     ":scoped_refptr",
+  ]
+  cxx_deps = [
     ":sequenced_task_runner_shim",
     "//base",
   ]
@@ -2972,6 +2976,8 @@ rust_static_library("sequenced_task_runner_test_bridge") {
   deps = [
     ":base_rust",
     ":scoped_refptr",
+  ]
+  cxx_deps = [
     ":sequenced_task_runner_test_util",
     "//base",
   ]
@@ -3021,6 +3027,7 @@ rust_static_library("base_rust_unittests") {
     "files/file_path_unittest.rs",
     "location_unittest.rs",
     "metrics/histogram_unittest.rs",
+    "numerics/safe_conversions_unittest.rs",
     "task/sequenced_task_runner_unittest.rs",
     "task/thread_lock_unittest.rs",
   ]
@@ -3031,6 +3038,7 @@ rust_static_library("base_rust_unittests") {
     ":file_path",
     ":histogram",
     ":location",
+    ":safe_conversions",
     ":scoped_refptr",
     ":sequenced",
     ":sequenced_task_runner",
@@ -3379,11 +3387,7 @@ component("i18n") {
     "i18n/string_search.h",
     "i18n/time_formatting.cc",
     "i18n/time_formatting.h",
-    "i18n/unicode_string_util.cc",
-    "i18n/unicode_string_util.h",
     "i18n/unicodestring.h",
-    "i18n/utf8_validator_tables.cc",
-    "i18n/utf8_validator_tables.h",
   ]
   defines = [ "BASE_I18N_IMPLEMENTATION" ]
   public_deps = [
@@ -3405,6 +3409,8 @@ component("i18n") {
     sources += [
       "i18n/transliterator.cc",
       "i18n/transliterator.h",
+      "i18n/unicode_string_util.cc",
+      "i18n/unicode_string_util.h",
     ]
     deps += [ ":i18n_transliterator" ]
     if (enable_rust_translit) {
@@ -4000,7 +4006,6 @@ test("base_unittests") {
     "i18n/string_search_unittest.cc",
     "i18n/time_formatting_unittest.cc",
     "i18n/timezone_unittest.cc",
-    "i18n/unicode_string_util_unittest.cc",
     "json/json_reader_unittest.cc",
     "json/json_value_converter_unittest.cc",
     "json/json_value_serializer_unittest.cc",
@@ -4307,6 +4312,7 @@ test("base_unittests") {
     # instead of adding a nogncheck is preferred (crbug.com/1400235).
     sources += [
       "i18n/transliterator_unittest.cc",
+      "i18n/unicode_string_util_unittest.cc",
       "location_unittest.cc",
     ]
   }
@@ -4324,6 +4330,7 @@ test("base_unittests") {
   ]
 
   fuzztests = [
+    "Base64FuzzTest.FuzzBase64DecodeMatches",
     "Base64UrlTest.FuzzBase64UrlDecode",
     "Base64UrlTest.FuzzBase64UrlEncode",
     "JSONReaderTest.CanParseAnythingWithoutCrashing",
@@ -4434,7 +4441,10 @@ test("base_unittests") {
   }
 
   if (is_android && enable_chrome_android_internal) {
-    data_deps += [ "//clank/build/bot/filters:base_unittests_filters" ]
+    data_deps += [
+      "//clank/build/bot/filters:base_unittests_filters",
+      "//internal/testing/filters:base_unittests_filters",
+    ]
   }
 
   # Since cpu_unittest depends on __ARM_FEATURE_MEMORY_TAGGING, needs to
@@ -4469,14 +4479,16 @@ test("base_unittests") {
     "//tools/metrics/histograms/test_data/histograms.xml",
   ]
 
-  if (use_blink) {
+  if (use_blink || has_memory_tagging) {
+    # TODO(crbug.com/40158212): Move partition_alloc tests into its
+    # repository.
     sources += [
-      "metrics/histogram_shared_memory_unittest.cc",
-
-      # TODO(crbug.com/40158212): Move partition_alloc tests into its
-      # repository.
       "allocator/partition_allocator/src/partition_alloc/tagging_unittest.cc",
     ]
+  }
+
+  if (use_blink) {
+    sources += [ "metrics/histogram_shared_memory_unittest.cc" ]
 
     if (!is_ios) {
       sources += [ "memory/shared_memory_switch_unittest.cc" ]
@@ -5871,6 +5883,7 @@ if (is_android) {
       "android/java/src/org/chromium/base/task/BackgroundOnlyAsyncTask.java",
       "android/java/src/org/chromium/base/task/ChainedTasks.java",
       "android/java/src/org/chromium/base/task/ChromeThreadPoolExecutor.java",
+      "android/java/src/org/chromium/base/task/DebouncedTask.java",
       "android/java/src/org/chromium/base/task/Location.java",
       "android/java/src/org/chromium/base/task/LocationAwareExecutor.java",
       "android/java/src/org/chromium/base/task/PostTask.java",
@@ -6577,6 +6590,7 @@ if (is_android) {
       "android/junit/src/org/chromium/base/supplier/UnwrapObservableSupplierTest.java",
       "android/junit/src/org/chromium/base/task/AsyncTaskThreadTest.java",
       "android/junit/src/org/chromium/base/task/ChromiumExecutorServiceFactoryTest.java",
+      "android/junit/src/org/chromium/base/task/DebouncedTaskTest.java",
       "android/junit/src/org/chromium/base/task/SequencedTaskRunnerTaskMigrationTest.java",
       "android/junit/src/org/chromium/base/util/GarbageCollectionTestUtilsUnitTest.java",
       "test/android/junit/src/org/chromium/base/test/SetUpStatementTest.java",
@@ -6708,6 +6722,7 @@ fuzzer_test("base64_decode_fuzzer") {
   sources = [ "base64_decode_fuzzer.cc" ]
   deps = [
     "//base",
+    "//base/test:test_support",
     "//testing/libfuzzer:libfuzzer_base_wrappers",
   ]
 }

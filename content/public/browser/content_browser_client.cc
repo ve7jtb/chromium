@@ -112,6 +112,10 @@
 #include "third_party/blink/public/mojom/installedapp/related_application.mojom.h"
 #endif
 
+#if BUILDFLAG(IS_WIN)
+#include "components/app_launch_prefetch/app_launch_prefetch.h"
+#endif
+
 namespace content {
 
 std::unique_ptr<BrowserMainParts> ContentBrowserClient::CreateBrowserMainParts(
@@ -449,6 +453,11 @@ ContentBrowserClient::GetWebContentsFromWindowIfCaptureHandleAllowed(
 }
 
 size_t ContentBrowserClient::GetMaxRendererProcessCountOverride() {
+  return 0u;
+}
+
+size_t ContentBrowserClient::GetMaxRendererProcessCountPerShardOverride(
+    BrowserContext* browser_context) {
   return 0u;
 }
 
@@ -1017,6 +1026,12 @@ std::optional<ContentBrowserClient::RendererSandboxPolicyExtension>
 ContentBrowserClient::GetRendererSandboxPolicyExtension(
     ChildProcessId render_process_id) {
   return std::nullopt;
+}
+
+app_launch_prefetch::SubprocessType
+ContentBrowserClient::GetRendererSubprocessType(
+    const base::CommandLine& command_line) {
+  return app_launch_prefetch::SubprocessType::kRenderer;
 }
 
 bool ContentBrowserClient::IsUtilityCetCompatible(
@@ -1841,6 +1856,12 @@ bool ContentBrowserClient::IsSecureContextRoot(
     FrameTreeNodeId frame_tree_node_id,
     const GURL& url) {
   return false;
+}
+
+std::optional<url::Origin>
+ContentBrowserClient::GetOwnerOriginForGeneratedDocument(
+    NavigationHandle& navigation_handle) {
+  return std::nullopt;
 }
 
 bool ContentBrowserClient::IsCrossOriginSubframeAllowedToShowFilePicker(

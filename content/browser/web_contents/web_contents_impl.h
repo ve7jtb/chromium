@@ -1031,6 +1031,7 @@ class CONTENT_EXPORT WebContentsImpl
                          const gfx::Rect& initial_rect,
                          const gfx::Rect& initial_anchor_rect) override;
   gfx::Rect ConstrainPopupBounds(const gfx::Rect& bounds) override;
+  std::optional<int> GetPopupLineOfDeath() override;
   void CreateMediaPlayerHostForRenderFrameHost(
       RenderFrameHostImpl* frame_host,
       mojo::PendingAssociatedReceiver<media::mojom::MediaPlayerHost> receiver)
@@ -1158,6 +1159,7 @@ class CONTENT_EXPORT WebContentsImpl
       HardwareBufferResultCallback callback) override;
 #endif
   bool SupportsForwardTransitionAnimation() override;
+  bool IsForInitialWebUI() const override;
 
 #if BUILDFLAG(IS_ANDROID)
   void SetSupportsForwardTransitionAnimation(bool supports);
@@ -1769,6 +1771,7 @@ class CONTENT_EXPORT WebContentsImpl
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplTest, FaviconURLsSet);
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplTest, FaviconURLsResetWithNavigation);
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplTest, FaviconURLsUpdateDelay);
+  FRIEND_TEST_ALL_PREFIXES(WebContentsImplTest, ConstrainPopupBoundsWithAnchor);
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplBrowserTest,
                            NotifyFullscreenAcquired);
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplBrowserTest,
@@ -1964,6 +1967,13 @@ class CONTENT_EXPORT WebContentsImpl
         NavigationObserverMethod observer_method,
         NavigationHandle* navigation_handle);
 
+    // Notifies observers via DidUpdateWebManifestURL() while `page` remains
+    // alive and primary. Stops immediately if an observer destroys `page` or
+    // causes it to stop being the primary page (for example, via a synchronous
+    // navigation or early RenderFrameHost swap), preventing subsequent
+    // observers from receiving a dangling RenderFrameHost*.
+    void NotifyDidUpdateWebManifestURL(PageImpl& page, GURL manifest_url);
+
     // Exposed to deal with IPC message handlers which need to stop iteration
     // early.
     const base::ObserverList<
@@ -2122,9 +2132,21 @@ class CONTENT_EXPORT WebContentsImpl
   RenderWidgetHostView* GetCreatedWidget(ChildProcessId process_id,
                                          int route_id);
 
+  // Constrains popup bounds so that the top stays at or below the line of
+  // death. When `anchor_rect` is given and `bounds` is placed above it with at
+  // least as much space above as below, clips the top edge to the line of death
+  // instead of shifting the popup down over the anchor.
+  gfx::Rect ConstrainPopupBoundsInternal(const gfx::Rect& bounds,
+                                         std::optional<gfx::Rect> anchor_rect);
+
   // Closes and destroys any pending or shown popup widgets created by
   // `render_frame_host`.
   void ClosePopupWidgetsForFrame(RenderFrameHost* render_frame_host);
+
+  // Closes and destroys any pending or shown popup widgets that were created by
+  // a frame other than `focused_frame`.
+  void ClosePopupWidgetsNotCreatedByFrame(
+      const RenderFrameHostImpl& focused_frame);
 
   // Finds the new CreatedWindow by |main_frame_widget_route_id|, initializes
   // it for renderer-initiated creation, and returns it. Note that this can only
@@ -2965,6 +2987,10 @@ class CONTENT_EXPORT WebContentsImpl
 #if BUILDFLAG(IS_ANDROID)
   bool supports_forward_transition_animation_ = true;
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+  // Set at creation from `CreateParams::is_for_initial_webui` and never mutated
+  // afterwards.
+  bool is_for_initial_webui_ = false;
 
   // True while any frame in this WebContents is changing RenderFrameHosts
   // during a navigation commit, including while the RenderFrameHostManager is

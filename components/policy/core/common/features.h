@@ -29,10 +29,13 @@ POLICY_EXPORT BASE_DECLARE_FEATURE(kEnhancedSecurityEventFields);
 // Controls if we can use the cec flag in PolicyData.
 POLICY_EXPORT BASE_DECLARE_FEATURE(kUseCECFlagInPolicyData);
 
-// When enabled, increases the maximum cloud policy cache size limit read from
-// disk (for both user and machine level caches) from 1 MB to 2 MB to
-// accommodate large enterprise policy sets.
-POLICY_EXPORT BASE_DECLARE_FEATURE(kUserPolicyCacheSizeLimit2MB);
+// Controls the maximum size of a user cloud policy cache that is read from
+// disk. When enabled, the limit is `kUserPolicyCacheSizeLimitMb` MiB (20 by
+// default, never less than 2). When disabled, user policy caches larger than
+// 2 MiB fail to load. Machine level policy caches are read before the
+// FeatureList is initialized, so they always use a 20 MiB limit.
+POLICY_EXPORT BASE_DECLARE_FEATURE(kUserPolicyCacheSizeLimit);
+POLICY_EXPORT extern const base::FeatureParam<int> kUserPolicyCacheSizeLimitMb;
 
 #if BUILDFLAG(IS_ANDROID)
 // Enables policy initialization for signed-in users in new entry points.
@@ -115,6 +118,17 @@ POLICY_EXPORT BASE_DECLARE_FEATURE(kPolicyUserInfoFetcherUseOmitBugWorkaround);
 // When enabled, CBCM unenrollment on HTTP 410 requires an explicit
 // `DeviceManagementErrorDetail` in the response body.
 POLICY_EXPORT BASE_DECLARE_FEATURE(kCbcmRequireErrorDetailForUnenrollment);
+
+// When enabled, a secure remote command whose signature does not match the
+// policy key does not make the client send an ignored result with command id
+// -1 and fetch remote commands again right away. Instead, a policy refresh is
+// requested when the client starts waiting for a change of the rejected policy
+// key, and remote commands are fetched again once the policy key changes.
+// Enabled by default; kept as a kill switch. When disabled, the client behaves
+// as before.
+// TODO(crbug.com/591898752): Remove once this has been enabled on Stable for a
+// milestone without issues.
+POLICY_EXPORT BASE_DECLARE_FEATURE(kRemoteCommandsRetryOnPolicyKeyChange);
 
 }  // namespace policy::features
 

@@ -268,10 +268,11 @@ KeyframeEffect* KeyframeEffect::Create(ScriptState* script_state,
   Timing new_timing = source->SpecifiedTiming();
   KeyframeEffectModelBase* model = source->Model()->Clone();
   // As we already have both target and EffectTarget, we can short-circuit
-  // the conversion.
+  // the conversion. A copied effect is a new script-created KeyframeEffect and
+  // does not inherit transition priority or CSS event delegates from `source`.
   KeyframeEffect* clone = MakeGarbageCollected<KeyframeEffect>(
-      source->target(), model, new_timing, source->GetPriority(),
-      source->GetEventDelegate());
+      source->target(), model, new_timing, kDefaultPriority,
+      /*event_delegate=*/nullptr);
   clone->effect_target_ = source->EffectTarget();
   clone->setPseudoElement(source->pseudoElement(), exception_state);
   if (source->EffectTarget()) {
@@ -357,6 +358,14 @@ void KeyframeEffect::UpdateEffectTarget(PseudoElement* new_effect_target) {
   effect_target_ = new_effect_target;
   AttachTarget(GetAnimation());
   InvalidateAndNotifyOwner();
+  if (Animation* animation = GetAnimation();
+      animation && new_effect_target &&
+      new_effect_target->GetDocument().InStyleRecalc()) {
+    animation->UpdateIfNecessary();
+    new_effect_target->GetDocument()
+        .GetStyleEngine()
+        .AddPendingAnimationStyleRecalc(*new_effect_target);
+  }
 }
 
 V8CompositeOperation KeyframeEffect::composite() const {
@@ -451,6 +460,18 @@ void KeyframeEffect::setKeyframes(ScriptState* script_state,
 
   DCHECK(Model()->IsStringKeyframeEffectModel());
   SetKeyframes(new_keyframes);
+}
+
+void KeyframeEffect::SetModel(KeyframeEffectModelBase* model) {
+  DCHECK(model);
+  if (model_ == model) {
+    return;
+  }
+  model_ = model;
+  // Replacing the model invalidates any existing sampled effect (the new model
+  // may have already been sampled at the same fraction during style resolution,
+  // e.g. as part of an InertEffect in CSSAnimationUpdate).
+  ClearEffects();
 }
 
 void KeyframeEffect::SetKeyframes(StringKeyframeVector keyframes) {

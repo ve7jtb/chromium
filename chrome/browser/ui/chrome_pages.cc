@@ -66,6 +66,7 @@
 #include "components/search_engines/search_engines_switches.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/base/signin_switches.h"
+#include "components/tabs/public/tab_interface.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_prefs.h"
@@ -683,7 +684,7 @@ void ShowOffersAndLoyaltyCards(BrowserWindowInterface* bwi) {
 }
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
-void ShowManageProfile(BrowserWindowInterface* browser) {
+void ShowEditProfile(BrowserWindowInterface* browser) {
   // Editing the profile is not supported for non-regular profiles.
   if (!browser->GetProfile()->IsRegularProfile()) {
     return;
@@ -696,7 +697,7 @@ void ShowManageProfile(BrowserWindowInterface* browser) {
   ShowSettingsSubPage(browser, kManageProfileSubPage);
 }
 
-void ShowManageProfileForProfile(Profile* profile) {
+void ShowEditProfileForProfile(Profile* profile) {
   if (switches::IsManageProfileDialogEnabled()) {
     base::WeakPtr<BrowserWindowInterface> browser;
     {
@@ -714,11 +715,22 @@ void ShowManageProfileForProfile(Profile* profile) {
     // The browser is restored and shown when `displayer` is destroyed, before
     // the dialog is shown.
     if (browser) {
-      ShowManageProfile(browser.get());
+      ShowEditProfile(browser.get());
     }
     return;
   }
   ShowSettingsSubPageForProfile(profile, kManageProfileSubPage);
+}
+
+void ShowEditProfileForWebContents(content::WebContents& web_contents) {
+  tabs::TabInterface* tab =
+      tabs::TabInterface::MaybeGetFromContents(&web_contents);
+  BrowserWindowInterface* browser =
+      tab ? tab->GetBrowserWindowInterface() : nullptr;
+  if (!browser) {
+    return;
+  }
+  ShowEditProfile(browser);
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 

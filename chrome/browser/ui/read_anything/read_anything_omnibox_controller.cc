@@ -4,8 +4,10 @@
 
 #include "chrome/browser/ui/read_anything/read_anything_omnibox_controller.h"
 
+#include "base/check.h"
+#include "base/check_is_test.h"
 #include "base/metrics/histogram_functions.h"
-#include "chrome/browser/reader_mode/tab_utils.h"
+#include "base/time/tick_clock.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/page_action/page_action_controller.h"
 #include "chrome/browser/ui/read_anything/read_anything_controller.h"
@@ -16,6 +18,19 @@
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
 #include "ui/accessibility/accessibility_features.h"
+
+namespace {
+
+constinit base::TimeDelta g_debounce_delay =
+    ReadAnythingOmniboxController::kDebounceDelay;
+
+constinit const base::TickClock* g_tick_clock = nullptr;
+
+base::TimeTicks NowTicks() {
+  return g_tick_clock ? g_tick_clock->NowTicks() : base::TimeTicks::Now();
+}
+
+}  // namespace
 
 ReadAnythingOmniboxController::ReadAnythingOmniboxController(
     tabs::TabInterface* tab)
@@ -59,15 +74,23 @@ void ReadAnythingOmniboxController::TabWillDetach(
     return;
   }
 
-  // Use the cached was_last_checked_page_distillable_ since
-  // GetCurrentPageAction().showing will already be false if it was showing
-  // before. If it was a good candidate, then it's likely the entry point was
-  // showing, so mark it as "ignored" if it was unused.
-  UpdateIgnored(was_last_checked_page_distillable_ && !was_triggered_);
+  // Check `was_last_checked_page_distillable_` and `was_shown_` instead of
+  // `GetCurrentPageActionState().showing`, which is already false here because
+  // the tab deactivates before detaching.
+  //
+  // Requiring `was_shown_` skips distillable pages where the action was
+  // hidden (e.g., pinned to the toolbar or suppressed while typing).
+  UpdateIgnored(was_last_checked_page_distillable_ && was_shown_ &&
+                !was_triggered_);
 }
 
 void ReadAnythingOmniboxController::OnTabForegrounded(tabs::TabInterface* tab) {
-  if (!was_page_checked_) {
+  if (pending_show_on_foreground_) {
+    pending_show_on_foreground_ = false;
+    UpdateVisibility(true);
+    return;
+  }
+  if (page_check_state_ == PageCheckState::kNotChecked) {
     DebounceCheckSuggestion();
   }
 }
@@ -82,8 +105,9 @@ void ReadAnythingOmniboxController::Activate(
     std::optional<base::TimeDelta> completed_session_duration) {
   if (active) {
     last_close_reason_.reset();
-    if (iph_response_timer_ && iph_response_timer_->IsRunning()) {
-      iph_response_timer_->Stop();
+    pending_show_on_foreground_ = false;
+    if (iph_response_timer_.IsRunning()) {
+      iph_response_timer_.Stop();
       RecordOpenedAfterPromo();
     }
 
@@ -108,9 +132,11 @@ void ReadAnythingOmniboxController::Activate(
 
   // Reading Mode was hidden. If the user closed it, re-show the omnibox
   // entry point without the IPH.
+  //
+  // Restart the dwell time since the user just used Reading Mode.
   if (last_close_reason_ == ReadAnythingCloseReason::kClosedByUser &&
       !IsIrrelevant()) {
-    entry_point_shown_time_ = base::TimeTicks::Now();
+    ResetDwellTime();
     read_anything::ReadAnythingEntryPointController::UpdatePageActionVisibility(
         /*should_show_page_action=*/true, tab_);
   }
@@ -140,9 +166,11 @@ void ReadAnythingOmniboxController::OnDiscardContents(
   read_anything::ReadAnythingEntryPointController::UpdatePageActionVisibility(
       /*should_show_page_action=*/false, tab_);
   StopTimers();
+  check_weak_factory_.InvalidateWeakPtrs();
   was_last_checked_page_distillable_ = false;
-  was_page_checked_ = false;
-  entry_point_shown_time_ = base::TimeTicks();
+  page_check_state_ = PageCheckState::kNotChecked;
+  pending_show_on_foreground_ = false;
+  ResetDwellTime();
   last_close_reason_.reset();
 }
 
@@ -151,8 +179,10 @@ void ReadAnythingOmniboxController::PrimaryPageChanged(content::Page& page) {
   const bool was_triggered = was_triggered_;
   LogUkm();
   // Reset the distillable indicator when the page changes.
+  check_weak_factory_.InvalidateWeakPtrs();
   was_last_checked_page_distillable_ = false;
-  was_page_checked_ = false;
+  page_check_state_ = PageCheckState::kNotChecked;
+  pending_show_on_foreground_ = false;
   last_close_reason_.reset();
 
   // Hide the previous page's entry point before UpdateIgnored() can collapse
@@ -163,7 +193,7 @@ void ReadAnythingOmniboxController::PrimaryPageChanged(content::Page& page) {
   // The entry point re-shows after RM is closed, but it wasn't ignored if it
   // was used on this page.
   UpdateIgnored(was_showing && !was_triggered);
-  entry_point_shown_time_ = base::TimeTicks();
+  ResetDwellTime();
   if (IsIrrelevant()) {
     return;
   }
@@ -173,8 +203,8 @@ void ReadAnythingOmniboxController::PrimaryPageChanged(content::Page& page) {
 }
 
 void ReadAnythingOmniboxController::DidStopLoading() {
-  if (check_suggestion_debouncer_ && check_suggestion_debouncer_->IsRunning()) {
-    check_suggestion_debouncer_->Reset();
+  if (check_suggestion_debouncer_.IsRunning()) {
+    check_suggestion_debouncer_.Reset();
   }
 }
 
@@ -183,27 +213,25 @@ void ReadAnythingOmniboxController::DebounceCheckSuggestion() {
     return;
   }
 
-  if (!check_suggestion_debouncer_) {
-    check_suggestion_debouncer_ = std::make_unique<base::OneShotTimer>();
-  }
-  check_suggestion_debouncer_->Start(
-      FROM_HERE, base::Seconds(kDebounceDelaySecs),
+  check_suggestion_debouncer_.Start(
+      FROM_HERE, g_debounce_delay,
       base::BindOnce(
           &ReadAnythingOmniboxController::CheckIfShouldSuggestReadingMode,
           weak_factory_.GetWeakPtr()));
 }
 
 void ReadAnythingOmniboxController::CheckIfShouldSuggestReadingMode() {
-  if (IsIrrelevant()) {
+  if (IsIrrelevant() || page_check_state_ != PageCheckState::kNotChecked) {
     return;
   }
 
+  page_check_state_ = PageCheckState::kInFlight;
   read_anything::ReadAnythingEntryPointController::
       CheckIfShouldSuggestReadingMode(
           tab_->GetBrowserWindowInterface(),
           base::BindOnce(
               &ReadAnythingOmniboxController::OnShouldSuggestReadingModeResult,
-              weak_factory_.GetWeakPtr()));
+              check_weak_factory_.GetWeakPtr()));
 }
 
 void ReadAnythingOmniboxController::OnShouldSuggestReadingModeResult(
@@ -212,13 +240,16 @@ void ReadAnythingOmniboxController::OnShouldSuggestReadingModeResult(
   // entry point is hidden when the tab is closed, but a closed tab should
   // count as "ignored".
   was_last_checked_page_distillable_ = should_show;
-  was_page_checked_ = true;
+  page_check_state_ = PageCheckState::kChecked;
   if (tab_ && tab_->GetContents() &&
       tab_->GetContents()->GetPrimaryMainFrame()) {
     ukm_source_id_ =
         tab_->GetContents()->GetPrimaryMainFrame()->GetPageUkmSourceId();
   }
   if (IsIrrelevant()) {
+    if (should_show && !tab_->IsActivated()) {
+      pending_show_on_foreground_ = true;
+    }
     return;
   }
 
@@ -231,11 +262,6 @@ void ReadAnythingOmniboxController::UpdateVisibility(bool should_show) {
     return;
   }
 
-  // Start the ignored timer when shown so page load and suggestion check
-  // latency don't count toward it.
-  if (should_show) {
-    entry_point_shown_time_ = base::TimeTicks::Now();
-  }
   read_anything::ReadAnythingEntryPointController::UpdatePageActionVisibility(
       should_show, tab_,
       base::BindOnce(&ReadAnythingOmniboxController::OnShowPromoResult,
@@ -245,6 +271,12 @@ void ReadAnythingOmniboxController::UpdateVisibility(bool should_show) {
 void ReadAnythingOmniboxController::OnPageActionIconShown(
     const page_actions::PageActionState& page_action) {
   was_shown_ = true;
+  entry_point_shown_time_ = NowTicks();
+}
+
+void ReadAnythingOmniboxController::OnPageActionIconHidden(
+    const page_actions::PageActionState& page_action) {
+  PauseDwellTimer();
 }
 
 void ReadAnythingOmniboxController::UpdateIgnored(bool is_showing) {
@@ -257,10 +289,10 @@ void ReadAnythingOmniboxController::UpdateIgnored(bool is_showing) {
   // of time. Without this time check, the omnibox would be snoozed if the user
   // is quickly clicking through links without reading them, so they aren't
   // truly ignoring the Reading mode entrypoint.
-  base::TimeDelta time_shown =
-      entry_point_shown_time_.is_null()
-          ? base::Milliseconds(0)
-          : base::TimeTicks::Now() - entry_point_shown_time_;
+  base::TimeDelta time_shown = shown_duration_;
+  if (!entry_point_shown_time_.is_null()) {
+    time_shown += NowTicks() - entry_point_shown_time_;
+  }
   if (time_shown.InMilliseconds() > kTimeOnPreviousPageBeforeIgnored) {
     read_anything::ReadAnythingEntryPointController::OnPageActionIgnored(
         tab_->GetBrowserWindowInterface());
@@ -270,9 +302,8 @@ void ReadAnythingOmniboxController::UpdateIgnored(bool is_showing) {
 void ReadAnythingOmniboxController::OnShowPromoResult(
     user_education::FeaturePromoResult result) {
   if (result == user_education::FeaturePromoResult::Success()) {
-    iph_response_timer_ = std::make_unique<base::OneShotTimer>();
-    iph_response_timer_->Start(
-        FROM_HERE, base::Seconds(kIPHResponseTimeoutSecs),
+    iph_response_timer_.Start(
+        FROM_HERE, kIphResponseTimeout,
         base::BindOnce(&ReadAnythingOmniboxController::RecordOpenedAfterPromo,
                        base::Unretained(this)));
   }
@@ -286,15 +317,27 @@ void ReadAnythingOmniboxController::RecordOpenedAfterPromo() {
 }
 
 void ReadAnythingOmniboxController::StopTimers() {
-  if (iph_response_timer_ && iph_response_timer_->IsRunning()) {
-    iph_response_timer_->Stop();
+  if (iph_response_timer_.IsRunning()) {
+    iph_response_timer_.Stop();
     // If the IPH response timer is running and is stopped early, record whether
     // the user opened RM after seeing the IPH.
     RecordOpenedAfterPromo();
   }
-  if (check_suggestion_debouncer_ && check_suggestion_debouncer_->IsRunning()) {
-    check_suggestion_debouncer_->Stop();
+  if (check_suggestion_debouncer_.IsRunning()) {
+    check_suggestion_debouncer_.Stop();
   }
+}
+
+void ReadAnythingOmniboxController::PauseDwellTimer() {
+  if (!entry_point_shown_time_.is_null()) {
+    shown_duration_ += NowTicks() - entry_point_shown_time_;
+    entry_point_shown_time_ = base::TimeTicks();
+  }
+}
+
+void ReadAnythingOmniboxController::ResetDwellTime() {
+  shown_duration_ = base::TimeDelta();
+  entry_point_shown_time_ = base::TimeTicks();
 }
 
 bool ReadAnythingOmniboxController::IsIrrelevant() {
@@ -304,7 +347,8 @@ bool ReadAnythingOmniboxController::IsIrrelevant() {
 }
 
 void ReadAnythingOmniboxController::LogUkm() {
-  if (ukm_source_id_ != ukm::kInvalidSourceId && was_page_checked_) {
+  if (ukm_source_id_ != ukm::kInvalidSourceId &&
+      page_check_state_ == PageCheckState::kChecked) {
     ukm::builders::Accessibility_ReadAnything_OmniboxEntryPoint(ukm_source_id_)
         .SetShown(was_shown_)
         .SetTriggered(was_triggered_)
@@ -313,4 +357,32 @@ void ReadAnythingOmniboxController::LogUkm() {
   ukm_source_id_ = ukm::kInvalidSourceId;
   was_triggered_ = false;
   was_shown_ = false;
+}
+
+base::AutoReset<base::TimeDelta>
+ReadAnythingOmniboxController::SetDebounceDelayForTesting(
+    base::TimeDelta delay) {
+  CHECK_IS_TEST();
+  CHECK(!delay.is_negative());
+  return base::AutoReset<base::TimeDelta>(&g_debounce_delay, delay);
+}
+
+base::AutoReset<const base::TickClock*>
+ReadAnythingOmniboxController::SetTickClockForTesting(
+    const base::TickClock* tick_clock) {
+  CHECK_IS_TEST();
+  CHECK(tick_clock);
+  return base::AutoReset<const base::TickClock*>(&g_tick_clock, tick_clock);
+}
+
+base::OneShotTimer&
+ReadAnythingOmniboxController::GetDebounceTimerForTesting() {
+  CHECK_IS_TEST();
+  return check_suggestion_debouncer_;
+}
+
+base::OneShotTimer&
+ReadAnythingOmniboxController::GetIphResponseTimerForTesting() {
+  CHECK_IS_TEST();
+  return iph_response_timer_;
 }

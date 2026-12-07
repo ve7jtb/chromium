@@ -4,8 +4,7 @@
 
 import '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
 
-import {I18nMixin} from '//resources/cr_elements/i18n_mixin.js';
-import {assert, assertInstanceof, assertNotReached} from '//resources/js/assert.js';
+import {assert, assertInstanceof, assertNotReached, assertNotReachedCase} from '//resources/js/assert.js';
 import {EventTracker} from '//resources/js/event_tracker.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import type {RectF} from '//resources/mojo/ui/gfx/geometry/mojom/geometry.mojom-webui.js';
@@ -14,6 +13,7 @@ import {flush, PolymerElement} from '//resources/polymer/v3_0/polymer/polymer_bu
 import {GLIF_HEX_COLORS} from './color_utils.js';
 import {CenterRotatedBox_CoordinateType} from './geometry.mojom-webui.js';
 import type {CenterRotatedBox} from './geometry.mojom-webui.js';
+import {I18nMixin} from './i18n_mixin.js';
 import {getTemplate} from './post_selection_renderer.html.js';
 import {ScreenshotBitmapBrowserProxyImpl} from './screenshot_bitmap_browser_proxy.js';
 import {renderScreenshot} from './screenshot_utils.js';
@@ -349,7 +349,10 @@ export class PostSelectionRendererElement extends
       }
     });
     this.eventTracker_.add(this, 'pointermove', (e: PointerEvent) => {
-      this.handlePointerMoveForFocus(e);
+      if (e.pointerType === 'touch') {
+        return;
+      }
+      this.updateRegionFocusFromPoint(e.clientX, e.clientY);
     });
     this.resizeObserver.observe(this);
     // Set up listener to listen to events from C++.
@@ -377,21 +380,29 @@ export class PostSelectionRendererElement extends
     this.listenerIds = [];
   }
 
-  private handlePointerMoveForFocus(event: PointerEvent) {
-    // Don't switch focus if the user is currently dragging/resizing.
-    if (this.currentDragTarget !== DragTarget.NONE) {
-      return;
+  private isCloseButton(element: Element): boolean {
+    return element.classList.contains('close-button') ||
+        element.classList.contains('close-button-polyline');
+  }
+
+  private updateRegionFocusFromPoint(clientX: number, clientY: number):
+      boolean {
+    // Don't switch focus if multi-region is disabled or the user is currently
+    // dragging/resizing.
+    if (!this.multiRegionSelectionEnabled ||
+        this.currentDragTarget !== DragTarget.NONE) {
+      return false;
     }
 
-    const elements = this.shadowRoot!.elementsFromPoint(
-                         event.clientX, event.clientY) as HTMLElement[];
+    const elements =
+        this.shadowRoot!.elementsFromPoint(clientX, clientY) as HTMLElement[];
 
-    // If we're hovering over the active region's controls (close button,
+    // If the pointer is over the active region's controls (close button,
     // corners), don't switch focus.
     if (elements.some(
-            el => el.classList.contains('close-button') ||
+            el => this.isCloseButton(el) ||
                 el.classList.contains('corner-hit-box'))) {
-      return;
+      return false;
     }
 
     // Filter for elements that represent a selection region and map them to
@@ -423,7 +434,9 @@ export class PostSelectionRendererElement extends
         composed: true,
         detail: {id: smallestRegion.id},
       }));
+      return true;
     }
+    return false;
   }
 
   private onCloseActiveButtonClick(event: Event) {
@@ -576,7 +589,17 @@ export class PostSelectionRendererElement extends
     // Check if the user is clicking on a close button.
     const elementsAtPoint =
         this.shadowRoot!.elementsFromPoint(event.startX, event.startY);
-    return elementsAtPoint.some(el => el.classList.contains('close-button'));
+    return elementsAtPoint.some(el => this.isCloseButton(el));
+  }
+
+  // Attempts to activate an inactive static region on a touch/pen tap (which
+  // may not hover before tapping). Deferred to tap completion so touch/pen
+  // drags starting inside a large inactive static region are not swallowed.
+  handleTapGesture(event: GestureEvent): boolean {
+    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') {
+      return false;
+    }
+    return this.updateRegionFocusFromPoint(event.clientX, event.clientY);
   }
 
   handleGestureDrag(event: GestureEvent) {
@@ -625,8 +648,10 @@ export class PostSelectionRendererElement extends
         newRight = currentRight;
         newBottom = Math.max(normalizedY, currentTop + normalizedMinBoxHeight);
         break;
-      default:
+      case DragTarget.NONE:
         assertNotReached();
+      default:
+        assertNotReachedCase(this.currentDragTarget);
     }
     assert(newLeft !== undefined);
     assert(newTop !== undefined);

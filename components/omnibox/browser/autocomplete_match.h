@@ -355,12 +355,10 @@ struct AutocompleteMatch {
       const base::android::JavaRef<jobject>& j_callback);
 
   // Rasterizes the vector icon resolved for the Java object (see
-  // GetOrCreateJavaObject()) into a square bitmap of `size_dip` device
-  // independent pixels at `scale`. Returns an empty SkBitmap (null on the Java
-  // side) if the match has no vector icon.
-  SkBitmap GetVectorIconBitmap(bool is_bookmark,
-                               int size_dip,
-                               float scale) const;
+  // GetOrCreateJavaObject()) into a square bitmap exactly `size_px` physical
+  // pixels wide. Returns an empty SkBitmap (null on the Java side) if the match
+  // has no vector icon.
+  SkBitmap GetVectorIconBitmap(bool is_bookmark, int size_px) const;
 
   // Update the Java object with clipboard content.
   void UpdateClipboardContent(JNIEnv* env);
@@ -424,7 +422,7 @@ struct AutocompleteMatch {
   // from external sources (such as extensions) before assigning to |contents|
   // or |description|.
   // TODO(b/383296714): Deprecated; use AutocompleteInput::SanitizeString.
-  static std::u16string SanitizeString(const std::u16string& text);
+  static std::u16string SanitizeString(std::u16string_view text);
 
   // Convenience function to check if `type` is featured Enterprise search.
   static bool IsFeaturedEnterpriseSearchType(Type type);
@@ -478,11 +476,11 @@ struct AutocompleteMatch {
   static TemplateURL* GetTemplateURLWithKeyword(
       TemplateURLService* template_url_service,
       const std::u16string& keyword,
-      const std::string& host);
+      std::string_view host);
   static const TemplateURL* GetTemplateURLWithKeyword(
       const TemplateURLService* template_url_service,
       const std::u16string& keyword,
-      const std::string& host);
+      std::string_view host);
 
   // Returns `url` altered by stripping off "www.", converting https protocol
   // to http, and stripping query params other than the search terms. If
@@ -595,7 +593,9 @@ struct AutocompleteMatch {
   // `fusebox_action` preselects. Empty for most matches. Matches only dedupe if
   // these are equal (see `AutocompleteResult::GetMatchComparisonFields()`), so
   // presentation taken from a duplicate fits what the match does.
-  std::string GetSuggestTemplateBehaviorKey() const;
+  // If `ignore_aim_udm` is true, `udm=50` is omitted because the surface
+  // already fulfills all search matches in AI Mode.
+  std::string GetSuggestTemplateBehaviorKey(bool ignore_aim_udm = false) const;
 
   // Returns the kind for accessibility announcements.
   OmniboxSuggestionKind GetOmniboxSuggestionKind() const;
@@ -669,8 +669,7 @@ struct AutocompleteMatch {
   GURL ImageUrl() const;
 
   // Adds optional information to the |additional_info| dictionary.
-  void RecordAdditionalInfo(const std::string& property,
-                            const std::string& value);
+  void RecordAdditionalInfo(const std::string& property, std::string value);
   void RecordAdditionalInfo(const std::string& property,
                             const std::u16string& value);
   void RecordAdditionalInfo(const std::string& property, int value);
@@ -1147,7 +1146,7 @@ struct AutocompleteMatch {
   static void ValidateClassifications(
       const std::u16string& text,
       const ACMatchClassifications& classifications,
-      const std::string& provider_name = "");
+      std::string_view provider_name = "");
 
   // Acquires weak instance.
   base::WeakPtr<AutocompleteMatch> GetWeakPtr() {

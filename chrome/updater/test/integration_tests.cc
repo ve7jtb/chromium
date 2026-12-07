@@ -483,16 +483,14 @@ class IntegrationTest : public ::testing::Test {
       const std::string& child_window_text_to_find = {},
       const bool always_launch_cmd = false,
       const bool verify_app_logo_loaded = false,
-      const bool expect_success = true,
       const bool wait_for_the_installer = true,
       const int expected_exit_code = 0,
       const base::flat_set<std::string>& additional_switches = {},
       const base::FilePath& updater_path = GetSetupExecutablePath()) {
     test_commands_->InstallUpdaterAndApp(
         app_id, is_silent_install, tag, child_window_text_to_find,
-        always_launch_cmd, verify_app_logo_loaded, expect_success,
-        wait_for_the_installer, expected_exit_code,
-        SetToList(additional_switches), updater_path);
+        always_launch_cmd, verify_app_logo_loaded, wait_for_the_installer,
+        expected_exit_code, SetToList(additional_switches), updater_path);
   }
 
   void ExpectInstalled() { test_commands_->ExpectInstalled(); }
@@ -1020,12 +1018,10 @@ class IntegrationTest : public ::testing::Test {
                                  const std::string& platform,
                                  const std::string& installer_text,
                                  const bool always_launch_cmd,
-                                 const int expected_exit_code,
-                                 bool expect_success) {
+                                 const int expected_exit_code) {
     test_commands_->RunMockOfflineMetaInstall(
         app_id, version, tag, installer_path, arguments, is_silent_install,
-        platform, installer_text, always_launch_cmd, expected_exit_code,
-        expect_success);
+        platform, installer_text, always_launch_cmd, expected_exit_code);
   }
 
   void DMPushEnrollmentToken(const std::string& enrollment_token) {
@@ -1221,7 +1217,7 @@ TEST_P(IntegrationLowerVersionTest,
            "&usagestats=1"}),
       /*child_window_text_to_find=*/{},
       /*always_launch_cmd=*/false,
-      /*verify_app_logo_loaded=*/false, /*expect_success=*/true,
+      /*verify_app_logo_loaded=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/0,
       /*additional_switches=*/{"force-install"}));
@@ -1258,7 +1254,7 @@ TEST_P(IntegrationLowerVersionTest, ForceInstallBrokenAndInstallUpdaterAndApp) {
            "&usagestats=1"}),
       /*child_window_text_to_find=*/{},
       /*always_launch_cmd=*/false,
-      /*verify_app_logo_loaded=*/false, /*expect_success=*/true,
+      /*verify_app_logo_loaded=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/0,
       /*additional_switches=*/{"force-install"}));
@@ -2152,7 +2148,7 @@ TEST_P(IntegrationMetainstallerTest, UIAndPings) {
       base::StrCat({"appguid=", kAppId, appname(), "&usagestats=0"}),
       /*child_window_text_to_find=*/appname().empty() ? "" : "INVALID_OPTION",
       /*always_launch_cmd=*/false,
-      /*verify_app_logo_loaded=*/false, /*expect_success=*/false,
+      /*verify_app_logo_loaded=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/73118,
       /*additional_switches=*/{"invalid-switch"}));
@@ -2204,7 +2200,7 @@ TEST_P(IntegrationMetainstallerLangTest, Test) {
                                            L"INVALID_OPTION",
                                            base::UTF8ToWide(lang()))),
       /*always_launch_cmd=*/false,
-      /*verify_app_logo_loaded=*/false, /*expect_success=*/false,
+      /*verify_app_logo_loaded=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/73118,
       /*additional_switches=*/{"invalid-switch"}));
@@ -2245,7 +2241,9 @@ TEST_F(IntegrationTest, NoCheckWhenSuppressed) {
   base::DictValue dict_policies;
   dict_policies.Set("updatessuppressedstarthour", (now.hour - 1 + 24) % 24);
   dict_policies.Set("updatessuppressedstartmin", 0);
-  dict_policies.Set("updatessuppresseddurationmin", 120);
+  // Cover at least two hours past `now` so the suppression window stays active
+  // even if the test starts near the end of an hour or crosses a DST jump.
+  dict_policies.Set("updatessuppresseddurationmin", 240);
   ExpectInstallEvent(test_server, kUpdaterAppId);
   ASSERT_NO_FATAL_FAILURE(Install());
   ASSERT_NO_FATAL_FAILURE(SetDictPolicies(dict_policies));
@@ -2295,6 +2293,7 @@ TEST_F(IntegrationTest, InstallUpdaterAndTwoApps) {
   ASSERT_NO_FATAL_FAILURE(InstallUpdaterAndApp(
       kAppId, /*is_silent_install=*/true,
       base::StrCat({"appguid=", kAppId, "&ap=foo&usagestats=1"})));
+  ASSERT_TRUE(WaitForUpdaterExit());
   // The download is skipped because the CRX was cached when installing the
   // first app.
   ASSERT_NO_FATAL_FAILURE(ExpectInstallSequence(
@@ -2313,6 +2312,55 @@ TEST_F(IntegrationTest, InstallUpdaterAndTwoApps) {
   ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(test_server));
   ASSERT_NO_FATAL_FAILURE(Uninstall());
 }
+
+// TODO(crbug.com/588180036): Run these tests on macOS and Linux once failed
+// installs exit with an error there.
+#if BUILDFLAG(IS_WIN)
+// An install fails if the update server has no update for an app that isn't
+// installed.
+TEST_F(IntegrationTest, InstallUpdaterAndAppNoUpdate) {
+  ScopedServer test_server(test_commands_);
+  const std::string kAppId = "test";
+  ExpectInstallEvent(test_server, kUpdaterAppId);
+  ASSERT_NO_FATAL_FAILURE(ExpectNoUpdateSequence(test_server, kAppId));
+
+  // The updater uninstalls itself, since it has no apps to manage.
+  ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(test_server));
+  ASSERT_NO_FATAL_FAILURE(InstallUpdaterAndApp(
+      kAppId, /*is_silent_install=*/true,
+      base::StrCat({"appguid=", kAppId, "&usagestats=1"}),
+      /*child_window_text_to_find=*/{}, /*always_launch_cmd=*/false,
+      /*verify_app_logo_loaded=*/false,
+      /*wait_for_the_installer=*/true,
+      /*expected_exit_code=*/GOOPDATE_E_NO_UPDATE_RESPONSE));
+  ASSERT_NO_FATAL_FAILURE(ExpectNotRegistered(kAppId));
+  ASSERT_TRUE(WaitForUpdaterExit());
+}
+
+// An install of an installed app succeeds if the update server has no update
+// for it.
+TEST_F(IntegrationTest, InstallUpdaterAndAppNoUpdateAppInstalled) {
+  ASSERT_NO_FATAL_FAILURE(Install());
+  ASSERT_NO_FATAL_FAILURE(ExpectInstalled());
+  ASSERT_NO_FATAL_FAILURE(InstallTestApp(kApp1));
+  ASSERT_TRUE(WaitForUpdaterExit());
+
+  ScopedServer test_server(test_commands_);
+  ASSERT_NO_FATAL_FAILURE(ExpectNoUpdateSequence(test_server, kApp1.appid));
+  ASSERT_NO_FATAL_FAILURE(InstallUpdaterAndApp(
+      kApp1.appid, /*is_silent_install=*/true,
+      base::StrCat({"appguid=", kApp1.appid, "&usagestats=1"}),
+      /*child_window_text_to_find=*/{}, /*always_launch_cmd=*/false,
+      /*verify_app_logo_loaded=*/false,
+      /*wait_for_the_installer=*/true,
+      /*expected_exit_code=*/kErrorOk));
+  ASSERT_TRUE(WaitForUpdaterExit());
+  ASSERT_NO_FATAL_FAILURE(ExpectAppInstalled(kApp1.appid, kApp1.v1));
+
+  ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(test_server));
+  ASSERT_NO_FATAL_FAILURE(Uninstall());
+}
+#endif  // BUILDFLAG(IS_WIN)
 
 TEST_F(IntegrationTest, ReferralId) {
   ScopedServer test_server(test_commands_);
@@ -2510,7 +2558,7 @@ TEST_P(IntegrationSansInstallIdTest, Test) {
       kAppId, /*is_silent_install=*/true,
       base::StrCat({"appguid=", kAppId, "&iid=my_install_id"}),
       /*child_window_text_to_find=*/{}, /*always_launch_cmd=*/false,
-      /*verify_app_logo_loaded=*/false, /*expect_success=*/true,
+      /*verify_app_logo_loaded=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/{},
       /*additional_switches=*/{}));
@@ -3563,7 +3611,7 @@ TEST_F(IntegrationTestDeviceManagement,
       kApp1.appid, /*is_silent_install=*/true,
       base::StrCat({"appguid=", kApp1.appid, "&usagestats=1"}),
       /*child_window_text_to_find=*/{}, /*always_launch_cmd=*/false,
-      /*verify_app_logo_loaded=*/false, /*expect_success=*/true,
+      /*verify_app_logo_loaded=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/{},
       /*additional_switches=*/{}));
@@ -3579,8 +3627,6 @@ TEST_F(IntegrationTestDeviceManagement,
   ASSERT_NO_FATAL_FAILURE(RunWake(0));
   ASSERT_TRUE(WaitForUpdaterExit());
   ASSERT_NO_FATAL_FAILURE(ExpectEnterpriseCompanionAppNotInstalled());
-  ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(*test_server_));
-  ASSERT_NO_FATAL_FAILURE(Uninstall());
 }
 #endif
 
@@ -3602,7 +3648,7 @@ TEST_F(IntegrationTestDeviceManagement, RuntimeEnrollmentToken) {
       base::StrCat({"etoken=", kEnrollmentToken, "&appguid=", kApp1.appid,
                     "&usagestats=1"}),
       /*child_window_text_to_find=*/{}, /*always_launch_cmd=*/false,
-      /*verify_app_logo_loaded=*/false, /*expect_success=*/true,
+      /*verify_app_logo_loaded=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/{},
       /*additional_switches=*/{}));
@@ -4064,7 +4110,7 @@ class IntegrationTestUserInSystem : public IntegrationTest {
     user_test_commands_->InstallUpdaterAndApp(
         app_id, is_silent_install, tag, child_window_text_to_find,
         always_launch_cmd, verify_app_logo_loaded,
-        /*expect_success=*/true, /*wait_for_the_installer=*/true,
+        /*wait_for_the_installer=*/true,
         /*expected_exit_code=*/{},
         /*additional_switches=*/{}, /*updater_path=*/GetSetupExecutablePath());
   }
@@ -4371,7 +4417,6 @@ TEST_F(IntegrationTest, FallbackToOutOfProcessFetcher) {
       base::StrCat({"appguid=", kAppId2, "&ap=foo2&usagestats=1"}),
       /*child_window_text_to_find=*/{}, /*always_launch_cmd=*/false,
       /*verify_app_logo_loaded=*/false,
-      /*expect_success=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/5));
   ASSERT_TRUE(WaitForUpdaterExit());
@@ -5352,7 +5397,7 @@ TEST_P(IntegrationLegacyAppCommandWebTest,
   ASSERT_NO_FATAL_FAILURE(InstallUpdaterAndApp(
       kAppId, /*is_silent_install=*/true, "usagestats=1",
       /*child_window_text_to_find=*/{}, /*always_launch_cmd=*/false,
-      /*verify_app_logo_loaded=*/false, /*expect_success=*/true,
+      /*verify_app_logo_loaded=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/{},
       /*additional_switches=*/{}, GetParam().updater_setup_path));
@@ -5827,7 +5872,6 @@ TEST_F(IntegrationTest, ExpectPingAndErrorUIWhenGetSetupLockFails) {
         /*child_window_text_to_find=*/{},
         /*always_launch_cmd=*/false,
         /*verify_app_logo_loaded=*/false,
-        /*expect_success=*/true,
         /*wait_for_the_installer=*/false));
     base::PlatformThread::Sleep(base::Seconds(1));
   }
@@ -6243,8 +6287,7 @@ TEST_F(IntegrationTestMsi, RunMockOfflineMetaInstall) {
                             /*platform=*/"win",
                             /*installer_text=*/{},
                             /*always_launch_cmd=*/{},
-                            /*expected_exit_code=*/{},
-                            /*expect_success=*/true);
+                            /*expected_exit_code=*/{});
 
   ASSERT_NO_FATAL_FAILURE(ExpectInstalled());
   ExpectAppInstalled(kMsiAppId, kMsiInitialVersion);
@@ -6273,9 +6316,9 @@ TEST_F(IntegrationTestMsi, RunOfflineMetaInstall) {
       base::StrCat(
           {"appguid=", kMsiAppId, "&needsadmin=",
            IsSystemInstall(GetUpdaterScopeForTesting()) ? "true" : "false"}),
-      /*string_resource_id_to_find=*/{},
+      /*child_window_text_to_find=*/{},
       /*always_launch_cmd=*/false,
-      /*verify_app_logo_loaded=*/false, /*expect_success=*/true,
+      /*verify_app_logo_loaded=*/false,
       /*wait_for_the_installer=*/true,
       /*expected_exit_code=*/0,
       /*additional_switches=*/{}, test_metainstaller));
@@ -6311,9 +6354,9 @@ TEST_F(IntegrationTestMsi, RunOfflineMetaInstallTwice) {
         base::StrCat(
             {"appguid=", kMsiAppId, "&needsadmin=",
              IsSystemInstall(GetUpdaterScopeForTesting()) ? "true" : "false"}),
-        /*string_resource_id_to_find=*/{},
+        /*child_window_text_to_find=*/{},
         /*always_launch_cmd=*/false,
-        /*verify_app_logo_loaded=*/false, /*expect_success=*/true,
+        /*verify_app_logo_loaded=*/false,
         /*wait_for_the_installer=*/true,
         /*expected_exit_code=*/0,
         /*additional_switches=*/{}, test_metainstaller));
@@ -6336,6 +6379,8 @@ struct IntegrationInstallerResultsTestCase {
   const std::string custom_app_response;
   const std::optional<bool> always_launch_cmd;
   const std::optional<std::string> tag;
+  // The exit code of the install, if it isn't `error_code`.
+  const std::optional<int> expected_exit_code;
 };
 
 class IntegrationInstallerResultsTest
@@ -6346,6 +6391,9 @@ class IntegrationInstallerResultsTest
   const TestUpdaterVersion& GetSetup() const { return std::get<0>(GetParam()); }
   const IntegrationInstallerResultsTestCase& GetTestCase() const {
     return std::get<1>(GetParam());
+  }
+  int GetExpectedExitCode() const {
+    return GetTestCase().expected_exit_code.value_or(GetTestCase().error_code);
   }
 
  protected:
@@ -6576,6 +6624,11 @@ INSTANTIATE_TEST_SUITE_P(
                     GetLocalizedStringF(IDS_TEXT_RESTART_COMPUTER_BASE, L"")),
                 {},
                 {},
+                /*always_launch_cmd=*/{},
+                /*tag=*/{},
+                // `ERROR_SUCCESS_REBOOT_REQUIRED` counts as a successful
+                // install.
+                /*expected_exit_code=*/kErrorOk,
             },
 
             // Interactive install via the command line,
@@ -6596,17 +6649,21 @@ INSTANTIATE_TEST_SUITE_P(
             },
 
             // Interactive install via the command line,
-            // `update_client::ProtocolError::OS_NOT_SUPPORTED` error.
+            // `update_client::ProtocolError::OS_NOT_SUPPORTED` error, which
+            // exits with `GOOPDATE_E_OS_NOT_SUPPORTED`.
             {
                 true,
                 "INSTALLER_RESULT=0",
-                UpdateService::ErrorCategory::kInstall,
+                UpdateService::ErrorCategory::kUpdateCheck,
                 std::to_underlying(
                     update_client::ProtocolError::OS_NOT_SUPPORTED),
                 base::WideToUTF8(GetLocalizedString(IDS_OS_NOT_SUPPORTED_BASE)),
                 {},
                 base::StrCat({"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
                               "\",\"status\":\"error-osnotsupported\"}"}),
+                /*always_launch_cmd=*/{},
+                /*tag=*/{},
+                /*expected_exit_code=*/GOOPDATE_E_OS_NOT_SUPPORTED,
             },
 
             // Interactive install via the command line,
@@ -6703,9 +6760,8 @@ TEST_P(IntegrationInstallerResultsTest, TestCases) {
                              GetTestCase().tag.value_or("usagestats=1"),
                              GetTestCase().installer_text, always_launch_cmd,
                              /*verify_app_logo_loaded=*/false,
-                             /*expect_success=*/should_install_successfully,
                              /*wait_for_the_installer=*/true,
-                             /*expected_exit_code=*/GetTestCase().error_code));
+                             /*expected_exit_code=*/GetExpectedExitCode()));
     ASSERT_TRUE(WaitForUpdaterExit());
   } else {
     std::optional<int64_t> crx_file_size;
@@ -6833,7 +6889,7 @@ TEST_P(IntegrationInstallerResultsTest, RunMockOfflineMetaInstall) {
       /*arguments=*/GetTestCase().command_line_args,
       /*is_silent_install=*/!GetTestCase().interactive_install,
       /*platform=*/"win", GetTestCase().installer_text, always_launch_cmd,
-      /*expected_exit_code=*/GetTestCase().error_code, expect_success);
+      /*expected_exit_code=*/GetExpectedExitCode());
 
   if (expect_success) {
     ExpectAppInstalled(kMsiAppId, kMsiInitialVersion);

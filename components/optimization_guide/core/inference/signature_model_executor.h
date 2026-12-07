@@ -7,9 +7,8 @@
 
 #include <optional>
 
-#include "base/notreached.h"
-#include "components/optimization_guide/core/inference/base_model_executor.h"
 #include "components/optimization_guide/core/inference/execution_status.h"
+#include "components/optimization_guide/core/inference/tflite_engine_model_executor.h"
 #include "third_party/tflite/src/tensorflow/lite/signature_runner.h"
 
 namespace optimization_guide {
@@ -18,7 +17,8 @@ namespace optimization_guide {
 // This works exactly like the BaseModelExecutor except that the input and
 // output tensors are available in the form of a map instead of a vector.
 template <class OutputType, class InputType>
-class SignatureModelExecutor : public BaseModelExecutor<OutputType, InputType> {
+class SignatureModelExecutor
+    : public TFLiteEngineModelExecutor<OutputType, InputType> {
  public:
   using ModelExecutionTask = tflite::task::core::TfLiteEngine;
 
@@ -35,19 +35,7 @@ class SignatureModelExecutor : public BaseModelExecutor<OutputType, InputType> {
       const std::map<std::string, const TfLiteTensor*>& output_tensors_map) = 0;
   virtual const char* GetSignature() = 0;
 
-  // optimization_guide::BaseModelExecutor:
-  bool Preprocess(const std::vector<TfLiteTensor*>& input_tensors,
-                  const InputType& input) override {
-    NOTREACHED();
-    return false;
-  }
-
-  std::optional<OutputType> Postprocess(
-      const std::vector<const TfLiteTensor*>& output_tensors) override {
-    NOTREACHED();
-    return std::nullopt;
-  }
-
+  // TFLiteModelExecutor:
   std::optional<OutputType> Execute(ModelExecutionTask* execution_task,
                                     ExecutionStatus* out_status,
                                     InputType input) override {
@@ -57,7 +45,10 @@ class SignatureModelExecutor : public BaseModelExecutor<OutputType, InputType> {
       *out_status = ExecutionStatus::kErrorModelFileNotValid;
       return std::nullopt;
     }
-    Preprocess(GetTensorsMappedByInputNames(signature_runner), input);
+    if (!Preprocess(GetTensorsMappedByInputNames(signature_runner), input)) {
+      *out_status = ExecutionStatus::kErrorUnknown;
+      return std::nullopt;
+    }
     TfLiteStatus status = signature_runner->Invoke();
     if (status == kTfLiteCancelled) {
       *out_status = ExecutionStatus::kErrorCancelled;
@@ -67,8 +58,11 @@ class SignatureModelExecutor : public BaseModelExecutor<OutputType, InputType> {
       *out_status = ExecutionStatus::kErrorUnknown;
       return std::nullopt;
     }
-    *out_status = ExecutionStatus::kSuccess;
-    return Postprocess(GetTensorsMappedByOutputNames(signature_runner));
+    std::optional<OutputType> output =
+        Postprocess(GetTensorsMappedByOutputNames(signature_runner));
+    *out_status =
+        output ? ExecutionStatus::kSuccess : ExecutionStatus::kErrorUnknown;
+    return output;
   }
 
  private:

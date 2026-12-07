@@ -21,6 +21,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
@@ -5061,7 +5062,7 @@ TEST_P(QuicNetworkTransactionTest, AlternativeServiceDifferentPort) {
     return;
   }
   std::string alt_svc_header =
-      base::StrCat({"Alt-Svc: ", GenerateQuicAltSvcHeaderValue({version_}, 137),
+      base::StrCat({"Alt-Svc: ", GenerateQuicAltSvcHeaderValue({version_}, 138),
                     "\r\n\r\n"});
   MockRead http_reads[] = {
       MockRead("HTTP/1.1 200 OK\r\n"), MockRead(alt_svc_header),
@@ -5088,7 +5089,7 @@ TEST_P(QuicNetworkTransactionTest, AlternativeServiceDifferentPort) {
       alternative_service_info_vector[0].alternative_service();
   EXPECT_EQ(NextProto::kProtoQUIC, alternative_service.protocol);
   EXPECT_EQ(kDefaultServerHostName, alternative_service.host);
-  EXPECT_EQ(137, alternative_service.port);
+  EXPECT_EQ(138, alternative_service.port);
 }
 
 TEST_P(QuicNetworkTransactionTest, ConfirmAlternativeService) {
@@ -6577,6 +6578,72 @@ TEST_P(QuicNetworkTransactionTest, QuicUpload) {
   int rv = trans.Start(&request_, callback.callback(), net_log_with_source_);
   EXPECT_THAT(rv, IsError(ERR_IO_PENDING));
   EXPECT_NE(OK, callback.WaitForResult());
+}
+
+// An early 500 response with STOP_SENDING must complete the transaction once
+// on the original stream, without retrying the request.
+TEST_P(QuicNetworkTransactionTest, QuicUploadStoppedWithEarlyResponse) {
+  context_.params()->origins_to_force_quic_on.insert(
+      url::SchemeHostPort("https", "mail.example.org", 443));
+  const auto stream_id = GetNthClientInitiatedBidirectionalStreamId(0);
+
+  // There is one request stream and no socket or packets for a retry.
+  MockQuicData socket_data(version_);
+  socket_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket(1));
+  socket_data.AddWrite(SYNCHRONOUS,
+                       ConstructClientRequestHeadersAndDataFramesPacket(
+                           2, stream_id, false, DEFAULT_PRIORITY,
+                           GetRequestHeaders("POST", "https", "/"), nullptr,
+                           {ConstructDataFrame("1")}));
+  socket_data.AddRead(
+      ASYNC, ConstructServerResponseHeadersPacket(1, stream_id, false,
+                                                  GetResponseHeaders("500")));
+  socket_data.AddRead(
+      ASYNC,
+      server_maker_.Packet(2)
+          .AddStreamFrame(stream_id, true, ConstructDataFrame(kQuicRespData))
+          .AddStopSendingFrame(stream_id, quic::QUIC_STREAM_NO_ERROR)
+          .Build());
+  socket_data.AddWrite(
+      SYNCHRONOUS, client_maker_->Packet(3)
+                       .AddAckFrame(1, 2, 1)
+                       .AddRstStreamFrame(stream_id, quic::QUIC_STREAM_NO_ERROR)
+                       .Build());
+  socket_data.AddRead(SYNCHRONOUS, ERR_IO_PENDING);
+  socket_data.AddSocketDataToFactory(&socket_factory_);
+
+  CreateSession();
+  request_.method = "POST";
+  ChunkedUploadDataStream upload_data(0);
+  upload_data.AppendData(base::byte_span_from_cstring("1"), false);
+  request_.upload_data_stream = &upload_data;
+
+  HttpNetworkTransaction trans(DEFAULT_PRIORITY, session_.get());
+  int completion_count = 0;
+  int result = ERR_IO_PENDING;
+  EXPECT_THAT(trans.Start(&request_,
+                          base::BindOnce(
+                              [](int* count, int* result, int rv) {
+                                ++*count;
+                                *result = rv;
+                              },
+                              &completion_count, &result),
+                          net_log_with_source_),
+              IsError(ERR_IO_PENDING));
+  ASSERT_TRUE(base::test::RunUntil([&] { return completion_count != 0; }));
+
+  ASSERT_EQ(1, completion_count);
+  ASSERT_THAT(result, IsOk());
+  ASSERT_TRUE(trans.GetResponseInfo()->headers);
+  EXPECT_EQ(500, trans.GetResponseInfo()->headers->response_code());
+  CheckResponseData(&trans, kQuicRespData);
+  base::RunLoop run_loop;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, run_loop.QuitClosure());
+  run_loop.Run();
+  EXPECT_EQ(1, completion_count);
+  EXPECT_TRUE(socket_data.AllReadDataConsumed());
+  EXPECT_TRUE(socket_data.AllWriteDataConsumed());
 }
 
 TEST_P(QuicNetworkTransactionTest, QuicUploadWriteError) {

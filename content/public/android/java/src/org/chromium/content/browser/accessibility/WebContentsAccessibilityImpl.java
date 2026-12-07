@@ -122,6 +122,7 @@ import org.chromium.content.browser.input.ImeAdapterImpl;
 import org.chromium.content.browser.webcontents.WebContentsImpl;
 import org.chromium.content_public.browser.ContentFeatureList;
 import org.chromium.content_public.browser.ContentFeatureMap;
+import org.chromium.content_public.browser.Page;
 import org.chromium.content_public.browser.Visibility;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.WebContents.UserDataFactory;
@@ -771,6 +772,16 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
         WebContentsAccessibilityImplJni.get().signalEndOfTestForTesting(mNativeObj);
     }
 
+    /**
+     * Returns whether all expected child accessibility trees (e.g., for iframes) are attached and
+     * finished loading.
+     */
+    public boolean areAllChildTreesLoadedForTesting() {
+        if (!isNativeInitialized()) return false;
+        return WebContentsAccessibilityImplJni.get()
+                .areAllChildTreesLoadedForTesting(mNativeObj); // IN-TEST
+    }
+
     public void resetEventStateForTesting() {
         mEventDispatcher.resetForTesting();
         mHistogramRecorder.resetForTesting();
@@ -834,6 +845,17 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
         }
     }
 
+    /** Should the AccessibilityNodeInfo cache be cleared on cross-document navigation? */
+    private boolean doClearNodeInfoCacheOnCrossDocumentNav() {
+        // Constant-time, zero-JNI check to avoid enrolling non-accessibility or cache-disabled
+        // clients in the Finch study.
+        if (!isNativeInitialized() || mIsCurrentlyAutoDisabled || !isNodeInfoCacheEnabled()) {
+            return false;
+        }
+
+        return AccessibilityFeaturesMap.sClearCacheOnCrossDocumentNav.isEnabled();
+    }
+
     // WebContentsObserver
 
     private void registerWebContentsObserver(WebContents webContents) {
@@ -841,6 +863,14 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
 
         mWebContentsObserver =
                 new WebContentsObserver(webContents) {
+                    @Override
+                    public void primaryPageChanged(Page page) {
+                        // Clear obsolete virtual nodes when a new primary page commits.
+                        if (doClearNodeInfoCacheOnCrossDocumentNav()) {
+                            clearNodeInfoCache();
+                        }
+                    }
+
                     @Override
                     public void onVisibilityChanged(@Visibility int visibility) {
                         if (visibility == Visibility.VISIBLE) {
@@ -1352,10 +1382,15 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
         // ArrayMaps of objects, but ArrayMap is sorted by hash code, and hash codes of equal
         // objects should be equal in the same program run).
         Parcel aParcel = Parcel.obtain();
-        a.unwrap().writeToParcel(aParcel, 0);
         Parcel bParcel = Parcel.obtain();
-        b.unwrap().writeToParcel(bParcel, 0);
-        return Arrays.equals(aParcel.marshall(), bParcel.marshall());
+        try {
+            a.unwrap().writeToParcel(aParcel, 0);
+            b.unwrap().writeToParcel(bParcel, 0);
+            return Arrays.equals(aParcel.marshall(), bParcel.marshall());
+        } finally {
+            bParcel.recycle();
+            aParcel.recycle();
+        }
     }
 
     // TODO(crbug.com/485227837): Remove experiment's methods
@@ -2577,6 +2612,10 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
 
     @CalledByNative
     private void handleNavigate(int newRootId) {
+        // Clear previous page virtual nodes upon navigation commit.
+        if (doClearNodeInfoCacheOnCrossDocumentNav()) {
+            clearNodeInfoCache();
+        }
         mAccessibilityFocusId = View.NO_ID;
         mLastAccessibilityFocusId = View.NO_ID;
         mCurrentRootId = newRootId;
@@ -3094,6 +3133,9 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
         void signalEndOfTestForTesting(long nativeWebContentsAccessibilityBase);
 
         boolean hasScopedAXModeForTesting( // IN-TEST
+                long nativeWebContentsAccessibilityBase);
+
+        boolean areAllChildTreesLoadedForTesting( // IN-TEST
                 long nativeWebContentsAccessibilityBase);
 
         void setAllowImageDescriptions(

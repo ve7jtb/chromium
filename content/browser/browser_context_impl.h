@@ -5,6 +5,8 @@
 #ifndef CONTENT_BROWSER_BROWSER_CONTEXT_IMPL_H_
 #define CONTENT_BROWSER_BROWSER_CONTEXT_IMPL_H_
 
+#include <stddef.h>
+
 #include <memory>
 #include <string>
 
@@ -111,11 +113,13 @@ class CONTENT_EXPORT BrowserContextImpl {
   }
 
   // Returns the `PrefetchService` of `this`, creating it if not yet created.
+  // Must not be called when `ShutdownStarted()` is `true`.
   PrefetchService* GetPrefetchService();
   // Sets `prefetch_service` (e.g. a subclass of `PrefetchService` for testing)
   // as the `PrefetchService` of `this`. `prefetch_service` must be non-null
   // and for `this`, and this must be called before `GetPrefetchService()`
-  // creates the `PrefetchService` of `this`.
+  // creates the `PrefetchService` of `this` and before
+  // `ShutdownStoragePartitions()`.
   void SetPrefetchServiceForTesting(
       std::unique_ptr<PrefetchService> prefetch_service);
   // Called from the `PrefetchService` constructor, to record and `CHECK()` that
@@ -187,6 +191,10 @@ class CONTENT_EXPORT BrowserContextImpl {
   // Callers should use SiteInfo::GetShardForUrlInfo() rather than calling this
   // directly, so that shards are computed consistently.
   SiteShard GetShardForSite(const net::SchemefulSite& site) const;
+
+  // Returns the number of shards in this BrowserContext. This is 1 unless
+  // SetSitesForEmbedderShard() was called.
+  size_t GetShardCount() const;
 
   // Returns true if any sites are assigned to a non-default shard in this
   // BrowserContext. When this returns false, GetShardForSite() always returns

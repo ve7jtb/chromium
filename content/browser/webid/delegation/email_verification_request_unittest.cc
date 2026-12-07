@@ -4,6 +4,8 @@
 
 #include "content/browser/webid/delegation/email_verification_request.h"
 
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -13,6 +15,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/string_view_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
@@ -33,7 +36,7 @@
 #include "content/public/test/navigation_simulator.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/test/test_render_frame_host.h"
-#include "crypto/sha2.h"
+#include "crypto/hash.h"
 #include "crypto/sign.h"
 #include "net/http/structured_headers.h"
 #include "services/data_decoder/public/cpp/test_support/in_process_data_decoder.h"
@@ -84,8 +87,9 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
   ASSERT_TRUE(sha256_byte_sequence)
       << "sha-256 in Content-Digest header is not a byte sequence";
   if (!post_data.empty()) {
-    std::string expected_hash = crypto::SHA256HashString(post_data);
-    ASSERT_EQ(*sha256_byte_sequence, expected_hash)
+    std::array<uint8_t, crypto::hash::kSha256Size> expected_hash =
+        crypto::hash::Sha256(post_data);
+    ASSERT_EQ(*sha256_byte_sequence, base::as_string_view(expected_hash))
         << "Content-Digest hash mismatch with post_data";
   }
 
@@ -178,6 +182,40 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
     public_key = crypto::keypair::PublicKey::FromRsaPublicKeyComponents(
         base::as_byte_span(n_bytes), base::as_byte_span(e_bytes));
     sig_kind = crypto::sign::SignatureKind::RSA_PKCS1_SHA256;
+  } else if (*kty == "AKP") {
+    auto alg_it = std::ranges::find_if(sig_member_params, [](const auto& pair) {
+      return pair.first == "alg";
+    });
+    ASSERT_NE(alg_it, sig_member_params.end())
+        << "Missing 'alg' parameter in Signature-Key";
+    const std::string* akp_alg = alg_it->second.GetIfString();
+    ASSERT_TRUE(akp_alg) << "'alg' parameter is not a string";
+    jwk.alg = *akp_alg;
+
+    auto pub_it = std::ranges::find_if(sig_member_params, [](const auto& pair) {
+      return pair.first == "pub";
+    });
+    ASSERT_NE(pub_it, sig_member_params.end())
+        << "Missing 'pub' parameter in Signature-Key";
+    const std::string* base64url_pub = pub_it->second.GetIfString();
+    ASSERT_TRUE(base64url_pub) << "'pub' parameter is not a string";
+    jwk.pub = *base64url_pub;
+
+    std::optional<std::vector<uint8_t>> pub_bytes = base::Base64UrlDecode(
+        *base64url_pub, base::Base64UrlDecodePolicy::IGNORE_PADDING);
+    ASSERT_TRUE(pub_bytes) << "Failed to decode 'pub' parameter";
+    if (*akp_alg == "ML-DSA-44") {
+      public_key = crypto::keypair::PublicKey::FromMldsa44PublicKey(*pub_bytes);
+      sig_kind = crypto::sign::SignatureKind::MLDSA_44;
+    } else if (*akp_alg == "ML-DSA-65") {
+      public_key = crypto::keypair::PublicKey::FromMldsa65PublicKey(*pub_bytes);
+      sig_kind = crypto::sign::SignatureKind::MLDSA_65;
+    } else if (*akp_alg == "ML-DSA-87") {
+      public_key = crypto::keypair::PublicKey::FromMldsa87PublicKey(*pub_bytes);
+      sig_kind = crypto::sign::SignatureKind::MLDSA_87;
+    } else {
+      FAIL() << "Unsupported AKP alg: " << *akp_alg;
+    }
   } else {
     FAIL() << "Unsupported kty: " << *kty;
   }
@@ -336,10 +374,19 @@ class EmailVerificationRequestTest : public RenderViewHostTestHarness {
 
  protected:
   // Drives a full CheckIfVerifiable() + Verify() against an issuer that
-  // advertises `signing_alg_values_supported` and signs the EVT with an
-  // Ed25519 key under the header `alg` `evt_alg`. `out_status` receives the
-  // outcome, and `out_kb_jwt_alg` the `alg` the browser put in the KB-JWT
-  // header (left untouched when verification does not get that far).
+  // advertises `signing_alg_values_supported` and signs the EVT with
+  // `issuer_key` under the header `alg` `evt_alg`, verifying that the browser
+  // conveys `expected_signature_key_alg` in `Signature-Key`. `out_status`
+  // receives the outcome, and `out_kb_jwt_alg` the `alg` the browser put in
+  // the KB-JWT header (left untouched when verification does not get that far).
+  void RunVerificationWithKey(
+      crypto::keypair::PrivateKey issuer_key,
+      const std::vector<std::string>& signing_alg_values_supported,
+      const std::string& expected_signature_key_alg,
+      const std::string& evt_alg,
+      blink::mojom::EmailVerificationRequestResult* out_status,
+      std::string* out_kb_jwt_alg);
+
   void RunEd25519Verification(
       const std::vector<std::string>& signing_alg_values_supported,
       const std::string& evt_alg,
@@ -353,6 +400,18 @@ class EmailVerificationRequestTest : public RenderViewHostTestHarness {
 
 void EmailVerificationRequestTest::RunEd25519Verification(
     const std::vector<std::string>& signing_alg_values_supported,
+    const std::string& evt_alg,
+    blink::mojom::EmailVerificationRequestResult* out_status,
+    std::string* out_kb_jwt_alg) {
+  RunVerificationWithKey(crypto::keypair::PrivateKey::GenerateEd25519(),
+                         signing_alg_values_supported, "Ed25519", evt_alg,
+                         out_status, out_kb_jwt_alg);
+}
+
+void EmailVerificationRequestTest::RunVerificationWithKey(
+    crypto::keypair::PrivateKey issuer_key,
+    const std::vector<std::string>& signing_alg_values_supported,
+    const std::string& expected_signature_key_alg,
     const std::string& evt_alg,
     blink::mojom::EmailVerificationRequestResult* out_status,
     std::string* out_kb_jwt_alg) {
@@ -378,8 +437,6 @@ void EmailVerificationRequestTest::RunEd25519Verification(
   const GURL kIssuerUrl = GURL("https://issuer.example.com");
   const GURL kIssuanceEndpoint = GURL("https://issuer.example.com/token");
   const GURL kJwksUri = GURL("https://issuer.example.com/jwks");
-
-  auto issuer_key = crypto::keypair::PrivateKey::GenerateEd25519();
 
   base::DictValue jwks;
   base::ListValue keys;
@@ -454,8 +511,8 @@ void EmailVerificationRequestTest::RunEd25519Verification(
             // Whatever the issuer advertised, the browser conveys the
             // fully-specified identifier in `Signature-Key`.
             ASSERT_NO_FATAL_FAILURE(VerifyMessageSignature(
-                extra_headers, "issuer.example.com", "/token", "Ed25519",
-                post_data, &verified_public_key));
+                extra_headers, "issuer.example.com", "/token",
+                expected_signature_key_alg, post_data, &verified_public_key));
 
             sdjwt::SdJwt token;
             sdjwt::Header h;
@@ -704,8 +761,8 @@ TEST_F(EmailVerificationRequestTest, SuccessfulVerification) {
   EXPECT_GE(iat_time, before - base::Seconds(1));
   EXPECT_LE(iat_time, after + base::Seconds(1));
 
-  std::string sd_jwt_sha256 =
-      crypto::SHA256HashString(sd_jwt_kb->sd_jwt.Serialize());
+  std::array<uint8_t, crypto::hash::kSha256Size> sd_jwt_sha256 =
+      crypto::hash::Sha256(sd_jwt_kb->sd_jwt.Serialize());
   std::string sd_hash_expected = base::Base64UrlEncode(
       sd_jwt_sha256, base::Base64UrlEncodePolicy::OMIT_PADDING);
   ASSERT_EQ(kb_payload->sd_hash.value(), sd_hash_expected);
@@ -748,6 +805,29 @@ TEST_F(EmailVerificationRequestTest, Ed25519AlgorithmSelection) {
     // The browser never emits the deprecated identifier, even when the issuer
     // does.
     EXPECT_EQ(kb_jwt_alg, "Ed25519");
+  }
+}
+
+TEST_F(EmailVerificationRequestTest, MldsaAlgorithmSelection) {
+  const struct {
+    const char* alg;
+    crypto::keypair::PrivateKey (*generate)();
+  } kCases[] = {
+      {"ML-DSA-44", &crypto::keypair::PrivateKey::GenerateMldsa44},
+      {"ML-DSA-65", &crypto::keypair::PrivateKey::GenerateMldsa65},
+      {"ML-DSA-87", &crypto::keypair::PrivateKey::GenerateMldsa87},
+  };
+
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(test_case.alg);
+    auto status =
+        EmailVerificationRequestResult::kWellKnownUnsupportedSigningAlgorithm;
+    std::string kb_jwt_alg;
+    ASSERT_NO_FATAL_FAILURE(RunVerificationWithKey(
+        test_case.generate(), {test_case.alg}, test_case.alg, test_case.alg,
+        &status, &kb_jwt_alg));
+    EXPECT_EQ(status, EmailVerificationRequestResult::kSuccess);
+    EXPECT_EQ(kb_jwt_alg, test_case.alg);
   }
 }
 

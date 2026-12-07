@@ -200,17 +200,18 @@ public class ScrollingBottomViewSceneLayer extends SceneOverlayLayer implements 
         JniRawPtr<NativeScrollingBottomViewSceneLayer> init(ScrollingBottomViewSceneLayer self);
 
         void setContentTree(
-                JniPtr<NativeScrollingBottomViewSceneLayer> self, SceneLayer contentTree);
+                JniPtr<NativeScrollingBottomViewSceneLayer> self,
+                @JniType("android::SceneLayer*") SceneLayer contentTree);
 
         void updateScrollingBottomViewLayer(
                 JniPtr<NativeScrollingBottomViewSceneLayer> self,
-                ResourceManager resourceManager,
+                @JniType("ui::ResourceManager*") ResourceManager resourceManager,
                 int viewResourceId,
                 int shadowHeightPx,
                 float xOffset,
                 float yOffset,
                 boolean showShadow,
-                @Nullable OffsetTag offsetTag,
+                @JniType("viz::OffsetTag") @Nullable OffsetTag offsetTag,
                 int bottomPadding,
                 int contentHeight);
     }

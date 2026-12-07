@@ -136,7 +136,9 @@ enum class OAuthConsumerId {
   kSiteTokenProvider = 108,
   kDeviceAuthorizationRequest = 109,
   kCmtgDeviceKeyProvider = 110,
-  kMaxValue = kCmtgDeviceKeyProvider,
+  kUserCloudManagementStatusFetcher = 111,
+  kGlicWebContextUpload = 112,
+  kMaxValue = kGlicWebContextUpload,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/signin/enums.xml:OAuthConsumerId)
 

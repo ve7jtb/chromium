@@ -3,7 +3,9 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/smart_card/fake_smart_card_device_service.h"
+
 #include "base/containers/map_util.h"
+#include "mojo/public/cpp/bindings/remote.h"
 
 namespace {
 using device::mojom::SmartCardConnectResult;
@@ -132,11 +134,19 @@ void FakeSmartCardDeviceService::Connect(
     const std::string& reader,
     device::mojom::SmartCardShareMode share_mode,
     device::mojom::SmartCardProtocolsPtr preferred_protocols,
-    mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher>
-        connection_watcher,
     ConnectCallback callback) {
   std::move(callback).Run(
       SmartCardConnectResult::NewError(SmartCardError::kUnresponsiveCard));
+}
+
+void FakeSmartCardDeviceService::Release(
+    mojo::PendingRemote<device::mojom::SmartCardContextReleaseObserver>
+        observer) {
+  context_receivers_.Remove(context_receivers_.current_receiver());
+  mojo::Remote<device::mojom::SmartCardContextReleaseObserver> observer_remote(
+      std::move(observer));
+  observer_remote->DidRelease(
+      SmartCardResult::NewSuccess(SmartCardSuccess::kOk));
 }
 
 void FakeSmartCardDeviceService::TryResolvePendingStatusChanges() {

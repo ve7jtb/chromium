@@ -7,7 +7,7 @@ import './composebox_submit.js';
 
 import {AudioProcessor} from '//resources/cr_components/search/audio_processor.service.js';
 import {I18nMixinLit} from '//resources/cr_elements/i18n_mixin_lit.js';
-import {assert} from '//resources/js/assert.js';
+import {assert, assertNotReachedCase} from '//resources/js/assert.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
@@ -396,6 +396,7 @@ export class ComposeboxVoiceSearchElement extends
   override connectedCallback() {
     super.connectedCallback();
     AudioProcessor.setSimulate(this.androidSpeechRecognition_);
+    this.attachPageCallbackListeners_();
     if (!this.metricSource) {
       this.searchboxHandler_.getPageClassification().then(({metricSource}) => {
         this.metricSource = metricSource || '';
@@ -404,12 +405,13 @@ export class ComposeboxVoiceSearchElement extends
   }
 
   override disconnectedCallback() {
-    this.listenerIds_.forEach(
-        (id: number) => assert(this.pageCallbackRouter!.removeListener(id)));
-    this.listenerIds_ = [];
+    this.detachPageCallbackListeners_();
     this.removeOutsideListeners_();
     if (ComposeboxVoiceSearchElement.pendingStartInstance_ === this) {
       ComposeboxVoiceSearchElement.pendingStartInstance_ = null;
+    }
+    if (this.androidSpeechRecognition_) {
+      AudioProcessor.resetExternalLevel();
     }
     abortRecognition(this.voiceRecognition_);
     super.disconnectedCallback();
@@ -417,14 +419,17 @@ export class ComposeboxVoiceSearchElement extends
 
   override updated(changedProperties: PropertyValues) {
     super.updated(changedProperties as PropertyValues<this>);
-    // When `pageCallbackRouter` is set by the parent,
-    // add all listeners for the callback router if not already added.
-    if (changedProperties.has('pageCallbackRouter') &&
-        this.pageCallbackRouter && this.listenerIds_.length === 0) {
-      this.listenerIds_.push(
-          this.pageCallbackRouter.onPermissionPromptChanged.addListener(
-              this.onVoicePermissionPromptChanged.bind(this)),
-      );
+    // When `pageCallbackRouter` is set or replaced by the parent, (re-)attach
+    // listeners for the callback router.
+    if (changedProperties.has('pageCallbackRouter')) {
+      const prevRouter = changedProperties.get('pageCallbackRouter') as
+          typeof this.pageCallbackRouter;
+      if (prevRouter && this.listenerIds_.length > 0) {
+        this.listenerIds_.forEach(
+            (id: number) => assert(prevRouter.removeListener(id)));
+        this.listenerIds_ = [];
+      }
+      this.attachPageCallbackListeners_();
     }
     if (changedProperties.has('transcript_') ||
         changedProperties.has('audioWaveEnabled') ||
@@ -606,6 +611,38 @@ export class ComposeboxVoiceSearchElement extends
     }
   }
 
+  private attachPageCallbackListeners_() {
+    if (this.isConnected && this.pageCallbackRouter &&
+        this.listenerIds_.length === 0) {
+      this.listenerIds_.push(
+          this.pageCallbackRouter.onPermissionPromptChanged.addListener(
+              this.onVoicePermissionPromptChanged.bind(this)),
+          this.pageCallbackRouter.onSpeechAudioLevelChanged.addListener(
+              this.onSpeechAudioLevelChanged_.bind(this)),
+      );
+    }
+  }
+
+  private detachPageCallbackListeners_() {
+    if (this.pageCallbackRouter && this.listenerIds_.length > 0) {
+      this.listenerIds_.forEach(
+          (id: number) => assert(this.pageCallbackRouter!.removeListener(id)));
+    }
+    this.listenerIds_ = [];
+  }
+
+  private isActivelyListening_(): boolean {
+    return ComposeboxVoiceSearchElement.activeRecognition_ ===
+        this.voiceRecognition_ &&
+        this.state_ >= State.STARTED && this.state_ <= State.RESULT_RECEIVED;
+  }
+
+  private onSpeechAudioLevelChanged_(level: number) {
+    if (this.androidSpeechRecognition_ && this.isActivelyListening_()) {
+      AudioProcessor.updateExternalLevel(level);
+    }
+  }
+
   private clearTimer_() {
     if (this.timerId_ !== null) {
       WindowProxy.getInstance().clearTimeout(this.timerId_);
@@ -701,9 +738,13 @@ export class ComposeboxVoiceSearchElement extends
       case State.RESULT_RECEIVED:
         // Normal, expected states for processing results.
         break;
-      default:
+      case State.UNINITIALIZED:
+      case State.ERROR_RECEIVED:
+      case State.RESULT_FINAL:
         // Not expecting results in any other states.
         return;
+      default:
+        assertNotReachedCase(this.state_);
     }
     const results = e.results;
     if (results.length === 0) {
@@ -829,8 +870,7 @@ export class ComposeboxVoiceSearchElement extends
       case State.RESULT_FINAL:
         return;
       default:
-        this.onError_(VoiceSearchError.OTHER);
-        return;
+        assertNotReachedCase(this.state_);
     }
   }
 
@@ -944,6 +984,9 @@ export class ComposeboxVoiceSearchElement extends
       return;
     }
     WindowProxy.getInstance().clearTimeout(this.timerId_);
+    if (this.androidSpeechRecognition_) {
+      AudioProcessor.resetExternalLevel();
+    }
     this.state_ = State.ERROR_RECEIVED;
     this.error_ = error;
     this.detailedError = error;
@@ -1021,8 +1064,9 @@ export class ComposeboxVoiceSearchElement extends
       case VoiceSearchError.BAD_GRAMMAR:
       case VoiceSearchError.ABORTED:
       case VoiceSearchError.OTHER:
-      default:
         return loadTimeData.getString('otherError');
+      default:
+        assertNotReachedCase(error);
     }
   }
 
@@ -1083,6 +1127,9 @@ export class ComposeboxVoiceSearchElement extends
     this.transcriptLines = MIN_TRANSCRIPT_LINES;
     this.androidPreviousTranscript_ = '';
     this.androidRestartsWithoutResult_ = 0;
+    if (this.androidSpeechRecognition_) {
+      AudioProcessor.resetExternalLevel();
+    }
     WindowProxy.getInstance().clearTimeout(this.timerId_);
     this.timerId_ = null;
   }

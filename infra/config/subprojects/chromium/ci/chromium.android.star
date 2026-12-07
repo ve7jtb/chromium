@@ -1236,6 +1236,7 @@ ci.builder(
             # Allows the bot to measure low-end arm32 and high-end arm64 using
             # a single build.
             "android_low_end_secondary_toolchain",
+            "no_v8_builtins_optimization",
         ],
     ),
     builderless = False,
@@ -4171,6 +4172,7 @@ ci.builder(
             "minimal_symbols",
             "x64",
             "android_fastbuild",
+            "translate_kit_mock_library",
             "webview_debug_package_name",
             "webview_shell",
         ],
@@ -4366,7 +4368,6 @@ ci.builder(
             "remoteexec",
             "minimal_symbols",
             "x64",
-            "strip_debug_info",
             "android_fastbuild",
             "webview_debug_package_name",
             "webview_shell",
@@ -4705,6 +4706,7 @@ ci.builder(
     ),
     targets = targets.bundle(
         targets = [
+            "base_unittests_android_death_tests",
             "chromium_gtests",
         ],
         mixins = [
@@ -4712,12 +4714,6 @@ ci.builder(
             "tokay_on_15",
         ],
         per_test_modifications = {
-            "angle_unittests": targets.mixin(
-                args = [
-                    # TODO(anglebug.com/42265874): Re-enable once crrev.com/c/8829389 rolls in.
-                    "--isolated-script-test-filter=-SystemUtils.PageFaultHandlerProtect",
-                ],
-            ),
             "base_unittests": targets.mixin(
                 args = [
                     "--test-launcher-filter-file=../../testing/buildbot/filters/android.mte.base_unittests.filter",

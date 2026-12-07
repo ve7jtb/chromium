@@ -18,6 +18,13 @@ load("//lib/gardener_rotations.star", "gardener_rotations")
 load("//lib/gpu.star", "gpu")
 load("//lib/siso.star", "siso")
 
+# The following throttling rules apply to these builders in order to reduce
+# load on the hardware fleets (crbug.com/593522827):
+#
+# * CI builders are throttled on release branches. CLs merged back to release
+#   branches must bake on the main branch for at least 24 hours and make it
+#   through the branch CQ, so branch-only CI failures are unlikely to occur.
+
 ci.defaults.set(
     executable = ci_constants.DEFAULT_EXECUTABLE,
     builder_group = "chromium.gpu.fyi",
@@ -1037,6 +1044,7 @@ shared_gpu.ci.linux_builder(
     # timeout.
     execution_timeout = 8 * time.hour,
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1081,6 +1089,7 @@ shared_gpu.ci.linux_builder(
         short_name = "arm",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1128,6 +1137,7 @@ shared_gpu.ci.linux_builder(
         short_name = "arm64",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1164,6 +1174,7 @@ shared_gpu.ci.linux_builder(
         short_name = "rel",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1203,6 +1214,7 @@ shared_gpu.ci.linux_builder(
         short_name = "rel",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1237,6 +1249,7 @@ shared_gpu.ci.linux_builder(
         short_name = "dbg",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1293,6 +1306,7 @@ shared_gpu.ci.linux_builder(
         category = "Linux",
         short_name = "tsn",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.mac_builder(
@@ -1329,6 +1343,7 @@ shared_gpu.ci.mac_builder(
         category = "Mac|Builder|x64",
         short_name = "rel",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.mac_builder(
@@ -1363,6 +1378,7 @@ shared_gpu.ci.mac_builder(
         category = "Mac|Builder|x64",
         short_name = "dbg",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.mac_builder(
@@ -1399,6 +1415,7 @@ shared_gpu.ci.mac_builder(
         category = "Mac|Builder|arm64",
         short_name = "rel",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.mac_builder(
@@ -1440,6 +1457,7 @@ shared_gpu.ci.mac_builder(
         category = "Mac|Builder|arm64",
         short_name = "asn",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 ci.thin_tester(
@@ -3033,6 +3051,9 @@ ci.thin_tester(
             "gpu_all_win_release_telemetry_tests",
         ],
         mixins = [
+            # TODO(crbug.com/581458341): Remove the limited capacity mixin if
+            # we ever manage to get the fleet usage under control.
+            "limited_capacity_bot",
             "win10_intel_uhd_630_stable",
         ],
         per_test_modifications = {
@@ -3090,6 +3111,12 @@ ci.thin_tester(
                 # CI-only due to capacity reasons since this is mirrored by the
                 # optional trybot.
                 ci_only = True,
+                swarming = targets.swarming(
+                    # TODO(crbug.com/592268894): Either remove this modification
+                    # or update the comment once a fleet-wide audit of sharding
+                    # for this suite is performed.
+                    shards = 7,
+                ),
             ),
             "xr_browser_tests": targets.mixin(
                 args = [
@@ -3097,6 +3124,9 @@ ci.thin_tester(
                     # resolved.
                     "--gtest_filter=-WebXrVrOpenXrBrowserTest.TestNoStalledFrameLoop",
                 ],
+                # CI-only due to capacity reasons since this is mirrored by the
+                # optional trybot.
+                ci_only = True,
             ),
         },
     ),
@@ -3876,6 +3906,7 @@ gpu_fyi_windows_builder(
         short_name = "a64",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -3911,6 +3942,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|Release",
         short_name = "x86",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -3949,6 +3981,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|Release",
         short_name = "x64",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -3982,6 +4015,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|Debug",
         short_name = "x64",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -4018,6 +4052,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|dx12vk",
         short_name = "rel",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -4052,6 +4087,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|dx12vk",
         short_name = "dbg",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -4093,4 +4129,5 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|XR",
         short_name = "x64",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )

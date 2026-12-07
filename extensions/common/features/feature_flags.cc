@@ -21,12 +21,14 @@ namespace {
 // kill switches for extension features. Note any such feature flags must
 // generally be removed once the API has been stable for a few releases.
 const base::Feature* kFeatureFlags[] = {
+    &extensions_features::kApiAgent,
     &extensions_features::kApiContentSettingsClipboard,
     &extensions_features::kApiEnterpriseKioskInput,
     &extensions_features::kApiEnterpriseWebrtc,
     &extensions_features::kApiGlicAccessFromGoogleWebpage,
     &extensions_features::kApiMimeHandler,
     &extensions_features::kApiGlicPrivate,
+    &extensions_features::kApiGlicPrivateTabSharing,
     &extensions_features::kApiContextualTasksPrivate,
     &extensions_features::kApiContextualTasksPrivateAba,
     &extensions_features::kApiOdfsConfigPrivate,

@@ -701,6 +701,7 @@ public class LocationBarCoordinator
         assumeNonNull(mActivityLifecycleDispatcher).unregister(this);
         mActivityLifecycleDispatcher = null;
 
+        mResourceProvider.onNativeInitialized();
         mLocationBarMediator.onFinishNativeInitialization();
         mUrlCoordinator.onFinishNativeInitialization();
         mAutocompleteCoordinator.onNativeInitialized();
@@ -876,6 +877,13 @@ public class LocationBarCoordinator
         if (mAutocompleteCoordinator != null) {
             mAutocompleteCoordinator.startAutocompleteForQuery(query);
         }
+    }
+
+    /**
+     * Re-evaluates autocomplete suggestions for the current input state, including zero-suggest.
+     */
+    public void refreshAutocomplete() {
+        mAutocompleteCoordinator.onInputChanged();
     }
 
     @Override

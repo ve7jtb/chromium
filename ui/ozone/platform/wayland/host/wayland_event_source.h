@@ -20,6 +20,7 @@
 #include "ui/events/pointer_details.h"
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/geometry/point_f.h"
+#include "ui/gfx/native_ui_types.h"
 #include "ui/ozone/platform/wayland/common/wayland_util.h"
 #include "ui/ozone/platform/wayland/host/wayland_input_method_context.h"
 #include "ui/ozone/platform/wayland/host/wayland_keyboard.h"
@@ -245,10 +246,6 @@ class WaylandEventSource : public PlatformEventSource,
   // The fling velocity is computed the same way as in libgestures.
   gfx::Vector2dF ComputeFlingVelocity();
 
-  // Wrap up method to support async pointer down/up event processing.
-  void OnPointerButtonEventInternal(base::WeakPtr<WaylandWindow> window,
-                                    EventType type);
-
   // Wrap up method to support async touch release processing.
   void OnTouchReleaseInternal(PointerId id);
   // Makes the cursor position fall back to the last pointer location once no
@@ -262,6 +259,12 @@ class WaylandEventSource : public PlatformEventSource,
 
   // Set the target to the event, then dispatch the event.
   void SetTargetAndDispatchEvent(Event* event, EventTarget* target);
+
+  // Updates `event`'s click count using per-window repeat-click tracking so
+  // surface-local clicks at matching coordinates on different WaylandWindows do
+  // not synthesize double or triple clicks across windows.
+  void UpdateMouseButtonRepeatCount(const WaylandWindow* window,
+                                    MouseEvent* event);
 
   // Find and set the target for the touch event, then dispatch the event.
   void SetTouchTargetAndDispatchTouchEvent(TouchEvent* event);
@@ -308,9 +311,22 @@ class WaylandEventSource : public PlatformEventSource,
   // the next frame event, unless focus is regained (e.g. moving between Chrome
   // surfaces like a window and its context menu popup).
   bool pending_focus_loss_release_ = false;
+  // The window that lost pointer focus, kept so the deferred release in
+  // OnPointerFrameEvent() still has a dispatch target after kImmediate focus
+  // loss clears the current pointer-focused window.
+  base::WeakPtr<WaylandWindow> pending_focus_loss_window_;
 
   // Status of fling.
   bool is_fling_active_ = false;
+
+  // Keeps the old value of MouseEvent::IsSynthesizeClickCountEnabled(), to
+  // restore it on destruction.
+  const bool old_synthesize_click_count_enabled_;
+
+  // Tracks the last mouse press and its target widget so surface-local clicks
+  // across different windows do not synthesize repeated clicks.
+  gfx::AcceleratedWidget last_mouse_click_widget_ = gfx::kNullAcceleratedWidget;
+  std::unique_ptr<MouseEvent> last_mouse_click_event_;
 
   // Map that keeps track of the current touch points, associating touch IDs to
   // to the surface/location where they happened.

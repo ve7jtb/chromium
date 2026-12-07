@@ -44,7 +44,6 @@
 #include "ui/ozone/platform/x11/x11_menu_utils.h"
 #include "ui/ozone/platform/x11/x11_screen_ozone.h"
 #include "ui/ozone/platform/x11/x11_surface_factory.h"
-#include "ui/ozone/platform/x11/x11_user_input_monitor.h"
 #include "ui/ozone/platform/x11/x11_utils.h"
 #include "ui/ozone/platform/x11/x11_window.h"
 #include "ui/ozone/public/gpu_platform_support_host.h"
@@ -60,8 +59,10 @@
 #include "ui/base/ime/ash/input_method_ash.h"
 #else
 #include "ui/base/ime/linux/input_method_auralinux.h"
+#include "ui/base/ime/linux/linux_input_method_context_factory.h"
 #include "ui/ozone/platform/x11/os_exchange_data_provider_x11.h"
 #include "ui/ozone/platform/x11/x11_global_shortcut_listener_ozone.h"
+#include "ui/ozone/platform/x11/x11_input_method_context.h"
 #endif
 
 namespace ui {
@@ -99,7 +100,11 @@ class OzonePlatformX11 : public OzonePlatform,
   OzonePlatformX11(const OzonePlatformX11&) = delete;
   OzonePlatformX11& operator=(const OzonePlatformX11&) = delete;
 
-  ~OzonePlatformX11() override = default;
+  ~OzonePlatformX11() override {
+#if !BUILDFLAG(IS_CHROMEOS)
+    GetInputMethodContextFactoryForOzone() = LinuxInputMethodContextFactory();
+#endif
+  }
 
   // OzonePlatform:
   ui::SurfaceFactoryOzone* GetSurfaceFactoryOzone() override {
@@ -279,6 +284,15 @@ class OzonePlatformX11 : public OzonePlatform,
     linux_ui_delegate_ = std::make_unique<LinuxUiDelegateX11>();
 #endif
 
+#if !BUILDFLAG(IS_CHROMEOS)
+    // Used when the toolkit (e.g. GTK) does not provide a context.
+    GetInputMethodContextFactoryForOzone() =
+        base::BindRepeating([](LinuxInputMethodContextDelegate* delegate)
+                                -> std::unique_ptr<LinuxInputMethodContext> {
+          return std::make_unique<X11InputMethodContext>(delegate);
+        });
+#endif
+
     menu_utils_ = std::make_unique<X11MenuUtils>();
     x11_utils_ = std::make_unique<X11Utils>();
 
@@ -318,12 +332,6 @@ class OzonePlatformX11 : public OzonePlatform,
     // main message loop has started. This will allow us to exit cleanly
     // if X exits before we do.
     x11::Connection::Get()->SetIOErrorHandler(std::move(shutdown_cb));
-  }
-
-  std::unique_ptr<PlatformUserInputMonitor> GetPlatformUserInputMonitor(
-      const scoped_refptr<base::SingleThreadTaskRunner>& io_task_runner)
-      override {
-    return std::make_unique<X11UserInputMonitor>(std::move(io_task_runner));
   }
 
  private:

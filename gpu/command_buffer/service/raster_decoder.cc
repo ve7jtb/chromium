@@ -31,7 +31,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/safety_checks.h"
 #include "base/memory/weak_ptr.h"
-#include "base/metrics/histogram_functions.h"
+#include "base/metrics/histogram_macros.h"
 #include "base/notimplemented.h"
 #include "base/numerics/checked_math.h"
 #include "base/strings/string_view_util.h"
@@ -863,7 +863,6 @@ class RasterDecoderImpl final : public RasterDecoder,
   gles2::DebugMarkerManager debug_marker_manager_;
   gles2::Logger logger_;
   std::unique_ptr<gles2::ErrorState> error_state_;
-  bool context_lost_ = false;
 
   scoped_refptr<SharedContextState> shared_context_state_;
   std::unique_ptr<Validators> validators_;
@@ -1078,26 +1077,19 @@ void RasterDecoderImpl::Destroy(bool have_context) {
 
 // Make this decoder's GL context current.
 bool RasterDecoderImpl::MakeCurrent() {
-  if (!shared_context_state_->IsUsingGL()) {
-    return true;
-  }
-
-  if (context_lost_) {
-    LOG(ERROR) << "  RasterDecoderImpl: Trying to make lost context current.";
-    return false;
-  }
-
   if (shared_context_state_->context_lost() ||
       !shared_context_state_->MakeCurrent(nullptr)) {
     LOG(ERROR) << "  RasterDecoderImpl: Context lost during MakeCurrent.";
     return false;
   }
 
-  // Rebind textures if the service ids may have changed.
-  RestoreAllExternalTextureBindingsIfNeeded();
+  if (shared_context_state_->IsUsingGL()) {
+    // Rebind textures if the service ids may have changed.
+    RestoreAllExternalTextureBindingsIfNeeded();
 
-  // We're going to use skia, so make sure we reset context afterwards.
-  shared_context_state_->set_need_context_state_reset(true);
+    // We're going to use skia, so make sure we reset context afterwards.
+    shared_context_state_->set_need_context_state_reset(true);
+  }
 
   return true;
 }
@@ -2769,6 +2761,8 @@ void RasterDecoderImpl::DoBeginRasterCHROMIUM(GLfloat r,
   scoped_shared_image_write_ = shared_image_->BeginScopedWriteAccess(
       final_msaa_count, surface_props, &begin_semaphores, &end_semaphores_,
       SharedImageRepresentation::AllowUnclearedAccess::kYes);
+  UMA_HISTOGRAM_BOOLEAN("GPU.RasterDecoder.BeginRasterWriteAccessSuccess",
+                        scoped_shared_image_write_ != nullptr);
   if (!scoped_shared_image_write_) {
     LOCAL_SET_GL_ERROR(GL_INVALID_OPERATION, "glBeginRasterCHROMIUM",
                        "failed to create surface");

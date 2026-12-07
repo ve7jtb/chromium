@@ -53,6 +53,7 @@ class WebElement;
 class WebLocalFrame;
 class WebRemoteFrame;
 class WebSecurityOrigin;
+class WebString;
 class WebView;
 
 // Frames may be rendered in process ('local') or out of process ('remote').
@@ -106,11 +107,33 @@ class BLINK_EXPORT WebFrame {
   // The security origin of this frame.
   WebSecurityOrigin GetSecurityOrigin() const;
 
+  // Returns the origin of the current document's owner if the embedder
+  // generated the document, or a null origin. The owner comes from
+  // `WebNavigationParams::generated_document_owner_origin` of the navigation
+  // that committed the document. It stays for the document's lifetime,
+  // including same-document navigations and `document.open()`. A document that
+  // Blink creates without a commit from the browser has no owner, for example
+  // the result of a javascript: URL that evaluates to a string. Other
+  // documents, child frames' documents included, never inherit it. Always null
+  // for a remote frame.
+  //
+  // The owner describes how the document was committed, not who controls its
+  // current content, which page script may have rewritten. Use it only to
+  // restrict what may happen in the document, never to grant a capability.
+  WebSecurityOrigin GetGeneratedDocumentOwnerOrigin() const;
+
   // The frame's insecure request policy.
   mojom::InsecureRequestPolicy GetInsecureRequestPolicy() const;
 
   // The frame's upgrade insecure navigations set.
   std::vector<unsigned> GetInsecureRequestToUpgrade() const;
+
+  // Unique name is an opaque, quasi-stable identifier for maintaining
+  // association with session restore state for this frame. Unlike
+  // `WebLocalFrame::AssignedName()` (the browsing context name), it is always
+  // empty for main frames and remains frozen after the frame's first commit
+  // (or immediately for script-created subframes).
+  WebString UniqueName() const;
 
   // Hierarchy ----------------------------------------------------------
 

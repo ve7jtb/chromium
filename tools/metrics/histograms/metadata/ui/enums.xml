@@ -635,6 +635,7 @@ chromium-metrics-reviews@google.com.
   <int value="99"
       label="(Obsolete) UMA_IN_APP_UPDATE_DISCOVERY. Removed in 2026/11."/>
   <int value="100" label="UMA_IN_APP_UPDATE_RESTART"/>
+  <int value="101" label="UMA_HISTORY_GEMINI_CHAT_ERROR"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/ui/messages/android/java/src/org/chromium/chrome/browser/ui/messages/snackbar/Snackbar.java:SnackbarIdentifier) -->
@@ -912,6 +913,7 @@ chromium-metrics-reviews@google.com.
   <int value="-1636191836"
       label="chrome://history-clusters-side-panel.top-chrome/"/>
   <int value="-1634933990" label="chrome://web-footer-experiment/"/>
+  <int value="-1633058004" label="chrome://actor-task-side-panel.top-chrome/"/>
   <int value="-1631133219" label="chrome://help-app/"/>
   <int value="-1620492168" label="chrome://local-files-migration/"/>
   <int value="-1618666743" label="chrome://office-fallback/"/>
@@ -1063,6 +1065,7 @@ chromium-metrics-reviews@google.com.
   <int value="-2353438" label="chrome://sim-unlock/"/>
   <int value="1377205" label="chrome://history-frame/"/>
   <int value="6575726" label="chrome://app-settings/"/>
+  <int value="8381245" label="chrome://ttc-internals/"/>
   <int value="9727114" label="chrome://favicon/"/>
   <int value="14651785" label="chrome://download-internals/"/>
   <int value="30059183" label="chrome://kerberos-in-browser/"/>
@@ -1105,6 +1108,7 @@ chromium-metrics-reviews@google.com.
   <int value="459058510" label="chrome://status-area-internals/"/>
   <int value="460232055" label="chrome://lens-search-bubble/"/>
   <int value="461287992" label="chrome://help/"/>
+  <int value="467656052" label="chrome://glic-tab-picker/"/>
   <int value="483244151" label="chrome://notebooks-internals/"/>
   <int value="502364118" label="chrome://default-browser/"/>
   <int value="507734656" label="chrome://profile-customization/"/>
@@ -1139,6 +1143,7 @@ chromium-metrics-reviews@google.com.
   <int value="762064551" label="chrome://graduation/"/>
   <int value="770641362" label="chrome://shortcut-customization/"/>
   <int value="784140714" label="chrome://predictors/"/>
+  <int value="805976384" label="chrome://agents-flyout.top-chrome/"/>
   <int value="806313658" label="chrome://browser-actuator-internals/"/>
   <int value="807323521" label="chrome://glic-fre/"/>
   <int value="812624791" label="chrome://dom-distiller/"/>
@@ -1158,7 +1163,7 @@ chromium-metrics-reviews@google.com.
   <int value="977219287" label="chrome://memory/"/>
   <int value="985294599" label="chrome://webrtc-logs/"/>
   <int value="1002389801" label="chrome://floating-workspace/"/>
-  <int value="1007720460" label="chrome://tab-group-home/"/>
+  <int value="1007720460" label="(Obsolete) chrome://tab-group-home/"/>
   <int value="1010453084" label="chrome-untrusted://data-sharing/"/>
   <int value="1015167335" label="chrome://lens/"/>
   <int value="1044107189" label="chrome://sample-system-web-app/"/>
@@ -1408,9 +1413,62 @@ chromium-metrics-reviews@google.com.
   <int value="127" label="Other device tab"/>
   <int value="128" label="Offers and loyalty cards"/>
   <int value="129" label="Search in settings"/>
+  <int value="130" label="Show passkey unlock"/>
 </enum>
 
 <!-- LINT.ThenChange(/chrome/browser/ui/toolbar/app_menu_model.h:AppMenuAction) -->
+
+<enum name="WrenchMenuSearchClearMethod">
+  <summary>
+    How a non-empty query was cleared to empty in the app menu search bar.
+  </summary>
+  <int value="0" label="ClearButton"/>
+  <int value="1" label="EscapeKey"/>
+  <int value="2" label="BackspaceOrEdit"/>
+</enum>
+
+<enum name="WrenchMenuSearchFocusSource">
+  <summary>How focus entered the app menu search bar.</summary>
+  <int value="0" label="MouseOrTouch"/>
+  <int value="1" label="Keyboard"/>
+</enum>
+
+<enum name="WrenchMenuSearchResultCategory">
+  <summary>Category of a selected result in app menu search.</summary>
+  <int value="0" label="Action"/>
+  <int value="1" label="Bookmark"/>
+  <int value="2" label="TabGroup"/>
+  <int value="3" label="RecentTab"/>
+  <int value="4" label="SettingsFallback"/>
+</enum>
+
+<enum name="WrenchMenuSearchResultMatchSource">
+  <summary>
+    Matching strategy that produced a selected app menu search result.
+  </summary>
+  <int value="0" label="ExactTitle"/>
+  <int value="1" label="FuzzyTitle"/>
+  <int value="2" label="SecondaryText"/>
+  <int value="3" label="Synonym"/>
+  <int value="4" label="MultiToken"/>
+</enum>
+
+<enum name="WrenchMenuSearchSessionOutcome">
+  <summary>
+    Final outcome of an app menu session in which the user focused or typed in
+    the search bar.
+  </summary>
+  <int value="0" label="ClickedAction"/>
+  <int value="1" label="ClickedBookmark"/>
+  <int value="2" label="ClickedTabGroup"/>
+  <int value="3" label="ClickedRecentTab"/>
+  <int value="4" label="ClickedSettingsFallback"/>
+  <int value="5" label="ClearedAndSelectedMenuItem"/>
+  <int value="6" label="DismissedWithResults"/>
+  <int value="7" label="DismissedWithNoResults"/>
+  <int value="8" label="FocusedNoQuery"/>
+  <int value="9" label="QueryBelowMinLength"/>
+</enum>
 
 </enums>
 

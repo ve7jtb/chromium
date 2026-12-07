@@ -13,7 +13,7 @@ import {pressAndReleaseKeyOn} from 'chrome://webui-test/keyboard_mock_interactio
 import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 import {TestHistoryBrowserProxy} from './test_browser_proxy.js';
-import {createHistoryEntry, createHistoryInfo, shiftClick, waitForEvent} from './test_util.js';
+import {createHistoryEntry, createHistoryInfo, createSearchEntry, shiftClick, waitForEvent} from './test_util.js';
 
 suite('HistoryListTest', function() {
   let app: HistoryAppElement;
@@ -275,6 +275,62 @@ suite('HistoryListTest', function() {
 
     assertTrue(items[7]!.isCardStart);
     assertTrue(items[7]!.isCardEnd);
+  });
+
+  test('SessionBoundaries', async function() {
+    await finishSetup([
+      // A day with a single visit.
+      createHistoryEntry('2016-03-15 10:00', 'https://www.google.com'),
+      // A day with two visits more than 15 minutes apart.
+      createHistoryEntry('2016-03-14 10:00', 'https://www.example.com'),
+      createHistoryEntry('2016-03-14 9:00', 'https://www.google.com'),
+      // A day with three visits in one session.
+      createHistoryEntry('2016-03-13 10:05', 'https://en.wikipedia.org'),
+      createHistoryEntry('2016-03-13 10:00', 'https://en.wikipedia.org'),
+      createHistoryEntry('2016-03-13 9:50', 'https://www.youtube.com'),
+    ]);
+    const items = element.shadowRoot.querySelectorAll('history-item');
+    assertTrue(items[0]!.isSessionStart);
+    assertTrue(items[0]!.isSessionEnd);
+
+    assertTrue(items[1]!.isSessionStart);
+    assertTrue(items[1]!.isSessionEnd);
+    assertTrue(items[2]!.isSessionStart);
+    assertTrue(items[2]!.isSessionEnd);
+
+    assertTrue(items[3]!.isSessionStart);
+    assertFalse(items[3]!.isSessionEnd);
+    assertFalse(items[4]!.isSessionStart);
+    assertFalse(items[4]!.isSessionEnd);
+    assertFalse(items[5]!.isSessionStart);
+    assertTrue(items[5]!.isSessionEnd);
+
+    // Deleting the first and the last visit of that session makes the visit
+    // between them both the start and the end of the session.
+    element.removeItemsByIndexForTesting([3, 5]);
+    await microtasksFinished();
+    const remainingItems = element.shadowRoot.querySelectorAll('history-item');
+    assertEquals(4, remainingItems.length);
+    assertTrue(remainingItems[3]!.isSessionStart);
+    assertTrue(remainingItems[3]!.isSessionEnd);
+  });
+
+  test('SessionBoundariesInSearchResults', async function() {
+    await finishSetup([
+      createSearchEntry('2016-03-14 11:00', 'https://www.google.com'),
+      createSearchEntry('2016-03-14 10:00', 'https://www.google.com'),
+      createSearchEntry('2016-03-13 10:00', 'https://www.google.com'),
+    ]);
+    element.searchedTerm = 'Google';
+    await microtasksFinished();
+    const items = element.shadowRoot.querySelectorAll('history-item');
+    // The results of a day form one session however far apart they are.
+    assertTrue(items[0]!.isSessionStart);
+    assertFalse(items[0]!.isSessionEnd);
+    assertFalse(items[1]!.isSessionStart);
+    assertTrue(items[1]!.isSessionEnd);
+    assertTrue(items[2]!.isSessionStart);
+    assertTrue(items[2]!.isSessionEnd);
   });
 
   test('DeletingMultipleItemsFromView', async function() {
@@ -1266,17 +1322,15 @@ suite('HistoryListTest', function() {
     // side effects, such as addition of the color theme CSS file.
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     await finishSetup(results, /*finished=*/ false);
+    // Wait two animation frames so the first frame's rendering lifecycle
+    // unlocks cr-lazy-list's content-visibility: auto chunk from
+    // contain-intrinsic-size, and the second frame observes the settled
+    // scrollHeight before scrolling.
+    await new Promise(
+        resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     testProxy.handler.reset();
-    // Make scroll debounce shorter to shorten some wait times below.
-    element.setScrollDebounceForTest(1);
-
-    // Scroll to just under the threshold to make sure more results don't load.
-    scrollToDistanceFromBottom(510);
-    // Wait for the scroll observer to trigger.
-    await eventToPromise('scroll-timeout-for-test', element);
-    assertEquals(0, testProxy.handler.getCallCount('queryHistoryContinuation'));
-
-    // Set up more results.
+    // Set up more results before scrolling so any unexpected continuation call
+    // resolves cleanly and fails the call-count assertion below.
     testProxy.handler.setResultFor('queryHistoryContinuation', Promise.resolve({
       results: {
         info: {finished: false, term: ''},
@@ -1288,6 +1342,14 @@ suite('HistoryListTest', function() {
         ],
       },
     }));
+    // Make scroll debounce shorter to shorten some wait times below.
+    element.setScrollDebounceForTest(1);
+
+    // Scroll to just under the threshold to make sure more results don't load.
+    scrollToDistanceFromBottom(510);
+    // Wait for the scroll observer to trigger.
+    await eventToPromise('scroll-timeout-for-test', element);
+    assertEquals(0, testProxy.handler.getCallCount('queryHistoryContinuation'));
 
     // Scroll to within 500px of the scroll height. More results should be
     // requested.

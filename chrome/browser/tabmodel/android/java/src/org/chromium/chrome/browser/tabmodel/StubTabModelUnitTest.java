@@ -39,6 +39,7 @@ public class StubTabModelUnitTest {
                     Arrays.asList(
                             "getTabModelType",
                             "getProfile",
+                            "getUserDataHost",
                             "isIncognito",
                             "isOffTheRecord",
                             "isIncognitoBranded",
@@ -156,6 +157,7 @@ public class StubTabModelUnitTest {
     public void testSuppliers() {
         StubTabModel stubTabModel = new StubTabModel(/* isIncognito= */ false, /* profile= */ null);
         assertNull(stubTabModel.getCurrentTabSupplier().get());
+        assertTrue(stubTabModel.getForegroundTabsSupplier().get().isEmpty());
         assertEquals(Integer.valueOf(0), stubTabModel.getTabCountSupplier().get());
     }
 
@@ -226,6 +228,9 @@ public class StubTabModelUnitTest {
                 UnsupportedOperationException.class,
                 () -> stubTabModel.createSplit(tabs, splitTabVisualData));
         assertThrows(UnsupportedOperationException.class, () -> stubTabModel.unsplit(splitTabId));
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> stubTabModel.setSplitTabVisualData(splitTabId, splitTabVisualData));
         assertNull(stubTabModel.getSplitTabData(splitTabId));
         assertTrue(stubTabModel.listSplits().isEmpty());
     }

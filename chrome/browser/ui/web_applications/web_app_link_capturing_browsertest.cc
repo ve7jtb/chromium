@@ -5,7 +5,6 @@
 #include <tuple>
 
 #include "base/location.h"
-#include "base/metrics/field_trial_params.h"
 #include "base/notreached.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
@@ -37,13 +36,13 @@
 #include "chrome/browser/web_applications/web_app_registry_update.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/ui_test_utils.h"
-#include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/hit_test_region_observer.h"
 #include "content/public/test/prerender_test_util.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/test_utils.h"
+#include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/manifest/display_mode.mojom-shared.h"
@@ -66,25 +65,13 @@ namespace {
 using ClientMode = LaunchHandler::ClientMode;
 // Tests that links are captured correctly into an installed WebApp using the
 // 'tabbed' display mode, which allows the webapp window to have multiple tabs.
-class WebAppLinkCapturingBrowserTest
-    : public WebAppNavigationBrowserTest,
-      public testing::WithParamInterface<
-          apps::test::LinkCapturingFeatureVersion> {
+class WebAppLinkCapturingBrowserTest : public WebAppNavigationBrowserTest {
  public:
   WebAppLinkCapturingBrowserTest()
       : prerender_helper_(base::BindRepeating(
             &WebAppLinkCapturingBrowserTest::prerender_web_contents,
-            base::Unretained(this))) {
-    feature_list_.InitWithFeaturesAndParameters(
-        apps::test::GetFeaturesToEnableLinkCapturingUX(GetParam()),
-        /*disabled_features=*/{});
-  }
+            base::Unretained(this))) {}
   ~WebAppLinkCapturingBrowserTest() override = default;
-
-  bool LinkCapturingEnabledByDefault() const {
-    const apps::test::LinkCapturingFeatureVersion& version = GetParam();
-    return version == apps::test::LinkCapturingFeatureVersion::kV2DefaultOn;
-  }
 
   void SetUpOnMainThread() override {
     WebAppNavigationBrowserTest::SetUpOnMainThread();
@@ -236,12 +223,11 @@ class WebAppLinkCapturingBrowserTest
   const GURL about_blank_{"about:blank"};
 
   PrerenderTestHelper prerender_helper_;
-  base::test::ScopedFeatureList feature_list_;
 };
 
 // Link capturing with navigate_existing_client: always should navigate existing
 // app windows.
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        NavigateExistingClientFromBrowserTargetSelf) {
   const auto [app_id, in_scope_1, in_scope_2, scope] = InstallTestApp(
       "/web_apps/get_manifest.html?"
@@ -251,10 +237,6 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
             launch_handler->parsed_client_mode());
   EXPECT_TRUE(launch_handler->client_mode_valid_and_specified());
 
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   // Start browser at an out of scope page.
   NavigateSelf(browser(), out_of_scope_);
@@ -272,7 +254,7 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
   ExpectTabs(app_browser, {in_scope_1});
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        NavigateExistingClientFromBrowserTargetBlank) {
   const auto [app_id, in_scope_1, in_scope_2, scope] = InstallTestApp(
       "/web_apps/get_manifest.html?"
@@ -282,10 +264,6 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
             launch_handler->parsed_client_mode());
   EXPECT_TRUE(launch_handler->client_mode_valid_and_specified());
 
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   // Start browser at an out of scope page.
   NavigateSelf(browser(), out_of_scope_);
@@ -303,7 +281,7 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
   ExpectTabs(app_browser, {in_scope_2});
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        NavigateExistingClientFromBrowserWithAppOutOfScope) {
   const auto [app_id, in_scope_1, _, scope] = InstallTestApp(
       "/web_apps/get_manifest.html?"
@@ -313,10 +291,6 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
             launch_handler->parsed_client_mode());
   EXPECT_TRUE(launch_handler->client_mode_valid_and_specified());
 
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   // Start browser at an out of scope page.
   NavigateSelf(browser(), out_of_scope_);
@@ -339,8 +313,7 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
   ExpectTabs(other_app_browser, {in_scope_1});
 }
 
-
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        DifferentPortConsideredDifferent) {
   net::EmbeddedTestServer other_server;
   other_server.AddDefaultHandlers(GetChromeTestDataDir());
@@ -354,10 +327,6 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
 
   const auto [app_id, url1, url2, scope] =
       InstallTestApp("/web_apps/basic.html");
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   ExpectTabs(browser(), {about_blank_});
   GURL url = other_server.GetURL("/web_apps/basic.html");
@@ -366,14 +335,10 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
 }
 
 // Tests that links to apps from sandboxed iframes can be captured.
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        HandleClickFromSandboxedIframe) {
   const auto [app_id, in_scope_1, _, scope] =
       InstallTestApp("/web_apps/basic.html");
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   // Create a sandboxed iframe, which contains a link to the installed app,
   // covering the full viewport of the iframe.
@@ -423,7 +388,63 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
   EXPECT_TRUE(AppBrowserController::IsForWebApp(app_browser, app_id));
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+// Tests that links opened from a sandboxed iframe without
+// `allow-popups-to-escape-sandbox` are not captured into an app window and
+// retain their inherited sandbox flags. The app has no open window, so this
+// covers the "not captured" behavior only. The sandbox escape cases (existing
+// app window, home tab, redirect) are in
+// navigation_capturing_browser_navigator_browsertest.cc.
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
+                       SandboxedIframeWithoutEscapeDoesNotCapture) {
+  const auto [app_id, in_scope_1, _, scope] =
+      InstallTestApp("/web_apps/basic.html");
+
+  constexpr char kIframeCaptureJs[] = R"js(
+    (() => {
+      let i = document.createElement("iframe");
+      i.id = 'iframe';
+      i.sandbox = "allow-popups";
+      i.srcdoc = `<a href="$1"
+          target="_blank"
+          style="position: absolute; top: 0; left: 0; bottom: 0; right: 0;">
+        </a>`;
+      document.body.appendChild(i);
+    })();
+  )js";
+
+  GURL url = embedded_test_server()->GetURL("/title1.html");
+  NavigateSelf(browser(), url);
+  content::WebContents* web_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  content::TestNavigationObserver observer(web_contents);
+  ASSERT_TRUE(content::ExecJs(
+      web_contents,
+      base::ReplaceStringPlaceholders(kIframeCaptureJs, {in_scope_1.spec()},
+                                      /*offsets=*/nullptr)));
+  observer.Wait();
+  RenderFrameHost* child_frame =
+      ChildFrameAt(web_contents->GetPrimaryMainFrame(), 0);
+  ASSERT_NE(nullptr, child_frame);
+  content::WaitForHitTestData(child_frame);
+
+  apps::test::NavigationCommittedForUrlObserver commit_observer(in_scope_1);
+  content::SimulateMouseClickOrTapElementWithId(web_contents, "iframe");
+  commit_observer.Wait();
+
+  content::WebContents* popup_contents = commit_observer.web_contents();
+  ASSERT_NE(nullptr, popup_contents);
+  EXPECT_NE(
+      TabStripModel::kNoTab,
+      browser()->GetTabStripModel()->GetIndexOfWebContents(popup_contents));
+  EXPECT_TRUE(
+      popup_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin().opaque());
+  EXPECT_TRUE(popup_contents->GetPrimaryMainFrame()->IsSandboxed(
+      network::mojom::WebSandboxFlags::kOrigin));
+  EXPECT_TRUE(popup_contents->GetPrimaryMainFrame()->IsSandboxed(
+      network::mojom::WebSandboxFlags::kScripts));
+}
+
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        ParentAppWithChildLinks) {
   // Install the parent app first, then the nested app. This ensures that the
   // nested app's default link capturing preference is not overridden by the
@@ -431,66 +452,28 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
   webapps::AppId parent_app_id = InstallParentApp();
   webapps::AppId nested_app_id = InstallNestedApp();
 
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), parent_app_id),
-              base::ok());
-  }
-
   BrowserCreatedObserver browser_created_observer;
 
   NavigateCapturable(browser(), GetNestedAppUrl());
 
-  if (LinkCapturingEnabledByDefault()) {
-    // If link capturing is on by default, then the nested app will also be
-    // capturing links in its scope (and thus the nested url will launch a
-    // nested app browser).
-    BrowserWindowInterface* app_browser = browser_created_observer.Wait();
-    EXPECT_TRUE(AppBrowserController::IsForWebApp(app_browser, nested_app_id));
-    EXPECT_NE(browser(), app_browser);
-    ExpectTabs(app_browser, {GetNestedAppUrl()});
-    ExpectTabs(browser(), {about_blank_});
-  } else {
-#if BUILDFLAG(IS_CHROMEOS)
-    // Under kV2DefaultOff, overlapping scopes support on ChromeOS has a
-    // discrepancy where the parent app captures the link since only the parent
-    // has link capturing enabled. See https://crbug.com/40279851.
-    BrowserWindowInterface* app_browser = browser_created_observer.Wait();
-    EXPECT_NE(browser(), app_browser);
-    EXPECT_TRUE(AppBrowserController::IsForWebApp(app_browser, parent_app_id));
-    ExpectTabs(app_browser, {GetNestedAppUrl()});
-    ExpectTabs(browser(), {about_blank_});
-#else
-    ExpectTabs(browser(), {about_blank_, GetNestedAppUrl()});
-#endif
-  }
+  // The nested app captures links in its scope, so the nested URL launches a
+  // nested app browser.
+  BrowserWindowInterface* app_browser = browser_created_observer.Wait();
+  EXPECT_TRUE(AppBrowserController::IsForWebApp(app_browser, nested_app_id));
+  EXPECT_NE(browser(), app_browser);
+  ExpectTabs(app_browser, {GetNestedAppUrl()});
+  ExpectTabs(browser(), {about_blank_});
 }
 
 // Since overlapping scopes support is enabled on ChromeOS, parent and child
 // apps can both capture links at the same time. This should also work when
 // link capturing is default on.
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        ParentAppAndChildAppCapture) {
-#if BUILDFLAG(IS_CHROMEOS)
-  // Under kV2DefaultOff, overlapping scopes are not supported on ChromeOS (they
-  // conflict by design). Skip this test under kV2DefaultOff on ChromeOS.
-  if (!LinkCapturingEnabledByDefault()) {
-    GTEST_SKIP()
-        << "Skipping due to overlapping scope conflict by design on ChromeOS "
-           "under kV2DefaultOff";
-  }
-#endif
-
   // Note: The order matters so the nested app navigation for installation
   // doesn't get captured by the parent app.
   webapps::AppId nested_app_id = InstallNestedApp();
   webapps::AppId parent_app_id = InstallParentApp();
-
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), nested_app_id),
-              base::ok());
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), parent_app_id),
-              base::ok());
-  }
 
   BrowserWindowInterface* nested_browser;
   BrowserWindowInterface* parent_browser;
@@ -526,17 +509,12 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
 #else
 #define MAYBE_LinkCaptureInWebAppWindow LinkCaptureInWebAppWindow
 #endif
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        MAYBE_LinkCaptureInWebAppWindow) {
   // Note: The order matters so the nested app navigation for installation
   // doesn't get captured by the parent app.
   webapps::AppId nested_app_id = InstallNestedApp();
   webapps::AppId parent_app_id = InstallParentApp();
-
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), nested_app_id),
-              base::ok());
-  }
 
   content::WebContents* parent_app = OpenApplication(parent_app_id);
 
@@ -570,11 +548,8 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
     const gfx::Size size(500, 500);
     // The parent link capturing must be turned off or the popup window url will
     // automatically capture.
-    if (LinkCapturingEnabledByDefault()) {
-      ASSERT_EQ(
-          apps::test::DisableLinkCapturingByUser(profile(), parent_app_id),
-          base::ok());
-    }
+    ASSERT_EQ(apps::test::DisableLinkCapturingByUser(profile(), parent_app_id),
+              base::ok());
     BrowserWindowInterface* const popup_browser = OpenPopupAndWait(
         GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(parent_app),
         GetParentAppUrl(), size);
@@ -588,15 +563,11 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
   }
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        NoLinkCaptureOutOfScopeInAppWindow) {
   const auto [app_id, in_scope_1, _, scope] =
       InstallTestApp("/web_apps/basic.html");
 
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   content::WebContents* test_app = OpenApplication(app_id);
 
@@ -609,16 +580,12 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
       {in_scope_1});
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        PrerenderNavigationForBlankLinks) {
   GURL out_of_scope = embedded_test_server()->GetURL("/empty.html");
   const auto [app_id, in_scope, _, scope] =
       InstallTestApp("/web_apps/basic.html");
 
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   // Start navigation from an out-of-scope URL on the same origin to ensure that
   // prerendering can happen.
@@ -641,16 +608,12 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
   ExpectTabs(app_browser, {in_scope});
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        PrerenderNavigationForSelfLinks) {
   GURL out_of_scope = embedded_test_server()->GetURL("/empty.html");
   const auto [app_id, in_scope, _, scope] =
       InstallTestApp("/web_apps/basic.html");
 
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   // Start navigation from an out-of-scope URL on the same origin to ensure that
   // prerendering can happen.
@@ -674,15 +637,11 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
 #else
 #define MAYBE_NoLinkCapturePopupNavigation NoLinkCapturePopupNavigation
 #endif
-IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppLinkCapturingBrowserTest,
                        MAYBE_NoLinkCapturePopupNavigation) {
   const auto [app_id, in_scope, _, scope] =
       InstallTestApp("/web_apps/basic.html");
 
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   AddTab(browser(), about_blank_);
   content::WebContents* web_contents =
@@ -720,13 +679,6 @@ IN_PROC_BROWSER_TEST_P(WebAppLinkCapturingBrowserTest,
   ExpectTabs(popup_browser, {in_scope});
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    ,
-    WebAppLinkCapturingBrowserTest,
-    testing::Values(apps::test::LinkCapturingFeatureVersion::kV2DefaultOff,
-                    apps::test::LinkCapturingFeatureVersion::kV2DefaultOn),
-    apps::test::LinkCapturingVersionToString);
-
 // TODO(crbug.com/376922620): Add tabbed mode support for navigation capturing.
 #if BUILDFLAG(IS_CHROMEOS)
 class WebAppTabStripLinkCapturingBrowserTest
@@ -756,17 +708,13 @@ class WebAppTabStripLinkCapturingBrowserTest
 
 // First in scope navigation from out of scope gets captured and reparented into
 // the app window.
-IN_PROC_BROWSER_TEST_P(WebAppTabStripLinkCapturingBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripLinkCapturingBrowserTest,
                        InScopeNavigationsCaptured) {
   if (!WebAppRegistrar::IsSupportedDisplayModeForNavigationCapture(
           blink::mojom::DisplayMode::kTabbed)) {
     GTEST_SKIP() << "kTabbed mode not yet supported for navigation capturing.";
   }
   const auto [app_id, in_scope_1, in_scope_2, scope] = InstallTestTabbedApp();
-  if (!LinkCapturingEnabledByDefault()) {
-    ASSERT_EQ(apps::test::EnableLinkCapturingByUser(profile(), app_id),
-              base::ok());
-  }
 
   // Start browser at an out of scope page.
   NavigateSelf(browser(), out_of_scope_);
@@ -803,13 +751,6 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripLinkCapturingBrowserTest,
   ExpectTabs(browser(), {out_of_scope_, scope});
   ExpectTabs(app_browser, {in_scope_1, in_scope_2, scope});
 }
-
-INSTANTIATE_TEST_SUITE_P(
-    ,
-    WebAppTabStripLinkCapturingBrowserTest,
-    testing::Values(apps::test::LinkCapturingFeatureVersion::kV2DefaultOff,
-                    apps::test::LinkCapturingFeatureVersion::kV2DefaultOn),
-    apps::test::LinkCapturingVersionToString);
 #endif
 
 }  // namespace

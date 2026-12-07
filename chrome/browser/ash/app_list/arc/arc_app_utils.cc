@@ -6,7 +6,9 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -245,30 +247,36 @@ arc::mojom::WindowInfoPtr MakeWindowInfo(int64_t display_id) {
   return window_info;
 }
 
-bool LaunchApp(content::BrowserContext* context,
+bool LaunchApp(PrefService* local_state,
+               content::BrowserContext* context,
                const std::string& app_id,
                int event_flags,
                arc::UserInteractionType user_action) {
-  return LaunchAppWithIntent(context, app_id, nullptr /* launch_intent */,
-                             event_flags, user_action,
+  return LaunchAppWithIntent(local_state, context, app_id,
+                             /*launch_intent=*/nullptr, event_flags,
+                             user_action,
                              MakeWindowInfo(display::kInvalidDisplayId));
 }
 
-bool LaunchApp(content::BrowserContext* context,
+bool LaunchApp(PrefService* local_state,
+               content::BrowserContext* context,
                const std::string& app_id,
                int event_flags,
                arc::UserInteractionType user_action,
                arc::mojom::WindowInfoPtr window_info) {
-  return LaunchAppWithIntent(context, app_id, nullptr /* launch_intent */,
-                             event_flags, user_action, std::move(window_info));
+  return LaunchAppWithIntent(local_state, context, app_id,
+                             /*launch_intent=*/nullptr, event_flags,
+                             user_action, std::move(window_info));
 }
 
-bool LaunchAppWithIntent(content::BrowserContext* context,
+bool LaunchAppWithIntent(PrefService* local_state,
+                         content::BrowserContext* context,
                          const std::string& app_id,
                          apps::IntentPtr launch_intent,
                          int event_flags,
                          arc::UserInteractionType user_action,
                          arc::mojom::WindowInfoPtr window_info) {
+  CHECK(local_state);
   if (user_action != UserInteractionType::NOT_USER_INITIATED)
     arc::ArcMetricsService::RecordArcUserInteraction(context, user_action);
 
@@ -277,7 +285,7 @@ bool LaunchAppWithIntent(content::BrowserContext* context,
   // Even when ARC is not allowed for the profile, ARC apps may still show up
   // as a placeholder to show the guide notification for proper configuration.
   // Handle such a case here and shows the desired notification.
-  if (IsArcBlockedDueToIncompatibleFileSystem(profile)) {
+  if (IsArcBlockedDueToIncompatibleFileSystem(*local_state, profile)) {
     VLOG(1) << "Attempt to launch " << app_id
             << " while ARC++ is blocked due to incompatible file system.";
     arc::ShowArcMigrationGuideNotification(CHECK_DEREF(
@@ -392,8 +400,8 @@ bool LaunchAppWithIntent(content::BrowserContext* context,
     if (chrome_controller) {
       chrome_controller->GetShelfSpinnerController()->AddSpinnerToShelf(
           app_id, std::make_unique<ArcShelfSpinnerItemController>(
-                      app_id, std::move(launch_intent_to_send), event_flags,
-                      user_action, std::move(window_info)));
+                      local_state, app_id, std::move(launch_intent_to_send),
+                      event_flags, user_action, std::move(window_info)));
 
       // On some boards, ARC is booted with a restricted set of resources by
       // default to avoid slowing down Chrome's user session restoration.
@@ -506,8 +514,7 @@ std::vector<std::string> GetSelectedPackagesFromPrefs(
   const base::ListValue& selected_package_prefs =
       prefs->GetList(arc::prefs::kArcFastAppReinstallPackages);
   for (const base::Value& item : selected_package_prefs) {
-    std::string item_str = item.is_string() ? item.GetString() : std::string();
-    packages.push_back(std::move(item_str));
+    packages.emplace_back(item.GetIfStr().value_or(""));
   }
 
   return packages;
@@ -608,11 +615,10 @@ void GetLocaleAndPreferredLanguages(
       profile->GetPrefs()->FindPreference(
           ::language::prefs::kApplicationLocale);
   CHECK(locale_pref, base::NotFatalUntil::M160);
-  const std::string& locale = locale_pref->GetValue()->GetString();
-  *out_locale =
-      locale.empty()
-          ? std::string(application_locale_storage.GetTag().tag_string())
-          : locale;
+  std::string_view locale = locale_pref->GetValue()->GetStr();
+  *out_locale = locale.empty()
+                    ? application_locale_storage.GetTag().tag_string()
+                    : locale;
 
   // |preferredLanguages| consists of comma separated locale strings. It may be
   // empty or contain empty items, but those are ignored on ARC.  If an item

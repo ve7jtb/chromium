@@ -121,6 +121,7 @@
 #include "ui/base/ime/mojom/text_input_state.mojom.h"
 #include "ui/base/ime/virtual_keyboard_controller.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
+#include "ui/base/owned_window_anchor.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/base/ui_base_switches.h"
 #include "ui/compositor/compositor.h"
@@ -1750,6 +1751,68 @@ TEST_F(RenderWidgetHostViewAuraTest, PopupBeforeInitAsPopupHandlesNullWindow) {
   EXPECT_EQ(gfx::Rect(50, 60, 120, 80), view_->GetViewBounds());
 }
 
+// On platforms that place popups relative to their anchor rect (Wayland), a
+// popup below its anchor may be flipped above it. The flip is only allowed
+// while the flipped popup stays at or below the line of death, including after
+// the popup is resized.
+TEST_F(RenderWidgetHostViewAuraTest, PopupAnchorFlipStaysBelowLineOfDeath) {
+  parent_view_->SetBounds(gfx::Rect(0, 0, 800, 600));
+  render_widget_host_delegate()->set_popup_line_of_death(100);
+  view_->SetWidgetType(WidgetType::kPopup);
+  const gfx::Rect anchor_rect(50, 300, 200, 20);
+  view_->InitAsPopup(parent_view_, gfx::Rect(50, 320, 200, 150), anchor_rect);
+  widget_host_->RendererWidgetCreated(/*for_frame_widget=*/false);
+
+  auto adjustment =
+      [&]() -> std::optional<ui::OwnedWindowConstraintAdjustment> {
+    const ui::OwnedWindowAnchor* anchor =
+        view_->GetNativeView()->GetProperty(aura::client::kOwnedWindowAnchor);
+    if (!anchor) {
+      return std::nullopt;
+    }
+    EXPECT_EQ(anchor_rect, anchor->anchor_rect);
+    return anchor->constraint_adjustment;
+  };
+
+  // Flipped above the anchor rect, the popup's top is at 150.
+  EXPECT_EQ(gfx::Rect(50, 320, 200, 150), view_->GetViewBounds());
+  EXPECT_EQ(ui::OwnedWindowConstraintAdjustment::kAdjustmentFlipY,
+            adjustment());
+
+  // Flipped above the anchor rect, the popup's top would be at 50.
+  view_->SetBounds(gfx::Rect(50, 320, 200, 250));
+  EXPECT_EQ(gfx::Rect(50, 320, 200, 250), view_->GetViewBounds());
+  EXPECT_EQ(ui::OwnedWindowConstraintAdjustment::kAdjustmentNone, adjustment());
+
+  view_->SetBounds(gfx::Rect(50, 320, 200, 200));
+  EXPECT_EQ(ui::OwnedWindowConstraintAdjustment::kAdjustmentFlipY,
+            adjustment());
+
+  view_->SetSize(gfx::Size(200, 250));
+  EXPECT_EQ(ui::OwnedWindowConstraintAdjustment::kAdjustmentNone, adjustment());
+}
+
+// A popup whose top is above its anchor rect's top but whose bottom extends
+// past the anchor (e.g. a color picker placed beside its anchor when space is
+// tight) keeps its requested bounds and disables the upward flip.
+TEST_F(RenderWidgetHostViewAuraTest, PopupOverlappingAnchorKeepsBounds) {
+  parent_view_->SetBounds(gfx::Rect(0, 0, 800, 600));
+  render_widget_host_delegate()->set_popup_line_of_death(67);
+  view_->SetWidgetType(WidgetType::kPopup);
+  const gfx::Rect anchor_rect(15, 75, 50, 27);
+  const gfx::Rect popup_bounds(65, 67, 234, 252);
+  view_->InitAsPopup(parent_view_, popup_bounds, anchor_rect);
+  widget_host_->RendererWidgetCreated(/*for_frame_widget=*/false);
+
+  EXPECT_EQ(popup_bounds, view_->GetViewBounds());
+  const ui::OwnedWindowAnchor* anchor =
+      view_->GetNativeView()->GetProperty(aura::client::kOwnedWindowAnchor);
+  ASSERT_TRUE(anchor);
+  EXPECT_EQ(anchor_rect, anchor->anchor_rect);
+  EXPECT_EQ(ui::OwnedWindowConstraintAdjustment::kAdjustmentNone,
+            anchor->constraint_adjustment);
+}
+
 // Verify that Shutdown() on a view whose destruction is already deferred is a
 // safe no-op.
 TEST_F(RenderWidgetHostViewAuraTest, ShutdownIsNoOpWhenDestroyPending) {
@@ -1955,6 +2018,49 @@ TEST_F(RenderWidgetHostViewAuraTest,
   EXPECT_EQ(nullptr, popup_child_host_view(parent));
 
   parent_pin.reset();
+}
+
+// Verify that destroying a popup's native aura::Window externally (e.g. when
+// the OS or compositor closes the hosting window) shuts down the popup's
+// RenderWidgetHostImpl and disconnects its PopupWidgetHost pipe so the
+// renderer does not keep the popup open.
+TEST_F(RenderWidgetHostViewAuraTest,
+       PopupWindowDestroyedShutsDownHostAndDisconnectsPipe) {
+  parent_view_->SetBounds(gfx::Rect(10, 10, 400, 400));
+  parent_view_->Focus();
+  InitViewForPopup(parent_view_, gfx::Rect(10, 10, 100, 100));
+
+  mojo::AssociatedRemote<blink::mojom::PopupWidgetHost> popup_host_remote;
+  widget_host_->BindPopupWidgetInterface(
+      popup_host_remote.BindNewEndpointAndPassDedicatedReceiver());
+  bool disconnected = false;
+  base::RunLoop disconnect_loop;
+  popup_host_remote.set_disconnect_handler(base::BindLambdaForTesting([&]() {
+    disconnected = true;
+    disconnect_loop.Quit();
+  }));
+
+  base::WeakPtr<RenderWidgetHostViewBase> popup_weak = view_->GetWeakPtr();
+  base::WeakPtr<RenderWidgetHostImpl> popup_host_weak =
+      widget_host_->GetWeakPtr();
+  aura::Window* popup_window = view_->GetNativeView();
+  ASSERT_TRUE(popup_window);
+
+  // Clear fixture pointers before deleting the popup window, which tears down
+  // both the view and its host.
+  widget_host_ = nullptr;
+  view_ = nullptr;
+  aura::Env::GetInstance()->gesture_recognizer()->CancelActiveTouches(
+      popup_window);
+  aura::Env::GetInstance()->gesture_recognizer()->CleanupStateForConsumer(
+      popup_window);
+  delete popup_window;
+
+  disconnect_loop.Run();
+  EXPECT_TRUE(disconnected);
+  EXPECT_FALSE(popup_weak);
+  EXPECT_FALSE(popup_host_weak);
+  EXPECT_EQ(nullptr, popup_child_host_view(parent_view_));
 }
 
 // Checks that IME-composition-event state is maintained correctly.
@@ -6382,6 +6488,33 @@ TEST_F(RenderWidgetHostViewAuraTest, KeyEvent) {
   EXPECT_EQ(key_event.key_code(), event->windows_key_code);
   EXPECT_EQ(ui::KeycodeConverter::DomCodeToNativeKeycode(key_event.code()),
             event->native_key_code);
+}
+
+// Key events synthesized around a keyless IME commit skip the browser's
+// shortcut handling (including on InsertChar) and go to the renderer only.
+TEST_F(RenderWidgetHostViewAuraTest, SynthesizedKeyEventSkipsPreHandler) {
+  InitViewForFrame(nullptr);
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+
+  ui::KeyEvent key_down(ui::EventType::kKeyPressed, ui::VKEY_A,
+                        ui::DomCode::US_A, ui::EF_NONE);
+  view_->DispatchSynthesizedKeyEvent(&key_down);
+  ui::KeyEvent ch_event(key_down);
+  ch_event.set_character(u'a');
+  view_->InsertChar(ch_event);
+  ui::KeyEvent key_up(ui::EventType::kKeyReleased, ui::VKEY_A,
+                      ui::DomCode::US_A, ui::EF_NONE);
+  view_->DispatchSynthesizedKeyEvent(&key_up);
+
+  EXPECT_FALSE(render_widget_host_delegate()->last_keyboard_event());
+  auto events = GetAndResetDispatchedMessages();
+  ASSERT_EQ(3u, events.size());
+  EXPECT_EQ(blink::WebInputEvent::Type::kRawKeyDown,
+            events[0]->ToEvent()->Event()->Event().GetType());
+  EXPECT_EQ(blink::WebInputEvent::Type::kChar,
+            events[1]->ToEvent()->Event()->Event().GetType());
+  EXPECT_EQ(blink::WebInputEvent::Type::kKeyUp,
+            events[2]->ToEvent()->Event()->Event().GetType());
 }
 
 TEST_F(RenderWidgetHostViewAuraTest, KeyEventsHandled) {

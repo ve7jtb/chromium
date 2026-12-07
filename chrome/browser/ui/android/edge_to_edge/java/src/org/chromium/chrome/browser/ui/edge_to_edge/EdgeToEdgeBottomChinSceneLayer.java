@@ -201,7 +201,8 @@ public class EdgeToEdgeBottomChinSceneLayer extends SceneOverlayLayer implements
         JniRawPtr<NativeEdgeToEdgeBottomChinSceneLayer> init(EdgeToEdgeBottomChinSceneLayer self);
 
         void setContentTree(
-                JniPtr<NativeEdgeToEdgeBottomChinSceneLayer> self, SceneLayer contentTree);
+                JniPtr<NativeEdgeToEdgeBottomChinSceneLayer> self,
+                @JniType("android::SceneLayer*") SceneLayer contentTree);
 
         void updateEdgeToEdgeBottomChinLayer(
                 JniPtr<NativeEdgeToEdgeBottomChinSceneLayer> self,
@@ -211,6 +212,6 @@ public class EdgeToEdgeBottomChinSceneLayer extends SceneOverlayLayer implements
                 int dividerColor,
                 float yOffset,
                 boolean hasConstraint,
-                @Nullable OffsetTag offsetTag);
+                @JniType("viz::OffsetTag") @Nullable OffsetTag offsetTag);
     }
 }

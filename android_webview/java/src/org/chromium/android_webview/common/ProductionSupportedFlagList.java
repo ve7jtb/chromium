@@ -172,6 +172,9 @@ public final class ProductionSupportedFlagList {
                 "Enables exposing additional MathML information in"
                         + " AccessibilityNodeInfoCompat.MathInfoCompat to screen readers."),
         Flag.baseFeature(
+                AccessibilityFeatures.ACCESSIBILITY_CLEAR_CACHE_ON_CROSS_DOCUMENT_NAV,
+                "Clear AccessibilityNodeInfo cache on cross-document navigation"),
+        Flag.baseFeature(
                 AccessibilityFeatures.ACCESSIBILITY_MAGNIFICATION_FOLLOWS_FOCUS_KEYBOARD_ATTACHED,
                 "When enabled, the Android framework will be notified when the text cursor or input"
                         + " focus moves and a physical keyboard is attached."),
@@ -200,6 +203,9 @@ public final class ProductionSupportedFlagList {
                         + " is an active scroll or a touch interaction). This effectively removes"
                         + " back-pressure in this case. This can result in wasted work and "
                         + " contention, but should regularize the timing of client rendering."),
+        Flag.baseFeature(
+                NetFeatures.ADDITIONAL_DELAY_MAIN_JOB,
+                "Adds an additional delay to the main job to increase HTTP/3 usage."),
         Flag.baseFeature(
                 NetFeatures.ADDRESS_SORTER_CONNECT_CACHE,
                 "Enables caching the results of UDP connect() results in AddressSorterPosix."),
@@ -251,6 +257,10 @@ public final class ProductionSupportedFlagList {
                 AndroidAutofillFeatures.ANDROID_AUTOFILL_REFETCH_MANAGER_IF_DISABLED_NAME,
                 "When enabled, fetches the Android AutofillManager again if it's disabled or"
                         + " after an app moves a WebView to a different Activity."),
+        Flag.baseFeature(
+                "AndroidAutofillSkipPrefillKeyboardSuppression",
+                "When enabled, skips prefill bottom-sheet keyboard suppression on Android 16+ and"
+                        + " when the form has changed since the prefill request."),
         Flag.baseFeature(
                 AndroidAutofillFeatures.ANDROID_AUTOFILL_SUPPRESS_OFFSCREEN_DATALIST_NAME,
                 "When enabled, datalist popups are suppressed when the field is outside the"
@@ -320,11 +330,6 @@ public final class ProductionSupportedFlagList {
                 NetFeatures.ASYNC_QUIC_SESSION, "Enables asynchronous QUIC session creation"),
         Flag.baseFeature(NetFeatures.ASYNC_RETRY_ON_TOO_MANY_CONNECTION_ERRORS),
         Flag.baseFeature(
-                BaseFeatures.ASYNC_THREAD_POOL_INIT,
-                "When enabled, thread pool initialization creates various thread groups'"
-                        + " initial threads asynchronously on the service thread instead of"
-                        + " synchronously on UI thread."),
-        Flag.baseFeature(
                 MediaFeatures.AUDIO_RENDERER_MIXER_IMMEDIATE_PAUSE,
                 "Immediately pauses the underlying audio output stream on explicit media"
                         + " player pauses instead of waiting for the 10-second mixer pause delay."),
@@ -371,6 +376,10 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 AutofillFeatures.AUTOFILL_GREEK_REGEXES,
                 "When enabled, Greek regexes are used for parsing in branded builds."),
+        Flag.baseFeature(
+                AutofillFeatures.AUTOFILL_IMPROVE_CLASSIFICATION_FOR_TWO_WORD_LAST_NAMES,
+                "When enabled, corrects misclassification of NAME_LAST as NAME_LAST_SECOND"
+                        + " when NAME_LAST_FIRST is absent."),
         Flag.baseFeature(
                 AutofillFeatures.AUTOFILL_IMPROVE_ZIP_CODE_REGEX_PRECISION,
                 "When enabled, stricter zip code regex patterns are applied to avoid false"
@@ -429,11 +438,20 @@ public final class ProductionSupportedFlagList {
                 "Avoid creating net cache entries for transactions that are most likely no-store."),
         Flag.baseFeature("AvoidScheduleWorkDuringNativeEventProcessing"),
         Flag.baseFeature(
+                "AvoidUnnecessaryBeforeUnloadCheckSync",
+                "If enabled, synchronously continues navigation when beforeunload handlers are"
+                        + " not registered, or runs reentrancy investigation checks depending on"
+                        + " mode."),
+        Flag.baseFeature(
                 "AwMetricsLogTrimming",
                 "Controls WebView-specific trimming thresholds for metrics logs."),
         Flag.baseFeature(
                 BlinkFeatures.BACK_FORWARD_CACHE_SEND_NOT_RESTORED_REASONS,
                 "Expose NotRestoredReasons via PerformanceNavigationTiming API."),
+        Flag.baseFeature(
+                "BackForwardCacheSizeOnMemoryPressure",
+                "Overrides the number of pages kept in the back/forward cache on memory"
+                        + " pressure. Without params, memory pressure doesn't prune the cache."),
         Flag.baseFeature(
                 BlinkFeatures.BACKGROUND_RESOURCE_FETCH,
                 "Process resource requests in a background thread inside Blink."),
@@ -449,6 +467,9 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 BlinkFeatures.BF_CACHE_OPEN_BROADCAST_CHANNEL,
                 "Start putting pages with broadcast channel into bfcache."),
+        Flag.baseFeature(
+                BlinkFeatures.BIG_STRING16_USE8_BIT_IF_POSSIBLE,
+                "Stores incoming large 16-bit strings in Blink as 8-bit when possible."),
         Flag.baseFeature(
                 NetworkServiceFeatures.BIND_URL_LOADER_FACTORY_TO_HIGH_PRIORITY_TASK_RUNNER),
         Flag.baseFeature(
@@ -567,6 +588,9 @@ public final class ProductionSupportedFlagList {
                 ContentSwitches.DISABLE_DOMAIN_BLOCKING_FOR3DAP_IS,
                 "Disable the per-domain blocking for 3D APIs after GPU reset. "
                         + "This switch is intended only for tests."),
+        Flag.baseFeature(
+                "DisableMemoryCacheRevalidation",
+                "Disables Blink MemoryCache revalidation, falling back to reload."),
         Flag.baseFeature(
                 BlinkFeatures.DISCARD_INPUT_EVENTS_TO_RECENTLY_MOVED_FRAMES,
                 "Enables a browser intervention which silently ignores input events "
@@ -895,17 +919,9 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 BaseFeatures.PARTITION_ALLOC_SCHEDULER_LOOP_QUARANTINE,
                 "Enables PartitionAlloc's FreeFlags::kSchedulerLoopQuarantine"),
-        Flag.baseFeature("PartitionAllocSchedulerLoopQuarantineTaskObserverForBrowserUIThread"),
         Flag.baseFeature(
                 BaseFeatures.PARTITION_ALLOC_SORT_ACTIVE_SLOT_SPANS,
                 "Sorts the active slot spans in PartitionRoot::PurgeMemory()."),
-        Flag.baseFeature(
-                BaseFeatures.PARTITION_ALLOC_SORT_SMALLER_SLOT_SPAN_FREE_LISTS,
-                "sort free lists for smaller slot spans in PartitionRoot::PurgeMemory()."),
-        Flag.baseFeature(
-                BaseFeatures.PARTITION_ALLOC_STRAIGHTEN_LARGER_SLOT_SPAN_FREE_LISTS,
-                "Straightens free lists for larger slot spans in PartitionRoot::PurgeMemory() -> "
-                        + "... -> PartitionPurgeSlotSpan()."),
         Flag.baseFeature(
                 BaseFeatures.PARTITION_ALLOC_WITH_ADVANCED_CHECKS,
                 "Enables PartitionAlloc with advanced safety checks"),
@@ -1056,9 +1072,6 @@ public final class ProductionSupportedFlagList {
                 "Determines whether to always flush Local State immediately after an UMA/UKM "
                         + "log upload."),
         Flag.baseFeature(
-                BlinkFeatures.REQUIRES_LOAD_IGNORE_LIMITS_FOR_DOM_WINDOWS_ONLY,
-                "When Enabled, Sync-XHR in workers cannot bypass load limits."),
-        Flag.baseFeature(
                 BlinkFeatures.RESAMPLING_SCROLL_EVENTS,
                 "Enables resampling GestureScrollUpdate events at VSync time."),
         Flag.baseFeature(
@@ -1080,6 +1093,14 @@ public final class ProductionSupportedFlagList {
                 BlinkFeatures.RUSTY_ICO_FEATURE,
                 "When enabled, uses Rust `image` crate to decode ICO images."),
         Flag.baseFeature("RustyJpegFeature", "Enables Rust-based JPEG image decoding."),
+        Flag.baseFeature(
+                NetFeatures.RUST_ZLIB_IN_NET,
+                "Decodes zlib with the Rust zlib-rs crate instead of the C zlib library. This"
+                        + " covers the gzip and deflate content encodings."),
+        Flag.baseFeature(
+                NetFeatures.RUST_ZLIB_IN_WEB_SOCKETS,
+                "Compresses and decompresses the permessage-deflate WebSocket extension with"
+                        + " the Rust zlib-rs crate instead of the C zlib library."),
         Flag.baseFeature(BlinkFeatures.SCROLLBAR_COLOR),
         Flag.baseFeature(
                 BlinkFeatures.SCROLL_PREDICTOR_REFINED_HAS_PREDICTION,
@@ -1285,6 +1306,9 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 GpuFeatures.USE_STRONG_REF_TO_SHARED_IMAGE_INTERFACE,
                 "Allows ClientSharedImage to store a strong reference to SharedImageInterface."),
+        Flag.baseFeature(
+                BaseFeatures.USE_UTILITY_THREAD_GROUP,
+                "Runs USER_VISIBLE ThreadPool tasks on a separate utility thread group."),
         Flag.baseFeature("V8BaselineBatchCompilation"),
         Flag.baseFeature("V8ConcurrentSparkplug"),
         Flag.baseFeature(
@@ -1293,6 +1317,9 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 "V8Flag_code_cache_source_hash_sha256",
                 "Auto-generated flag for V8Flag_code_cache_source_hash_sha256."),
+        Flag.baseFeature("V8Flag_concurrent_maglev_high_priority_threads"),
+        Flag.baseFeature("V8Flag_concurrent_marking_high_priority_threads"),
+        Flag.baseFeature("V8Flag_concurrent_sparkplug_high_priority_threads"),
         Flag.baseFeature("V8Flag_enforce_global_heap_limit"),
         Flag.baseFeature("V8Flag_freeze_forces_marking_finalization"),
         Flag.baseFeature("V8Flag_homomorphic_ic"),
@@ -1317,7 +1344,6 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature("V8MemoryPoolReleaseOnMallocFailures"),
         Flag.baseFeature("V8MemoryReducer"),
         Flag.baseFeature("V8MemoryReducerDelay"),
-        Flag.baseFeature("V8PreconfigureOldGen"),
         Flag.baseFeature("V8ScavengerHigherCapacity"),
         Flag.baseFeature(
                 "VariationsStickyNoopTest", "No-op flag for testing sticky study activation."),
@@ -1360,6 +1386,9 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 BlinkFeatures.WEB_RTC_USE_MEDIA_THREAD_TYPES,
                 "Use media thread types (presentation, audio processing) for WebRTC."),
+        Flag.baseFeature(
+                NetFeatures.WEB_SOCKET_EXTENSION_PARSER_IN_RUST,
+                "Enables the Rust-based WebSocket extension parser instead of C++."),
         Flag.baseFeature(
                 BlinkFeatures.WEBVIEW_ACCELERATE_SMALL_CANVASES,
                 "Accelerate all canvases in webview."),
@@ -1447,6 +1476,10 @@ public final class ProductionSupportedFlagList {
                 "When enabled, text-size-adjust CSS property only affects WebViews with"
                         + " TEXT_AUTOSIZING layout algorithm."),
         Flag.baseFeature(
+                AwFeatures.WEBVIEW_GRANT_CONTENT_SCHEME_ON_DEMAND,
+                "Limits access to content:// URLs to renderers that have already loaded local"
+                        + " content."),
+        Flag.baseFeature(
                 AwFeatures.WEBVIEW_HTTP_CACHE_QUOTA_API,
                 "When enabled, HTTP cache quota can be managed via support library APIs."),
         Flag.baseFeature(
@@ -1529,6 +1562,9 @@ public final class ProductionSupportedFlagList {
                 AwFeatures.WEBVIEW_PERSIST_HTTP_SERVER_PROPERTIES,
                 "When enabled, WebView will save Alt-Svc information across sessions."),
         Flag.baseFeature(
+                AwFeatures.WEBVIEW_PERSIST_TRANSPORT_SECURITY,
+                "When enabled, WebView will persist dynamic HSTS state across sessions."),
+        Flag.baseFeature(
                 AwFeatures.WEBVIEW_PREFETCH_AHEAD_OF_PRERENDER,
                 "Enables automatic triggering of prefetch ahead of prerender in WebView."),
         Flag.baseFeature(ContentFeatures.WEBVIEW_PREFETCH_HIGHEST_PREFETCH_PRIORITY),
@@ -1540,6 +1576,10 @@ public final class ProductionSupportedFlagList {
                 "Allow the WebView Prefetch API to start main resource prefetch requests from off"
                         + " the main thread. Only takes effect if PREFETCH_OFF_THE_MAIN_THREAD is"
                         + " enabled as well."),
+        Flag.baseFeature(
+                AwFeatures.WEBVIEW_PRESERVE_BACK_FORWARD_CACHE_ON_DETACH,
+                "When enabled, detaching and re-attaching a WebView does not flush"
+                        + " BackForwardCache."),
         Flag.baseFeature(
                 AwFeatures.WEBVIEW_PRESERVE_GOOGLE_ACCOUNT_MIRRORING,
                 "When enabled, preserves Google Account mirroring configuration when WebView"
@@ -1579,8 +1619,16 @@ public final class ProductionSupportedFlagList {
                 AwFeatures.WEBVIEW_RENDER_DOCUMENT,
                 "If enabled, same-site navigations will change RenderFrameHosts"),
         Flag.baseFeature(
+                AwFeatures.WEBVIEW_RENDERER_PROCESS_LIMIT_PER_SHARD,
+                "Enforces WebView's renderer process limit per shard in each profile rather than"
+                        + " globally."),
+        Flag.baseFeature(
                 AwFeatures.WEBVIEW_RESTRICT_CLIPBOARD_PASTE,
                 "Restricts clipboard paste to focused frames."),
+        Flag.baseFeature(
+                AwFeatures.WEBVIEW_RESTRICT_CONTENT_URL_SUBRESOURCES,
+                "Only lets renderers permitted by ChildProcessSecurityPolicy load content://"
+                        + " subresources."),
         Flag.commandLine(
                 AwSwitches.WEBVIEW_RUN_STARTUP_TASKS_SYNC,
                 "Forces WebView startup tasks to run synchronously on the UI thread instead of "
@@ -1619,16 +1667,16 @@ public final class ProductionSupportedFlagList {
                 "When enabled, changes the way that presentation timestamps are recorded"
                         + " in WebView for more accurate ScrollJank metrics."),
         Flag.baseFeature(
+                AwFeatures.WEBVIEW_SYNCHRONOUSLY_DELETE_REJECTED_POPUPS,
+                "Synchronously deletes rejected and colliding popup WebContents in"
+                        + " AddNewContents() instead of posting DeleteSoon()."),
+        Flag.baseFeature(
                 AwFeatures.WEBVIEW_TEST_NONEMBEDDED_LOW_ENTROPY_SOURCE,
                 "No-op experiment to verify WebView uses low entropy source provided by the"
                         + " nonembedded WebView services work."),
         Flag.baseFeature(
                 AwFeatures.WEBVIEW_UPDATE_DISPLAY_OBSERVER_ON_DISPLAY_CHANGES,
                 "Updates the DisplayAndroid observer when the display changes."),
-        Flag.baseFeature(
-                AwFeatures.WEBVIEW_USE_METRICS_UPLOAD_SERVICE_ONLY_SDK_RUNTIME,
-                "Upload UMA metrics logs through MetricsUploadService not via GMS-core"
-                        + " directly when running within the SDK Runtime."),
         Flag.baseFeature(
                 AwFeatures.WEBVIEW_USE_WVLES_FOR_LAYERED_STUDY,
                 "When enabled, WebView uses the nonembedded low entropy source for layered studies."

@@ -78,6 +78,11 @@ export interface GestureEvent {
   clientX: number;
   // The y coordinate (pixel value) this gesture is currently at.
   clientY: number;
+  // The pointer type (e.g. 'mouse', 'touch', 'pen') that started this gesture.
+  pointerType?: string;
+  // High-frequency or inter-frame pointer coordinates collected since the
+  // previous drag frame, in client coordinates.
+  coalescedPoints?: Point[];
 }
 
 /** A simple interface representing a point. */
@@ -94,6 +99,7 @@ export function emptyGestureEvent(): GestureEvent {
     startY: 0,
     clientX: 0,
     clientY: 0,
+    pointerType: '',
   };
 }
 

@@ -28,6 +28,7 @@
 #include "chrome/browser/actor/actor_task_delegate.h"
 #include "chrome/browser/actor/enterprise_policy_checker.h"
 #include "chrome/browser/actor/execution_engine.h"
+#include "chrome/browser/actor/tools/media_control_tool_request.h"
 #include "chrome/browser/actor/tools/scroll_tool_request.h"
 #include "chrome/browser/actor/tools/tool_request.h"
 #include "chrome/browser/actor/tools/tool_result.h"
@@ -42,6 +43,7 @@
 #include "components/sessions/core/session_id.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/media_session.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/protobuf/src/google/protobuf/descriptor.h"
 #include "ui/gfx/geometry/point.h"
@@ -240,10 +242,9 @@ std::unique_ptr<ToolRequest> MakeNavigateRequest(tabs::TabInterface& tab,
                                                  std::string_view target_url);
 std::unique_ptr<ToolRequest> MakePerformSearchRequest(tabs::TabInterface& tab,
                                                       std::string_view query);
-std::unique_ptr<ToolRequest> MakeSiteBasedSearchRequest(
-    tabs::TabInterface& tab,
-    std::string_view query,
-    std::optional<std::string> document_identifier = std::nullopt);
+std::unique_ptr<ToolRequest> MakeSiteBasedSearchRequest(tabs::TabInterface& tab,
+                                                        const GURL& site_url,
+                                                        std::string_view query);
 std::unique_ptr<ToolRequest> MakeTypeRequest(content::RenderFrameHost& rfh,
                                              int content_node_id,
                                              std::string_view text,
@@ -292,8 +293,14 @@ std::unique_ptr<ToolRequest> MakeScriptToolRequest(
     content::RenderFrameHost& rfh,
     const std::string& name,
     const std::string& input_arguments);
-std::unique_ptr<ToolRequest> MakePlayMediaRequest(tabs::TabInterface& tab);
-std::unique_ptr<ToolRequest> MakePauseMediaRequest(tabs::TabInterface& tab);
+std::unique_ptr<ToolRequest> MakePlayMediaRequest(
+    tabs::TabInterface& tab,
+    content::MediaSession::SuspendType suspend_type =
+        content::MediaSession::SuspendType::kSystem);
+std::unique_ptr<ToolRequest> MakePauseMediaRequest(
+    tabs::TabInterface& tab,
+    content::MediaSession::SuspendType suspend_type =
+        content::MediaSession::SuspendType::kSystem);
 std::unique_ptr<ToolRequest> MakeSeekMediaRequest(tabs::TabInterface& tab,
                                                   base::TimeDelta seek_time);
 std::unique_ptr<ToolRequest> MakeTranslatePageRequest(tabs::TabInterface& tab);
@@ -327,8 +334,11 @@ std::vector<std::unique_ptr<ToolRequest>> ToRequestList(T&& first,
 }
 
 void ExpectOkResult(const mojom::ActionResult& result);
+void ExpectOkResult(const ToolResult& result);
 void ExpectOkResult(base::test::TestFuture<mojom::ActionResultPtr>& future);
 void ExpectOkResult(ActResultFuture& future);
+void ExpectErrorResult(const ToolResult& result,
+                       mojom::ActionResultCode expected_code);
 void ExpectErrorResult(ActResultFuture& future,
                        mojom::ActionResultCode expected_code);
 // Checks the standard disabled-target error and its reason-specific message.
@@ -469,6 +479,7 @@ class MockActorTaskDelegate : public ActorTaskDelegate {
               RequestToShowGmailOtpConfirmationDialog,
               (TaskId task_id,
                const std::string& verification_code,
+               const std::string& sender_address,
                GmailOtpConfirmationCallback callback),
               (override));
 

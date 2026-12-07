@@ -112,10 +112,14 @@
 // In the MTE world, the upper bits of a pointer can be decorated with a tag,
 // thus allowing many versions of the same pointer to exist. These macros take
 // that into account when comparing.
-#define PA_EXPECT_PTR_EQ(ptr1, ptr2) \
-  { EXPECT_EQ(UntagPtr(ptr1), UntagPtr(ptr2)); }
-#define PA_EXPECT_PTR_NE(ptr1, ptr2) \
-  { EXPECT_NE(UntagPtr(ptr1), UntagPtr(ptr2)); }
+#define PA_EXPECT_PTR_EQ(ptr1, ptr2)           \
+  {                                            \
+    EXPECT_EQ(UntagPtr(ptr1), UntagPtr(ptr2)); \
+  }
+#define PA_EXPECT_PTR_NE(ptr1, ptr2)           \
+  {                                            \
+    EXPECT_NE(UntagPtr(ptr1), UntagPtr(ptr2)); \
+  }
 
 namespace {
 
@@ -477,7 +481,6 @@ class PartitionAllocTest
         .enable_quarantine = true,
     };
     opts.scheduler_loop_quarantine_thread_local_config = {
-        .branch_capacity_in_bytes = std::numeric_limits<size_t>::max(),
         .leak_on_destruction = false,
         .enable_quarantine = true,
     };
@@ -524,11 +527,7 @@ class PartitionAllocTest
 #endif
 #if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
     opts.memory_tagging = {
-        .enabled =
-            partition_alloc::internal::base::CPU::GetInstanceNoAllocation()
-                    .has_mte()
-                ? PartitionOptions::kEnabled
-                : PartitionOptions::kDisabled,
+        .enabled = PartitionOptions::kEnabled,
     };
 #endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
     InitializeTestRoot(
@@ -544,9 +543,6 @@ class PartitionAllocTest
   }
 
   void SetUp() override {
-    PartitionRoot::SetStraightenLargerSlotSpanFreeListsMode(
-        StraightenLargerSlotSpanFreeListsMode::kOnlyWhenUnprovisioning);
-    PartitionRoot::SetSortSmallerSlotSpanFreeListsEnabled(true);
     PartitionRoot::SetSortActiveSlotSpansEnabled(true);
     PartitionAllocGlobalInit(HandleOOM);
     InitializeMainTestAllocators();
@@ -614,9 +610,9 @@ class PartitionAllocTest
       void* ptr = allocator.root()->Alloc(size, type_name);
       EXPECT_TRUE(ptr);
       if (!i) {
-        first = SlotStart::Unchecked(ptr).Untag();
+        first = SlotStart::Unchecked(ptr).StripTag();
       } else if (i == num_slots - 1) {
-        last = SlotStart::Unchecked(ptr).Untag();
+        last = SlotStart::Unchecked(ptr).StripTag();
       }
     }
     EXPECT_EQ(SlotSpan::FromSlotStart(first, allocator.root()),
@@ -805,7 +801,8 @@ void FreeFullSlotSpan(PartitionRoot* root, const SlotSpan* slot_span) {
   uintptr_t address = SlotSpan::ToSlotSpanStart(slot_span, root).value();
   size_t i;
   for (i = 0; i < num_slots; ++i) {
-    root->Free(UntaggedSlotStart::Unchecked(address).Tag().ToObject());
+    root->Free(
+        UntaggedSlotStart::Unchecked(address).LoadTagFromMemory().ToObject());
     address += size;
   }
   EXPECT_TRUE(slot_span->is_empty());
@@ -916,24 +913,24 @@ bool IsDirectMapAllocatedByRoot(uintptr_t address, PartitionRoot* root) {
 }
 #endif  // PA_BUILDFLAG(IS_APPLE)
 
-bool IsManagedByNormalBucketsForTesting(uintptr_t address,
+bool IsManagedByNormalBucketsForTesting(UntaggedAddr address,
                                         PartitionRoot* root) {
   return root->GetReservationOffsetTable().IsManagedByNormalBuckets(address)
 #if PA_BUILDFLAG(IS_APPLE)
-         && IsNormalBucketsAllocatedByRoot(address, root)
+         && IsNormalBucketsAllocatedByRoot(address.value(), root)
 #endif  // PA_BUILDFLAG(IS_APPLE)
       ;
 }
 
-bool IsManagedByDirectMapForTesting(uintptr_t address, PartitionRoot* root) {
+bool IsManagedByDirectMapForTesting(UntaggedAddr address, PartitionRoot* root) {
   return root->GetReservationOffsetTable().IsManagedByDirectMap(address)
 #if PA_BUILDFLAG(IS_APPLE)
-         && IsDirectMapAllocatedByRoot(address, root)
+         && IsDirectMapAllocatedByRoot(address.value(), root)
 #endif  // PA_BUILDFLAG(IS_APPLE)
       ;
 }
 
-bool IsManagedByNormalBucketsOrDirectMapForTesting(uintptr_t address,
+bool IsManagedByNormalBucketsOrDirectMapForTesting(UntaggedAddr address,
                                                    PartitionRoot* root) {
   return root->GetReservationOffsetTable().IsManagedByNormalBucketsOrDirectMap(
              address)
@@ -1082,7 +1079,7 @@ TEST_P(PartitionAllocTest, SlotSpanTransitions) {
   // Bounce slot_span1 back into the non-full list then fill it up again.
   void* ptr = SlotSpan::ToSlotSpanStart(slot_span1, allocator.root())
                   .AsSlotStart()
-                  .Tag()
+                  .LoadTagFromMemory()
                   .ToObject();
   allocator.root()->Free(ptr);
   EXPECT_EQ(slot_span1, bucket->active_slot_spans_head);
@@ -1101,7 +1098,7 @@ TEST_P(PartitionAllocTest, SlotSpanTransitions) {
   // Work out a pointer into slot_span2 and free it.
   ptr = SlotSpan::ToSlotSpanStart(slot_span2, allocator.root())
             .AsSlotStart()
-            .Tag()
+            .LoadTagFromMemory()
             .ToObject();
   allocator.root()->Free(ptr);
   // Trying to allocate at this time should cause us to cycle around to
@@ -1115,7 +1112,7 @@ TEST_P(PartitionAllocTest, SlotSpanTransitions) {
   // span back into the list of available slot spans.
   ptr = SlotSpan::ToSlotSpanStart(slot_span1, allocator.root())
             .AsSlotStart()
-            .Tag()
+            .LoadTagFromMemory()
             .ToObject();
   allocator.root()->Free(ptr);
   // This allocation should be satisfied by slot_span1.
@@ -1152,9 +1149,9 @@ TEST_P(PartitionAllocTest, ExtraAllocSize) {
   void* ptr1 = allocator.root()->Alloc(requested_size1);
   void* ptr2 = allocator.root()->Alloc(requested_size2);
   size_t capacity1 = allocator.root()->AllocationCapacityFromSlotStart(
-      SlotStart::Unchecked(ptr1).Untag());
+      SlotStart::Unchecked(ptr1).StripTag());
   size_t capacity2 = allocator.root()->AllocationCapacityFromSlotStart(
-      SlotStart::Unchecked(ptr2).Untag());
+      SlotStart::Unchecked(ptr2).StripTag());
   EXPECT_EQ(capacity1, requested_size1);
   EXPECT_LT(capacity1, capacity2);
   EXPECT_LT(requested_size2, capacity2);
@@ -1447,8 +1444,8 @@ TEST_P(PartitionAllocWithSizedFreeTest, AllocSizes) {
     EXPECT_TRUE(ptr2);
     FreePtr(ptr, size);
     // Should be freeable at this point.
-    auto* slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
-                                              allocator.root());
+    auto* slot_span = SlotSpan::FromSlotStart(
+        SlotStart::Unchecked(ptr).StripTag(), allocator.root());
     EXPECT_TRUE(slot_span->in_empty_cache());
     FreePtr(ptr2, size);
   }
@@ -1474,9 +1471,9 @@ TEST_P(PartitionAllocWithSizedFreeTest, AllocSizes) {
 
     auto* slot_span = SlotSpan::FromSlotStart(
 
-        SlotStart::Unchecked(ptr).Untag());
+        SlotStart::Unchecked(ptr).StripTag());
     auto* slot_span2 =
-        SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr3).Untag());
+        SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr3).StripTag());
     EXPECT_NE(slot_span, slot_span2);
 
     FreePtr(ptr, size);
@@ -1553,15 +1550,15 @@ TEST_P(PartitionAllocTest, AllocGetSizeAndStart) {
   EXPECT_TRUE(ptr);
   SlotStart slot_start = SlotStart::Unchecked(ptr);
   actual_capacity =
-      allocator.root()->AllocationCapacityFromSlotStart(slot_start.Untag());
+      allocator.root()->AllocationCapacityFromSlotStart(slot_start.StripTag());
   EXPECT_EQ(predicted_capacity, actual_capacity);
   EXPECT_LT(requested_size, actual_capacity);
 #if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
   if (UseBRPPool()) {
-    uintptr_t address = UntagPtr(ptr);
+    UntaggedAddr address = tagging::StripTag(ptr);
     for (size_t offset = 0; offset < requested_size; ++offset) {
       EXPECT_EQ(SlotAddressAndSize::FromBRPPool(address + offset).slot_start,
-                slot_start.Untag());
+                slot_start.StripTag());
     }
   }
 #endif  // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
@@ -1576,15 +1573,15 @@ TEST_P(PartitionAllocTest, AllocGetSizeAndStart) {
   EXPECT_TRUE(ptr);
   slot_start = SlotStart::Unchecked(ptr);
   actual_capacity =
-      allocator.root()->AllocationCapacityFromSlotStart(slot_start.Untag());
+      allocator.root()->AllocationCapacityFromSlotStart(slot_start.StripTag());
   EXPECT_EQ(predicted_capacity, actual_capacity);
   EXPECT_EQ(requested_size, actual_capacity);
 #if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
   if (UseBRPPool()) {
-    uintptr_t address = UntagPtr(ptr);
+    UntaggedAddr address = tagging::StripTag(ptr);
     for (size_t offset = 0; offset < requested_size; offset += 877) {
       EXPECT_EQ(SlotAddressAndSize::FromBRPPool(address + offset).slot_start,
-                slot_start.Untag());
+                slot_start.StripTag());
     }
   }
 #endif  // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
@@ -1605,15 +1602,15 @@ TEST_P(PartitionAllocTest, AllocGetSizeAndStart) {
   EXPECT_TRUE(ptr);
   slot_start = SlotStart::Unchecked(ptr);
   actual_capacity =
-      allocator.root()->AllocationCapacityFromSlotStart(slot_start.Untag());
+      allocator.root()->AllocationCapacityFromSlotStart(slot_start.StripTag());
   EXPECT_EQ(predicted_capacity, actual_capacity);
   EXPECT_EQ(requested_size + SystemPageSize(), actual_capacity);
 #if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
   if (UseBRPPool()) {
-    uintptr_t address = UntagPtr(ptr);
+    UntaggedAddr address = tagging::StripTag(ptr);
     for (size_t offset = 0; offset < requested_size; offset += 4999) {
       EXPECT_EQ(SlotAddressAndSize::FromBRPPool(address + offset).slot_start,
-                slot_start.Untag());
+                slot_start.StripTag());
     }
   }
 #endif  // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
@@ -1628,15 +1625,15 @@ TEST_P(PartitionAllocTest, AllocGetSizeAndStart) {
   EXPECT_TRUE(ptr);
   slot_start = SlotStart::Unchecked(ptr);
   actual_capacity =
-      allocator.root()->AllocationCapacityFromSlotStart(slot_start.Untag());
+      allocator.root()->AllocationCapacityFromSlotStart(slot_start.StripTag());
   EXPECT_EQ(predicted_capacity, actual_capacity);
   EXPECT_EQ(requested_size, actual_capacity);
 #if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
   if (UseBRPPool()) {
-    uintptr_t address = UntagPtr(ptr);
+    UntaggedAddr address = tagging::StripTag(ptr);
     for (size_t offset = 0; offset < requested_size; offset += 4999) {
       EXPECT_EQ(SlotAddressAndSize::FromBRPPool(address + offset).slot_start,
-                slot_start.Untag());
+                slot_start.StripTag());
     }
   }
 #endif  // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
@@ -1654,18 +1651,18 @@ TEST_P(PartitionAllocTest, AllocGetSizeAndStart) {
     ptr = allocator.root()->Alloc(requested_size, type_name);
     EXPECT_TRUE(ptr);
     slot_start = SlotStart::Unchecked(ptr);
-    actual_capacity =
-        allocator.root()->AllocationCapacityFromSlotStart(slot_start.Untag());
+    actual_capacity = allocator.root()->AllocationCapacityFromSlotStart(
+        slot_start.StripTag());
     EXPECT_EQ(predicted_capacity, actual_capacity);
 
     EXPECT_LT(requested_size, actual_capacity);
 
 #if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
     if (UseBRPPool()) {
-      uintptr_t address = UntagPtr(ptr);
+      UntaggedAddr address = tagging::StripTag(ptr);
       for (size_t offset = 0; offset < requested_size; offset += 16111) {
         EXPECT_EQ(SlotAddressAndSize::FromBRPPool(address + offset).slot_start,
-                  slot_start.Untag());
+                  slot_start.StripTag());
       }
     }
 #endif  // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
@@ -1842,8 +1839,7 @@ TEST_P(PartitionAllocTest, AllowGigaAllocationsAllocation) {
 TEST_P(PartitionAllocTest, MTEProtectsFreedPtr) {
   // This test checks that Arm's memory tagging extension (MTE) is correctly
   // protecting freed pointers.
-  base::CPU cpu;
-  if (!cpu.has_mte()) {
+  if (!base::CPU::GetInstanceNoAllocation().has_mte()) {
     // This test won't pass without MTE support.
     GTEST_SKIP();
   }
@@ -1885,8 +1881,7 @@ TEST_P(PartitionAllocTest, MTEProtectsFreedPtr) {
 }
 
 TEST_P(PartitionAllocTest, MTEProtectsFreedPtrViaSchedulerLoopQuarantine) {
-  base::CPU cpu;
-  if (!cpu.has_mte()) {
+  if (!base::CPU::GetInstanceNoAllocation().has_mte()) {
     // This test won't pass on systems without MTE.
     GTEST_SKIP();
   }
@@ -1971,10 +1966,10 @@ TEST_P(PartitionAllocTest, IsPtrWithinSameAlloc) {
         SlotStart slot_start = SlotStart::Unchecked(ptr);
         EXPECT_EQ(requested_size,
                   allocator.root()->AllocationCapacityFromSlotStart(
-                      slot_start.Untag()));
+                      slot_start.StripTag()));
       }
 
-      uintptr_t address = UntagPtr(ptr);
+      UntaggedAddr address = tagging::StripTag(ptr);
       EXPECT_EQ(IsPtrWithinSameAllocInBRPPool(address,
                                               address - kFarFarAwayDelta, 0u),
                 PtrPosWithinAlloc::kFarOOB);
@@ -2123,14 +2118,14 @@ TEST_P(PartitionAllocTest, GetSlotStartMultiplePages) {
     ptrs.push_back(allocator.root()->Alloc(requested_size, type_name));
   }
   for (void* ptr : ptrs) {
-    uintptr_t address = UntagPtr(ptr);
+    UntaggedAddr address = tagging::StripTag(ptr);
     SlotStart slot_start = SlotStart::Unchecked(ptr);
-    EXPECT_EQ(
-        allocator.root()->AllocationCapacityFromSlotStart(slot_start.Untag()),
-        requested_size);
+    EXPECT_EQ(allocator.root()->AllocationCapacityFromSlotStart(
+                  slot_start.StripTag()),
+              requested_size);
     for (size_t offset = 0; offset < requested_size; offset += 13) {
       EXPECT_EQ(SlotAddressAndSize::FromBRPPool(address + offset).slot_start,
-                slot_start.Untag());
+                slot_start.StripTag());
     }
     allocator.root()->Free(ptr);
   }
@@ -2142,12 +2137,12 @@ TEST_P(PartitionAllocTest, Realloc) {
   // realloc(0, size) should be equivalent to malloc().
   void* ptr = allocator.root()->Realloc(nullptr, kTestAllocSize, type_name);
   PA_UNSAFE_TODO(memset(ptr, 'A', kTestAllocSize));
-  auto* slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
-                                            allocator.root());
+  auto* slot_span = SlotSpan::FromSlotStart(
+      SlotStart::Unchecked(ptr).StripTag(), allocator.root());
   // realloc(ptr, 0) should be equivalent to free().
   void* ptr2 = allocator.root()->Realloc(ptr, 0, type_name);
   EXPECT_EQ(nullptr, ptr2);
-  EXPECT_EQ(SlotStart::Unchecked(ptr).Untag(),
+  EXPECT_EQ(SlotStart::Unchecked(ptr).StripTag(),
             UntagPtr(slot_span->get_freelist_head()));
 
   // Test that growing an allocation with realloc() copies everything from the
@@ -2286,38 +2281,38 @@ TEST_P(PartitionAllocTest, Realloc) {
   ptr = allocator.root()->Alloc(size, type_name);
   SlotStart slot_start = SlotStart::Unchecked(ptr);
   size_t actual_capacity =
-      allocator.root()->AllocationCapacityFromSlotStart(slot_start.Untag());
+      allocator.root()->AllocationCapacityFromSlotStart(slot_start.StripTag());
   ptr2 = allocator.root()->Realloc(ptr, size - SystemPageSize(), type_name);
   SlotStart slot_start2 = SlotStart::Unchecked(ptr2);
-  EXPECT_EQ(slot_start.Untag(), slot_start2.Untag());
-  EXPECT_EQ(
-      actual_capacity - SystemPageSize(),
-      allocator.root()->AllocationCapacityFromSlotStart(slot_start2.Untag()));
+  EXPECT_EQ(slot_start.StripTag(), slot_start2.StripTag());
+  EXPECT_EQ(actual_capacity - SystemPageSize(),
+            allocator.root()->AllocationCapacityFromSlotStart(
+                slot_start2.StripTag()));
   void* ptr3 =
       allocator.root()->Realloc(ptr2, size - 32 * SystemPageSize(), type_name);
   SlotStart slot_start3 = SlotStart::Unchecked(ptr3);
-  EXPECT_EQ(slot_start2.Untag(), slot_start3.Untag());
-  EXPECT_EQ(
-      actual_capacity - 32 * SystemPageSize(),
-      allocator.root()->AllocationCapacityFromSlotStart(slot_start3.Untag()));
+  EXPECT_EQ(slot_start2.StripTag(), slot_start3.StripTag());
+  EXPECT_EQ(actual_capacity - 32 * SystemPageSize(),
+            allocator.root()->AllocationCapacityFromSlotStart(
+                slot_start3.StripTag()));
   // Test that a previously in-place shrunk direct mapped allocation can be
   // expanded up again up to its original size.
   ptr = allocator.root()->Realloc(ptr3, size, type_name);
   slot_start = SlotStart::Unchecked(ptr);
-  EXPECT_EQ(slot_start3.Untag(), slot_start.Untag());
+  EXPECT_EQ(slot_start3.StripTag(), slot_start.StripTag());
   EXPECT_EQ(actual_capacity, allocator.root()->AllocationCapacityFromSlotStart(
-                                 slot_start.Untag()));
+                                 slot_start.StripTag()));
   // Test that the allocation can be expanded in place up to its capacity.
   ptr2 = allocator.root()->Realloc(ptr, actual_capacity, type_name);
   slot_start2 = SlotStart::Unchecked(ptr2);
-  EXPECT_EQ(slot_start.Untag(), slot_start2.Untag());
+  EXPECT_EQ(slot_start.StripTag(), slot_start2.StripTag());
   EXPECT_EQ(actual_capacity, allocator.root()->AllocationCapacityFromSlotStart(
-                                 slot_start2.Untag()));
+                                 slot_start2.StripTag()));
   // Test that a direct mapped allocation is performed not in-place when the
   // new size is small enough.
   ptr3 = allocator.root()->Realloc(ptr2, SystemPageSize(), type_name);
   slot_start3 = SlotStart::Unchecked(ptr3);
-  EXPECT_NE(slot_start.Untag(), slot_start3.Untag());
+  EXPECT_NE(slot_start.StripTag(), slot_start3.StripTag());
 
   allocator.root()->Free(ptr3);
 }
@@ -2340,45 +2335,45 @@ TEST_P(PartitionAllocTest, ReallocDirectMapAligned) {
     void* ptr =
         allocator.root()->AllocInternalForTesting(size, alignment, type_name);
     SlotStart slot_start = SlotStart::Unchecked(ptr);
-    size_t actual_capacity =
-        allocator.root()->AllocationCapacityFromSlotStart(slot_start.Untag());
+    size_t actual_capacity = allocator.root()->AllocationCapacityFromSlotStart(
+        slot_start.StripTag());
     void* ptr2 =
         allocator.root()->Realloc(ptr, size - SystemPageSize(), type_name);
     SlotStart slot_start2 = SlotStart::Unchecked(ptr2);
-    EXPECT_EQ(slot_start.Untag(), slot_start2.Untag());
-    EXPECT_EQ(
-        actual_capacity - SystemPageSize(),
-        allocator.root()->AllocationCapacityFromSlotStart(slot_start2.Untag()));
+    EXPECT_EQ(slot_start.StripTag(), slot_start2.StripTag());
+    EXPECT_EQ(actual_capacity - SystemPageSize(),
+              allocator.root()->AllocationCapacityFromSlotStart(
+                  slot_start2.StripTag()));
     void* ptr3 = allocator.root()->Realloc(ptr2, size - 32 * SystemPageSize(),
                                            type_name);
     SlotStart slot_start3 = SlotStart::Unchecked(ptr3);
-    EXPECT_EQ(slot_start2.Untag(), slot_start3.Untag());
-    EXPECT_EQ(
-        actual_capacity - 32 * SystemPageSize(),
-        allocator.root()->AllocationCapacityFromSlotStart(slot_start3.Untag()));
+    EXPECT_EQ(slot_start2.StripTag(), slot_start3.StripTag());
+    EXPECT_EQ(actual_capacity - 32 * SystemPageSize(),
+              allocator.root()->AllocationCapacityFromSlotStart(
+                  slot_start3.StripTag()));
 
     // Test that a previously in-place shrunk direct mapped allocation can be
     // expanded up again up to its original size.
     ptr = allocator.root()->Realloc(ptr3, size, type_name);
     slot_start = SlotStart::Unchecked(ptr);
-    EXPECT_EQ(slot_start3.Untag(), slot_start.Untag());
-    EXPECT_EQ(
-        actual_capacity,
-        allocator.root()->AllocationCapacityFromSlotStart(slot_start.Untag()));
+    EXPECT_EQ(slot_start3.StripTag(), slot_start.StripTag());
+    EXPECT_EQ(actual_capacity,
+              allocator.root()->AllocationCapacityFromSlotStart(
+                  slot_start.StripTag()));
 
     // Test that the allocation can be expanded in place up to its capacity.
     ptr2 = allocator.root()->Realloc(ptr, actual_capacity, type_name);
     slot_start2 = SlotStart::Unchecked(ptr2);
-    EXPECT_EQ(slot_start.Untag(), slot_start2.Untag());
-    EXPECT_EQ(
-        actual_capacity,
-        allocator.root()->AllocationCapacityFromSlotStart(slot_start2.Untag()));
+    EXPECT_EQ(slot_start.StripTag(), slot_start2.StripTag());
+    EXPECT_EQ(actual_capacity,
+              allocator.root()->AllocationCapacityFromSlotStart(
+                  slot_start2.StripTag()));
 
     // Test that a direct mapped allocation is performed not in-place when the
     // new size is small enough.
     ptr3 = allocator.root()->Realloc(ptr2, SystemPageSize(), type_name);
     slot_start3 = SlotStart::Unchecked(ptr3);
-    EXPECT_NE(slot_start2.Untag(), slot_start3.Untag());
+    EXPECT_NE(slot_start2.StripTag(), slot_start3.StripTag());
 
     allocator.root()->Free(ptr3);
   }
@@ -2420,8 +2415,8 @@ TEST_P(PartitionAllocTest, PartialPageFreelists) {
   void* ptr = allocator.root()->Alloc(big_size, type_name);
   EXPECT_TRUE(ptr);
 
-  auto* slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
-                                            allocator.root());
+  auto* slot_span = SlotSpan::FromSlotStart(
+      SlotStart::Unchecked(ptr).StripTag(), allocator.root());
   size_t total_slots =
       (slot_span->bucket->num_system_pages_per_slot_span * SystemPageSize()) /
       (big_size + ExtraAllocSize(allocator));
@@ -2454,8 +2449,8 @@ TEST_P(PartitionAllocTest, PartialPageFreelists) {
   void* ptr5 = allocator.root()->Alloc(big_size, type_name);
   EXPECT_TRUE(ptr5);
 
-  auto* slot_span2 = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr5).Untag(),
-                                             allocator.root());
+  auto* slot_span2 = SlotSpan::FromSlotStart(
+      SlotStart::Unchecked(ptr5).StripTag(), allocator.root());
   EXPECT_EQ(1u, slot_span2->num_allocated_slots);
 
   // Churn things a little whilst there's a partial slot span freelist.
@@ -2484,7 +2479,7 @@ TEST_P(PartitionAllocTest, PartialPageFreelists) {
   ptr = allocator.root()->Alloc(non_dividing_size, type_name);
   EXPECT_TRUE(ptr);
 
-  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
+  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(),
                                       allocator.root());
   total_slots =
       (slot_span->bucket->num_system_pages_per_slot_span * SystemPageSize()) /
@@ -2525,7 +2520,7 @@ TEST_P(PartitionAllocTest, PartialPageFreelists) {
 
   ptr = allocator.root()->Alloc(medium_size, type_name);
   EXPECT_TRUE(ptr);
-  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
+  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(),
                                       allocator.root());
   EXPECT_EQ(1u, slot_span->num_allocated_slots);
   total_slots =
@@ -2546,7 +2541,7 @@ TEST_P(PartitionAllocTest, PartialPageFreelists) {
 
   ptr = allocator.root()->Alloc(small_size, type_name);
   EXPECT_TRUE(ptr);
-  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
+  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(),
                                       allocator.root());
   EXPECT_EQ(1u, slot_span->num_allocated_slots);
   total_slots =
@@ -2574,7 +2569,7 @@ TEST_P(PartitionAllocTest, PartialPageFreelists) {
 
   ptr = allocator.root()->Alloc(very_small_size, type_name);
   EXPECT_TRUE(ptr);
-  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
+  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(),
                                       allocator.root());
   EXPECT_EQ(1u, slot_span->num_allocated_slots);
   size_t very_small_actual_size = PartitionRoot::GetExternalUsableSize(ptr);
@@ -2596,7 +2591,7 @@ TEST_P(PartitionAllocTest, PartialPageFreelists) {
       (SystemPageSize() + (SystemPageSize() / 2)) - ExtraAllocSize(allocator);
   ptr = allocator.root()->Alloc(page_and_a_half_size, type_name);
   EXPECT_TRUE(ptr);
-  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
+  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(),
                                       allocator.root());
   EXPECT_EQ(1u, slot_span->num_allocated_slots);
   // Only the first slot was provisioned, and that's the one that was just
@@ -2608,7 +2603,7 @@ TEST_P(PartitionAllocTest, PartialPageFreelists) {
   EXPECT_EQ(total_slots - 1, slot_span->num_unprovisioned_slots);
   ptr2 = allocator.root()->Alloc(page_and_a_half_size, type_name);
   EXPECT_TRUE(ptr);
-  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
+  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(),
                                       allocator.root());
   EXPECT_EQ(2u, slot_span->num_allocated_slots);
   // As above, only one slot was provisioned.
@@ -2621,7 +2616,7 @@ TEST_P(PartitionAllocTest, PartialPageFreelists) {
   size_t page_size = SystemPageSize() - ExtraAllocSize(allocator);
   ptr = allocator.root()->Alloc(page_size, type_name);
   EXPECT_TRUE(ptr);
-  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
+  slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(),
                                       allocator.root());
   EXPECT_EQ(1u, slot_span->num_allocated_slots);
   EXPECT_TRUE(slot_span->get_freelist_head());
@@ -2649,8 +2644,8 @@ TEST_P(PartitionAllocTest, MinProvisioningSize) {
                             : 1;
     void* ptr = allocator.root()->Alloc(size, type_name);
     ASSERT_TRUE(ptr);
-    auto* slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
-                                              allocator.root());
+    auto* slot_span = SlotSpan::FromSlotStart(
+        SlotStart::Unchecked(ptr).StripTag(), allocator.root());
     const size_t slot_size = slot_span->bucket->slot_size;
     const size_t span_size =
         slot_span->bucket->num_system_pages_per_slot_span * SystemPageSize();
@@ -2696,20 +2691,20 @@ TEST_P(PartitionAllocTest, SlotSpanRefilling) {
   EXPECT_TRUE(ptr);
   EXPECT_NE(slot_span1, bucket->active_slot_spans_head);
   EXPECT_NE(slot_span2, bucket->active_slot_spans_head);
-  auto* slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
-                                            allocator.root());
+  auto* slot_span = SlotSpan::FromSlotStart(
+      SlotStart::Unchecked(ptr).StripTag(), allocator.root());
   EXPECT_EQ(1u, slot_span->num_allocated_slots);
 
   // Work out a pointer into slot_span2 and free it; and then slot_span1 and
   // free it.
   void* ptr2 = SlotSpan::ToSlotSpanStart(slot_span1, allocator.root())
                    .AsSlotStart()
-                   .Tag()
+                   .LoadTagFromMemory()
                    .ToObject();
   allocator.root()->Free(ptr2);
   ptr2 = SlotSpan::ToSlotSpanStart(slot_span2, allocator.root())
              .AsSlotStart()
-             .Tag()
+             .LoadTagFromMemory()
              .ToObject();
   allocator.root()->Free(ptr2);
 
@@ -2872,8 +2867,8 @@ TEST_P(PartitionAllocTest, FreeCache) {
 
   void* ptr = allocator.root()->Alloc(big_size, type_name);
   EXPECT_TRUE(ptr);
-  auto* slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
-                                            allocator.root());
+  auto* slot_span = SlotSpan::FromSlotStart(
+      SlotStart::Unchecked(ptr).StripTag(), allocator.root());
   EXPECT_EQ(nullptr, bucket->empty_slot_spans_head);
   EXPECT_EQ(1u, slot_span->num_allocated_slots);
   // Lazy commit commits only needed pages.
@@ -2922,9 +2917,9 @@ TEST_P(PartitionAllocTest, LostFreeSlotSpansBug) {
   EXPECT_TRUE(ptr2);
 
   const SlotSpan* slot_span = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(ptr).Untag(), allocator.root());
+      SlotStart::Unchecked(ptr).StripTag(), allocator.root());
   const SlotSpan* slot_span2 = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(ptr2).Untag(), allocator.root());
+      SlotStart::Unchecked(ptr2).StripTag(), allocator.root());
   PartitionBucket* bucket = slot_span->bucket;
 
   EXPECT_EQ(nullptr, bucket->empty_slot_spans_head);
@@ -3074,8 +3069,7 @@ TEST_P(PartitionAllocDeathTest, DISABLED_RepeatedReallocReturnNull) {
 // Check that Arm's memory tagging extension (MTE) is correctly protecting
 // freed pointers. Writes to a free pointer should result in a crash.
 TEST_P(PartitionAllocDeathTest, MTEProtectsFreedPtr) {
-  base::CPU cpu;
-  if (!cpu.has_mte()) {
+  if (!base::CPU::GetInstanceNoAllocation().has_mte()) {
     // This test won't pass on systems without MTE.
     GTEST_SKIP();
   }
@@ -3103,19 +3097,23 @@ TEST_P(PartitionAllocDeathTest, MTEProtectsFreedPtr) {
   allocator.root()->Free(ptr);
 
   // Writing to ptr after free() should crash
+#if PA_BUILDFLAG(IS_APPLE)
+  // XNU terminates the process via a Mach exception rather than SIGSEGV.
+  EXPECT_DEATH(*ptr = kQuarantined, "");
+#else
   EXPECT_EXIT(
       {
         // Should be in synchronous MTE mode for running this test.
         *ptr = kQuarantined;
       },
       testing::KilledBySignal(SIGSEGV), "");
+#endif
 }
 
 // Check that accessing freed memory will not trigger a crash in
 // SuspendTagCheckingScope.
 TEST_P(PartitionAllocDeathTest, SuspendTagCheckingScope) {
-  base::CPU cpu;
-  if (!cpu.has_mte()) {
+  if (!base::CPU::GetInstanceNoAllocation().has_mte()) {
     // This test won't pass on systems without MTE.
     GTEST_SKIP();
   }
@@ -3145,12 +3143,16 @@ TEST_P(PartitionAllocDeathTest, SuspendTagCheckingScope) {
     *ptr = kQuarantined;
   }
   // Check that access after the scope will crash.
+#if PA_BUILDFLAG(IS_APPLE)
+  EXPECT_DEATH(*ptr = kQuarantined, "");
+#else
   EXPECT_EXIT(
       {
         // Should be in synchronous MTE mode for running this test.
         *ptr = kQuarantined;
       },
       testing::KilledBySignal(SIGSEGV), "");
+#endif
 }
 #endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
 
@@ -3267,7 +3269,8 @@ TEST_P(PartitionAllocDeathTest, NumAllocatedSlotsDoubleFree) {
 }
 
 #endif  // !PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT) || \
-        // (PA_BUILDFLAG(HAS_64_BIT_POINTERS) && PA_BUILDFLAG(PA_ARCH_CPU_LITTLE_ENDIAN))
+        // (PA_BUILDFLAG(HAS_64_BIT_POINTERS) &&
+        // PA_BUILDFLAG(PA_ARCH_CPU_LITTLE_ENDIAN))
 
 // Check that guard pages are present where expected.
 TEST_P(PartitionAllocDeathTest, DirectMapGuardPages) {
@@ -3340,10 +3343,9 @@ TEST_P(PartitionAllocDeathTest, FreelistCorruption) {
 // detection.
 #if !PA_BUILDFLAG(USE_PARTITION_COOKIE)
 TEST_P(PartitionAllocDeathTest, OffByOneDetection) {
-  base::CPU cpu;
   const size_t alloc_size = 2 * sizeof(void*);
   char* array = static_cast<char*>(allocator.root()->Alloc(alloc_size));
-  if (cpu.has_mte()) {
+  if (base::CPU::GetInstanceNoAllocation().has_mte()) {
     EXPECT_DEATH(PA_UNSAFE_TODO(array[alloc_size]) = 'A', "");
   } else {
     char previous_value = PA_UNSAFE_TODO(array[alloc_size]);
@@ -3363,11 +3365,10 @@ TEST_P(PartitionAllocDeathTest, OffByOneDetection) {
 }
 
 TEST_P(PartitionAllocDeathTest, OffByOneDetectionWithRealisticData) {
-  base::CPU cpu;
   const size_t alloc_size = 2 * sizeof(void*);
   void** array = static_cast<void**>(allocator.root()->Alloc(alloc_size));
   char valid;
-  if (cpu.has_mte()) {
+  if (base::CPU::GetInstanceNoAllocation().has_mte()) {
     EXPECT_DEATH(PA_UNSAFE_TODO(array[2]) = &valid, "");
   } else {
     void* previous_value = PA_UNSAFE_TODO(array[2]);
@@ -3775,11 +3776,11 @@ TEST_P(PartitionAllocTest, PreferActiveOverEmpty) {
   void* ptr6 = allocator.root()->Alloc(size, type_name);
 
   const SlotSpan* slot_span1 = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(ptr1).Untag(), allocator.root());
+      SlotStart::Unchecked(ptr1).StripTag(), allocator.root());
   const SlotSpan* slot_span2 = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(ptr3).Untag(), allocator.root());
+      SlotStart::Unchecked(ptr3).StripTag(), allocator.root());
   const SlotSpan* slot_span3 = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(ptr6).Untag(), allocator.root());
+      SlotStart::Unchecked(ptr6).StripTag(), allocator.root());
   EXPECT_NE(slot_span1, slot_span2);
   EXPECT_NE(slot_span2, slot_span3);
   PartitionBucket* bucket = slot_span1->bucket;
@@ -3819,7 +3820,7 @@ TEST_P(PartitionAllocTest, PurgeDiscardableSecondPage) {
       SystemPageSize() - ExtraAllocSize(allocator), type_name));
   allocator.root()->Free(ptr2);
   const SlotSpan* slot_span = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(ptr1).Untag(), allocator.root());
+      SlotStart::Unchecked(ptr1).StripTag(), allocator.root());
   EXPECT_EQ(2u, slot_span->num_unprovisioned_slots);
   {
     MockPartitionStatsDumper dumper;
@@ -4063,7 +4064,7 @@ TEST_P(PartitionAllocTest, PurgeDiscardableWithFreeListStraightening) {
   PA_UNSAFE_TODO(ptr1[SystemPageSize() * 2]) = 'A';
   PA_UNSAFE_TODO(ptr1[SystemPageSize() * 3]) = 'A';
   const SlotSpan* slot_span = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(ptr1).Untag(), allocator.root());
+      SlotStart::Unchecked(ptr1).StripTag(), allocator.root());
   allocator.root()->Free(ptr2);
   allocator.root()->Free(ptr4);
   allocator.root()->Free(ptr1);
@@ -4125,9 +4126,8 @@ TEST_P(PartitionAllocTest, PurgeDiscardableWithFreeListStraightening) {
   allocator.root()->Free(ptr3);
   allocator.root()->Free(ptr2);
   allocator.root()->PurgeMemory(PurgeFlags::kDiscardUnusedSystemPages);
-  // The test by default runs in
-  // StraightenLargerSlotSpanFreeListsMode::kOnlyWhenUnprovisioning mode, so the
-  // freelist wasn't modified, and the allocations will happen in LIFO order.
+  // Since no slots were unprovisioned, the freelist wasn't modified, and the
+  // allocations will happen in LIFO order.
   ptr2b = allocator.root()->Alloc(SystemPageSize() - ExtraAllocSize(allocator),
                                   type_name);
   PA_EXPECT_PTR_EQ(ptr2, ptr2b);
@@ -4137,52 +4137,6 @@ TEST_P(PartitionAllocTest, PurgeDiscardableWithFreeListStraightening) {
   ptr1b = allocator.root()->Alloc(SystemPageSize() - ExtraAllocSize(allocator),
                                   type_name);
   PA_EXPECT_PTR_EQ(ptr1, ptr1b);
-  EXPECT_FALSE(slot_span->get_freelist_head());
-
-  // Free objects such that they're in this order on the list:
-  //   head -> ptr2 -> ptr3 -> ptr1
-  // However, ptr4 is still unfreed preventing any unprovisioning.
-  allocator.root()->Free(ptr1);
-  allocator.root()->Free(ptr3);
-  allocator.root()->Free(ptr2);
-  PartitionRoot::SetStraightenLargerSlotSpanFreeListsMode(
-      StraightenLargerSlotSpanFreeListsMode::kAlways);
-  allocator.root()->PurgeMemory(PurgeFlags::kDiscardUnusedSystemPages);
-  // In StraightenLargerSlotSpanFreeListsMode::kAlways mode, the freelist is
-  // ordered from left to right.
-  ptr1b = allocator.root()->Alloc(SystemPageSize() - ExtraAllocSize(allocator),
-                                  type_name);
-  PA_EXPECT_PTR_EQ(ptr1, ptr1b);
-  ptr2b = allocator.root()->Alloc(SystemPageSize() - ExtraAllocSize(allocator),
-                                  type_name);
-  PA_EXPECT_PTR_EQ(ptr2, ptr2b);
-  ptr3b = allocator.root()->Alloc(SystemPageSize() - ExtraAllocSize(allocator),
-                                  type_name);
-  PA_EXPECT_PTR_EQ(ptr3, ptr3b);
-  EXPECT_FALSE(slot_span->get_freelist_head());
-
-  // Free objects such that they're in this order on the list:
-  //   head -> ptr2 -> ptr4 -> ptr1
-  // ptr3 is still unfreed preventing unprovisioning of ptr1 and ptr2, but not
-  // ptr4.
-  allocator.root()->Free(ptr1);
-  allocator.root()->Free(ptr4);
-  allocator.root()->Free(ptr2);
-  PartitionRoot::SetStraightenLargerSlotSpanFreeListsMode(
-      StraightenLargerSlotSpanFreeListsMode::kNever);
-  allocator.root()->PurgeMemory(PurgeFlags::kDiscardUnusedSystemPages);
-  // In StraightenLargerSlotSpanFreeListsMode::kNever mode, unprovisioned
-  // entries willbe removed form the freelist but the list won't be reordered.
-  ptr2b = allocator.root()->Alloc(SystemPageSize() - ExtraAllocSize(allocator),
-                                  type_name);
-  PA_EXPECT_PTR_EQ(ptr2, ptr2b);
-  ptr1b = allocator.root()->Alloc(SystemPageSize() - ExtraAllocSize(allocator),
-                                  type_name);
-  PA_EXPECT_PTR_EQ(ptr1, ptr1b);
-  EXPECT_FALSE(slot_span->get_freelist_head());
-  ptr4b = allocator.root()->Alloc(SystemPageSize() - ExtraAllocSize(allocator),
-                                  type_name);
-  PA_EXPECT_PTR_EQ(ptr4, ptr4b);
   EXPECT_FALSE(slot_span->get_freelist_head());
 
   // Clean up.
@@ -4208,7 +4162,7 @@ TEST_P(PartitionAllocTest, PurgeDiscardableDoubleTruncateFreeList) {
   PA_UNSAFE_TODO(ptr1[SystemPageSize() * 2]) = 'A';
   PA_UNSAFE_TODO(ptr1[SystemPageSize() * 3]) = 'A';
   const SlotSpan* slot_span = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(ptr1).Untag(), allocator.root());
+      SlotStart::Unchecked(ptr1).StripTag(), allocator.root());
   allocator.root()->Free(ptr4);
   allocator.root()->Free(ptr3);
   EXPECT_EQ(0u, slot_span->num_unprovisioned_slots);
@@ -4264,7 +4218,7 @@ TEST_P(PartitionAllocTest, PurgeDiscardableSmallSlotsWithTruncate) {
   allocator.root()->Free(ptr3);
   allocator.root()->Free(ptr4);
   const SlotSpan* slot_span = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(ptr1).Untag(), allocator.root());
+      SlotStart::Unchecked(ptr1).StripTag(), allocator.root());
   EXPECT_EQ(4u, slot_span->num_unprovisioned_slots);
   {
     MockPartitionStatsDumper dumper;
@@ -4586,7 +4540,7 @@ TEST_P(PartitionAllocTest, InPlaceReallocAndPurgeForSingleSlotNormalBuckets) {
     unsigned char* const ptr = alloc.get();
     ASSERT_TRUE(ptr);
     const SlotSpan* slot_span = SlotSpan::FromSlotStart(
-        SlotStart::Unchecked(ptr).Untag(), allocator.root());
+        SlotStart::Unchecked(ptr).StripTag(), allocator.root());
     ASSERT_TRUE(slot_span->CanStoreRawSize());
     ASSERT_FALSE(slot_span->bucket->is_direct_mapped());
     ASSERT_EQ(slot_span, slot_span->bucket->active_slot_spans_head);
@@ -4632,7 +4586,7 @@ TEST_P(PartitionAllocTest, InPlaceReallocAndPurgeForSingleSlotNormalBuckets) {
     unsigned char* const ptr = alloc.get();
     ASSERT_TRUE(ptr);
     const SlotSpan* slot_span = SlotSpan::FromSlotStart(
-        SlotStart::Unchecked(ptr).Untag(), allocator.root());
+        SlotStart::Unchecked(ptr).StripTag(), allocator.root());
     ASSERT_TRUE(slot_span->CanStoreRawSize());
     ASSERT_FALSE(slot_span->bucket->is_direct_mapped());
     ASSERT_EQ(slot_span, slot_span->bucket->active_slot_spans_head);
@@ -4818,7 +4772,7 @@ TEST_P(PartitionAllocTest, SlotSpanRawSizeThreadSafety) {
   ScopedReallocatableBuffer alloc(allocator.root(), min_size);
   ASSERT_TRUE(alloc.get());
   const SlotSpan* slot_span = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(alloc.get()).Untag(), allocator.root());
+      SlotStart::Unchecked(alloc.get()).StripTag(), allocator.root());
   ASSERT_TRUE(slot_span->CanStoreRawSize());
 
   {
@@ -4958,11 +4912,11 @@ TEST_P(PartitionAllocTest, SchedulerLoopQuarantineDisabled) {
   void* ptr = root->Alloc(kTestAllocSize, type_name);
 
   auto* slot_span =
-      SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(), root.get());
+      SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(), root.get());
   root->Free<FreeFlags::kSchedulerLoopQuarantine>(ptr);
 
   // The object should be freed immediately.
-  EXPECT_EQ(SlotStart::Unchecked(ptr).Untag().value(),
+  EXPECT_EQ(SlotStart::Unchecked(ptr).StripTag().value(),
             UntagPtr(slot_span->get_freelist_head()));
 
   root->Free(ptr_to_keep_slot_span);
@@ -4992,13 +4946,13 @@ TEST_P(PartitionAllocTest, IntendedLeak) {
   uint64_t total_intended_leak_bytes = dumper.stats().total_intended_leak_bytes;
 
   auto* slot_span =
-      SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(), root.get());
+      SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(), root.get());
 
   constexpr const uint64_t kTypeId = 0xDEADBEAFu;
   root->Free<FreeFlags::kIntendedLeak>(ptr, FreeTypeIdHint{kTypeId});
 
   // Leaked objects will be never found in the freelist of the `slot_span`.
-  EXPECT_NE(SlotStart::Unchecked(ptr).Untag().value(),
+  EXPECT_NE(SlotStart::Unchecked(ptr).StripTag().value(),
             UntagPtr(slot_span->get_freelist_head()));
 
   // The `ptr` must be zapped.
@@ -5018,7 +4972,7 @@ TEST_P(PartitionAllocTest, IntendedLeak) {
   // Normal objects will be found in the freelist of the `slot_span`.
   // Because of leaked objects, `num_allocated` of the `slot_span` will
   // never be equal to 0, the page will not be decommitted.
-  EXPECT_EQ(SlotStart::Unchecked(ptr_to_keep_slot_span).Untag().value(),
+  EXPECT_EQ(SlotStart::Unchecked(ptr_to_keep_slot_span).StripTag().value(),
             UntagPtr(slot_span->get_freelist_head()));
 }
 
@@ -5035,18 +4989,20 @@ TEST_P(PartitionAllocTest, IntendedLeakWithoutTypeIdHint) {
   PA_UNSAFE_TODO(memset(ptr, kAnyDummyValue, kTestAllocSize));
 
   auto* slot_span =
-      SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(), root.get());
+      SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).StripTag(), root.get());
 
   root->Free<FreeFlags::kIntendedLeak>(ptr);
 
-  EXPECT_NE(SlotStart::Unchecked(ptr).Untag().value(),
+  EXPECT_NE(SlotStart::Unchecked(ptr).StripTag().value(),
             UntagPtr(slot_span->get_freelist_head()));
 
   uint64_t value_after_intended_leaked = *reinterpret_cast<uint64_t*>(ptr);
   EXPECT_EQ(value_after_intended_leaked & internal::kIntendedLeakQuarantineMask,
             internal::kIntendedLeakQuarantineMarker);
-  EXPECT_EQ((value_after_intended_leaked & ~internal::kIntendedLeakQuarantineMask) >> 8u,
-            internal::kIntendedLeakUnknownTypeId);
+  EXPECT_EQ(
+      (value_after_intended_leaked & ~internal::kIntendedLeakQuarantineMask) >>
+          8u,
+      internal::kIntendedLeakUnknownTypeId);
 
   root->Free(ptr_to_keep_slot_span);
 }
@@ -5077,8 +5033,8 @@ TEST_P(PartitionAllocTest, IntendedLeakFromOwningRoot) {
 
   // The retired slot must not be returned to the freelist.
   auto* slot_span = SlotSpan::FromSlotStart(
-      SlotStart::Unchecked(leak_ptr).Untag(), leak_root.get());
-  EXPECT_NE(SlotStart::Unchecked(leak_ptr).Untag().value(),
+      SlotStart::Unchecked(leak_ptr).StripTag(), leak_root.get());
+  EXPECT_NE(SlotStart::Unchecked(leak_ptr).StripTag().value(),
             UntagPtr(slot_span->get_freelist_head()));
 
   // Ordinary root recycles freed slots.
@@ -5098,6 +5054,98 @@ TEST_P(PartitionAllocTest, IntendedLeakFromOwningRoot) {
   normal_root->Free(recycled_ptr);
 }
 
+TEST_P(PartitionAllocTest, ReallocFromIntendedLeakRoot) {
+  PartitionOptions leak_opts = GetCommonPartitionOptions();
+  leak_opts.thread_cache = PartitionOptions::kDisabled;
+  leak_opts.backup_ref_ptr = PartitionOptions::kDisabled;
+  leak_opts.intended_leak = PartitionOptions::kEnabled;
+  std::unique_ptr<PartitionRoot> leak_root =
+      CreateCustomTestRoot(leak_opts, {});
+
+  PartitionOptions normal_opts = GetCommonPartitionOptions();
+  normal_opts.thread_cache = PartitionOptions::kDisabled;
+  normal_opts.backup_ref_ptr = PartitionOptions::kDisabled;
+  normal_opts.intended_leak = PartitionOptions::kDisabled;
+  std::unique_ptr<PartitionRoot> normal_root =
+      CreateCustomTestRoot(normal_opts, {});
+
+  void* normal_ptr = normal_root->Alloc(kTestAllocSize, type_name);
+  EXPECT_EQ(PartitionRoot::GetRootFromAddress(normal_ptr), normal_root.get());
+
+  void* leak_ptr = leak_root->Alloc(kTestAllocSize, type_name);
+  EXPECT_EQ(PartitionRoot::GetRootFromAddress(leak_ptr), leak_root.get());
+
+  // Realloc of an intended-leak pointer on an ordinary root keeps it in the
+  // intended-leak root.
+  void* realloc_hardened =
+      normal_root->Realloc(leak_ptr, kTestAllocSize * 2, type_name);
+  EXPECT_NE(realloc_hardened, nullptr);
+  EXPECT_NE(realloc_hardened, leak_ptr);
+  EXPECT_EQ(PartitionRoot::GetRootFromAddress(realloc_hardened),
+            leak_root.get());
+  // The moved-from slot is intended-leaked too.
+  EXPECT_EQ(*reinterpret_cast<uint64_t*>(tagging::LoadTagFromMemory(leak_ptr)) &
+                internal::kIntendedLeakQuarantineMask,
+            internal::kIntendedLeakQuarantineMarker);
+
+  // Freeing the reallocated slot intended-leaks it.
+  PartitionRoot::FreeInUnknownRoot(realloc_hardened);
+  // Accessing memory after free requires a retag.
+  realloc_hardened = tagging::LoadTagFromMemory(realloc_hardened);
+  uint64_t value_after_leak = *reinterpret_cast<uint64_t*>(realloc_hardened);
+  EXPECT_EQ(value_after_leak & internal::kIntendedLeakQuarantineMask,
+            internal::kIntendedLeakQuarantineMarker);
+  EXPECT_EQ((value_after_leak & ~internal::kIntendedLeakQuarantineMask) >> 8u,
+            internal::kIntendedLeakUnknownTypeId);
+
+  // Realloc of a normal pointer on an ordinary root stays recyclable.
+  void* realloc_normal =
+      normal_root->Realloc(normal_ptr, kTestAllocSize * 2, type_name);
+  EXPECT_NE(realloc_normal, nullptr);
+  EXPECT_EQ(PartitionRoot::GetRootFromAddress(realloc_normal),
+            normal_root.get());
+  PartitionRoot::FreeInUnknownRoot(realloc_normal);
+
+  void* recycled_normal = normal_root->Alloc(kTestAllocSize * 2, type_name);
+  EXPECT_EQ(UntagPtr(recycled_normal), UntagPtr(realloc_normal));
+  normal_root->Free(recycled_normal);
+}
+
+TEST_P(PartitionAllocTest, ReallocDirectMapFromIntendedLeakRoot) {
+  PartitionOptions leak_opts = GetCommonPartitionOptions();
+  leak_opts.thread_cache = PartitionOptions::kDisabled;
+  leak_opts.backup_ref_ptr = PartitionOptions::kDisabled;
+  leak_opts.intended_leak = PartitionOptions::kEnabled;
+  std::unique_ptr<PartitionRoot> leak_root =
+      CreateCustomTestRoot(leak_opts, {});
+
+  PartitionOptions normal_opts = GetCommonPartitionOptions();
+  normal_opts.thread_cache = PartitionOptions::kDisabled;
+  normal_opts.backup_ref_ptr = PartitionOptions::kDisabled;
+  normal_opts.intended_leak = PartitionOptions::kDisabled;
+  std::unique_ptr<PartitionRoot> normal_root =
+      CreateCustomTestRoot(normal_opts, {});
+
+  const size_t kDirectMapSize = BucketIndexLookup::kMaxBucketSize + 1;
+
+  // Shrinking a direct-mapped allocation to a bucketed size moves it.
+  void* shrink_ptr = leak_root->Alloc(kDirectMapSize, type_name);
+  void* shrunk_ptr =
+      normal_root->Realloc(shrink_ptr, kTestAllocSize, type_name);
+  EXPECT_NE(shrunk_ptr, nullptr);
+  EXPECT_EQ(PartitionRoot::GetRootFromAddress(shrunk_ptr), leak_root.get());
+  PartitionRoot::FreeInUnknownRoot(shrunk_ptr);
+
+  // Growing a direct-mapped allocation stays in the root whether or not it
+  // moves.
+  void* grow_ptr = leak_root->Alloc(kDirectMapSize, type_name);
+  void* grown_ptr =
+      normal_root->Realloc(grow_ptr, kDirectMapSize * 4, type_name);
+  EXPECT_NE(grown_ptr, nullptr);
+  EXPECT_EQ(PartitionRoot::GetRootFromAddress(grown_ptr), leak_root.get());
+  PartitionRoot::FreeInUnknownRoot(grown_ptr);
+}
+
 TEST_P(PartitionAllocTest, ZapOnFree) {
   void* ptr = allocator.root()->Alloc(1, type_name);
   EXPECT_TRUE(ptr);
@@ -5105,7 +5153,7 @@ TEST_P(PartitionAllocTest, ZapOnFree) {
   constexpr auto kFlags = FreeFlags::kSchedulerLoopQuarantine;
   allocator.root()->Free<kFlags>(ptr);
   // Accessing memory after free requires a retag.
-  ptr = TagPtr(ptr);
+  ptr = tagging::LoadTagFromMemory(ptr);
   EXPECT_NE('A', *static_cast<unsigned char*>(ptr));
 
   constexpr size_t size = 1024;
@@ -5114,7 +5162,7 @@ TEST_P(PartitionAllocTest, ZapOnFree) {
   PA_UNSAFE_TODO(memset(ptr, 'A', size));
   allocator.root()->Free<kFlags>(ptr);
   // Accessing memory after free requires a retag.
-  ptr = TagPtr(ptr);
+  ptr = tagging::LoadTagFromMemory(ptr);
   EXPECT_NE('A', *static_cast<unsigned char*>(ptr));
   EXPECT_EQ(kFreedByte, *(PA_UNSAFE_TODO(static_cast<unsigned char*>(ptr) +
                                          2 * sizeof(void*))));
@@ -5167,9 +5215,9 @@ TEST_P(PartitionAllocTest, InaccessibleRegionAfterSlotSpans) {
   void* ptr =
       root->Alloc(incomplete_bucket->slot_size - ExtraAllocSize(allocator), "");
   ASSERT_TRUE(ptr);
-  uintptr_t start =
-      SlotSpan::ToSlotSpanStart(SlotSpan::FromAddr(UntagPtr(ptr), root), root)
-          .value();
+  uintptr_t start = SlotSpan::ToSlotSpanStart(
+                        SlotSpan::FromAddr(tagging::StripTag(ptr), root), root)
+                        .value();
   uintptr_t end = start + incomplete_bucket->get_bytes_per_span();
 
   std::string proc_maps;
@@ -5222,9 +5270,9 @@ TEST_P(PartitionAllocTest, FewerMemoryRegions) {
   void* ptr =
       root->Alloc(incomplete_bucket->slot_size - ExtraAllocSize(allocator), "");
   ASSERT_TRUE(ptr);
-  uintptr_t start =
-      SlotSpan::ToSlotSpanStart(SlotSpan::FromAddr(UntagPtr(ptr), root), root)
-          .value();
+  uintptr_t start = SlotSpan::ToSlotSpanStart(
+                        SlotSpan::FromAddr(tagging::StripTag(ptr), root), root)
+                        .value();
   uintptr_t end = start + incomplete_bucket->get_bytes_per_span();
 
   std::string proc_maps;
@@ -5274,7 +5322,7 @@ TEST_P(PartitionAllocTest, ZeroFreedMemory) {
     PA_UNSAFE_TODO(memset(ptr, kByte, size));
     allocator.root()->Free(ptr);
     // Accessing memory after free requires a retag.
-    ptr = TagPtr(ptr);
+    ptr = tagging::LoadTagFromMemory(ptr);
     // Freed memory is always different at its first byte, because of the
     // freelist.
     EXPECT_NE(kByte, *static_cast<unsigned char*>(ptr));
@@ -5396,8 +5444,8 @@ TEST_P(PartitionAllocTest, Alignment) {
     for (int index = 0; index < 3; index++) {
       void* ptr = allocator.root()->Alloc(requested_size);
       allocated_ptrs.push_back(ptr);
-      EXPECT_EQ(0u,
-                SlotStart::Unchecked(ptr).Untag().value() % expected_alignment)
+      EXPECT_EQ(
+          0u, SlotStart::Unchecked(ptr).StripTag().value() % expected_alignment)
           << (index + 1) << "-th allocation of size=" << size;
     }
   }
@@ -5423,7 +5471,7 @@ TEST_P(PartitionAllocTest, FundamentalAlignment) {
     EXPECT_EQ(UntagPtr(ptr2) % fundamental_alignment, 0u);
     EXPECT_EQ(UntagPtr(ptr3) % fundamental_alignment, 0u);
 
-    uintptr_t slot_start = SlotStart::Unchecked(ptr).Untag().value();
+    uintptr_t slot_start = SlotStart::Unchecked(ptr).StripTag().value();
     // The capacity(C) is slot size - ExtraAllocSize(allocator).
     // Since slot size is multiples of kAlignment,
     // C % kAlignment == (slot_size - ExtraAllocSize(allocator)) % kAlignment.
@@ -5854,7 +5902,7 @@ TEST_P(PartitionAllocTest, RefCountBasic) {
   allocator.root()->Free(ptr1);
   // The allocation shouldn't be reclaimed, and its contents should be zapped.
   // Retag ptr1 to get its correct MTE tag.
-  ptr1 = TagPtr(ptr1);
+  ptr1 = tagging::LoadTagFromMemory(ptr1);
   EXPECT_NE(*ptr1, kCookie);
   EXPECT_EQ(*ptr1, kQuarantined);
 
@@ -5868,10 +5916,10 @@ TEST_P(PartitionAllocTest, RefCountBasic) {
   // When the last reference is released, the slot should become reusable.
   // Retag in_slot_metadata because PartitionAlloc retags ptr to enforce
   // quarantine.
-  in_slot_metadata = TagPtr(in_slot_metadata);
+  in_slot_metadata = tagging::LoadTagFromMemory(in_slot_metadata);
   EXPECT_TRUE(in_slot_metadata->ReleaseFromUnprotectedPtr());
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr1));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr1));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
   uint64_t* ptr3 =
       static_cast<uint64_t*>(allocator.root()->Alloc(alloc_size, type_name));
@@ -5940,7 +5988,7 @@ void PartitionAllocTest::RunRefCountReallocSubtest(size_t orig_size,
 
   // PartitionAlloc may retag memory areas on realloc (even if they
   // do not move), so recover the true tag here.
-  in_slot_metadata1 = TagPtr(in_slot_metadata1);
+  in_slot_metadata1 = tagging::LoadTagFromMemory(in_slot_metadata1);
 
   // Re-query in-slot metadata. It may have moved if Realloc changed the slot.
   auto* in_slot_metadata2 =
@@ -5964,7 +6012,7 @@ void PartitionAllocTest::RunRefCountReallocSubtest(size_t orig_size,
     EXPECT_TRUE(in_slot_metadata1->ReleaseFromUnprotectedPtr());
 
     auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-        reinterpret_cast<uintptr_t>(ptr1));
+        tagging::StripTag(ptr1));
     PartitionRoot::FreeAfterBRPQuarantine(slot_info);
   }
 
@@ -6018,12 +6066,12 @@ TEST_P(PartitionAllocTest, ExtraExtrasSize) {
       root_no_extra->AdjustSizeForExtrasAdd(alloc_size) + kExtraExtrasSize);
 
   void* ptr1 = root_with_extra->Alloc(alloc_size, type_name);
-  auto* slot_span1 = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr1).Untag(),
-                                             root_with_extra.get());
+  auto* slot_span1 = SlotSpan::FromSlotStart(
+      SlotStart::Unchecked(ptr1).StripTag(), root_with_extra.get());
 
   void* ptr2 = root_no_extra->Alloc(alloc_size, type_name);
-  auto* slot_span2 = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr2).Untag(),
-                                             root_no_extra.get());
+  auto* slot_span2 = SlotSpan::FromSlotStart(
+      SlotStart::Unchecked(ptr2).StripTag(), root_no_extra.get());
 
   // Verify adding extra consumes more memory.
   EXPECT_NE(slot_span1->bucket->slot_size, slot_span2->bucket->slot_size);
@@ -6045,7 +6093,7 @@ TEST_P(PartitionAllocTest, ExtraExtrasNullfyOffByOneDetection) {
       {});
 
   // `ptr1` can be located at page start hence lacks in-slot style
-  // `InSlotMetadata`. See `InSlotMetadata::From`.
+  // `InSlotMetadata`. See `InSlotMetadataPointer()`.
   int64_t* ptr1 = static_cast<int64_t*>(root_no_extra->Alloc(8));
   int64_t* ptr2 = static_cast<int64_t*>(root_no_extra->Alloc(8));
 
@@ -6149,8 +6197,8 @@ TEST_P(UnretainedDanglingRawPtrTest, UnretainedDanglingPtrShouldReport) {
   EXPECT_EQ(g_unretained_dangling_raw_ptr_detected_count, 1);
   EXPECT_TRUE(in_slot_metadata->ReleaseFromUnprotectedPtr());
 
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
 }
 
@@ -6229,6 +6277,68 @@ TEST_P(PartitionAllocDeathTest, AcquireRefCountOverflow) {
   EXPECT_DEATH(in_slot_metadata->Acquire(), "");
 
   SetRefCountForTesting(in_slot_metadata, 0);
+  allocator.root()->Free(ptr);
+}
+
+// `FreeAfterBRPQuarantine()` must not reclaim a slot that is still allocated.
+TEST_P(PartitionAllocDeathTest, FreeAfterBRPQuarantineOnAllocatedSlot) {
+  if (!UseBRPPool()) {
+    return;
+  }
+
+  void* ptr =
+      allocator.root()->Alloc(64 - ExtraAllocSize(allocator), type_name);
+  ASSERT_TRUE(ptr);
+  auto slot_info = SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
+
+  EXPECT_DEATH(PartitionRoot::FreeAfterBRPQuarantine(slot_info), "");
+
+  allocator.root()->Free(ptr);
+}
+
+// `FreeAfterBRPQuarantine()` must not reclaim a freed slot that a `raw_ptr`
+// still references.
+TEST_P(PartitionAllocDeathTest, FreeAfterBRPQuarantineOnReferencedSlot) {
+  if (!UseBRPPool()) {
+    return;
+  }
+
+  void* ptr =
+      allocator.root()->Alloc(64 - ExtraAllocSize(allocator), type_name);
+  ASSERT_TRUE(ptr);
+  auto* in_slot_metadata =
+      allocator.root()->InSlotMetadataPointerFromObjectForTesting(ptr);
+  auto slot_info = SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
+
+  // The reference keeps the freed slot in BRP quarantine.
+  in_slot_metadata->AcquireFromUnprotectedPtr();
+  allocator.root()->Free(ptr);
+  EXPECT_FALSE(in_slot_metadata->IsAlive());
+
+  EXPECT_DEATH(PartitionRoot::FreeAfterBRPQuarantine(slot_info), "");
+
+  EXPECT_TRUE(in_slot_metadata->ReleaseFromUnprotectedPtr());
+  PartitionRoot::FreeAfterBRPQuarantine(slot_info);
+}
+
+// `SlotAddressAndSize::FromBRPPool()` must reject an address in the first
+// partition page of a super page, which holds metadata and guard pages.
+TEST_P(PartitionAllocDeathTest, SlotAddressAndSizeFromMetadataPage) {
+  if (!UseBRPPool()) {
+    return;
+  }
+
+  void* ptr =
+      allocator.root()->Alloc(64 - ExtraAllocSize(allocator), type_name);
+  ASSERT_TRUE(ptr);
+  const uintptr_t super_page =
+      tagging::StripTag(ptr).value() & kSuperPageBaseMask;
+
+  EXPECT_DEATH(
+      SlotAddressAndSize::FromBRPPool(tagging::UntaggedAddr::FromUntaggedValue(
+          super_page + SystemPageSize())),
+      "");
+
   allocator.root()->Free(ptr);
 }
 #endif  // PA_USE_DEATH_TESTS()
@@ -6320,8 +6430,8 @@ TEST_P(PartitionAllocTest, DanglingPtr) {
   EXPECT_EQ(g_dangling_raw_ptr_detected_count, 1);
   EXPECT_EQ(g_dangling_raw_ptr_released_count, 2);
 
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
 }
 
@@ -6368,8 +6478,8 @@ TEST_P(PartitionAllocTest, DanglingDanglingPtr) {
   EXPECT_EQ(g_dangling_raw_ptr_detected_count, 0);
   EXPECT_EQ(g_dangling_raw_ptr_released_count, 0);
 
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
 }
 
@@ -6407,8 +6517,8 @@ TEST_P(PartitionAllocTest, DanglingMixedReleaseRawPtrFirst) {
   EXPECT_EQ(g_dangling_raw_ptr_detected_count, 1);
   EXPECT_EQ(g_dangling_raw_ptr_released_count, 1);
 
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
 }
 
@@ -6448,8 +6558,8 @@ TEST_P(PartitionAllocTest, DanglingMixedReleaseDanglingPtrFirst) {
   EXPECT_EQ(g_dangling_raw_ptr_detected_count, 1);
   EXPECT_EQ(g_dangling_raw_ptr_released_count, 1);
 
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
 }
 
@@ -6492,8 +6602,8 @@ TEST_P(PartitionAllocTest, DanglingPtrUsedToAcquireNewRawPtr) {
   EXPECT_EQ(g_dangling_raw_ptr_detected_count, 0);
   EXPECT_EQ(g_dangling_raw_ptr_released_count, 0);
 
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
 }
 
@@ -6535,8 +6645,8 @@ TEST_P(PartitionAllocTest, DanglingPtrUsedToAcquireNewRawPtrVariant) {
   EXPECT_EQ(g_dangling_raw_ptr_detected_count, 0);
   EXPECT_EQ(g_dangling_raw_ptr_released_count, 0);
 
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
 }
 
@@ -6575,8 +6685,8 @@ TEST_P(PartitionAllocTest, RawPtrReleasedBeforeFree) {
   EXPECT_EQ(g_dangling_raw_ptr_detected_count, 0);
   EXPECT_EQ(g_dangling_raw_ptr_released_count, 0);
 
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
 }
 
@@ -6636,8 +6746,8 @@ TEST_P(PartitionAllocTest, DanglingPtrReleaseToSchedulerLoopQuarantine) {
   EXPECT_EQ(g_dangling_raw_ptr_detected_count, 1);
   EXPECT_EQ(g_dangling_raw_ptr_released_count, 2);
 
-  auto slot_info = partition_alloc::SlotAddressAndSize::FromBRPPool(
-      reinterpret_cast<uintptr_t>(ptr));
+  auto slot_info =
+      partition_alloc::SlotAddressAndSize::FromBRPPool(tagging::StripTag(ptr));
   PartitionRoot::FreeAfterBRPQuarantine(slot_info);
 
   EXPECT_TRUE(branch.IsQuarantined(ptr));
@@ -6750,7 +6860,7 @@ TEST_P(PartitionAllocTest, ReservationOffset) {
   // For normal buckets_, offset should be kOffsetTagNormalBuckets.
   void* ptr = allocator.root()->Alloc(kTestAllocSize, type_name);
   EXPECT_TRUE(ptr);
-  uintptr_t address = UntagPtr(ptr);
+  UntaggedAddr address = tagging::StripTag(ptr);
   EXPECT_EQ(kOffsetTagNormalBuckets,
             *table.GetOffsetPointerForTesting(address));
   allocator.root()->Free(ptr);
@@ -6760,7 +6870,7 @@ TEST_P(PartitionAllocTest, ReservationOffset) {
   ASSERT_GT(large_size, BucketIndexLookup::kMaxBucketSize);
   ptr = allocator.root()->Alloc(large_size, type_name);
   EXPECT_TRUE(ptr);
-  address = UntagPtr(ptr);
+  address = tagging::StripTag(ptr);
   EXPECT_EQ(0U, *table.GetOffsetPointerForTesting(address));
   EXPECT_EQ(1U, *table.GetOffsetPointerForTesting(address + kSuperPageSize));
   EXPECT_EQ(2U,
@@ -6806,20 +6916,21 @@ TEST_P(PartitionAllocTest, GetReservationStart) {
   ASSERT_GT(large_size, BucketIndexLookup::kMaxBucketSize);
   void* ptr = allocator.root()->Alloc(large_size, type_name);
   EXPECT_TRUE(ptr);
-  uintptr_t slot_start = SlotStart::Unchecked(ptr).Untag().value();
-  uintptr_t reservation_start = slot_start - PartitionPageSize();
+  UntaggedSlotStart slot_start = SlotStart::Unchecked(ptr).StripTag();
+  uintptr_t reservation_start = slot_start.value() - PartitionPageSize();
   EXPECT_EQ(0U, reservation_start & DirectMapAllocationGranularityOffsetMask());
 
   ReservationOffsetTable table = allocator.root()->GetReservationOffsetTable();
 
-  uintptr_t address = UntagPtr(ptr);
-  for (uintptr_t a = address; a < address + large_size; ++a) {
-    uintptr_t address2 =
-        table.GetDirectMapReservationStart(a) + PartitionPageSize();
-    EXPECT_EQ(slot_start, address2);
+  UntaggedAddr address = tagging::StripTag(ptr);
+  for (size_t delta = 0; delta < large_size; ++delta) {
+    uintptr_t address2 = table.GetDirectMapReservationStart(address + delta) +
+                         PartitionPageSize();
+    EXPECT_EQ(slot_start.value(), address2);
   }
 
-  EXPECT_EQ(reservation_start, table.GetDirectMapReservationStart(slot_start));
+  EXPECT_EQ(reservation_start,
+            table.GetDirectMapReservationStart(slot_start.AsUntaggedAddr()));
 
   allocator.root()->Free(ptr);
 }
@@ -6838,9 +6949,9 @@ TEST_P(PartitionAllocTest, DirectMapIsAllocatedFromTopOfPool) {
   void* large_ptr2 = allocator.root()->Alloc(large_size, type_name);
   ASSERT_TRUE(large_ptr2);
 
-  uintptr_t small_address = UntagPtr(small_ptr);
-  uintptr_t large_address = UntagPtr(large_ptr);
-  uintptr_t large_address2 = UntagPtr(large_ptr2);
+  UntaggedAddr small_address = tagging::StripTag(small_ptr);
+  UntaggedAddr large_address = tagging::StripTag(large_ptr);
+  UntaggedAddr large_address2 = tagging::StripTag(large_ptr2);
   auto small_info = PartitionAddressSpace::GetPoolInfo(small_address);
   auto large_info = PartitionAddressSpace::GetPoolInfo(large_address);
   ASSERT_EQ(small_info.handle, large_info.handle);
@@ -6865,8 +6976,8 @@ TEST_P(PartitionAllocTest, CheckReservationType) {
   ReservationOffsetTable table = allocator.root()->GetReservationOffsetTable();
   void* ptr = allocator.root()->Alloc(kTestAllocSize, type_name);
   EXPECT_TRUE(ptr);
-  uintptr_t address = UntagPtr(ptr);
-  uintptr_t address_to_check = address;
+  UntaggedAddr address = tagging::StripTag(ptr);
+  UntaggedAddr address_to_check = address;
   EXPECT_FALSE(table.IsReservationStart(address_to_check));
   EXPECT_TRUE(
       IsManagedByNormalBucketsForTesting(address_to_check, allocator.root()));
@@ -6874,7 +6985,7 @@ TEST_P(PartitionAllocTest, CheckReservationType) {
       IsManagedByDirectMapForTesting(address_to_check, allocator.root()));
   EXPECT_TRUE(IsManagedByNormalBucketsOrDirectMapForTesting(address_to_check,
                                                             allocator.root()));
-  address_to_check = address + kTestAllocSize - 1;
+  address_to_check = address + (kTestAllocSize - 1);
   EXPECT_FALSE(table.IsReservationStart(address_to_check));
   EXPECT_TRUE(
       IsManagedByNormalBucketsForTesting(address_to_check, allocator.root()));
@@ -6882,8 +6993,9 @@ TEST_P(PartitionAllocTest, CheckReservationType) {
       IsManagedByDirectMapForTesting(address_to_check, allocator.root()));
   EXPECT_TRUE(IsManagedByNormalBucketsOrDirectMapForTesting(address_to_check,
                                                             allocator.root()));
-  address_to_check =
-      partition_alloc::internal::base::bits::AlignDown(address, kSuperPageSize);
+  address_to_check = UntaggedAddr::FromUntaggedValue(
+      partition_alloc::internal::base::bits::AlignDown(address.value(),
+                                                       kSuperPageSize));
   EXPECT_TRUE(table.IsReservationStart(address_to_check));
   EXPECT_TRUE(
       IsManagedByNormalBucketsForTesting(address_to_check, allocator.root()));
@@ -6893,8 +7005,9 @@ TEST_P(PartitionAllocTest, CheckReservationType) {
                                                             allocator.root()));
   allocator.root()->Free(ptr);
   // Freeing keeps a normal-bucket super page in memory.
-  address_to_check =
-      partition_alloc::internal::base::bits::AlignDown(address, kSuperPageSize);
+  address_to_check = UntaggedAddr::FromUntaggedValue(
+      partition_alloc::internal::base::bits::AlignDown(address.value(),
+                                                       kSuperPageSize));
   EXPECT_TRUE(table.IsReservationStart(address_to_check));
   EXPECT_TRUE(
       IsManagedByNormalBucketsForTesting(address_to_check, allocator.root()));
@@ -6907,7 +7020,7 @@ TEST_P(PartitionAllocTest, CheckReservationType) {
   ASSERT_GT(large_size, BucketIndexLookup::kMaxBucketSize);
   ptr = allocator.root()->Alloc(large_size, type_name);
   EXPECT_TRUE(ptr);
-  address = UntagPtr(ptr);
+  address = tagging::StripTag(ptr);
   address_to_check = address;
   EXPECT_FALSE(table.IsReservationStart(address_to_check));
   EXPECT_FALSE(
@@ -6916,8 +7029,9 @@ TEST_P(PartitionAllocTest, CheckReservationType) {
       IsManagedByDirectMapForTesting(address_to_check, allocator.root()));
   EXPECT_TRUE(IsManagedByNormalBucketsOrDirectMapForTesting(address_to_check,
                                                             allocator.root()));
-  address_to_check =
-      partition_alloc::internal::base::bits::AlignUp(address, kSuperPageSize);
+  address_to_check = UntaggedAddr::FromUntaggedValue(
+      partition_alloc::internal::base::bits::AlignUp(address.value(),
+                                                     kSuperPageSize));
   EXPECT_FALSE(table.IsReservationStart(address_to_check));
   EXPECT_FALSE(
       IsManagedByNormalBucketsForTesting(address_to_check, allocator.root()));
@@ -6925,7 +7039,7 @@ TEST_P(PartitionAllocTest, CheckReservationType) {
       IsManagedByDirectMapForTesting(address_to_check, allocator.root()));
   EXPECT_TRUE(IsManagedByNormalBucketsOrDirectMapForTesting(address_to_check,
                                                             allocator.root()));
-  address_to_check = address + large_size - 1;
+  address_to_check = address + (large_size - 1);
   EXPECT_FALSE(table.IsReservationStart(address_to_check));
   EXPECT_FALSE(
       IsManagedByNormalBucketsForTesting(address_to_check, allocator.root()));
@@ -6933,8 +7047,9 @@ TEST_P(PartitionAllocTest, CheckReservationType) {
       IsManagedByDirectMapForTesting(address_to_check, allocator.root()));
   EXPECT_TRUE(IsManagedByNormalBucketsOrDirectMapForTesting(address_to_check,
                                                             allocator.root()));
-  address_to_check =
-      partition_alloc::internal::base::bits::AlignDown(address, kSuperPageSize);
+  address_to_check = UntaggedAddr::FromUntaggedValue(
+      partition_alloc::internal::base::bits::AlignDown(address.value(),
+                                                       kSuperPageSize));
   EXPECT_TRUE(table.IsReservationStart(address_to_check));
   EXPECT_FALSE(
       IsManagedByNormalBucketsForTesting(address_to_check, allocator.root()));
@@ -6944,8 +7059,9 @@ TEST_P(PartitionAllocTest, CheckReservationType) {
                                                             allocator.root()));
   allocator.root()->Free(ptr);
   // Freeing releases direct-map super pages.
-  address_to_check =
-      partition_alloc::internal::base::bits::AlignDown(address, kSuperPageSize);
+  address_to_check = UntaggedAddr::FromUntaggedValue(
+      partition_alloc::internal::base::bits::AlignDown(address.value(),
+                                                       kSuperPageSize));
 
   EXPECT_FALSE(
       IsManagedByNormalBucketsForTesting(address_to_check, allocator.root()));
@@ -6982,14 +7098,14 @@ TEST_P(PartitionAllocTest, IsAlwaysDirectMapped) {
 
     void* ptr = allocator.root()->Alloc(size, type_name);
     ASSERT_TRUE(ptr);
-    EXPECT_TRUE(
-        IsManagedByDirectMapForTesting(UntagPtr(ptr), allocator.root()));
+    EXPECT_TRUE(IsManagedByDirectMapForTesting(tagging::StripTag(ptr),
+                                               allocator.root()));
     allocator.root()->Free(ptr);
 
     ptr = allocator.root()->AlignedAlloc(64, size);
     ASSERT_TRUE(ptr);
-    EXPECT_TRUE(
-        IsManagedByDirectMapForTesting(UntagPtr(ptr), allocator.root()));
+    EXPECT_TRUE(IsManagedByDirectMapForTesting(tagging::StripTag(ptr),
+                                               allocator.root()));
     allocator.root()->Free(ptr);
   }
 }
@@ -7638,8 +7754,8 @@ TEST_P(PartitionAllocTest, SortFreelist) {
     allocator.root()->Free(ptr);
     // Free()-ing memory destroys order.  Not looking at the head of the active
     // list, as it is not necessarily the one from which |ptr| came from.
-    auto* slot_span = SlotSpan::FromSlotStart(SlotStart::Unchecked(ptr).Untag(),
-                                              allocator.root());
+    auto* slot_span = SlotSpan::FromSlotStart(
+        SlotStart::Unchecked(ptr).StripTag(), allocator.root());
     EXPECT_FALSE(slot_span->freelist_is_sorted());
   }
 
@@ -8019,10 +8135,10 @@ TEST_P(PartitionAllocTest, MultipleThreadCachePerThread) {
   size_t bucket_index =
       SizeToIndex(kTestAllocSize + kExtraAllocSizeWithoutMetadata);
   size_t pos1, pos2;
-  EXPECT_TRUE(tcache1->IsInFreelist(SlotStart::Unchecked(ptr1).Untag(),
+  EXPECT_TRUE(tcache1->IsInFreelist(SlotStart::Unchecked(ptr1).StripTag(),
                                     bucket_index, pos1));
   EXPECT_EQ(pos1, 0u);
-  EXPECT_TRUE(tcache2->IsInFreelist(SlotStart::Unchecked(ptr2).Untag(),
+  EXPECT_TRUE(tcache2->IsInFreelist(SlotStart::Unchecked(ptr2).StripTag(),
                                     bucket_index, pos2));
   EXPECT_EQ(pos2, 0u);
 }
@@ -8180,6 +8296,152 @@ TEST_P(PartitionAllocTest, GetRootFromAddressDirectMap) {
   allocator.root()->Free(normal);
 }
 
+#if PA_BUILDFLAG(DCHECKS_ARE_ON)
+// Guards against reintroducing memory tag loads (`LoadTagFromMemory()` / `LDG`)
+// on the allocation, deallocation, in-place realloc, and scheduler-loop
+// quarantine paths.
+TEST_P(PartitionAllocTest, ZeroTagLoadsOnAllocFreeQuarantineAndRealloc) {
+  PartitionRoot* root = allocator.root();
+
+  // 1. Cold normal-bucket allocation (provisions a new slot span) + Free +
+  //    warm freelist allocation + in-place Realloc.
+  tagging::ResetTagLoadCountForTesting();
+  void* first = root->Alloc(64, type_name);
+  void* second = root->Alloc(64, type_name);
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+
+  root->Free(second);
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+
+  second = root->Alloc(64, type_name);
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+
+  second = root->Realloc(second, 48, type_name);
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+
+  // 2. Direct-mapped allocation + in-place Realloc + Free.
+  constexpr size_t kDirectSize = kMinDirectMappedDownsize + 64u;
+  void* direct = root->Alloc(kDirectSize, type_name);
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+  direct = root->Realloc(direct, kDirectSize - 16u, type_name);
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+  root->Free(direct);
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+
+  // 3. SchedulerLoopQuarantine: quarantine enough slots (> kQueueSize == 16)
+  //    to exercise both `Quarantine()` and batched `Purge()`.
+  std::array<void*, 24> quarantined{};
+  for (void*& slot : quarantined) {
+    slot = root->Alloc(64, type_name);
+  }
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+
+  for (void* slot : quarantined) {
+    root->Free<FreeFlags::kSchedulerLoopQuarantine>(slot);
+  }
+  root->scheduler_loop_quarantine_.Purge();
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+
+  // 4. Positive control: `InSlotMetadataPointerLoadingTag()` on a
+  //    non-page-aligned BRP slot must increment the `LoadTagFromMemory()`
+  //    counter.
+  void* third = root->Alloc(64, type_name);
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+#if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
+  if (root->brp_enabled()) {
+    void* non_page_aligned = (SlotStart::Unchecked(first).StripTag().value() &
+                              SystemPageOffsetMask()) != 0
+                                 ? first
+                                 : third;
+    ASSERT_NE(0u, SlotStart::Unchecked(non_page_aligned).StripTag().value() &
+                      SystemPageOffsetMask());
+    const size_t slot_size = root->GetSlotSizeForTesting(non_page_aligned);
+    std::ignore = internal::InSlotMetadataPointerLoadingTag(
+        SlotStart::Unchecked(non_page_aligned).StripTag(), slot_size);
+    EXPECT_EQ(1u, tagging::GetTagLoadCountForTesting());
+  }
+#endif
+
+  tagging::ResetTagLoadCountForTesting();
+  root->Free(third);
+  root->Free(second);
+  root->Free(first);
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+}
+#endif  // PA_BUILDFLAG(DCHECKS_ARE_ON)
+#if PA_BUILDFLAG(HAS_MEMORY_TAGGING) && PA_USE_DEATH_TESTS()
+// Verifies that `Free()` checks the caller's pointer tag against tag RAM before
+// `STG` overwrites the slot's tag — both on system-page-aligned slots (whose
+// `InSlotMetadata` lives in the untagged out-of-line `InSlotMetadataTable`) and
+// on non-page-aligned slots.
+TEST_P(PartitionAllocDeathTest, FreeChecksCallerTagOnReallocatedSlot) {
+  PartitionOptions opts = GetCommonPartitionOptions();
+#if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
+  opts.backup_ref_ptr = PartitionOptions::kEnabled;
+#endif
+  opts.memory_tagging = {
+      .enabled = PartitionOptions::kEnabled,
+  };
+  // Disable partition cookies so `PartitionCookieCheckValue()` does not
+  // dereference the slot before `RetagSlotIfNeeded()` in DCHECK builds.
+  opts.use_cookie_if_supported = PartitionOptions::kDisabled;
+  std::unique_ptr<PartitionRoot> root =
+      CreateCustomTestRoot(opts, {.set_bucket_distribution = true});
+  if (!root->IsMemoryTaggingEnabled()) {
+    GTEST_SKIP();
+  }
+
+  const auto original_mode = internal::GetMemoryTaggingModeForCurrentThread();
+  if (original_mode != TagViolationReportingMode::kSynchronous) {
+    ChangeMemoryTaggingModeForCurrentThread(
+        TagViolationReportingMode::kSynchronous);
+  }
+
+  void* page_aligned = nullptr;
+  void* non_page_aligned = nullptr;
+  std::vector<void*> held;
+  const size_t max_attempts = SystemPageSize() / 64 + 4;
+  for (size_t i = 0; i < max_attempts && (!page_aligned || !non_page_aligned);
+       ++i) {
+    void* ptr = root->Alloc(64, type_name);
+    const uintptr_t slot_addr = SlotStart::Unchecked(ptr).StripTag().value();
+    if ((slot_addr & SystemPageOffsetMask()) == 0 && !page_aligned) {
+      page_aligned = ptr;
+    } else if ((slot_addr & SystemPageOffsetMask()) != 0 && !non_page_aligned) {
+      non_page_aligned = ptr;
+    } else {
+      held.push_back(ptr);
+    }
+  }
+  ASSERT_NE(nullptr, page_aligned);
+  ASSERT_NE(nullptr, non_page_aligned);
+
+  // 1. Page-aligned slot (out-of-line `InSlotMetadataTable`): relies on the
+  //    probe-load in `RetagSlotIfNeeded()` to fault before `STG`. Keep
+  //    `non_page_aligned` allocated so the slot span stays non-empty and LIFO.
+  root->Free(page_aligned);
+  void* live_page_aligned = root->Alloc(64, type_name);
+  ASSERT_EQ(UntagPtr(page_aligned), UntagPtr(live_page_aligned));
+  ASSERT_NE(tagging::ExtractTag(page_aligned),
+            tagging::ExtractTag(live_page_aligned));
+  EXPECT_DEATH(root->Free(page_aligned), "");
+
+  // 2. Non-page-aligned slot (in-slot `InSlotMetadata`).
+  root->Free(non_page_aligned);
+  void* live_non_page_aligned = root->Alloc(64, type_name);
+  ASSERT_EQ(UntagPtr(non_page_aligned), UntagPtr(live_non_page_aligned));
+  ASSERT_NE(tagging::ExtractTag(non_page_aligned),
+            tagging::ExtractTag(live_non_page_aligned));
+  EXPECT_DEATH(root->Free(non_page_aligned), "");
+
+  root->Free(live_non_page_aligned);
+  root->Free(live_page_aligned);
+  for (void* ptr : held) {
+    root->Free(ptr);
+  }
+  ChangeMemoryTaggingModeForCurrentThread(original_mode);
+}
+#endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING) && PA_USE_DEATH_TESTS()
 }  // namespace partition_alloc::internal
 
 #endif  // !PA_BUILDFLAG(MEMORY_TOOL_REPLACES_ALLOCATOR)

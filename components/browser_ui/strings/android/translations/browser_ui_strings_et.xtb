@@ -31,6 +31,7 @@
 <translation id="1321110954513621549">Lubatud • Ligikaudne</translation>
 <translation id="1323433172918577554">Kuva rohkem</translation>
 <translation id="1333965224356556482">Ära luba saitidel minu asukohta näha</translation>
+<translation id="1352358548984352201">Otsingu täiustamiseks lisage kontekstina vahelehti, pilte ja muud.</translation>
 <translation id="1369915414381695676"><ph name="SITE_NAME" /> on lisatud</translation>
 <translation id="1371239764779356792">Saidil teie seadmesse andmete salvestamise lubamine</translation>
 <translation id="1383876407941801731">Otsi</translation>
@@ -87,6 +88,7 @@
 <translation id="1848033246551405023">Sans Serifi font</translation>
 <translation id="1861244985839668297">Kui see on sisse lülitatud, võivad saidid küsida luba HID-seadmete kasutamiseks. Kui see on välja lülitatud, ei saa saidid HID-seadmeid kasutada.</translation>
 <translation id="1861262398884155592">See kaust on tühi</translation>
+<translation id="1871213582159462941">Küsige lehe või foto kohta</translation>
 <translation id="1881806992065048905">Uue vahelehe välimuse alumine leht</translation>
 <translation id="1887786770086287077">Juurdepääs asukohale on selle seadme puhul välja lülitatud. Lülitage see sisse <ph name="BEGIN_LINK" />Androidi seadetes<ph name="END_LINK" />.</translation>
 <translation id="1906181697255754968">Saidid pääsevad teie seadmes olevatele failidele ja kaustadele tavaliselt juurde teatud funktsioonide jaoks, näiteks teie töö automaatseks salvestamiseks</translation>
@@ -238,7 +240,6 @@
 <translation id="3360338140203645771">Kas kustutada salvestatud suumitasemed?</translation>
 <translation id="3362437373201486687">Bluetooth-seadmete otsimine</translation>
 <translation id="3368138297038111198">Akna jagamine</translation>
-<translation id="3376322973772560482">{LOADED_COUNT,plural, =1{Vähese mälu tõttu kuvatakse üks üksus {TOTAL_COUNT}-st.}other{Vähese mälu tõttu kuvatakse # üksust {TOTAL_COUNT}-st.}}</translation>
 <translation id="3386292677130313581">Küsi enne saitidele minu asukoha avaldamist (soovitatav)</translation>
 <translation id="3403537308306431953"><ph name="ZOOM_LEVEL" />%%</translation>
 <translation id="344449859752187052">Kolmanda osapoole küpsisefailid on blokeeritud</translation>

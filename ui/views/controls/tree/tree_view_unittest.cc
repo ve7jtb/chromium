@@ -4,7 +4,6 @@
 
 #include "ui/views/controls/tree/tree_view.h"
 
-#include <numeric>
 #include <set>
 #include <string>
 #include <utility>
@@ -152,8 +151,6 @@ class TreeViewTest : public ViewsTestBase {
   UniqueWidgetPtr widget_;
 
  private:
-  std::string InternalNodeAsString(TreeView::InternalNode* node);
-
   TreeModelNode* GetNodeByTitleImpl(TreeModelNode* node,
                                     const std::u16string& title);
 
@@ -204,7 +201,7 @@ TreeModelNode* TreeViewTest::Add(TreeModelNode* parent,
 }
 
 std::string TreeViewTest::TreeViewContentsAsString() {
-  return InternalNodeAsString(&tree()->root_);
+  return tree()->GetContentsAsStringForTesting();
 }
 
 bool TreeViewTest::FiredAccessibilityEvent(
@@ -282,7 +279,8 @@ std::string TreeViewTest::GetEditingNodeTitle() {
 }
 
 AXVirtualView* TreeViewTest::GetRootAccessibilityView() const {
-  return tree()->root_.accessibility_view();
+  const auto& children = tree()->GetViewAccessibility().virtual_children();
+  return children.empty() ? nullptr : children.front().get();
 }
 
 ViewAXPlatformNodeDelegate* TreeViewTest::GetTreeAccessibilityView() const {
@@ -367,20 +365,6 @@ TreeModelNode* TreeViewTest::GetNodeByTitleImpl(TreeModelNode* node,
     }
   }
   return nullptr;
-}
-
-std::string TreeViewTest::InternalNodeAsString(TreeView::InternalNode* node) {
-  std::string result = base::UTF16ToASCII(node->model_node()->GetTitle());
-  if (node->is_expanded() && !node->children().empty()) {
-    result += std::accumulate(
-                  node->children().cbegin() + 1, node->children().cend(),
-                  " [" + InternalNodeAsString(node->children().front().get()),
-                  [this](const std::string& str, const auto& child) {
-                    return str + " " + InternalNodeAsString(child.get());
-                  }) +
-              "]";
-  }
-  return result;
 }
 
 // Verify properties are accessible via metadata.
@@ -686,7 +670,7 @@ TEST_F(TreeViewTest, TreeNodesRemoved) {
   data = GetAccessibilityViewByName("b1")->GetData();
   EXPECT_TRUE(data.HasState(ax::mojom::State::kInvisible));
   ClearAccessibilityEvents();
-  model_.Remove(GetNodeByTitle("b1")->parent(), GetNodeByTitle("b1"));
+  model_.Remove(GetNodeByTitle("b1"));
   EXPECT_EQ("root [a b c]", TreeViewContentsAsString());
   EXPECT_EQ("root [a b c]", TreeViewAccessibilityContentsAsString());
   EXPECT_EQ("root", GetSelectedNodeTitle());
@@ -699,7 +683,7 @@ TEST_F(TreeViewTest, TreeNodesRemoved) {
   root_children_set_size = 2;
   c_pos_in_set = 2;
   ClearAccessibilityEvents();
-  model_.Remove(GetNodeByTitle("b")->parent(), GetNodeByTitle("b"));
+  model_.Remove(GetNodeByTitle("b"));
   EXPECT_EQ("root [a c]", TreeViewContentsAsString());
   EXPECT_EQ("root [a c]", TreeViewAccessibilityContentsAsString());
   EXPECT_EQ("root", GetSelectedNodeTitle());
@@ -733,7 +717,7 @@ TEST_F(TreeViewTest, TreeNodesRemoved) {
 
   // Remove 'c11', shouldn't visually change anything.
   ClearAccessibilityEvents();
-  model_.Remove(GetNodeByTitle("c11")->parent(), GetNodeByTitle("c11"));
+  model_.Remove(GetNodeByTitle("c11"));
   EXPECT_EQ("root [a c]", TreeViewContentsAsString());
   EXPECT_EQ("root [a c]", TreeViewAccessibilityContentsAsString());
   EXPECT_EQ("root", GetSelectedNodeTitle());
@@ -765,7 +749,7 @@ TEST_F(TreeViewTest, TreeNodesRemoved) {
   EXPECT_EQ("c1", GetSelectedNodeTitle());
   EXPECT_EQ("c1", GetSelectedAccessibilityViewName());
   ClearAccessibilityEvents();
-  model_.Remove(GetNodeByTitle("c")->parent(), GetNodeByTitle("c"));
+  model_.Remove(GetNodeByTitle("c"));
   EXPECT_EQ("root [a]", TreeViewContentsAsString());
   EXPECT_EQ("root [a]", TreeViewAccessibilityContentsAsString());
   EXPECT_EQ("a", GetSelectedNodeTitle());
@@ -789,7 +773,7 @@ TEST_F(TreeViewTest, TreeNodesRemoved) {
   Add(GetNodeByTitle("a"), 1, "c2");
   Add(GetNodeByTitle("a"), 2, "c3");
   tree()->SetSelectedNode(GetNodeByTitle("c2"));
-  model_.Remove(GetNodeByTitle("c2")->parent(), GetNodeByTitle("c2"));
+  model_.Remove(GetNodeByTitle("c2"));
   EXPECT_EQ("root [a [c1 c3]]", TreeViewContentsAsString());
   EXPECT_EQ("root [a [c1 c3]]", TreeViewAccessibilityContentsAsString());
   EXPECT_EQ("c3", GetSelectedNodeTitle());
@@ -798,7 +782,7 @@ TEST_F(TreeViewTest, TreeNodesRemoved) {
 
   // Now delete 'c3' and then 'c1' should be selected.
   ClearAccessibilityEvents();
-  model_.Remove(GetNodeByTitle("c3")->parent(), GetNodeByTitle("c3"));
+  model_.Remove(GetNodeByTitle("c3"));
   EXPECT_EQ("root [a [c1]]", TreeViewContentsAsString());
   EXPECT_EQ("root [a [c1]]", TreeViewAccessibilityContentsAsString());
   EXPECT_EQ("c1", GetSelectedNodeTitle());
@@ -819,7 +803,7 @@ TEST_F(TreeViewTest, TreeNodesRemoved) {
 
   // Finally delete 'c1' and then 'a' should be selected.
   ClearAccessibilityEvents();
-  model_.Remove(GetNodeByTitle("c1")->parent(), GetNodeByTitle("c1"));
+  model_.Remove(GetNodeByTitle("c1"));
   EXPECT_EQ("root [a]", TreeViewContentsAsString());
   EXPECT_EQ("root [a]", TreeViewAccessibilityContentsAsString());
   EXPECT_EQ("a", GetSelectedNodeTitle());
@@ -843,7 +827,7 @@ TEST_F(TreeViewTest, TreeNodesRemoved) {
   Add(GetNodeByTitle("root"), 1, "b");
   Add(GetNodeByTitle("root"), 2, "c");
   tree()->SetSelectedNode(GetNodeByTitle("b"));
-  model_.Remove(GetNodeByTitle("b")->parent(), GetNodeByTitle("b"));
+  model_.Remove(GetNodeByTitle("b"));
   EXPECT_EQ("root [a c]", TreeViewContentsAsString());
   EXPECT_EQ("root [a c]", TreeViewAccessibilityContentsAsString());
   EXPECT_EQ("c", GetSelectedNodeTitle());
@@ -874,8 +858,8 @@ TEST_F(TreeViewTest, RemovingLastNodeNotifiesSelectionChanged) {
   tree()->SetModel(&model_);
 
   // Remove all but one node.
-  model_.Remove(GetNodeByTitle("b")->parent(), GetNodeByTitle("b"));
-  model_.Remove(GetNodeByTitle("c")->parent(), GetNodeByTitle("c"));
+  model_.Remove(GetNodeByTitle("b"));
+  model_.Remove(GetNodeByTitle("c"));
   tree()->SetSelectedNode(GetNodeByTitle("a"));
   EXPECT_EQ("root [a]", TreeViewContentsAsString());
   EXPECT_EQ("root [a]", TreeViewAccessibilityContentsAsString());
@@ -883,7 +867,7 @@ TEST_F(TreeViewTest, RemovingLastNodeNotifiesSelectionChanged) {
   const int prior_call_count = controller.selection_change_count();
   // Remove the final node and expect
   // |TestController::OnTreeViewSelectionChanged| to be called.
-  model_.Remove(GetNodeByTitle("a")->parent(), GetNodeByTitle("a"));
+  model_.Remove(GetNodeByTitle("a"));
   EXPECT_EQ(prior_call_count + 1, controller.selection_change_count());
 }
 

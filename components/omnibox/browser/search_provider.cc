@@ -487,7 +487,7 @@ void SearchProvider::OnURLLoadComplete(
         }
         smart_compose_inline_hint_ = results->smart_compose_inline_hint;
         SortResults(is_keyword, results);
-        PrefetchImages(results);
+        PrefetchImages(is_keyword, results);
       }
     }
   }
@@ -1004,7 +1004,10 @@ void SearchProvider::ConvertResultsToAutocompleteMatches() {
         /*navigational_intent=*/omnibox::NAV_INTENT_NONE, verbatim_relevance,
         relevance_from_server,
         /*input_text=*/trimmed_verbatim);
-    if (omnibox::IsComposebox(input_.current_page_classification())) {
+    // The sparkle shows that the query goes to AI Mode, so queries that go to
+    // the Search results page keep the plain loupe.
+    if (omnibox::IsComposebox(input_.current_page_classification()) &&
+        input_.input_state().will_fulfill_in_aim) {
       omnibox::SuggestTemplateInfo suggest_template;
       suggest_template.set_type_icon(
           omnibox::SuggestTemplateInfo_IconType_SEARCH_LOOP_WITH_SPARKLE);
@@ -1478,7 +1481,9 @@ AutocompleteMatch SearchProvider::NavigationToMatch(
   for (const int subtype : navigation.subtypes()) {
     match.subtypes.insert(SuggestSubtypeForNumber(subtype));
   }
-  BaseSearchProvider::SetDeletionURL(navigation.deletion_url(), &match);
+  BaseSearchProvider::SetDeletionURL(navigation.deletion_url(),
+                                     GetTemplateURL(navigation.from_keyword()),
+                                     &match);
   // First look for the user's input inside the formatted url as it would be
   // without trimming the scheme, so we can find matches at the beginning of the
   // scheme.
@@ -1559,8 +1564,15 @@ void SearchProvider::UpdateDone() {
           !default_loader_ && !keyword_loader_;
 }
 
+void SearchProvider::PrefetchImages(bool is_keyword,
+                                    SearchSuggestionParser::Results* results) {
+  const TemplateURL* template_url = GetTemplateURL(is_keyword);
+  if (!template_url) {
+    return;
+  }
+  const SearchTermsData& search_terms_data =
+      client()->GetTemplateURLService()->search_terms_data();
 
-void SearchProvider::PrefetchImages(SearchSuggestionParser::Results* results) {
   // The server sends back as many as 20 suggestions that may have
   // images but only a few of these will end up getting shown.  Limit the images
   // prefetched to those for most relevant results that will get shown.  This
@@ -1571,13 +1583,14 @@ void SearchProvider::PrefetchImages(SearchSuggestionParser::Results* results) {
   size_t prefetch_limit = AutocompleteResult::GetDynamicMaxMatches();
   for (size_t i = 0; i < prefetch_limit && i < results->suggest_results.size();
        ++i) {
-    auto suggestion = results->suggest_results[i];
+    const auto& suggestion = results->suggest_results[i];
 
     GURL entity_image_url =
         GURL(suggestion.suggest_template_info()
                  ? suggestion.suggest_template_info()->image().url()
                  : "");
-    if (entity_image_url.is_valid()) {
+    if (CanFetchSuggestionImage(entity_image_url, *template_url,
+                                search_terms_data)) {
       prefetch_image_urls.push_back(std::move(entity_image_url));
     }
   }

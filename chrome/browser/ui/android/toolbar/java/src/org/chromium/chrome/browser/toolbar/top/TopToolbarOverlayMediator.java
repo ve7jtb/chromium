@@ -86,6 +86,7 @@ public class TopToolbarOverlayMediator implements ThemeColorObserver {
     private final BrowserControlsStateProvider.Observer mBrowserControlsObserver;
 
     private final ProgressBarObserver mProgressBarObserver;
+    private final @Nullable ToolbarProgressBar mProgressBar;
 
     private final ToolbarThemeColorProvider mToolbarThemeColorProvider;
 
@@ -299,7 +300,6 @@ public class TopToolbarOverlayMediator implements ThemeColorObserver {
                     public void onAndroidControlsVisibilityChanged(int visibility) {
                         mIsBrowserControlsAndroidViewVisible = visibility == View.VISIBLE;
                         updateShadowState();
-                        updateVisibility();
                     }
 
                     @Override
@@ -358,8 +358,9 @@ public class TopToolbarOverlayMediator implements ThemeColorObserver {
                         updateProgress();
                     }
                 };
-        if (progressBar != null) {
-            progressBar.addObserver(mProgressBarObserver);
+        mProgressBar = progressBar;
+        if (mProgressBar != null) {
+            mProgressBar.addObserver(mProgressBarObserver);
         }
 
         mToolbarThemeColorProvider.addThemeColorObserver(this);
@@ -588,17 +589,18 @@ public class TopToolbarOverlayMediator implements ThemeColorObserver {
         mLayoutStateProvider.removeObserver(mSceneChangeObserver);
         mBrowserControlsVisibilityManager.removeObserver(mBrowserControlsObserver);
         mCaptureResourceIdSupplier.removeObserver(mOnCaptureResourceIdSupplierChange);
+        if (mProgressBar != null) {
+            mProgressBar.removeObserver(mProgressBarObserver);
+        }
+        mProgressBarAnimation.setTimeListener(null);
+        mProgressBarAnimation.cancel();
     }
 
     /** Update the visibility of the overlay. */
     private void updateVisibility() {
         Tab tab = mTabSupplier.get();
         if (mSuppressToolbarSceneLayerSupplier.get()
-                || (tab != null && tab.isNativePage() && tab.isDisplayingBackForwardAnimation())
-                || (tab != null
-                        && tab.isTrustedWebActivity()
-                        && ChromeFeatureList.sBrowserControlsHidingToken.isEnabled()
-                        && mBrowserControlsVisibilityManager.hasHidingTokens())) {
+                || (tab != null && tab.isNativePage() && tab.isDisplayingBackForwardAnimation())) {
             // TODO(crbug.com/365818512): Add a screenshot capture test to cover this case.
             mModel.set(TopToolbarOverlayProperties.VISIBLE, false);
         } else if (mIsVisibilityManuallyControlled) {
@@ -765,5 +767,9 @@ public class TopToolbarOverlayMediator implements ThemeColorObserver {
     static void setUrlBarColorForTesting(@Nullable Integer color) {
         sUrlBarColorForTesting = color;
         ResettersForTesting.register(() -> sUrlBarColorForTesting = null);
+    }
+
+    TimeAnimator getProgressBarAnimationForTesting() {
+        return mProgressBarAnimation;
     }
 }

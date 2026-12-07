@@ -417,10 +417,10 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
         // Temporarily allowing disk access. TODO: Fix. See http://b/5518024
         StrictMode.ThreadPolicy oldPolicy = StrictMode.allowThreadDiskWrites();
         try {
-            // Clear out any in-flight migration.
+            // Wait for any in-flight migration to finish writing, or cancel before it starts and
+            // re-add the tab to the migration queue.
             if (mMigrateTabTask != null) {
-                if (mMigrateTabTask.cancel(false) && !mMigrateTabTask.mMigrationComplete) {
-                    // The task was successfully cancelled. Re-add Tab to migration queue.
+                if (!mMigrateTabTask.cancelOrWait()) {
                     Tab cancelledTab = mMigrateTabTask.mTab;
                     mTabsToMigrate.addFirst(cancelledTab);
                 }
@@ -917,14 +917,12 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
         }
 
         boolean isFromReparenting = isTabReparenting(tabToRestore.id, isIncognito);
-        @Nullable Tab tab = null;
-        if (maybeRestoreBackgroundTab(
-                tabToRestore, restoredIndex, tabState, isIncognito, setAsActive)) {
-            // Handled as a background tab.
-            if (setAsActive || (tabToRestore.fromMerge && restoredIndex == 0)) {
-                TabModelUtils.setIndex(model, TabModelUtils.getTabIndexById(model, tabId));
-            }
-            return;
+        Tab tab = maybeRestoreBackgroundTab(tabToRestore, restoredIndex, tabState, isIncognito);
+        boolean isFromBackgroundPool = tab != null;
+        if (tab != null) {
+            // Record the placeholder ID as well so a duplicate placeholder entry is skipped.
+            mSeenTabIds.add(tabId);
+            tabId = tab.getId();
         } else if (isFromReparenting) {
             // The tabState should be ignored in this case, but it may still be null; as a
             // precaution, fall back to the TabState from the AsyncTabParams or a new instance if
@@ -987,14 +985,14 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
             notifyActiveTabLoaded(isIncognito);
         }
 
-        if (!isIncognito && (isFromReparenting || tabState != null)) {
+        if (!isFromBackgroundPool && !isIncognito && (isFromReparenting || tabState != null)) {
             GURL tabUrl = tab.getUrl();
             RecordHistogram.recordBooleanHistogram(
                     "Tabs.TabRestoreUrlMatch",
                     tabUrl != null && tabToRestore.url.equals(tabUrl.getSpec()));
         }
 
-        if (isFromReparenting || tabState != null) {
+        if (isFromBackgroundPool || isFromReparenting || tabState != null) {
             mSeenTabIds.add(tabId);
         }
 
@@ -1125,36 +1123,24 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
         return null;
     }
 
-    private boolean maybeRestoreBackgroundTab(
+    private @Nullable Tab maybeRestoreBackgroundTab(
             TabRestoreDetails tabToRestore,
             int restoredIndex,
             @Nullable TabState tabState,
-            boolean isIncognito,
-            boolean setAsActive) {
+            boolean isIncognito) {
         if (!BackgroundTabRestorationHelper.shouldIntercept(
                         mOrchestratorType, isIncognito, mIsAuthoritative)
                 || !mBackgroundTabIds.contains(tabToRestore.id)) {
-            return false;
+            return null;
         }
 
-        Tab tab =
-                BackgroundTabRestorationHelper.maybeRestoreBackgroundTab(
-                        mOrchestratorType,
-                        mTabModelSelector,
-                        tabToRestore.id,
-                        restoredIndex,
-                        tabState,
-                        mIsAuthoritative);
-        if (tab == null) return false;
-
-        if (setAsActive) {
-            notifyActiveTabLoaded(isIncognito);
-        }
-        mSeenTabIds.add(tabToRestore.id);
-        if (tab.getId() != tabToRestore.id) {
-            mSeenTabIds.add(tab.getId());
-        }
-        return true;
+        return BackgroundTabRestorationHelper.maybeRestoreBackgroundTab(
+                mOrchestratorType,
+                mTabModelSelector,
+                tabToRestore.id,
+                restoredIndex,
+                tabState,
+                mIsAuthoritative);
     }
 
     private void notifyActiveTabLoaded(boolean isIncognito) {
@@ -1190,11 +1176,14 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
         mTabsToMigrate.clear();
         mSeenTabUrlMap = null;
         if (mSaveTabTask != null) {
-            mSaveTabTask.cancel(/* mayInterruptIfRunning= */ false);
+            // Drain any in-flight write to disk so it cannot race with a subsequent synchronous
+            // saveState() on the same tab_<id> file (e.g. after reparenting to another activity).
+            mSaveTabTask.cancelOrWait();
             mSaveTabTask = null;
         }
         if (mMigrateTabTask != null) {
-            mMigrateTabTask.cancel(/* mayInterruptIfRunning= */ false);
+            // Drain any in-flight FlatBuffer migration write for the same reason as mSaveTabTask.
+            mMigrateTabTask.cancelOrWait();
             mMigrateTabTask = null;
         }
         // Same reason as mTabBatchLoader: SaveListTask writes via FileChannel.
@@ -1564,9 +1553,12 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
         final int mId;
         final boolean mEncrypted;
         final int mNumMigration;
+        private final Object mMigrateLock = new Object();
 
         @Nullable TabState mState;
-        boolean mMigrationComplete;
+
+        @GuardedBy("mMigrateLock")
+        private boolean mMigrationComplete;
 
         MigrateTabTask(Tab tab, int numMigration) {
             mTab = tab;
@@ -1588,24 +1580,38 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
 
         @Override
         protected Void doInBackground() {
-            try {
-                mMigrationComplete =
-                        TabStateFileManager.migrateTabState(
-                                getStateDirectory(),
-                                assumeNonNull(mState),
-                                mId,
-                                mEncrypted,
-                                mCipherFactory);
-            } catch (Exception e) {
-                Log.d(TAG_MIGRATION, "Error MigrateTabTask#doInBackground", e);
-                throw e;
+            synchronized (mMigrateLock) {
+                if (isCancelled()) return null;
+                try {
+                    mMigrationComplete =
+                            TabStateFileManager.migrateTabState(
+                                    getStateDirectory(),
+                                    assumeNonNull(mState),
+                                    mId,
+                                    mEncrypted,
+                                    mCipherFactory);
+                } catch (Exception e) {
+                    Log.d(TAG_MIGRATION, "Error MigrateTabTask#doInBackground", e);
+                    throw e;
+                }
             }
             return null;
         }
 
+        /**
+         * Cancels the task if it has not started migrating, or blocks until an in-progress
+         * migration completes. Returns whether the tab's state was migrated to disk.
+         */
+        boolean cancelOrWait() {
+            synchronized (mMigrateLock) {
+                cancel(/* mayInterruptIfRunning= */ false);
+                return mMigrationComplete;
+            }
+        }
+
         @Override
         protected void onPostExecute(Void v) {
-            if (mDestroyed || isCancelled()) return;
+            if (mDestroyed || isCancelled() || mMigrateTabTask != this) return;
             mMigrateTabTask = null;
             migrateNextTabIfApplicable(mNumMigration + 1);
         }

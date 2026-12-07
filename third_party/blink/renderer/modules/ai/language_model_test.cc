@@ -4,18 +4,23 @@
 
 #include "third_party/blink/renderer/modules/ai/language_model.h"
 
+#include <memory>
 #include <optional>
 
 #include "base/notreached.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
+#include "base/values.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/mojom/ai/ai_language_model.mojom-blink.h"
 #include "third_party/blink/public/mojom/ai/ai_manager.mojom-blink-test-utils.h"
+#include "third_party/blink/public/mojom/ai/model_streaming_responder.mojom-blink.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+#include "third_party/blink/public/platform/web_v8_value_converter.h"
+#include "third_party/blink/renderer/bindings/core/v8/native_value_traits_impl.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_tester.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_value.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_testing.h"
@@ -26,15 +31,21 @@
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_clone_options.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_create_core_options.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_create_options.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_expected.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_message.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_message_content.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_prompt_options.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_sampling_mode.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_thinking_effort.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_tool_declaration.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_tool_result_content.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_tool_result_type.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_union_blob_htmlcanvaselement_htmlimageelement_htmlvideoelement_imagebitmap_imagedata_offscreencanvas_svgimageelement_videoframe.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_union_language_model_message_value.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_union_language_model_prompt.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_union_languagemodelmessagecontentsequence_string.h"
+#include "third_party/blink/renderer/core/dom/abort_controller.h"
+#include "third_party/blink/renderer/core/dom/abort_signal.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/frame/web_feature.h"
@@ -44,11 +55,14 @@
 #include "third_party/blink/renderer/core/inspector/console_message_storage.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/streams/readable_stream.h"
+#include "third_party/blink/renderer/modules/ai/language_model_tool_call.h"
+#include "third_party/blink/renderer/modules/ai/language_model_tool_success.h"
 #include "third_party/blink/renderer/platform/bindings/exception_code.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 #include "third_party/blink/renderer/platform/testing/task_environment.h"
+#include "third_party/blink/renderer/platform/testing/testing_platform_support.h"
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 #include "third_party/skia/include/core/SkSurface.h"
@@ -72,6 +86,8 @@ class MockAILanguageModel : public mojom::blink::AILanguageModel {
     call_count_++;
     if (reset_client_on_call_) {
       pending_responder.reset();
+    } else if (hold_responders_) {
+      held_responders_.emplace_back(std::move(pending_responder));
     } else {
       mojo::Remote<mojom::blink::ModelStreamingResponder> responder(
           std::move(pending_responder));
@@ -121,6 +137,10 @@ class MockAILanguageModel : public mojom::blink::AILanguageModel {
       last_thinking_effort_;
   int call_count_ = 0;
   bool reset_client_on_call_ = false;
+  // When set, Prompt() keeps its responder in `held_responders_`, in call
+  // order, instead of replying, so that tests can script each response.
+  bool hold_responders_ = false;
+  Vector<mojo::Remote<mojom::blink::ModelStreamingResponder>> held_responders_;
   // When set, Fork() creates `forked_model_` and reports this info for it.
   mojom::blink::AILanguageModelInstanceInfoPtr fork_info_;
   std::unique_ptr<MockAILanguageModel> forked_model_;
@@ -172,6 +192,131 @@ class MockAIManager : public mojom::blink::AIManagerInterceptorForTesting {
   mojo::Receiver<mojom::blink::AIManager> receiver_{this};
 };
 
+namespace {
+
+// Converts any value to an empty object. The converters otherwise available to
+// unit tests do not support the dictionaries that hold tool call arguments.
+class EmptyObjectV8ValueConverter : public WebV8ValueConverter {
+ public:
+  void SetDateAllowed(bool val) override {}
+  void SetRegExpAllowed(bool val) override {}
+  v8::Local<v8::Value> ToV8Value(base::ValueView value,
+                                 v8::Local<v8::Context> context) override {
+    return v8::Object::New(v8::Isolate::GetCurrent());
+  }
+  std::unique_ptr<base::Value> FromV8Value(
+      v8::Local<v8::Value> value,
+      v8::Local<v8::Context> context) override {
+    return nullptr;
+  }
+};
+
+// Lets tool calls received from the model be converted to script values.
+class ToolCallTestingPlatform : public TestingPlatformSupport {
+ public:
+  std::unique_ptr<WebV8ValueConverter> CreateWebV8ValueConverter() override {
+    return std::make_unique<EmptyObjectV8ValueConverter>();
+  }
+};
+
+Vector<mojom::blink::ToolCallPtr> MakeToolCalls(const String& call_id) {
+  Vector<mojom::blink::ToolCallPtr> tool_calls;
+  tool_calls.push_back(
+      mojom::blink::ToolCall::New(call_id, "get_weather", base::DictValue()));
+  return tool_calls;
+}
+
+// Describes each item of a prompt() result that is a message content sequence:
+// the call id for a tool call, and the type (e.g. "text") for anything else.
+Vector<String> DescribePromptResult(ScriptState* script_state,
+                                    const ScriptValue& result) {
+  Vector<String> description;
+  for (const auto& content :
+       NativeValueTraits<IDLSequence<LanguageModelMessageContent>>::NativeValue(
+           script_state->GetIsolate(), result.V8Value(), ASSERT_NO_EXCEPTION)) {
+    description.push_back(
+        content->value()->IsLanguageModelToolCall()
+            ? content->value()->GetAsLanguageModelToolCall()->callId()
+            : content->type().AsString());
+  }
+  return description;
+}
+
+// Creates an object with an enumerable own getter property that invokes
+// `callback` and returns a serializable string.
+v8::Local<v8::Object> CreateObjectWithGetter(ScriptState* script_state,
+                                             base::RepeatingClosure* callback) {
+  v8::Isolate* isolate = script_state->GetIsolate();
+  v8::Local<v8::Context> context = script_state->GetContext();
+  v8::Local<v8::Function> getter =
+      v8::FunctionTemplate::New(
+          isolate,
+          [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            static_cast<base::RepeatingClosure*>(
+                info.Data().As<v8::External>()->Value(
+                    v8::kExternalPointerTypeTagDefault))
+                ->Run();
+            info.GetReturnValue().Set(V8String(info.GetIsolate(), "ok"));
+          },
+          v8::External::New(isolate, callback,
+                            v8::kExternalPointerTypeTagDefault))
+          ->GetFunction(context)
+          .ToLocalChecked();
+  v8::Local<v8::Object> object = v8::Object::New(isolate);
+  object->SetAccessorProperty(V8String(isolate, "trigger"), getter, {},
+                              v8::None);
+  return object;
+}
+
+LanguageModelMessage* CreateToolCallMessage(ScriptState* script_state,
+                                            v8::Local<v8::Value> arguments) {
+  auto* tool_call = MakeGarbageCollected<LanguageModelToolCall>(
+      "call-1", "lookup", ScriptValue(script_state->GetIsolate(), arguments));
+  auto* content = MakeGarbageCollected<LanguageModelMessageContent>();
+  content->setType(
+      V8LanguageModelMessageType(V8LanguageModelMessageType::Enum::kToolCall));
+  content->setValue(
+      MakeGarbageCollected<V8LanguageModelMessageValue>(tool_call));
+  HeapVector<Member<LanguageModelMessageContent>> content_sequence;
+  content_sequence.push_back(content);
+  auto* message = MakeGarbageCollected<LanguageModelMessage>();
+  message->setRole(
+      V8LanguageModelMessageRole(V8LanguageModelMessageRole::Enum::kAssistant));
+  message->setContent(
+      MakeGarbageCollected<V8UnionLanguageModelMessageContentSequenceOrString>(
+          std::move(content_sequence)));
+  return message;
+}
+
+LanguageModelMessage* CreateToolResponseMessage(
+    ScriptState* script_state,
+    v8::Local<v8::Value> result_value) {
+  auto* result_item =
+      LanguageModelToolResultContent::Create(script_state->GetIsolate());
+  result_item->setType(V8LanguageModelToolResultType::Enum::kObject);
+  result_item->setValue(ScriptValue(script_state->GetIsolate(), result_value));
+  HeapVector<Member<LanguageModelToolResultContent>> result_items;
+  result_items.push_back(result_item);
+  auto* tool_success = MakeGarbageCollected<LanguageModelToolSuccess>(
+      "call-1", "lookup", result_items);
+  auto* content = MakeGarbageCollected<LanguageModelMessageContent>();
+  content->setType(V8LanguageModelMessageType(
+      V8LanguageModelMessageType::Enum::kToolResponse));
+  content->setValue(
+      MakeGarbageCollected<V8LanguageModelMessageValue>(tool_success));
+  HeapVector<Member<LanguageModelMessageContent>> content_sequence;
+  content_sequence.push_back(content);
+  auto* message = MakeGarbageCollected<LanguageModelMessage>();
+  message->setRole(
+      V8LanguageModelMessageRole(V8LanguageModelMessageRole::Enum::kUser));
+  message->setContent(
+      MakeGarbageCollected<V8UnionLanguageModelMessageContentSequenceOrString>(
+          std::move(content_sequence)));
+  return message;
+}
+
+}  // namespace
+
 class LanguageModelTest : public testing::Test {
  public:
   LanguageModel* CreateLanguageModel(
@@ -215,6 +360,40 @@ class LanguageModelTest : public testing::Test {
     HeapVector<Member<LanguageModelMessage>> messages;
     messages.push_back(message);
     return MakeGarbageCollected<V8LanguageModelPrompt>(messages);
+  }
+
+  // Creates a session that expects tool call outputs. Its prompt() requests
+  // are left for the test to answer via `mock_remote_->held_responders_`.
+  LanguageModel* CreateToolUseLanguageModel(ExecutionContext* context) {
+    auto info = mojom::blink::AILanguageModelInstanceInfo::New();
+    info->output_types = Vector<mojom::blink::AILanguageModelPromptType>{
+        mojom::blink::AILanguageModelPromptType::kText,
+        mojom::blink::AILanguageModelPromptType::kToolCall};
+    LanguageModel* language_model =
+        CreateLanguageModel(context, std::move(info));
+    mock_remote_->hold_responders_ = true;
+    return language_model;
+  }
+
+  // Calls prompt() and waits for the request to reach `mock_remote_`, which
+  // appends the request's responder to `held_responders_`.
+  ScriptPromise<V8LanguageModelPromptResult> StartPrompt(
+      ScriptState* script_state,
+      LanguageModel* language_model,
+      AbortSignal* signal = nullptr) {
+    auto* options = LanguageModelPromptOptions::Create();
+    if (signal) {
+      options->setSignal(signal);
+    }
+    const wtf_size_t responder_count =
+        mock_remote_->held_responders_.size() + 1;
+    auto promise =
+        language_model->prompt(script_state, CreateStringPrompt("Hello"),
+                               options, ASSERT_NO_EXCEPTION);
+    EXPECT_TRUE(base::test::RunUntil([&]() {
+      return mock_remote_->held_responders_.size() == responder_count;
+    }));
+    return promise;
   }
 
  protected:
@@ -576,6 +755,646 @@ TEST_F(LanguageModelTest,
   EXPECT_TRUE(tester.Value().V8Value()->IsArray());
   auto array = tester.Value().V8Value().As<v8::Array>();
   EXPECT_EQ(array->Length(), 1u);
+}
+
+// Tool calls received by a prompt() request that then fails must not be
+// returned by a later request on the same session.
+TEST_F(LanguageModelTest, PromptDoesNotReturnToolCallsOfFailedRequest) {
+  ScopedTestingPlatformSupport<ToolCallTestingPlatform> platform;
+  ScopedAIPromptAPIToolUseForTest scoped_tool_use(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+  LanguageModel* language_model =
+      CreateToolUseLanguageModel(scope.GetExecutionContext());
+
+  auto failed_promise = StartPrompt(script_state, language_model);
+  mock_remote_->held_responders_[0]->OnToolCalls(MakeToolCalls("stale_call"));
+  mock_remote_->held_responders_[0]->OnError(
+      mojom::blink::ModelStreamingResponseStatus::kErrorGenericFailure,
+      /*quota_error_info=*/nullptr);
+  ScriptPromiseTester failed_tester(script_state, failed_promise);
+  failed_tester.WaitUntilSettled();
+  EXPECT_TRUE(failed_tester.IsRejected());
+
+  auto promise = StartPrompt(script_state, language_model);
+  mock_remote_->held_responders_[1]->OnStreaming("Hello response");
+  mock_remote_->held_responders_[1]->OnCompletion(nullptr);
+  ScriptPromiseTester tester(script_state, promise);
+  tester.WaitUntilSettled();
+  ASSERT_TRUE(tester.IsFulfilled());
+  EXPECT_EQ(DescribePromptResult(script_state, tester.Value()),
+            Vector<String>({"text"}));
+}
+
+// Tool calls received by a prompt() request that is then aborted must not be
+// returned by a later request on the same session.
+TEST_F(LanguageModelTest, PromptDoesNotReturnToolCallsOfAbortedRequest) {
+  ScopedTestingPlatformSupport<ToolCallTestingPlatform> platform;
+  ScopedAIPromptAPIToolUseForTest scoped_tool_use(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+  LanguageModel* language_model =
+      CreateToolUseLanguageModel(scope.GetExecutionContext());
+
+  auto* controller = AbortController::Create(script_state);
+  auto aborted_promise =
+      StartPrompt(script_state, language_model, controller->signal());
+  mock_remote_->held_responders_[0]->OnToolCalls(MakeToolCalls("stale_call"));
+  // Make sure the tool call is received before the request is aborted.
+  mock_remote_->held_responders_[0].FlushForTesting();
+  controller->abort(script_state);
+  ScriptPromiseTester aborted_tester(script_state, aborted_promise);
+  aborted_tester.WaitUntilSettled();
+  EXPECT_TRUE(aborted_tester.IsRejected());
+
+  auto promise = StartPrompt(script_state, language_model);
+  mock_remote_->held_responders_[1]->OnStreaming("Hello response");
+  mock_remote_->held_responders_[1]->OnCompletion(nullptr);
+  ScriptPromiseTester tester(script_state, promise);
+  tester.WaitUntilSettled();
+  ASSERT_TRUE(tester.IsFulfilled());
+  EXPECT_EQ(DescribePromptResult(script_state, tester.Value()),
+            Vector<String>({"text"}));
+}
+
+// Tool calls are only returned by the prompt() request that received them,
+// including when requests on the same session overlap.
+TEST_F(LanguageModelTest, PromptToolCallsAreScopedToRequest) {
+  ScopedTestingPlatformSupport<ToolCallTestingPlatform> platform;
+  ScopedAIPromptAPIToolUseForTest scoped_tool_use(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+  LanguageModel* language_model =
+      CreateToolUseLanguageModel(scope.GetExecutionContext());
+
+  auto first_promise = StartPrompt(script_state, language_model);
+  auto second_promise = StartPrompt(script_state, language_model);
+
+  // The first request receives a tool call, then the second request completes
+  // while the first is still in progress.
+  mock_remote_->held_responders_[0]->OnToolCalls(MakeToolCalls("first_call"));
+  mock_remote_->held_responders_[0].FlushForTesting();
+  mock_remote_->held_responders_[1]->OnStreaming("Hello response");
+  mock_remote_->held_responders_[1]->OnCompletion(nullptr);
+  ScriptPromiseTester second_tester(script_state, second_promise);
+  second_tester.WaitUntilSettled();
+  ASSERT_TRUE(second_tester.IsFulfilled());
+  EXPECT_EQ(DescribePromptResult(script_state, second_tester.Value()),
+            Vector<String>({"text"}));
+
+  mock_remote_->held_responders_[0]->OnCompletion(nullptr);
+  ScriptPromiseTester first_tester(script_state, first_promise);
+  first_tester.WaitUntilSettled();
+  ASSERT_TRUE(first_tester.IsFulfilled());
+  EXPECT_EQ(DescribePromptResult(script_state, first_tester.Value()),
+            Vector<String>({"first_call"}));
+}
+
+// Sessions without kToolCall in output_types ignore OnToolCalls safely,
+// including non-text configurations such as kThought.
+TEST_F(LanguageModelTest, PromptIgnoresToolCallsWithoutToolCallOutputType) {
+  ScopedTestingPlatformSupport<ToolCallTestingPlatform> platform;
+  ScopedAIPromptAPIToolUseForTest scoped_tool_use(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+
+  auto info = mojom::blink::AILanguageModelInstanceInfo::New();
+  info->output_types = Vector<mojom::blink::AILanguageModelPromptType>{
+      mojom::blink::AILanguageModelPromptType::kText,
+      mojom::blink::AILanguageModelPromptType::kThought};
+  LanguageModel* language_model =
+      CreateLanguageModel(scope.GetExecutionContext(), std::move(info));
+  mock_remote_->hold_responders_ = true;
+
+  auto promise = StartPrompt(script_state, language_model);
+  mock_remote_->held_responders_[0]->OnToolCalls(MakeToolCalls("ignored_call"));
+  mock_remote_->held_responders_[0]->OnStreaming("Hello response");
+  mock_remote_->held_responders_[0]->OnCompletion(nullptr);
+  ScriptPromiseTester tester(script_state, promise);
+  tester.WaitUntilSettled();
+  ASSERT_TRUE(tester.IsFulfilled());
+  EXPECT_EQ(DescribePromptResult(script_state, tester.Value()),
+            Vector<String>({"text"}));
+}
+
+// Calling destroy() from a JS getter while WebV8ValueConverter::FromV8Value
+// converts tool-call arguments or tool-response results must reject cleanly
+// without crashing or issuing a Mojo call.
+TEST_F(LanguageModelTest, ToolConversionGetterCallsDestroy) {
+  ScopedTestingPlatformSupport<TestingPlatformSupport> platform;
+  ScopedAIPromptAPIToolUseForTest scoped_tool_use(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+
+  enum class InputKind { kToolCall, kToolResponse };
+  enum class Method { kPrompt, kPromptStreaming, kAppend, kMeasure };
+
+  auto make_prompt = [&](InputKind kind, base::RepeatingClosure* on_getter) {
+    v8::Local<v8::Object> obj = CreateObjectWithGetter(script_state, on_getter);
+    HeapVector<Member<LanguageModelMessage>> messages;
+    messages.push_back(kind == InputKind::kToolCall
+                           ? CreateToolCallMessage(script_state, obj)
+                           : CreateToolResponseMessage(script_state, obj));
+    return MakeGarbageCollected<V8LanguageModelPrompt>(std::move(messages));
+  };
+
+  for (InputKind kind : {InputKind::kToolCall, InputKind::kToolResponse}) {
+    for (Method method : {Method::kPrompt, Method::kPromptStreaming,
+                          Method::kAppend, Method::kMeasure}) {
+      SCOPED_TRACE(testing::Message()
+                   << "kind=" << static_cast<int>(kind)
+                   << " method=" << static_cast<int>(method));
+      auto info = mojom::blink::AILanguageModelInstanceInfo::New();
+      info->input_types = Vector<mojom::blink::AILanguageModelPromptType>{
+          mojom::blink::AILanguageModelPromptType::kText,
+          mojom::blink::AILanguageModelPromptType::kToolCall,
+          mojom::blink::AILanguageModelPromptType::kToolResponse};
+      info->output_types = Vector<mojom::blink::AILanguageModelPromptType>{
+          mojom::blink::AILanguageModelPromptType::kText,
+          mojom::blink::AILanguageModelPromptType::kToolCall};
+      LanguageModel* language_model =
+          CreateLanguageModel(scope.GetExecutionContext(), std::move(info));
+
+      int getter_calls = 0;
+      base::RepeatingClosure on_getter = BindRepeating(
+          [](LanguageModel* model, ScriptState* state, int* calls) {
+            ++(*calls);
+            model->destroy(state, ASSERT_NO_EXCEPTION);
+          },
+          WrapPersistent(language_model), WrapPersistent(script_state),
+          Unretained(&getter_calls));
+      V8LanguageModelPrompt* input = make_prompt(kind, &on_getter);
+
+      switch (method) {
+        case Method::kPrompt: {
+          auto promise = language_model->prompt(
+              script_state, input, LanguageModelPromptOptions::Create(),
+              ASSERT_NO_EXCEPTION);
+          EXPECT_EQ(GetRejectedExceptionCode(script_state, promise),
+                    DOMExceptionCode::kInvalidStateError);
+          break;
+        }
+        case Method::kPromptStreaming: {
+          ReadableStream* stream = language_model->promptStreaming(
+              script_state, input, LanguageModelPromptOptions::Create(),
+              ASSERT_NO_EXCEPTION);
+          auto* reader = stream->GetDefaultReaderForTesting(
+              script_state, ASSERT_NO_EXCEPTION);
+          auto read_promise = reader->read(script_state, ASSERT_NO_EXCEPTION);
+          EXPECT_EQ(GetRejectedExceptionCode(script_state, read_promise),
+                    DOMExceptionCode::kInvalidStateError);
+          break;
+        }
+        case Method::kAppend: {
+          auto promise = language_model->append(
+              script_state, input, LanguageModelAppendOptions::Create(),
+              ASSERT_NO_EXCEPTION);
+          EXPECT_EQ(GetRejectedExceptionCode(script_state, promise),
+                    DOMExceptionCode::kInvalidStateError);
+          break;
+        }
+        case Method::kMeasure: {
+          auto promise = language_model->measureContextUsage(
+              script_state, input, LanguageModelPromptOptions::Create(),
+              ASSERT_NO_EXCEPTION);
+          EXPECT_EQ(GetRejectedExceptionCode(script_state, promise),
+                    DOMExceptionCode::kInvalidStateError);
+          break;
+        }
+      }
+
+      // Drain async responder disconnect handlers as well.
+      test::RunPendingTasks();
+      EXPECT_EQ(getter_calls, 1);
+      EXPECT_EQ(mock_remote_->call_count_, 0);
+    }
+  }
+}
+
+// Calling abort() from a JS getter while WebV8ValueConverter::FromV8Value
+// converts tool-call arguments or tool-response results must reject cleanly
+// without crashing, issuing a Mojo call, or converting subsequent entries.
+TEST_F(LanguageModelTest, ToolConversionGetterCallsAbort) {
+  ScopedTestingPlatformSupport<TestingPlatformSupport> platform;
+  ScopedAIPromptAPIToolUseForTest scoped_tool_use(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+
+  enum class InputKind { kToolCall, kToolResponse };
+  enum class Method { kPrompt, kPromptStreaming, kAppend, kMeasure };
+
+  auto make_message = [&](InputKind kind, base::RepeatingClosure* on_getter) {
+    v8::Local<v8::Object> obj = CreateObjectWithGetter(script_state, on_getter);
+    return kind == InputKind::kToolCall
+               ? CreateToolCallMessage(script_state, obj)
+               : CreateToolResponseMessage(script_state, obj);
+  };
+
+  for (InputKind kind : {InputKind::kToolCall, InputKind::kToolResponse}) {
+    for (Method method : {Method::kPrompt, Method::kPromptStreaming,
+                          Method::kAppend, Method::kMeasure}) {
+      SCOPED_TRACE(testing::Message()
+                   << "kind=" << static_cast<int>(kind)
+                   << " method=" << static_cast<int>(method));
+      auto info = mojom::blink::AILanguageModelInstanceInfo::New();
+      info->input_types = Vector<mojom::blink::AILanguageModelPromptType>{
+          mojom::blink::AILanguageModelPromptType::kText,
+          mojom::blink::AILanguageModelPromptType::kToolCall,
+          mojom::blink::AILanguageModelPromptType::kToolResponse};
+      info->output_types = Vector<mojom::blink::AILanguageModelPromptType>{
+          mojom::blink::AILanguageModelPromptType::kText,
+          mojom::blink::AILanguageModelPromptType::kToolCall};
+      LanguageModel* language_model =
+          CreateLanguageModel(scope.GetExecutionContext(), std::move(info));
+
+      auto* controller = AbortController::Create(script_state);
+      int getter_calls = 0;
+      int trailing_getter_calls = 0;
+      base::RepeatingClosure on_getter = BindRepeating(
+          [](AbortController* abort_controller, ScriptState* state,
+             int* calls) {
+            ++(*calls);
+            abort_controller->abort(state);
+          },
+          WrapPersistent(controller), WrapPersistent(script_state),
+          Unretained(&getter_calls));
+      base::RepeatingClosure on_trailing_getter = BindRepeating(
+          [](int* calls) { ++(*calls); }, Unretained(&trailing_getter_calls));
+
+      HeapVector<Member<LanguageModelMessage>> messages;
+      messages.push_back(make_message(kind, &on_getter));
+      messages.push_back(make_message(kind, &on_trailing_getter));
+      auto* input =
+          MakeGarbageCollected<V8LanguageModelPrompt>(std::move(messages));
+
+      switch (method) {
+        case Method::kPrompt: {
+          auto* options = LanguageModelPromptOptions::Create();
+          options->setSignal(controller->signal());
+          auto promise = language_model->prompt(script_state, input, options,
+                                                ASSERT_NO_EXCEPTION);
+          EXPECT_EQ(GetRejectedExceptionCode(script_state, promise),
+                    DOMExceptionCode::kAbortError);
+          break;
+        }
+        case Method::kPromptStreaming: {
+          auto* options = LanguageModelPromptOptions::Create();
+          options->setSignal(controller->signal());
+          ReadableStream* stream = language_model->promptStreaming(
+              script_state, input, options, ASSERT_NO_EXCEPTION);
+          auto* reader = stream->GetDefaultReaderForTesting(
+              script_state, ASSERT_NO_EXCEPTION);
+          auto read_promise = reader->read(script_state, ASSERT_NO_EXCEPTION);
+          EXPECT_EQ(GetRejectedExceptionCode(script_state, read_promise),
+                    DOMExceptionCode::kAbortError);
+          break;
+        }
+        case Method::kAppend: {
+          auto* options = LanguageModelAppendOptions::Create();
+          options->setSignal(controller->signal());
+          auto promise = language_model->append(script_state, input, options,
+                                                ASSERT_NO_EXCEPTION);
+          EXPECT_EQ(GetRejectedExceptionCode(script_state, promise),
+                    DOMExceptionCode::kAbortError);
+          break;
+        }
+        case Method::kMeasure: {
+          auto* options = LanguageModelPromptOptions::Create();
+          options->setSignal(controller->signal());
+          auto promise = language_model->measureContextUsage(
+              script_state, input, options, ASSERT_NO_EXCEPTION);
+          EXPECT_EQ(GetRejectedExceptionCode(script_state, promise),
+                    DOMExceptionCode::kAbortError);
+          break;
+        }
+      }
+
+      test::RunPendingTasks();
+      EXPECT_EQ(getter_calls, 1);
+      EXPECT_EQ(trailing_getter_calls, 0);
+      EXPECT_EQ(mock_remote_->call_count_, 0);
+    }
+  }
+}
+
+// Calling abort() from a tool `inputSchema` getter during LanguageModel.create
+// clears the resolver synchronously; subsequent error paths must not
+// dereference it or send CreateLanguageModel().
+TEST_F(LanguageModelTest, CreateToolSchemaGetterCallsAbort) {
+  ScopedTestingPlatformSupport<TestingPlatformSupport> platform;
+  ScopedAIPromptAPIForTest scoped_prompt_api(true);
+  ScopedAIPromptAPIToolUseForTest scoped_tool_use(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+  v8::Isolate* isolate = scope.GetIsolate();
+  v8::Local<v8::Context> context = scope.GetContext();
+
+  MockAIManager mock_ai_manager;
+  scope.GetExecutionContext()->GetBrowserInterfaceBroker().SetBinderForTesting(
+      mojom::blink::AIManager::Name_,
+      BindRepeating(&MockAIManager::Bind, Unretained(&mock_ai_manager)));
+
+  auto make_options = [&](AbortController* controller,
+                          v8::Local<v8::Object> schema,
+                          bool with_invalid_initial_prompt) {
+    auto* expected_output = LanguageModelExpected::Create();
+    expected_output->setType(V8LanguageModelMessageType(
+        V8LanguageModelMessageType::Enum::kToolCall));
+    HeapVector<Member<LanguageModelExpected>> expected_outputs;
+    expected_outputs.push_back(expected_output);
+
+    auto* tool = LanguageModelToolDeclaration::Create();
+    tool->setName("lookup");
+    tool->setDescription("desc");
+    tool->setInputSchema(ScriptObject(isolate, schema));
+    HeapVector<Member<LanguageModelToolDeclaration>> tools;
+    tools.push_back(tool);
+
+    auto* options = LanguageModelCreateOptions::Create();
+    options->setSignal(controller->signal());
+    options->setExpectedOutputs(std::move(expected_outputs));
+    options->setTools(std::move(tools));
+    if (with_invalid_initial_prompt) {
+      auto* message = MakeGarbageCollected<LanguageModelMessage>();
+      message->setRole(V8LanguageModelMessageRole(
+          V8LanguageModelMessageRole::Enum::kAssistant));
+      message->setContent(
+          MakeGarbageCollected<
+              V8UnionLanguageModelMessageContentSequenceOrString>("hi"));
+      message->setPrefix(true);
+      HeapVector<Member<LanguageModelMessage>> initial_prompts;
+      initial_prompts.push_back(message);
+      options->setInitialPrompts(std::move(initial_prompts));
+    }
+    return options;
+  };
+
+  // 1. Getter calls abort() and throws.
+  {
+    auto* controller = AbortController::Create(script_state);
+    int getter_calls = 0;
+    base::RepeatingClosure on_getter = BindRepeating(
+        [](AbortController* abort_controller, ScriptState* state, int* calls) {
+          ++(*calls);
+          abort_controller->abort(state);
+          state->GetIsolate()->ThrowError("boom");
+        },
+        WrapPersistent(controller), WrapPersistent(script_state),
+        Unretained(&getter_calls));
+    v8::Local<v8::Function> getter =
+        v8::FunctionTemplate::New(
+            isolate,
+            [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+              static_cast<base::RepeatingClosure*>(
+                  info.Data().As<v8::External>()->Value(
+                      v8::kExternalPointerTypeTagDefault))
+                  ->Run();
+            },
+            v8::External::New(isolate, &on_getter,
+                              v8::kExternalPointerTypeTagDefault))
+            ->GetFunction(context)
+            .ToLocalChecked();
+    v8::Local<v8::Object> schema = v8::Object::New(isolate);
+    schema->SetAccessorProperty(V8String(isolate, "type"), getter, {},
+                                v8::None);
+
+    auto promise = LanguageModel::create(
+        script_state,
+        make_options(controller, schema, /*with_invalid_initial_prompt=*/false),
+        ASSERT_NO_EXCEPTION);
+    EXPECT_EQ(GetRejectedExceptionCode(script_state, promise),
+              DOMExceptionCode::kAbortError);
+    EXPECT_EQ(getter_calls, 1);
+    EXPECT_FALSE(mock_ai_manager.last_create_options_);
+  }
+
+  // 2. Getter calls abort() and returns an invalid schema type ("ok").
+  {
+    auto* controller = AbortController::Create(script_state);
+    int getter_calls = 0;
+    base::RepeatingClosure on_getter = BindRepeating(
+        [](AbortController* abort_controller, ScriptState* state, int* calls) {
+          ++(*calls);
+          abort_controller->abort(state);
+        },
+        WrapPersistent(controller), WrapPersistent(script_state),
+        Unretained(&getter_calls));
+    v8::Local<v8::Function> getter =
+        v8::FunctionTemplate::New(
+            isolate,
+            [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+              static_cast<base::RepeatingClosure*>(
+                  info.Data().As<v8::External>()->Value(
+                      v8::kExternalPointerTypeTagDefault))
+                  ->Run();
+              info.GetReturnValue().Set(V8String(info.GetIsolate(), "ok"));
+            },
+            v8::External::New(isolate, &on_getter,
+                              v8::kExternalPointerTypeTagDefault))
+            ->GetFunction(context)
+            .ToLocalChecked();
+    v8::Local<v8::Object> schema = v8::Object::New(isolate);
+    schema->SetAccessorProperty(V8String(isolate, "type"), getter, {},
+                                v8::None);
+
+    auto promise = LanguageModel::create(
+        script_state,
+        make_options(controller, schema, /*with_invalid_initial_prompt=*/false),
+        ASSERT_NO_EXCEPTION);
+    EXPECT_EQ(GetRejectedExceptionCode(script_state, promise),
+              DOMExceptionCode::kAbortError);
+    EXPECT_EQ(getter_calls, 1);
+    EXPECT_FALSE(mock_ai_manager.last_create_options_);
+  }
+
+  // 3. Getter succeeds in JSON::Stringify, then calls abort() in
+  // WebV8ValueConverter::FromV8Value with an invalid initialPrompts entry.
+  {
+    auto* controller = AbortController::Create(script_state);
+    int getter_calls = 0;
+    base::RepeatingClosure on_getter = BindRepeating(
+        [](AbortController* abort_controller, ScriptState* state, int* calls) {
+          if (++(*calls) == 2) {
+            abort_controller->abort(state);
+          }
+        },
+        WrapPersistent(controller), WrapPersistent(script_state),
+        Unretained(&getter_calls));
+    v8::Local<v8::Object> schema =
+        CreateObjectWithGetter(script_state, &on_getter);
+    ASSERT_TRUE(schema
+                    ->Set(context, V8String(isolate, "type"),
+                          V8String(isolate, "object"))
+                    .FromJust());
+
+    auto promise = LanguageModel::create(
+        script_state,
+        make_options(controller, schema, /*with_invalid_initial_prompt=*/true),
+        ASSERT_NO_EXCEPTION);
+    EXPECT_EQ(GetRejectedExceptionCode(script_state, promise),
+              DOMExceptionCode::kAbortError);
+    EXPECT_EQ(getter_calls, 2);
+    EXPECT_FALSE(mock_ai_manager.last_create_options_);
+  }
+
+  scope.GetExecutionContext()->GetBrowserInterfaceBroker().SetBinderForTesting(
+      mojom::blink::AIManager::Name_, {});
+}
+
+// Calling destroy() or abort() from a `responseConstraint` getter during
+// JSON.stringify() must reject/throw cleanly without hitting
+// CHECK(!abort_signal_->aborted()) or issuing a Mojo call.
+TEST_F(LanguageModelTest, ResponseConstraintGetterCallsDestroyOrAbort) {
+  ScopedAIPromptAPIStructuredOutputForTest scoped_structured_output(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+  v8::Isolate* isolate = scope.GetIsolate();
+
+  enum class Action { kDestroy, kAbort };
+  enum class Method { kPrompt, kPromptStreaming, kMeasure };
+
+  for (Action action : {Action::kDestroy, Action::kAbort}) {
+    for (Method method :
+         {Method::kPrompt, Method::kPromptStreaming, Method::kMeasure}) {
+      SCOPED_TRACE(testing::Message()
+                   << "action=" << static_cast<int>(action)
+                   << " method=" << static_cast<int>(method));
+      LanguageModel* language_model =
+          CreateLanguageModel(scope.GetExecutionContext());
+      auto* controller = AbortController::Create(script_state);
+      int getter_calls = 0;
+      base::RepeatingClosure on_getter = BindRepeating(
+          [](Action act, LanguageModel* model, AbortController* abort_ctrl,
+             ScriptState* state, int* calls) {
+            ++(*calls);
+            if (act == Action::kDestroy) {
+              model->destroy(state, ASSERT_NO_EXCEPTION);
+            } else {
+              abort_ctrl->abort(state);
+            }
+          },
+          action, WrapPersistent(language_model), WrapPersistent(controller),
+          WrapPersistent(script_state), Unretained(&getter_calls));
+
+      v8::Local<v8::Object> schema =
+          CreateObjectWithGetter(script_state, &on_getter);
+      auto* options = LanguageModelPromptOptions::Create();
+      options->setSignal(controller->signal());
+      options->setResponseConstraint(ScriptObject(isolate, schema));
+
+      v8::TryCatch try_catch(isolate);
+      {
+        ExceptionState exception_state(isolate);
+        switch (method) {
+          case Method::kPrompt:
+            EXPECT_TRUE(
+                language_model
+                    ->prompt(script_state, CreateStringPrompt("Hello"), options,
+                             exception_state)
+                    .IsEmpty());
+            break;
+          case Method::kPromptStreaming:
+            EXPECT_EQ(language_model->promptStreaming(
+                          script_state, CreateStringPrompt("Hello"), options,
+                          exception_state),
+                      nullptr);
+            break;
+          case Method::kMeasure:
+            EXPECT_TRUE(language_model
+                            ->measureContextUsage(script_state,
+                                                  CreateStringPrompt("Hello"),
+                                                  options, exception_state)
+                            .IsEmpty());
+            break;
+        }
+      }
+      ASSERT_TRUE(try_catch.HasCaught());
+      auto* dom_exception =
+          V8DOMException::ToWrappable(isolate, try_catch.Exception());
+      ASSERT_TRUE(dom_exception);
+      EXPECT_EQ(static_cast<DOMExceptionCode>(dom_exception->code()),
+                action == Action::kDestroy ? DOMExceptionCode::kInvalidStateError
+                                           : DOMExceptionCode::kAbortError);
+      try_catch.Reset();
+
+      test::RunPendingTasks();
+      EXPECT_EQ(getter_calls, 1);
+      EXPECT_EQ(mock_remote_->call_count_, 0);
+    }
+  }
+}
+
+// A tool `inputSchema` whose V8 value converts to a non-dict base::Value (e.g.
+// a JS Array with `type = "object"`) must reject with TypeError instead of
+// crashing in base::Value::TakeDict().
+TEST_F(LanguageModelTest, CreateRejectsNonDictToolInputSchema) {
+  class ListV8ValueConverter : public WebV8ValueConverter {
+   public:
+    void SetDateAllowed(bool val) override {}
+    void SetRegExpAllowed(bool val) override {}
+    v8::Local<v8::Value> ToV8Value(base::ValueView value,
+                                   v8::Local<v8::Context> context) override {
+      return v8::Local<v8::Value>();
+    }
+    std::unique_ptr<base::Value> FromV8Value(
+        v8::Local<v8::Value> value,
+        v8::Local<v8::Context> context) override {
+      return std::make_unique<base::Value>(base::ListValue());
+    }
+  };
+  class ListSchemaTestingPlatform : public TestingPlatformSupport {
+   public:
+    std::unique_ptr<WebV8ValueConverter> CreateWebV8ValueConverter() override {
+      return std::make_unique<ListV8ValueConverter>();
+    }
+  };
+
+  ScopedTestingPlatformSupport<ListSchemaTestingPlatform> platform;
+  ScopedAIPromptAPIForTest scoped_prompt_api(true);
+  ScopedAIPromptAPIToolUseForTest scoped_tool_use(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+  v8::Isolate* isolate = scope.GetIsolate();
+  v8::Local<v8::Context> context = scope.GetContext();
+
+  MockAIManager mock_ai_manager;
+  scope.GetExecutionContext()->GetBrowserInterfaceBroker().SetBinderForTesting(
+      mojom::blink::AIManager::Name_,
+      BindRepeating(&MockAIManager::Bind, Unretained(&mock_ai_manager)));
+
+  v8::Local<v8::Array> array_schema = v8::Array::New(isolate);
+  ASSERT_TRUE(array_schema
+                  ->Set(context, V8String(isolate, "type"),
+                        V8String(isolate, "object"))
+                  .FromJust());
+
+  auto* expected_output = LanguageModelExpected::Create();
+  expected_output->setType(
+      V8LanguageModelMessageType(V8LanguageModelMessageType::Enum::kToolCall));
+  HeapVector<Member<LanguageModelExpected>> expected_outputs;
+  expected_outputs.push_back(expected_output);
+
+  auto* tool = LanguageModelToolDeclaration::Create();
+  tool->setName("lookup");
+  tool->setDescription("desc");
+  tool->setInputSchema(ScriptObject(isolate, array_schema));
+  HeapVector<Member<LanguageModelToolDeclaration>> tools;
+  tools.push_back(tool);
+
+  auto* options = LanguageModelCreateOptions::Create();
+  options->setExpectedOutputs(std::move(expected_outputs));
+  options->setTools(std::move(tools));
+
+  auto promise =
+      LanguageModel::create(script_state, options, ASSERT_NO_EXCEPTION);
+  ScriptPromiseTester tester(script_state, promise);
+  tester.WaitUntilSettled();
+  ASSERT_TRUE(tester.IsRejected());
+  EXPECT_TRUE(tester.ValueAsString().starts_with("TypeError:"));
+  EXPECT_FALSE(mock_ai_manager.last_create_options_);
+
+  scope.GetExecutionContext()->GetBrowserInterfaceBroker().SetBinderForTesting(
+      mojom::blink::AIManager::Name_, {});
 }
 
 TEST_F(LanguageModelTest, SamplingModeTakesPrecedenceOverLegacyParams) {

@@ -57,6 +57,7 @@
 #include "ui/ozone/common/bitmap_cursor.h"
 #include "ui/ozone/common/features.h"
 #include "ui/ozone/platform/wayland/common/wayland_overlay_config.h"
+#include "ui/ozone/platform/wayland/common/wayland_switches.h"
 #include "ui/ozone/platform/wayland/common/wayland_util.h"
 #include "ui/ozone/platform/wayland/host/wayland_async_cursor.h"
 #include "ui/ozone/platform/wayland/host/wayland_buffer_handle.h"
@@ -84,7 +85,6 @@
 #include "ui/ozone/platform/wayland/test/test_wayland_server_thread.h"
 #include "ui/ozone/platform/wayland/test/wayland_connection_test_api.h"
 #include "ui/ozone/platform/wayland/test/wayland_test.h"
-#include "ui/ozone/public/ozone_switches.h"
 #include "ui/platform_window/platform_window.h"
 #include "ui/platform_window/platform_window_delegate.h"
 #include "ui/platform_window/platform_window_init_properties.h"
@@ -513,6 +513,58 @@ TEST_P(WaylandWindowTest, DeleteWindowFromOnStateUpdateDuringSurfaceConfigure) {
   EXPECT_FALSE(window_);
 }
 
+// Regression test for https://crbug.com/578051265.
+TEST_P(WaylandWindowTest, DeleteWindowFromReentrantStateUpdate) {
+  EXPECT_CALL(delegate_, OnBoundsChanged(_)).Times(testing::AnyNumber());
+  int calls = 0;
+  delegate_.set_on_state_update_callback(base::BindLambdaForTesting([&]() {
+    if (++calls == 1) {
+      window_->SetBoundsInDIP(gfx::Rect(234, 345));
+      return true;
+    }
+    window_.reset();
+    return false;
+  }));
+
+  window_->SetBoundsInDIP(gfx::Rect(123, 234));
+
+  EXPECT_EQ(2, calls);
+  EXPECT_FALSE(window_);
+}
+
+// Regression test for https://crbug.com/578051265.
+TEST_P(WaylandWindowTest, DeleteWindowFromStateUpdateDuringSequencePoint) {
+  EXPECT_CALL(delegate_, OnBoundsChanged(_)).Times(testing::AnyNumber());
+
+  // Keep the maximum number of applied requests in flight so the next
+  // configure is throttled.
+  const int64_t first_viz_seq = delegate_.viz_seq() + 1;
+  window_->SetBoundsInDIP(gfx::Rect(500, 300));
+  window_->SetBoundsInDIP(gfx::Rect(510, 310));
+  window_->SetBoundsInDIP(gfx::Rect(520, 320));
+  ASSERT_EQ(first_viz_seq + 2, delegate_.viz_seq());
+
+  int calls = 0;
+  delegate_.set_on_state_update_callback(base::BindLambdaForTesting([&]() {
+    ++calls;
+    window_.reset();
+    return false;
+  }));
+  SendConfigureEvent(surface_id_, {700, 500},
+                     InitializeWlArrayWithActivatedState());
+  WaylandTestBase::SyncDisplay();
+  ASSERT_EQ(0, calls);
+  ASSERT_TRUE(window_);
+
+  // Latching the first request applies the throttled configure, which deletes
+  // the window.
+  WaylandWindow* window = window_.get();
+  window->OnSequencePoint(first_viz_seq);
+
+  EXPECT_EQ(1, calls);
+  EXPECT_FALSE(window_);
+}
+
 TEST_P(WaylandWindowTest, SetTitle) {
   window_->SetTitle(u"hello");
   PostToServerAndWait([id = surface_id_](wl::TestWaylandServerThread* server) {
@@ -795,7 +847,7 @@ TEST_P(WaylandWindowTest, GeometrySentOnTilingStateChange) {
 // otherwise only fill part of it.
 TEST_P(WaylandWindowTest, ClientResizeKeepsCompositorSize) {
   constexpr gfx::Size kTileSize{796, 896};
-  constexpr gfx::Rect kRequestedBounds{600, 500};
+  constexpr gfx::Rect kRequestedBounds{10, 20, 600, 500};
 
   EXPECT_CALL(delegate_, OnWindowTiledStateChanged(_))
       .Times(testing::AnyNumber());
@@ -842,7 +894,8 @@ TEST_P(WaylandWindowTest, ClientResizeKeepsCompositorSize) {
     });
     window_->SetBoundsInDIP(kRequestedBounds);
     AdvanceFrameToCurrent(window_.get(), delegate_);
-    EXPECT_EQ(test_case.expected_size, window_->GetBoundsInDIP().size());
+    EXPECT_EQ(gfx::Rect(kRequestedBounds.origin(), test_case.expected_size),
+              window_->GetBoundsInDIP());
     VerifyAndClearExpectations();
   }
 }
@@ -6358,6 +6411,8 @@ TEST_P(WaylandWindowTest, ChangeFocusDuringDispatch) {
                 server->GetObject<wl::MockSurface>(other_id);
             ASSERT_TRUE(other_surface);
             auto* pointer = server->seat()->pointer();
+            // Leaving in its own frame synthesizes a release for the pressed
+            // button.
             wl_pointer_send_leave(pointer->resource(), 3, surface->resource());
             wl_pointer_send_frame(pointer->resource());
 
@@ -6381,7 +6436,7 @@ TEST_P(WaylandWindowTest, ChangeFocusDuringDispatch) {
     wl_pointer_send_frame(pointer->resource());
   });
 
-  EXPECT_EQ(count, 3);
+  EXPECT_EQ(count, 4);
 }
 
 TEST_P(WaylandWindowTest, WindowMovedResized) {
@@ -8891,6 +8946,134 @@ TEST_P(WaylandWindowTest, NestedSecuritySurfaceBubbleKeepsTooltipPopup) {
       &tooltip_delegate, window_->GetWidget());
   ASSERT_TRUE(tooltip);
   EXPECT_TRUE(tooltip->AsWaylandPopup());
+}
+
+// xdg_popups can't be stacked below a security-surface bubble, so popups that
+// would cover one are closed instead.
+TEST_P(WaylandWindowTest, SecuritySurfaceBubbleClosesObscuringPopups) {
+  testing::NiceMock<MockWaylandPlatformWindowDelegate> sec_delegate(
+      connection_.get());
+  PlatformWindowInitProperties sec_props;
+  sec_props.bounds = gfx::Rect(300, 45, 200, 50);
+  sec_props.type = PlatformWindowType::kPopup;
+  sec_props.parent_widget = window_->GetWidget();
+  sec_props.is_security_surface = true;
+  auto sec_bubble =
+      sec_delegate.CreateWaylandWindow(connection_.get(), std::move(sec_props));
+  ASSERT_TRUE(sec_bubble && sec_bubble->AsWaylandBubble());
+
+  // Popups that are open when the security surface is shown and cover it are
+  // closed. Others stay open.
+  testing::NiceMock<MockWaylandPlatformWindowDelegate> menu_delegate(
+      connection_.get());
+  auto menu = CreateWaylandWindowWithParams(
+      PlatformWindowType::kMenu, gfx::Rect(250, 30, 300, 200), &menu_delegate,
+      window_->GetWidget());
+  ASSERT_TRUE(menu && menu->IsVisible());
+  testing::NiceMock<MockWaylandPlatformWindowDelegate> tooltip_delegate(
+      connection_.get());
+  auto tooltip = CreateWaylandWindowWithParams(
+      PlatformWindowType::kTooltip, gfx::Rect(320, 50, 80, 30),
+      &tooltip_delegate, window_->GetWidget());
+  ASSERT_TRUE(tooltip && tooltip->AsWaylandPopup() && tooltip->IsVisible());
+  testing::NiceMock<MockWaylandPlatformWindowDelegate> other_menu_delegate(
+      connection_.get());
+  auto other_menu = CreateWaylandWindowWithParams(
+      PlatformWindowType::kMenu, gfx::Rect(300, 300, 150, 150),
+      &other_menu_delegate, window_->GetWidget());
+  ASSERT_TRUE(other_menu && other_menu->IsVisible());
+
+  EXPECT_CALL(menu_delegate, OnCloseRequest()).Times(1);
+  EXPECT_CALL(tooltip_delegate, OnCloseRequest()).Times(1);
+  EXPECT_CALL(other_menu_delegate, OnCloseRequest()).Times(0);
+  sec_bubble->Show(true);
+  ASSERT_TRUE(sec_bubble->IsVisible());
+  EXPECT_FALSE(menu->IsVisible());
+  EXPECT_FALSE(tooltip->IsVisible());
+  EXPECT_TRUE(other_menu->IsVisible());
+  Mock::VerifyAndClearExpectations(&menu_delegate);
+  Mock::VerifyAndClearExpectations(&tooltip_delegate);
+  Mock::VerifyAndClearExpectations(&other_menu_delegate);
+
+  // A popup that would cover the visible security surface isn't shown.
+  EXPECT_CALL(menu_delegate, OnCloseRequest()).Times(1);
+  menu->Show(false);
+  EXPECT_FALSE(menu->IsVisible());
+  Mock::VerifyAndClearExpectations(&menu_delegate);
+  const uint32_t menu_surface_id = menu->root_surface()->get_surface_id();
+  PostToServerAndWait([menu_surface_id](wl::TestWaylandServerThread* server) {
+    auto* surface = server->GetObject<wl::MockSurface>(menu_surface_id);
+    ASSERT_TRUE(surface);
+    EXPECT_FALSE(surface->xdg_surface());
+  });
+
+  // Showing a nested popup whose hidden parent popup would cover the security
+  // surface closes both instead of mapping an xdg_popup over a hidden parent.
+  testing::NiceMock<MockWaylandPlatformWindowDelegate> nested_menu_delegate(
+      connection_.get());
+  PlatformWindowInitProperties nested_props;
+  nested_props.bounds = gfx::Rect(300, 300, 100, 100);
+  nested_props.type = PlatformWindowType::kMenu;
+  nested_props.parent_widget = menu->GetWidget();
+  auto nested_menu = nested_menu_delegate.CreateWaylandWindow(
+      connection_.get(), std::move(nested_props));
+  ASSERT_TRUE(nested_menu && nested_menu->AsWaylandPopup());
+  EXPECT_CALL(menu_delegate, OnCloseRequest()).Times(1);
+  EXPECT_CALL(nested_menu_delegate, OnCloseRequest()).Times(1);
+  nested_menu->Show(false);
+  EXPECT_FALSE(menu->IsVisible());
+  EXPECT_FALSE(nested_menu->IsVisible());
+  Mock::VerifyAndClearExpectations(&menu_delegate);
+  Mock::VerifyAndClearExpectations(&nested_menu_delegate);
+
+  // Popups descended from the security surface may cover it.
+  testing::NiceMock<MockWaylandPlatformWindowDelegate> child_menu_delegate(
+      connection_.get());
+  EXPECT_CALL(child_menu_delegate, OnCloseRequest()).Times(0);
+  auto child_menu = CreateWaylandWindowWithParams(
+      PlatformWindowType::kMenu, gfx::Rect(310, 50, 100, 100),
+      &child_menu_delegate, sec_bubble->GetWidget());
+  ASSERT_TRUE(child_menu);
+  EXPECT_TRUE(child_menu->IsVisible());
+  Mock::VerifyAndClearExpectations(&child_menu_delegate);
+
+  // A visible popup moved over the security surface is closed.
+  EXPECT_CALL(other_menu_delegate, OnCloseRequest()).Times(1);
+  other_menu->SetBoundsInDIP(gfx::Rect(320, 60, 150, 150));
+  EXPECT_FALSE(other_menu->IsVisible());
+  Mock::VerifyAndClearExpectations(&other_menu_delegate);
+
+  // So is a visible popup the compositor positions over it, synchronously and
+  // without marking the hidden surface configured.
+  other_menu->SetBoundsInDIP(gfx::Rect(300, 300, 150, 150));
+  other_menu->Show(false);
+  ASSERT_TRUE(other_menu->IsVisible());
+  EXPECT_CALL(other_menu_delegate, OnCloseRequest()).Times(1);
+  SendConfigureEventPopup(other_menu.get(), gfx::Rect(320, 60, 150, 150));
+  PostToServerAndWait([id = other_menu->root_surface()->get_surface_id()](
+                          wl::TestWaylandServerThread* server) {
+    auto* surface = server->GetObject<wl::MockSurface>(id);
+    ASSERT_TRUE(surface && surface->xdg_surface());
+    xdg_surface_send_configure(surface->xdg_surface()->resource(),
+                               server->GetNextSerial());
+  });
+  EXPECT_FALSE(other_menu->IsVisible());
+  EXPECT_FALSE(other_menu->received_configure_event());
+  Mock::VerifyAndClearExpectations(&other_menu_delegate);
+
+  // Moving the security surface over a visible popup closes the popup.
+  other_menu->SetBoundsInDIP(gfx::Rect(300, 300, 150, 150));
+  other_menu->Show(false);
+  ASSERT_TRUE(other_menu->IsVisible());
+  EXPECT_CALL(other_menu_delegate, OnCloseRequest()).Times(1);
+  sec_bubble->SetBoundsInDIP(gfx::Rect(280, 280, 200, 50));
+  EXPECT_FALSE(other_menu->IsVisible());
+  Mock::VerifyAndClearExpectations(&other_menu_delegate);
+
+  // Once the security surface is hidden, popups can cover its bounds again.
+  sec_bubble->Hide();
+  menu->Show(false);
+  EXPECT_TRUE(menu->IsVisible());
 }
 
 TEST_P(WaylandWindowTest, SuspendedReportsOccluded) {

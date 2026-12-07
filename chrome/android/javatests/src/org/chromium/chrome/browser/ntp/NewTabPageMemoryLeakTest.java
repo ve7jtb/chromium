@@ -4,8 +4,6 @@
 
 package org.chromium.chrome.browser.ntp;
 
-import static org.chromium.chrome.browser.url_constants.UrlConstantResolver.getOriginalNativeNtpUrl;
-
 import androidx.test.filters.MediumTest;
 
 import org.junit.Assert;
@@ -24,7 +22,6 @@ import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.composeplate.ComposeplateUtils;
-import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.suggestions.SiteSuggestion;
 import org.chromium.chrome.browser.suggestions.tile.TilesLinearLayout;
@@ -32,7 +29,6 @@ import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
-import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.NewTabPageTestUtils;
@@ -73,7 +69,7 @@ public class NewTabPageMemoryLeakTest {
                 ThreadUtils.runOnUiThreadBlocking(
                         () ->
                                 TemplateUrlServiceFactory.getForProfile(
-                                        ProfileManager.getLastUsedRegularProfile()));
+                                        mActivityTestRule.getProfile(false)));
         TemplateUrlServiceFactory.setInstanceForTesting(templateUrlService);
 
         new OmniboxTestUtils(mActivityTestRule.getActivity());
@@ -83,9 +79,7 @@ public class NewTabPageMemoryLeakTest {
         mostVisitedSites.setTileSuggestions(siteSuggestions);
         mSuggestionsDeps.getFactory().mostVisitedSites = mostVisitedSites;
 
-        mPage =
-                blankPage.loadPageProgrammatically(
-                        getOriginalNativeNtpUrl(), RegularNewTabPageStation.newNativeNtpBuilder());
+        mPage = blankPage.loadNativeNtp();
         Tab tab = mPage.getTab();
 
         Assert.assertTrue(tab.getNativePage() instanceof NewTabPage);

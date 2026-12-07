@@ -12,7 +12,6 @@ import androidx.annotation.IntDef;
 
 import org.chromium.base.Callback;
 import org.chromium.base.CallbackUtils;
-import org.chromium.base.Token;
 import org.chromium.base.ValueChangedCallback;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
@@ -29,6 +28,7 @@ import org.chromium.chrome.browser.tabmodel.TabGroupObserver;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
 import org.chromium.chrome.browser.tabwindow.WindowId;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.visited_url_ranking.url_grouping.CachedSuggestions;
 import org.chromium.components.visited_url_ranking.url_grouping.GroupSuggestion;
 import org.chromium.components.visited_url_ranking.url_grouping.GroupSuggestions;
@@ -171,8 +171,7 @@ public class TabSwitcherGroupSuggestionService {
                 }
 
                 @Override
-                public void willCloseTabs(
-                        List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
+                public void willCloseTabs(List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
                     clearSuggestions();
                 }
 
@@ -196,7 +195,7 @@ public class TabSwitcherGroupSuggestionService {
                 }
 
                 @Override
-                public void willMoveTabGroup(Token tabGroupId) {
+                public void willMoveTabGroup(TabGroupId tabGroupId) {
                     clearSuggestions();
                 }
 
@@ -206,18 +205,18 @@ public class TabSwitcherGroupSuggestionService {
                 }
 
                 @Override
-                public void onTabGroupCreated(Token tabGroupId) {
+                public void onTabGroupCreated(TabGroupId tabGroupId) {
                     clearSuggestions();
                 }
 
                 @Override
                 public void didRemoveTabGroup(
-                        Token oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
+                        TabGroupId oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
                     clearSuggestions();
                 }
 
                 @Override
-                public void willCloseTabGroup(Token tabGroupId, boolean isHiding) {
+                public void willCloseTabGroup(TabGroupId tabGroupId, boolean isHiding) {
                     clearSuggestions();
                 }
             };

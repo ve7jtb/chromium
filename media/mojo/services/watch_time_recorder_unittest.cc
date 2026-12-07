@@ -18,6 +18,7 @@
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_message_loop.h"
 #include "base/time/time.h"
@@ -26,6 +27,7 @@
 #include "media/base/watch_time_keys.h"
 #include "media/mojo/services/media_metrics_provider.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "mojo/public/cpp/test_support/test_utils.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -2447,6 +2449,152 @@ TEST_F(WatchTimeRecorderTest, HdrWatchTime_MediaFoundationSdrNeverRecorded) {
                                       0);
   histogram_tester_->ExpectTotalCount(kWatchTimeAudioVideoMediaFoundationHdrEme,
                                       0);
+}
+
+TEST_F(WatchTimeRecorderTest, RejectsNegativeAndInfiniteWatchTime) {
+  Initialize(true, true, false, DemuxerType::kFFmpegDemuxer);
+  wtr_->UpdateSecondaryProperties(CreateSecondaryProperties());
+
+  {
+    mojo::test::BadMessageObserver observer;
+    wtr_->RecordWatchTime(WatchTimeKey::kAudioVideoAll, base::Seconds(-1));
+    EXPECT_EQ(observer.WaitForBadMessage(),
+              "Watch time must be non-negative and finite.");
+  }
+  {
+    mojo::test::BadMessageObserver observer;
+    wtr_->RecordWatchTime(WatchTimeKey::kAudioVideoAll, kInfiniteDuration);
+    EXPECT_EQ(observer.WaitForBadMessage(),
+              "Watch time must be non-negative and finite.");
+  }
+
+  wtr_.reset();
+  base::RunLoop().RunUntilIdle();
+
+  const auto& entries = test_recorder_->GetEntriesByName(UkmEntry::kEntryName);
+  ASSERT_EQ(1u, entries.size());
+  const ukm::mojom::UkmEntry* entry = entries[0].get();
+  EXPECT_NO_UKM(UkmEntry::kWatchTimeName);
+}
+
+TEST_F(WatchTimeRecorderTest, RejectsDecreasingWatchTime) {
+  Initialize(true, true, false, DemuxerType::kChunkDemuxer);
+  auto props1 = CreateSecondaryProperties();
+  auto props2 = CreateSecondaryProperties();
+  props2->natural_size = gfx::Size(1280, 720);
+
+  wtr_->UpdateSecondaryProperties(std::move(props1));
+  constexpr base::TimeDelta kWatchTime = base::Seconds(10);
+  wtr_->RecordWatchTime(WatchTimeKey::kAudioVideoAll, kWatchTime);
+  wtr_->UpdateSecondaryProperties(std::move(props2));
+
+  {
+    mojo::test::BadMessageObserver observer;
+    wtr_->RecordWatchTime(WatchTimeKey::kAudioVideoAll, base::Seconds(5));
+    EXPECT_EQ(observer.WaitForBadMessage(),
+              "Watch time must not decrease before finalization.");
+  }
+
+  wtr_.reset();
+  base::RunLoop().RunUntilIdle();
+
+  const auto& entries = test_recorder_->GetEntriesByName(UkmEntry::kEntryName);
+  ASSERT_EQ(2u, entries.size());
+  const ukm::mojom::UkmEntry* entry = entries[0].get();
+  EXPECT_UKM(UkmEntry::kWatchTimeName, kWatchTime.InMilliseconds());
+  entry = entries[1].get();
+  EXPECT_UKM(UkmEntry::kWatchTimeName, 0);
+}
+
+TEST_F(WatchTimeRecorderTest, RejectsDecreasingAutoPipWatchTime) {
+  Initialize(true, true, false, DemuxerType::kChunkDemuxer);
+  auto props1 = CreateSecondaryProperties();
+  auto props2 = CreateSecondaryProperties();
+  props2->natural_size = gfx::Size(1280, 720);
+
+  EXPECT_CALL(*this, AutoPipReason)
+      .WillRepeatedly(testing::Return(
+          PictureInPictureEventsInfo::AutoPipReason::kMediaPlayback));
+
+  wtr_->UpdateSecondaryProperties(std::move(props1));
+  constexpr base::TimeDelta kWatchTime = base::Seconds(10);
+  wtr_->RecordWatchTime(WatchTimeKey::kAudioVideoDisplayPictureInPicture,
+                        kWatchTime);
+  wtr_->UpdateSecondaryProperties(std::move(props2));
+  // Finalize only the PiP display key, leaving the derived Auto-PiP key open.
+  wtr_->FinalizeWatchTime({WatchTimeKey::kAudioVideoDisplayPictureInPicture});
+
+  {
+    mojo::test::BadMessageObserver observer;
+    wtr_->RecordWatchTime(WatchTimeKey::kAudioVideoDisplayPictureInPicture,
+                          base::Seconds(5));
+    EXPECT_EQ(observer.WaitForBadMessage(),
+              "Auto-PiP watch time must not decrease before finalization.");
+  }
+
+  wtr_.reset();
+  base::RunLoop().RunUntilIdle();
+
+  const auto& entries = test_recorder_->GetEntriesByName(UkmEntry::kEntryName);
+  ASSERT_EQ(2u, entries.size());
+  const ukm::mojom::UkmEntry* entry = entries[0].get();
+  EXPECT_UKM(UkmEntry::kWatchTime_DisplayPictureInPictureName,
+             kWatchTime.InMilliseconds());
+  EXPECT_UKM(UkmEntry::kWatchTime_AutoPipName, kWatchTime.InMilliseconds());
+  entry = entries[1].get();
+  EXPECT_UKM(UkmEntry::kWatchTime_DisplayPictureInPictureName, 0);
+  EXPECT_UKM(UkmEntry::kWatchTime_AutoPipName, 0);
+}
+
+TEST_F(WatchTimeRecorderTest, RejectsInvalidUnderflowDuration) {
+  Initialize(true, true, false, DemuxerType::kChunkDemuxer);
+  auto props1 = CreateSecondaryProperties();
+  auto props2 = CreateSecondaryProperties();
+  props2->natural_size = gfx::Size(1280, 720);
+
+  wtr_->UpdateSecondaryProperties(std::move(props1));
+  {
+    mojo::test::BadMessageObserver observer;
+    wtr_->UpdateUnderflowDuration(1, base::Seconds(-1));
+    EXPECT_EQ(observer.WaitForBadMessage(),
+              "Underflow duration must be non-negative and finite.");
+  }
+  {
+    mojo::test::BadMessageObserver observer;
+    wtr_->UpdateUnderflowDuration(1, kInfiniteDuration);
+    EXPECT_EQ(observer.WaitForBadMessage(),
+              "Underflow duration must be non-negative and finite.");
+  }
+  {
+    mojo::test::BadMessageObserver observer;
+    wtr_->UpdateUnderflowDuration(1, kNoTimestamp);
+    EXPECT_EQ(observer.WaitForBadMessage(),
+              "Underflow duration must be non-negative and finite.");
+  }
+
+  constexpr base::TimeDelta kUnderflowDuration = base::Milliseconds(500);
+  wtr_->UpdateUnderflowDuration(1, kUnderflowDuration);
+  wtr_->UpdateSecondaryProperties(std::move(props2));
+  {
+    mojo::test::BadMessageObserver observer;
+    wtr_->UpdateUnderflowDuration(2, base::Milliseconds(250));
+    EXPECT_EQ(observer.WaitForBadMessage(),
+              "Underflow duration must not decrease before finalization.");
+  }
+
+  wtr_.reset();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return test_recorder_->entries_count() == 2u; }));
+
+  const auto& entries = test_recorder_->GetEntriesByName(UkmEntry::kEntryName);
+  ASSERT_EQ(2u, entries.size());
+  const ukm::mojom::UkmEntry* entry = entries[0].get();
+  EXPECT_UKM(UkmEntry::kCompletedRebuffersCountName, 1);
+  EXPECT_UKM(UkmEntry::kCompletedRebuffersDurationName,
+             kUnderflowDuration.InMilliseconds());
+  entry = entries[1].get();
+  EXPECT_UKM(UkmEntry::kCompletedRebuffersCountName, 0);
+  EXPECT_UKM(UkmEntry::kCompletedRebuffersDurationName, 0);
 }
 
 #undef EXPECT_UKM

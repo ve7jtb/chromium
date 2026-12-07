@@ -7,13 +7,17 @@
 #include <string>
 
 #include "base/strings/string_util.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/apps/app_service/app_registry_cache_waiter.h"
 #include "chrome/browser/apps/intent_helper/preferred_apps_test_util.h"
 #include "chrome/browser/apps/link_capturing/link_capturing_feature_test_support.h"
+#include "chrome/browser/policy/chrome_policy_blocklist_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
@@ -22,12 +26,19 @@
 #include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
 #include "chrome/browser/web_applications/web_app_install_info.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/policy/core/browser/url_list/policy_blocklist_service.h"
+#include "components/policy/core/browser/url_list/url_blocklist_manager.h"
+#include "components/policy/core/browser/url_list/url_list_policy_pref_names.h"
+#include "components/prefs/pref_service.h"
 #include "components/webapps/common/web_app_id.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/hit_test_region_observer.h"
 #include "content/public/test/test_navigation_observer.h"
+#include "net/base/net_errors.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -47,6 +58,7 @@ using ::testing::Not;
 constexpr char kAppHost[] = "app.site.test";
 constexpr char kSameSiteOtherHost[] = "other.site.test";
 constexpr char kAttackerHost[] = "attacker.example";
+constexpr char kSourceHost[] = "source.example";
 
 class ChromeOsReimplNavigationCapturingThrottleBrowserTest
     : public web_app::WebAppBrowserTestBase {
@@ -100,6 +112,10 @@ class ChromeOsReimplNavigationCapturingThrottleBrowserTest
 
   GURL AttackerUrl() const {
     return embedded_https_test_server().GetURL(kAttackerHost, "/title1.html");
+  }
+
+  GURL SourceUrl() const {
+    return embedded_https_test_server().GetURL(kSourceHost, "/title1.html");
   }
 
   GURL SameSiteOutOfScopeUrl() const {
@@ -375,6 +391,128 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_THAT(headers, HasSubstr("sec-fetch-site: cross-site"));
   EXPECT_THAT(headers, HasSubstr("samesite_lax=1"));
   EXPECT_THAT(headers, Not(HasSubstr("samesite_strict=1")));
+}
+
+// Tests that a target="_blank" link from a sandboxed iframe to the ChromeOS
+// experiment scope does not launch the app. The popup must keep its sandbox
+// in a browser tab, and must not be closed for an unsandboxed app window.
+IN_PROC_BROWSER_TEST_F(ChromeOsReimplNavigationCapturingThrottleBrowserTest,
+                       SandboxedIframePopupDoesNotLaunchExperimentApp) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), AttackerUrl()));
+  content::WebContents* host_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_EQ(true,
+            content::EvalJs(host_contents, content::JsReplace(R"js(
+    new Promise(resolve => {
+      const iframe = document.createElement('iframe');
+      iframe.id = 'sandbox_iframe';
+      iframe.sandbox = 'allow-popups';
+      iframe.style =
+          'position: fixed; top: 0; left: 0; width: 200px; height: 200px;';
+      iframe.srcdoc = '<a href="' + $1 + '" target="_blank" ' +
+          'style="position: fixed; inset: 0; display: block;">open</a>';
+      iframe.onload = () => resolve(true);
+      document.body.appendChild(iframe);
+    });
+  )js",
+                                                              TargetUrl())));
+  content::RenderFrameHost* sandbox_subframe =
+      content::ChildFrameAt(host_contents->GetPrimaryMainFrame(), 0);
+  ASSERT_TRUE(sandbox_subframe);
+  content::WaitForHitTestData(sandbox_subframe);
+
+  const size_t initial_browser_count =
+      GlobalBrowserCollection::GetInstance()->GetSize();
+  const int initial_tab_count = browser()->GetTabStripModel()->count();
+
+  content::TestNavigationObserver nav_observer(TargetUrl());
+  nav_observer.StartWatchingNewWebContents();
+  content::SimulateMouseClickOrTapElementWithId(host_contents,
+                                                "sandbox_iframe");
+  nav_observer.Wait();
+  ASSERT_TRUE(nav_observer.last_navigation_succeeded());
+
+  EXPECT_EQ(initial_browser_count,
+            GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_EQ(initial_tab_count + 1, browser()->GetTabStripModel()->count());
+  content::WebContents* popup_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_NE(popup_contents, host_contents);
+  EXPECT_EQ(TargetUrl(), popup_contents->GetLastCommittedURL());
+  EXPECT_TRUE(popup_contents->GetPrimaryMainFrame()->IsSandboxed(
+      network::mojom::WebSandboxFlags::kOrigin));
+  EXPECT_TRUE(
+      popup_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin().opaque());
+}
+
+// Verifies that the URLBlocklist policy blocks a navigation before link
+// capturing can cancel it and launch an external app window.
+IN_PROC_BROWSER_TEST_F(ChromeOsReimplNavigationCapturingThrottleBrowserTest,
+                       PolicyBlocklistBlocksNavigationBeforeLinkCapture) {
+  profile()->GetPrefs()->SetList(policy::policy_prefs::kUrlBlocklist,
+                                 base::ListValue().Append(kAppHost));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return ChromePolicyBlocklistServiceFactory::GetForProfile(profile())
+               ->GetURLBlocklistState(TargetUrl()) ==
+           policy::URLBlocklist::URL_IN_BLOCKLIST;
+  }));
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), SourceUrl()));
+  ASSERT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
+  ASSERT_EQ(1, browser()->GetTabStripModel()->count());
+
+  content::WebContents* contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  content::TestNavigationObserver nav_observer(contents);
+  ASSERT_TRUE(content::ExecJs(
+      contents, content::JsReplace("location.href = $1;", TargetUrl()),
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  nav_observer.Wait();
+
+  EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+  EXPECT_EQ(net::ERR_BLOCKED_BY_ADMINISTRATOR,
+            nav_observer.last_net_error_code());
+  EXPECT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_EQ(1, browser()->GetTabStripModel()->count());
+  EXPECT_FALSE(web_app::AppBrowserController::IsForWebApp(browser(), app_id_));
+}
+
+// Verifies that the URLBlocklist policy blocks a server redirect into the app
+// scope before link capturing can launch the app in WillRedirectRequest().
+IN_PROC_BROWSER_TEST_F(ChromeOsReimplNavigationCapturingThrottleBrowserTest,
+                       PolicyBlocklistBlocksServerRedirectBeforeLinkCapture) {
+  profile()->GetPrefs()->SetList(policy::policy_prefs::kUrlBlocklist,
+                                 base::ListValue().Append(kAppHost));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return ChromePolicyBlocklistServiceFactory::GetForProfile(profile())
+               ->GetURLBlocklistState(TargetUrl()) ==
+           policy::URLBlocklist::URL_IN_BLOCKLIST;
+  }));
+
+  // The first hop is not blocked, so only the redirect target hits the
+  // policy and the capture logic.
+  const GURL redirect_url = embedded_https_test_server().GetURL(
+      kSourceHost, "/server-redirect?" + TargetUrl().spec());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), SourceUrl()));
+  ASSERT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
+  ASSERT_EQ(1, browser()->GetTabStripModel()->count());
+
+  content::WebContents* contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  content::TestNavigationObserver nav_observer(contents);
+  ASSERT_TRUE(content::ExecJs(
+      contents, content::JsReplace("location.href = $1;", redirect_url),
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  nav_observer.Wait();
+
+  EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+  EXPECT_EQ(net::ERR_BLOCKED_BY_ADMINISTRATOR,
+            nav_observer.last_net_error_code());
+  EXPECT_EQ(TargetUrl(), nav_observer.last_navigation_url());
+  EXPECT_EQ(TargetUrl(), contents->GetLastCommittedURL());
+  EXPECT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_EQ(1, browser()->GetTabStripModel()->count());
+  EXPECT_FALSE(web_app::AppBrowserController::IsForWebApp(browser(), app_id_));
 }
 
 }  // namespace

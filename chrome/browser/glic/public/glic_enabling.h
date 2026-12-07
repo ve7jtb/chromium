@@ -454,8 +454,9 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   // Whether the inline cue is enabled.
   static bool IsInlineCueEnabledForProfile(Profile* profile);
 
-  // Returns true if Glic is enabled for the profile, the feature is enabled,
-  // and the account is non-enterprise (or for Glic dev).
+  // Returns true if Glic is enabled for the profile, the account is
+  // non-enterprise (or for Glic dev), and the profile's provider supports
+  // `GlicFeature::kShareImage` (e.g. disabled for Gemini Enterprise).
   static bool IsShareImageEnabledForProfile(Profile* profile);
 
   // Returns true if the profile can be launched from OS-level entry points
@@ -465,8 +466,12 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   // value can change at runtime.
   static bool IsOsEntryPointEnabledForProfile(Profile* profile);
 
-  // Whether the live mode and floaty window are enabled by flags.
-  static bool IsLiveAndFloatyEnabledByFlags();
+  // Whether live mode and the floaty window are supported for `profile`'s
+  // provider (checks `GetGlicProviderSpec(profile).SupportsFeature(
+  // GlicFeature::kLive)` only; unlike `IsShareImageEnabledForProfile()` and
+  // `IsOsEntryPointEnabledForProfile()` above, this does not check
+  // `IsEnabledForProfile()` or `EligibleForLive()`).
+  static bool IsLiveAndFloatyEnabledForProfile(Profile* profile);
 
   struct ProfileEnablement {
     ProfileEnablement();
@@ -510,10 +515,12 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
     // Glic partially enabled to show error states instead of hiding the button.
     bool anchor_entrypoint_override_active : 1 = false;
 
-    // Whether live (audio) functionality is allowed for this account type.
+    // Whether live (audio) functionality is allowed for this provider, flag,
+    // and account type.
     bool live_allowed : 1 = true;
 
-    // Whether share image functionality is allowed for this account type.
+    // Whether share image functionality is allowed for this provider, flag,
+    // and account type.
     bool share_image_allowed : 1 = true;
 
     // LINT.IfChange(FeatureDisabledReason)

@@ -76,6 +76,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
+#include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/menus/simple_menu_model.h"
 
@@ -338,6 +339,8 @@ void ContextualCueingController::EvaluateCueForTarget(CueTargetType type) {
 
 void ContextualCueingController::EvaluateCuesImpl(
     std::optional<CueTargetType> only_type) {
+  evaluation_weak_ptr_factory_.InvalidateWeakPtrs();
+
   content::WebContents* web_contents = tab_->GetContents();
   if (!web_contents) {
     CUEING_LOG("skipping evaluating cues: web contents gone");
@@ -413,8 +416,8 @@ void ContextualCueingController::EvaluateCuesImpl(
       candidates.size(),
       base::BindOnce(
           &ContextualCueingController::OnAllEligibilityChecksComplete,
-          weak_ptr_factory_.GetWeakPtr(), web_contents->GetWeakPtr(), url,
-          intrusiveness));
+          evaluation_weak_ptr_factory_.GetWeakPtr(), web_contents->GetWeakPtr(),
+          url, intrusiveness));
 
   for (CueTargetType type : candidates) {
     CueTarget* target = GetTarget(type);

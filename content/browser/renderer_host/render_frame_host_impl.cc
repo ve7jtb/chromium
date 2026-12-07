@@ -194,7 +194,6 @@
 #include "content/common/features.h"
 #include "content/common/frame.mojom.h"
 #include "content/common/frame_messages.mojom.h"
-#include "content/common/lazy_shared_url_loader_factory.h"
 #include "content/common/navigation_client.mojom.h"
 #include "content/common/navigation_params_utils.h"
 #include "content/public/browser/active_url_message_filter.h"
@@ -221,6 +220,7 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/runtime_feature_state/runtime_feature_state_document_data.h"
 #include "content/public/browser/secure_payment_confirmation_utils.h"
+#include "content/public/browser/security_principal.h"
 #include "content/public/browser/shared_cors_origin_access_list.h"
 #include "content/public/browser/site_isolation_policy.h"
 #include "content/public/browser/sms_fetcher.h"
@@ -917,10 +917,19 @@ GURL GetLastDocumentURL(
 }
 
 // Return true when `mode` is enabled for kAvoidUnnecessaryBeforeUnloadCheckSync
-// feature (see: https://crbug.com/396998476).
+// feature (see: https://crbug.com/396998476, b/512745436).
 bool IsAvoidUnnecessaryBeforeUnloadCheckSyncEnabledFor(
     features::AvoidUnnecessaryBeforeUnloadCheckSyncMode mode) {
-  if (!GetContentClient()
+  // Embedders like Android WebView disable synchronous continuation via
+  // SupportsAvoidUnnecessaryBeforeUnloadCheckSync() returning false, because
+  // synchronous continuation may trigger navigation re-entrancy CHECKs.
+  // However, kDumpWithoutCrashing still posts a task and does not continue
+  // navigation synchronously, so allow kDumpWithoutCrashing even when
+  // SupportsAvoidUnnecessaryBeforeUnloadCheckSync() returns false so we can
+  // investigate re-entrancy on such embedders (b/512745436).
+  if (mode != features::AvoidUnnecessaryBeforeUnloadCheckSyncMode::
+                  kDumpWithoutCrashing &&
+      !GetContentClient()
            ->browser()
            ->SupportsAvoidUnnecessaryBeforeUnloadCheckSync()) {
     return false;
@@ -932,19 +941,6 @@ bool IsAvoidUnnecessaryBeforeUnloadCheckSyncEnabledFor(
   }
 
   return features::kAvoidUnnecessaryBeforeUnloadCheckSyncMode.Get() == mode;
-}
-
-// Returns true if `host` has the Window Management permission granted.
-bool IsWindowManagementGranted(RenderFrameHost* host) {
-  content::PermissionController* permission_controller =
-      host->GetBrowserContext()->GetPermissionController();
-  CHECK(permission_controller);
-
-  return permission_controller->GetPermissionStatusForCurrentDocument(
-             content::PermissionDescriptorUtil::
-                 CreatePermissionDescriptorForPermissionType(
-                     blink::PermissionType::WINDOW_MANAGEMENT),
-             host) == blink::mojom::PermissionStatus::GRANTED;
 }
 
 bool IsOpenGraphMetadataValid(const blink::mojom::OpenGraphMetadata* metadata) {
@@ -2637,8 +2633,7 @@ RenderFrameHostImpl::RenderFrameHostImpl(
 
   GetAgentSchedulingGroup().AddRoute(routing_id_, this);
   g_routing_id_frame_map.Get().emplace(
-      GlobalRenderFrameHostId(GetProcess()->GetDeprecatedID(), routing_id_),
-      this);
+      GlobalRenderFrameHostId(GetProcess()->GetID(), routing_id_), this);
   GetTokenFrameMap().insert(std::make_pair(frame_token_, this));
   site_instance_->group()->AddObserver(this);
   auto* process = GetProcess();
@@ -2837,7 +2832,7 @@ RenderFrameHostImpl::~RenderFrameHostImpl() {
   // calling any delegates/observers, so that any calls to |FromID| no longer
   // return |this|.
   g_routing_id_frame_map.Get().erase(
-      GlobalRenderFrameHostId(GetProcess()->GetDeprecatedID(), routing_id_));
+      GlobalRenderFrameHostId(GetProcess()->GetID(), routing_id_));
 
   // Remove this object from the isolatable sandboxed iframe set as well, if
   // necessary.
@@ -4766,6 +4761,10 @@ void RenderFrameHostImpl::RenderProcessGone(
     const ChildProcessTerminationInfo& info) {
   CHECK_EQ(site_instance_->group(), site_instance_group);
 
+  // Observers and callbacks run by the calls below can synchronously delete
+  // `this` (e.g. https://crbug.com/590106540). Return early if that happens.
+  base::WeakPtr<RenderFrameHostImpl> weak_self = GetWeakPtr();
+
   if (IsInBackForwardCache()) {
     EvictFromBackForwardCacheWithReason(
         info.status == base::TERMINATION_STATUS_PROCESS_CRASHED
@@ -4773,12 +4772,18 @@ void RenderFrameHostImpl::RenderProcessGone(
                   kRendererProcessCrashed
             : BackForwardCacheMetrics::NotRestoredReason::
                   kRendererProcessKilled);
+    if (!weak_self) {
+      return;
+    }
   }
 
   CancelPrerendering(PrerenderCancellationReason(
       info.status == base::TERMINATION_STATUS_PROCESS_CRASHED
           ? PrerenderFinalStatus::kRendererProcessCrashed
           : PrerenderFinalStatus::kRendererProcessKilled));
+  if (!weak_self) {
+    return;
+  }
 
   // Generate crash reports for this frame and any descendant frames hosted in
   // the crashed process before `owned_render_widget_host_->RendererExited()`
@@ -4793,11 +4798,25 @@ void RenderFrameHostImpl::RenderProcessGone(
 
   if (owned_render_widget_host_) {
     owned_render_widget_host_->RendererExited();
+    if (!weak_self) {
+      return;
+    }
   }
 
   // The renderer process is gone, so this frame can no longer be loading.
   ResetOwnedNavigationRequests(NavigationDiscardReason::kRenderProcessGone);
+  // Destroying owned NavigationRequests can drop the last SiteInstance
+  // reference and trigger renderer fast shutdown -> BFCache eviction ->
+  // restarting a queued BFCache restore -> discarding this speculative /
+  // pending-commit RenderFrameHost. There is nothing else to clean up since
+  // `this` is gone. See https://crbug.com/590106540.
+  if (!weak_self) {
+    return;
+  }
   ResetLoadingState();
+  if (!weak_self) {
+    return;
+  }
 
   // Also, clear any pending navigations that have been blocked while the
   // embedder is processing window.open() requests.  This is consistent
@@ -4805,6 +4824,12 @@ void RenderFrameHostImpl::RenderProcessGone(
   // makes sense because certain parts of `pending_navigate_`, like the
   // NavigationClient remote interface, can no longer be used.
   pending_navigate_.reset();
+  // Destroying the pending navigation can drop the last reference to a
+  // SiteInstance and trigger renderer fast shutdown, like the
+  // ResetOwnedNavigationRequests() case above.
+  if (!weak_self) {
+    return;
+  }
 
   // Any future UpdateState or UpdateTitle messages from this or a recreated
   // process should be ignored until the next commit.
@@ -4814,6 +4839,9 @@ void RenderFrameHostImpl::RenderProcessGone(
   // removal notifications after this function ends.
   if (!GetProcess()->FastShutdownStarted()) {
     CleanUpMediaStreams();
+    if (!weak_self) {
+      return;
+    }
   }
 
   ++renderer_exit_count_;
@@ -4821,10 +4849,16 @@ void RenderFrameHostImpl::RenderProcessGone(
   // When a frame's process dies, its RenderFrame no longer exists, which means
   // that its child frames must be cleaned up as well.
   ResetChildren();
+  if (!weak_self) {
+    return;
+  }
 
   // Reset state for the current RenderFrameHost once the FrameTreeNode has been
   // reset.
   RenderFrameDeleted();
+  if (!weak_self) {
+    return;
+  }
 
   // Reporting API: Send any queued reports and mark the reporting source as
   // expired so that the reporting configuration in the network service can be
@@ -4851,14 +4885,22 @@ void RenderFrameHostImpl::RenderProcessGone(
   has_committed_any_navigation_ = false;
 
 #if BUILDFLAG(IS_ANDROID)
-  // Execute any pending Samsung smart clip callbacks.
+  // Move pending Samsung smart clip callbacks out of `smart_clip_callbacks_`
+  // before running them, as running a callback may synchronously delete `this`
+  // (and `base::IDMap::iterator` holds a `raw_ptr` to `smart_clip_callbacks_`).
+  std::vector<ExtractSmartClipDataCallback> smart_clip_callbacks;
   for (base::IDMap<std::unique_ptr<ExtractSmartClipDataCallback>>::iterator
            iter(&smart_clip_callbacks_);
        !iter.IsAtEnd(); iter.Advance()) {
-    std::move(*iter.GetCurrentValue())
-        .Run(std::u16string(), std::u16string(), gfx::Rect());
+    smart_clip_callbacks.push_back(std::move(*iter.GetCurrentValue()));
   }
   smart_clip_callbacks_.Clear();
+  for (auto& callback : smart_clip_callbacks) {
+    std::move(callback).Run(std::u16string(), std::u16string(), gfx::Rect());
+  }
+  if (!weak_self) {
+    return;
+  }
 #endif  // BUILDFLAG(IS_ANDROID)
 
   // Ensure that future remote interface requests are associated with the new
@@ -5243,7 +5285,11 @@ void RenderFrameHostImpl::RenderFrameDeleted() {
   // If the current status is different than the new status, the delegate
   // needs to be notified.
   if (was_created) {
+    base::WeakPtr<RenderFrameHostImpl> weak_self = GetWeakPtr();
     delegate_->RenderFrameDeleted(this);
+    if (!weak_self) {
+      return;
+    }
   }
   TearDownMojoConnection();
 
@@ -7010,13 +7056,11 @@ RenderWidgetHostViewBase* RenderFrameHostImpl::GetView() {
 }
 
 GlobalRenderFrameHostId RenderFrameHostImpl::GetGlobalId() const {
-  return GlobalRenderFrameHostId(GetProcess()->GetDeprecatedID(),
-                                 GetRoutingID());
+  return GlobalRenderFrameHostId(GetProcess()->GetID(), GetRoutingID());
 }
 
 GlobalRenderFrameHostToken RenderFrameHostImpl::GetGlobalFrameToken() const {
-  return GlobalRenderFrameHostToken(GetProcess()->GetDeprecatedID(),
-                                    GetFrameToken());
+  return GlobalRenderFrameHostToken(GetProcess()->GetID(), GetFrameToken());
 }
 
 bool RenderFrameHostImpl::HasPendingCommitNavigation() const {
@@ -9051,6 +9095,26 @@ void RenderFrameHostImpl::FullscreenStateChanged(
   delegate_->FullscreenStateChanged(this, is_fullscreen, std::move(options));
 }
 
+bool RenderFrameHostImpl::IsWindowManagementGranted() {
+  // Explicitly check permissions policy because
+  // `GetPermissionStatusForCurrentDocument()` returns permission overrides
+  // (e.g., from DevTools or WebDriver tests) before checking permissions
+  // policy, and skips policy verification in `//content` on Android.
+  if (!IsFeatureEnabled(
+          network::mojom::PermissionsPolicyFeature::kWindowManagement)) {
+    return false;
+  }
+  PermissionController* permission_controller =
+      GetBrowserContext()->GetPermissionController();
+  CHECK(permission_controller);
+
+  return permission_controller->GetPermissionStatusForCurrentDocument(
+             PermissionDescriptorUtil::
+                 CreatePermissionDescriptorForPermissionType(
+                     blink::PermissionType::WINDOW_MANAGEMENT),
+             this) == blink::mojom::PermissionStatus::GRANTED;
+}
+
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 bool RenderFrameHostImpl::CanUseWindowingControls(
     std::string_view js_api_name) {
@@ -9073,7 +9137,7 @@ bool RenderFrameHostImpl::CanUseWindowingControls(
   }
 
   // These checks don't kill RFH, instead they log to the developer console.
-  if (!IsWindowManagementGranted(this)) {
+  if (!IsWindowManagementGranted()) {
     AddMessageToConsole(
         blink::mojom::ConsoleMessageLevel::kWarning,
         base::StrCat({"API called without `window-management` permission "
@@ -9886,7 +9950,7 @@ void RenderFrameHostImpl::EnterFullscreen(
   display::Display display;
   if (screen && screen->GetNumDisplays() > 1 &&
       screen->GetDisplayWithDisplayId(options->display_id, &display) &&
-      IsWindowManagementGranted(this)) {
+      IsWindowManagementGranted()) {
     transient_allow_popup_.Activate();
   }
 
@@ -9922,13 +9986,21 @@ void RenderFrameHostImpl::EnterFullscreen(
     }
   }
 
+  // Focusing the window and entering fullscreen mode below run embedder code
+  // that can destroy this object. For example, focusing the window
+  // synchronously notifies window activation observers, which can end up
+  // closing this WebContents (see crbug.com/591405838). See also
+  // crbug.com/1506535 and crbug.com/498752242.
+  base::WeakPtr<RenderFrameHostImpl> weak_ptr = GetWeakPtr();
+
   // Focus the window if another frame may have delegated the capability.
   if (had_fullscreen_token && !GetView()->HasFocus()) {
     GetView()->Focus();
+    if (!weak_ptr) {
+      return;
+    }
   }
-  // This may spin the message loop and destroy this object.
-  // See crbug.com/1506535, crbug.com/498752242.
-  base::WeakPtr<RenderFrameHostImpl> weak_ptr = GetWeakPtr();
+
   delegate_->EnterFullscreenMode(this, *options);
   if (!weak_ptr) {
     return;
@@ -10996,16 +11068,24 @@ void RenderFrameHostImpl::CreateNewWindow(
 
   // Ignore window creation when sent from a frame that's not active or
   // created.
-  bool can_create_window =
-      IsActive() && is_render_frame_created() &&
-      GetContentClient()->browser()->CanCreateWindow(
-          this, GetLastCommittedURL(),
-          GetOutermostMainFrame()->GetLastCommittedURL(),
-          last_committed_origin_, params->window_container_type,
-          params->target_url, params->referrer.To<Referrer>(),
-          params->frame_name, params->disposition, *params->features,
-          effective_transient_activation_state, params->opener_suppressed,
-          &no_javascript_access);
+  if (!IsActive() || !is_render_frame_created()) {
+    std::move(callback).Run(mojom::CreateNewWindowStatus::kBlocked, nullptr);
+    return;
+  }
+
+  if (params->features->always_on_top &&
+      (params->disposition != ui::mojom::WindowOpenDisposition::kNewPopup ||
+       !IsWindowManagementGranted())) {
+    params->features->always_on_top = false;
+  }
+
+  bool can_create_window = GetContentClient()->browser()->CanCreateWindow(
+      this, GetLastCommittedURL(),
+      GetOutermostMainFrame()->GetLastCommittedURL(), last_committed_origin_,
+      params->window_container_type, params->target_url,
+      params->referrer.To<Referrer>(), params->frame_name, params->disposition,
+      *params->features, effective_transient_activation_state,
+      params->opener_suppressed, &no_javascript_access);
 
   // If this frame isn't allowed to create a window, return early (before we
   // consume transient user activation).
@@ -13003,8 +13083,8 @@ void RenderFrameHostImpl::SetFocusedFrame() {
 
 void RenderFrameHostImpl::AdvanceFocus(blink::mojom::FocusType type,
                                        RenderFrameProxyHost* source_proxy) {
-  CHECK(!source_proxy || (source_proxy->GetProcess()->GetDeprecatedID() ==
-                          GetProcess()->GetDeprecatedID()));
+  CHECK(!source_proxy ||
+        (source_proxy->GetProcess()->GetID() == GetProcess()->GetID()));
 
   std::optional<blink::RemoteFrameToken> frame_token;
   if (source_proxy) {
@@ -13474,42 +13554,41 @@ void RenderFrameHostImpl::CommitNavigation(
         subresource_proxying_factory_bundle;
     if (subresource_loader_factories) {
       base::ElapsedTimer subresource_proxying_timer;
-      // `PendingURLLoaderFactoryBundle::CreateFactory()` ignores
+      const bool reuse_bundle_for_subresource_proxying =
+          base::FeatureList::IsEnabled(
+              features::kReduceMojoURLLoaderFactoryCloning) &&
+          features::kUseLazyURLLoaderFactoryForSubresourceProxying.Get();
+      // `PendingURLLoaderFactoryBundle::CreateFactory()` drops
       // `local_resource_loader_config`, so
-      // `subresource_proxying_factory_bundle` does not use it. Move
-      // `local_resource_loader_config` out before constructing and cloning
-      // `bundle` so we do not deep-clone the entire WebUI resource map and
-      // generated CSS strings twice here.
-      const bool optimize_local_resource_config = base::FeatureList::IsEnabled(
-          features::kWebUIOptimizeLocalResourceLoaderConfig);
+      // `subresource_proxying_factory_bundle` never uses it. Move it out before
+      // constructing `bundle` both to avoid deep-cloning the WebUI resource map
+      // and so reusing `bundle` directly below never retains it in the browser
+      // process when `kWebUIOptimizeLocalResourceLoaderConfig` is disabled.
+      const bool move_local_resource_config_out =
+          reuse_bundle_for_subresource_proxying ||
+          base::FeatureList::IsEnabled(
+              features::kWebUIOptimizeLocalResourceLoaderConfig);
       blink::mojom::LocalResourceLoaderConfigPtr local_resource_loader_config;
-      if (optimize_local_resource_config) {
+      if (move_local_resource_config_out) {
         local_resource_loader_config = std::move(
             subresource_loader_factories->local_resource_loader_config());
       }
-      // Clone the factory bundle for prefetch.
+      // Clone the factory bundle for the renderer.
       auto bundle = base::MakeRefCounted<blink::URLLoaderFactoryBundle>(
           std::move(subresource_loader_factories));
       subresource_loader_factories = CloneFactoryBundle(bundle);
-      if (optimize_local_resource_config) {
+      if (move_local_resource_config_out) {
         subresource_loader_factories->set_local_resource_loader_config(
             std::move(local_resource_loader_config));
       }
 
-      if (base::FeatureList::IsEnabled(
-              features::kReduceMojoURLLoaderFactoryCloning) &&
-          features::kUseLazyURLLoaderFactoryForSubresourceProxying.Get()) {
-        subresource_proxying_factory_bundle =
-            network::SharedURLLoaderFactory::Create(
-                std::make_unique<content::LazyPendingSharedURLLoaderFactory>(
-                    GetUIThreadTaskRunner({}),
-                    base::BindRepeating(
-                        [](scoped_refptr<blink::URLLoaderFactoryBundle> b)
-                            -> std::unique_ptr<
-                                network::PendingSharedURLLoaderFactory> {
-                          return CloneFactoryBundle(b);
-                        },
-                        bundle)));
+      if (reuse_bundle_for_subresource_proxying) {
+        // `bundle` is already a UI-thread `SharedURLLoaderFactory` with its
+        // `local_resource_loader_config_` stripped above, and all consumers
+        // (`SubresourceProxyingURLLoaderService`, `KeepAliveURLLoaderService`)
+        // run on the UI thread without mutating it. Moving `bundle` directly
+        // eliminates a second `CloneFactoryBundle()`.
+        subresource_proxying_factory_bundle = std::move(bundle);
       } else {
         subresource_proxying_factory_bundle =
             network::SharedURLLoaderFactory::Create(CloneFactoryBundle(bundle));
@@ -14130,7 +14209,7 @@ void RenderFrameHostImpl::SetWebUI(NavigationRequest& request) {
   // Verify expectation that WebUI should not be created for error pages.
   // TODO(522875554): CHECK-exclusion: Convert to a CHECK once we are confident
   // it won't be triggered.
-  DCHECK(!GetSiteInstance()->GetSiteInfo().is_error_page());
+  DCHECK(!GetSiteInstance()->GetSecurityPrincipal().IsErrorPage());
 
   // Ensure that the RenderFrameHost's process is locked.  Usually this happens
   // as part of creating a speculative RFH for WebUI navigations, but it's also
@@ -15223,8 +15302,7 @@ void RenderFrameHostImpl::GetFeatureObserver(
       return;
     }
     feature_observer_ = std::make_unique<FeatureObserver>(
-        client,
-        GlobalRenderFrameHostId(GetProcess()->GetDeprecatedID(), routing_id_));
+        client, GlobalRenderFrameHostId(GetProcess()->GetID(), routing_id_));
   }
   feature_observer_->GetFeatureObserver(std::move(receiver));
 }
@@ -15876,14 +15954,8 @@ void RenderFrameHostImpl::GetWebAuthenticationService(
 
 void RenderFrameHostImpl::GetPushMessaging(
     mojo::PendingReceiver<blink::mojom::PushMessaging> receiver) {
-  if (!push_messaging_manager_) {
-    auto* rph = GetProcess();
-    push_messaging_manager_ = std::make_unique<PushMessagingManager>(
-        *rph, routing_id_,
-        base::WrapRefCounted(GetStoragePartition()->GetServiceWorkerContext()));
-  }
-
-  push_messaging_manager_->AddPushMessagingReceiver(std::move(receiver));
+  PushMessagingManager::GetOrCreateForCurrentDocument(this)
+      ->AddPushMessagingReceiver(std::move(receiver), GetStorageKey());
 }
 
 bool IsInitialSynchronousAboutBlankCommit(const GURL& url,
@@ -16091,7 +16163,7 @@ bool RenderFrameHostImpl::ShouldBypassSecurityChecksForErrorPage(
   }
 
   if (SiteIsolationPolicy::IsErrorPageIsolationEnabled(is_main_frame())) {
-    if (GetSiteInstance()->GetSiteInfo().is_error_page()) {
+    if (GetSiteInstance()->GetSecurityPrincipal().IsErrorPage()) {
       if (should_commit_error_page) {
         *should_commit_error_page = true;
       }
@@ -16783,6 +16855,11 @@ bool RenderFrameHostImpl::DidCommitNavigationInternal(
           static_cast<int>(frame_tree_node_->current_replication_state()
                                .insecure_request_policy));
       SCOPED_CRASH_KEY_BOOL("SameDocIRP", "is_main_frame", !GetParent());
+      SCOPED_CRASH_KEY_BOOL("SameDocIRP", "was_bfcache_restored",
+                            document_associated_data_->was_bfcache_restored());
+      SCOPED_CRASH_KEY_BOOL(
+          "SameDocIRP", "was_prerender_activated",
+          document_associated_data_->was_prerender_activated());
       SCOPED_CRASH_KEY_NUMBER("SameDocIRP", "lifecycle",
                               static_cast<int>(lifecycle_state()));
       SCOPED_CRASH_KEY_STRING256("SameDocIRP", "url", params->url.spec());
@@ -16810,6 +16887,11 @@ bool RenderFrameHostImpl::DidCommitNavigationInternal(
               base::span(frame_tree_node_->current_replication_state()
                              .insecure_navigations_set)));
       SCOPED_CRASH_KEY_BOOL("SameDocINS", "is_main_frame", !GetParent());
+      SCOPED_CRASH_KEY_BOOL("SameDocINS", "was_bfcache_restored",
+                            document_associated_data_->was_bfcache_restored());
+      SCOPED_CRASH_KEY_BOOL(
+          "SameDocINS", "was_prerender_activated",
+          document_associated_data_->was_prerender_activated());
       SCOPED_CRASH_KEY_NUMBER("SameDocINS", "lifecycle",
                               static_cast<int>(lifecycle_state()));
       SCOPED_CRASH_KEY_STRING256("SameDocINS", "url", params->url.spec());
@@ -17205,6 +17287,14 @@ bool RenderFrameHostImpl::DidCommitNavigationInternal(
     document_associated_data_->set_can_use_device_bound_session_js_api(
         navigation_request->commit_params()
             .can_use_device_bound_session_js_api);
+    // Even if the ad navigation resulted in the navigation request asking for a
+    // site-keyed process, the BrowsingInstance might have a prior result for
+    // this origin that puts it in an origin-keyed process. That prior result
+    // needs to be honored here, so this also checks `!IsOriginKeyed()`.
+    document_associated_data_->set_is_ad_excluded_from_origin_keyed_process(
+        navigation_request->ShouldExcludeAdFromOriginKeyedProcess() &&
+        !navigation_request->DidEncounterError() &&
+        !GetSiteInstance()->GetSiteInfo().agent_cluster_key().IsOriginKeyed());
 
     const std::optional<FencedFrameProperties>& fenced_frame_properties =
         navigation_request->ComputeFencedFrameProperties();
@@ -18297,9 +18387,19 @@ void RenderFrameHostImpl::ContinueNavigationAfterBeforeUnloadCheck(
   // kWithSendBeforeUnload or kWithoutSendBeforeUnload (To understand these
   // modes, please refer to the code comment of the
   // `AvoidUnnecessaryBeforeUnloadCheckSyncMode` enum in the header file).
+  //
+  // The following `can_be_in_navigate_to_pending_entry` flag is used to
+  // investigate whether it is safe to do so, by checking whether the CHECK
+  // would've failed if we continue synchronously instead of posting a task.
+  // This flag is only used when kAvoidUnnecessaryBeforeUnloadCheckSyncMode is
+  // set to kDumpWithoutCrashing, and intentionally runs even when
+  // `SupportsAvoidUnnecessaryBeforeUnloadCheckSync()` returns false so that
+  // embedders like Android WebView can investigate re-entrancy without enabling
+  // synchronous continuation yet (b/512745436).
+  const bool is_for_navigation =
+      is_waiting_for_beforeunload_completion_ && unload_ack_is_for_navigation_;
   const bool is_eligible_for_avoid_unnecessary_beforeunload =
-      is_waiting_for_beforeunload_completion_ &&
-      unload_ack_is_for_navigation_ &&
+      is_for_navigation &&
       GetContentClient()
           ->browser()
           ->SupportsAvoidUnnecessaryBeforeUnloadCheckSync();
@@ -18309,6 +18409,34 @@ void RenderFrameHostImpl::ContinueNavigationAfterBeforeUnloadCheck(
               kWithSendBeforeUnload)) {
     std::move(continue_navigation_closure).Run();
     return;
+  }
+
+  // In kDumpWithoutCrashing mode, we still post a task to continue the
+  // navigation, but set `can_be_in_navigate_to_pending_entry_` while that task
+  // runs. If another navigation starts during it, continuing the navigation
+  // synchronously (without posting a task) would have hit the reentrancy CHECK.
+  const bool can_be_in_navigate_to_pending_entry =
+      is_for_navigation &&
+      IsAvoidUnnecessaryBeforeUnloadCheckSyncEnabledFor(
+          features::AvoidUnnecessaryBeforeUnloadCheckSyncMode::
+              kDumpWithoutCrashing) &&
+      frame_tree()->controller().in_navigate_to_pending_entry();
+  if (can_be_in_navigate_to_pending_entry) {
+    continue_navigation_closure = base::BindOnce(
+        [](base::OnceClosure callback,
+           base::WeakPtr<NavigationControllerImpl> navigation_controller) {
+          if (navigation_controller) {
+            navigation_controller->set_can_be_in_navigate_to_pending_entry(
+                true);
+          }
+          std::move(callback).Run();
+          if (navigation_controller) {
+            navigation_controller->set_can_be_in_navigate_to_pending_entry(
+                false);
+          }
+        },
+        std::move(continue_navigation_closure),
+        frame_tree()->controller().GetWeakPtr());
   }
 
   // Use a high-priority task to continue the navigation. This is safe as it
@@ -19751,9 +19879,13 @@ void RenderFrameHostImpl::OnWebAuthSecurityChecksCompleted(
 #endif
 
 void RenderFrameHostImpl::CleanUpMediaStreams() {
+  base::WeakPtr<RenderFrameHostImpl> weak_self = GetWeakPtr();
   for (int i = 0; i < static_cast<int>(MediaStreamType::kCount); ++i) {
     while (media_stream_counts_[i] != 0) {
       OnMediaStreamRemoved(static_cast<MediaStreamType>(i));
+      if (!weak_self) {
+        return;
+      }
     }
   }
 }
@@ -19965,6 +20097,11 @@ void RenderFrameHostImpl::SetLifecycleState(LifecycleStateImpl new_state) {
   // If the RenderFrameHost is restored from BackForwardCache or is part of a
   // prerender activation, update states of all the children to kActive.
   if (new_state == LifecycleStateImpl::kActive) {
+    if (lifecycle_state_ == LifecycleStateImpl::kInBackForwardCache) {
+      document_associated_data_->set_was_restored_from_bfcache();
+    } else if (lifecycle_state_ == LifecycleStateImpl::kPrerendering) {
+      document_associated_data_->set_was_prerender_activated();
+    }
     if (lifecycle_state_ == LifecycleStateImpl::kPendingCommit ||
         lifecycle_state_ == LifecycleStateImpl::kSpeculative) {
       // Newly-created documents shouldn't have children, as child creation

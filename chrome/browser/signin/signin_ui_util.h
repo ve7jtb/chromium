@@ -6,7 +6,6 @@
 #define CHROME_BROWSER_SIGNIN_SIGNIN_UI_UTIL_H_
 
 #include <string>
-#include <vector>
 
 #include "base/auto_reset.h"
 #include "base/functional/callback_forward.h"
@@ -17,16 +16,10 @@
 #include "components/signin/public/base/signin_metrics.h"
 #include "url/gurl.h"
 
-class AccountInfo;
 struct CoreAccountInfo;
 class Profile;
 class ProfileAttributesEntry;
 class ProfileAttributesStorage;
-
-namespace signin {
-class AccountPreviewDataService;
-class IdentityManager;
-}
 
 // Utility functions to gather status information from the various signed in
 // services and construct messages suitable for showing in UI.
@@ -112,31 +105,19 @@ void EnableHistorySyncFromMultiAccountPromo(
     signin_metrics::AccessPoint access_point,
     bool is_default_promo_account);
 
-// Returns the list of all accounts that have a token. If the user is signed
-// in to Chrome, the primary account is always returned first. Otherwise, the
-// default (first account in the cookie jar) account will be the first account
-// in the list. If `restrict_to_accounts_eligible_for_signin` is true, removes
-// accounts that are not suitable for signin promos. If
-// `account_preview_data_service` is provided and has a preferred account for
-// signin, that account is placed at the front of the list when the user is not
-// signed in.
-std::vector<AccountInfo> GetOrderedAccountsForDisplay(
-    const signin::IdentityManager* identity_manager,
-    const signin::AccountPreviewDataService* account_preview_data_service,
-    bool restrict_to_accounts_eligible_for_signin);
-
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
-// Returns single account to use in promos. If `account_preview_data_service` is
-// non-null and has a preferred account for signin, that account is returned.
-// Otherwise, returns the default account for promo.
-AccountInfo GetSingleAccountForPromos(
-    const signin::IdentityManager* identity_manager,
-    const signin::AccountPreviewDataService* account_preview_data_service);
-
 // Returns an existing re-usable Dice signin tab with the given access point.
 content::WebContents* GetSignInTabWithAccessPoint(
     BrowserWindowInterface* browser_window_interface,
     signin_metrics::AccessPoint access_point);
+
+// Returns true if `browser_window` or any other open browser window of its
+// profile is showing (or has pending) signin or avatar-button UI, including
+// signin bubbles or modal dialogs, cross-device promo bubbles, pending or
+// active Dice migration toasts, explicit or promo avatar button states,
+// anchored dialogs, profile menu, toasts, and active feature promos.
+// `browser_window` may be null, in which case this returns false.
+bool IsShowingSigninAvatarUi(BrowserWindowInterface* browser_window);
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 // Returns the short user identity to display for |profile|. It is based on the

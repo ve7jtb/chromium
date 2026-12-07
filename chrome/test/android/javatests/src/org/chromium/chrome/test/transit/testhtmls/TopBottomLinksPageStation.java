@@ -5,10 +5,7 @@
 package org.chromium.chrome.test.transit.testhtmls;
 
 import org.chromium.base.test.transit.Facility;
-import org.chromium.base.test.transit.TripBuilder;
-import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.test.ChromeTabbedActivityTestRule;
-import org.chromium.chrome.test.transit.browser_controls.BrowserControlsFacility;
 import org.chromium.chrome.test.transit.context_menu.LinkContextMenuFacility;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
@@ -31,18 +28,19 @@ public class TopBottomLinksPageStation extends WebPageStation {
 
     protected TopBottomLinksPageStation(Config config) {
         super(config);
-        topFacility = declareDefaultFacility(new TopFacility());
+        topFacility = declareDefaultChild(new TopFacility());
     }
 
     /** Load the page, landing at its {@link TopFacility} by default. */
     public static TopBottomLinksPageStation loadPage(
             ChromeTabbedActivityTestRule activityTestRule, CtaPageStation currentPageStation) {
         String url = activityTestRule.getTestServer().getURL(PATH);
-        TopBottomLinksPageStation station =
-                new Builder<>(TopBottomLinksPageStation::new)
-                        .initForLoadingUrlOnSameTab(url, currentPageStation)
-                        .build();
-        return currentPageStation.loadUrlTo(url).arriveAt(station);
+        return currentPageStation
+                .loadUrlTo(url)
+                .reach(
+                        new Builder<>(TopBottomLinksPageStation::new)
+                                .withExpectedUrlSubstring(url)
+                                .inSameTab(currentPageStation));
     }
 
     /** The page is scrolled to the top, and the top link is displayed. */
@@ -67,21 +65,11 @@ public class TopBottomLinksPageStation extends WebPageStation {
 
         /** Scroll to the bottom of the page. */
         public BottomFacility scrollToBottom() {
-            return scrollToBottom(/* browserControlsState= */ null);
-        }
-
-        /** Scroll to the bottom of the page and assert browser controls state. */
-        public BottomFacility scrollToBottom(
-                @Nullable BrowserControlsFacility<TopBottomLinksPageStation> browserControlsState) {
-            BottomFacility bottomFacility = new BottomFacility();
-            TripBuilder builder =
-                    mHostStation.scrollPageDownWithGestureTo().withRetry().exitFacilityAnd(this);
-            if (browserControlsState != null) {
-                builder.enterFacilities(browserControlsState, bottomFacility);
-            } else {
-                builder.enterFacility(bottomFacility);
-            }
-            return bottomFacility;
+            return mHostStation
+                    .scrollPageDownWithGestureTo()
+                    .withRetry()
+                    .exitFacilityAnd(this)
+                    .enterFacility(new BottomFacility());
         }
     }
 
@@ -107,21 +95,11 @@ public class TopBottomLinksPageStation extends WebPageStation {
 
         /** Scroll to the top of the page. */
         public TopFacility scrollToTop() {
-            return scrollToTop(/* browserControlsState= */ null);
-        }
-
-        /** Scroll to the top of the page and assert browser controls state. */
-        public TopFacility scrollToTop(
-                @Nullable BrowserControlsFacility<TopBottomLinksPageStation> browserControlsState) {
-            TopFacility topFacility = new TopFacility();
-            TripBuilder builder =
-                    mHostStation.scrollPageUpWithGestureTo().withRetry().exitFacilityAnd(this);
-            if (browserControlsState != null) {
-                builder.enterFacilities(browserControlsState, topFacility);
-            } else {
-                builder.enterFacility(topFacility);
-            }
-            return topFacility;
+            return mHostStation
+                    .scrollPageUpWithGestureTo()
+                    .withRetry()
+                    .exitFacilityAnd(this)
+                    .enterFacility(new TopFacility());
         }
     }
 }

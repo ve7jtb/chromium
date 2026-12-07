@@ -5,37 +5,54 @@
 #ifndef CHROME_BROWSER_ACTOR_TOOLS_SITE_BASED_SEARCH_TOOL_REQUEST_H_
 #define CHROME_BROWSER_ACTOR_TOOLS_SITE_BASED_SEARCH_TOOL_REQUEST_H_
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
-#include "chrome/browser/actor/actor_surface_handle.h"
+#include "chrome/browser/actor/tools/registry/tool_definition.h"
 #include "chrome/browser/actor/tools/tool_request.h"
+#include "components/actor/core/actor_surface_handle.h"
+#include "components/actor/core/task_id.h"
+#include "url/gurl.h"
 
 namespace actor {
 
+class ExecutionEngineDispatcher;
+class ToolDelegate;
 class ToolRequestVisitorFunctor;
 
-// Searches within the currently active website using its OpenSearch Description
-// Document (OSDD) template or a discoverable DOM search input.
+// Searches a website named by the user (e.g. "search for X on Y") using the
+// site's search TemplateURL, which Chrome learns from the site's OpenSearch
+// Description Document (OSDD) or from searchable forms.
+//
+// This is a composite tool: it doesn't create a Tool itself, but resolves the
+// search synchronously and runs an existing tool. If the profile has a search
+// TemplateURL for the site, it runs a `NavigateToolRequest` to the site's
+// search results URL. Otherwise it runs a `PerformSearchToolRequest` that
+// searches the default search engine for the query restricted to the site, e.g.
+// "hats site:example.com".
+// TODO(b/586637613): Consider adding option to open the site in a new tab.
 class SiteBasedSearchToolRequest : public TabToolRequest {
  public:
   static constexpr char kName[] = "SiteBasedSearch";
 
-  SiteBasedSearchToolRequest(ActorSurfaceHandle actor_surface_handle,
-                             std::string query,
-                             std::string document_identifier);
+  // Model-facing tool name for registry lookup.
+  static constexpr std::string_view kModelFacingName = "site_based_search";
+
+  // JSON argument key for the URL of the site to search.
+  static constexpr std::string_view kUrlParam = "url";
 
   // JSON argument key for the search query string parameter.
   static constexpr std::string_view kQueryParam = "query";
 
+  SiteBasedSearchToolRequest(ActorSurfaceHandle actor_surface_handle,
+                             GURL site_url,
+                             std::string query);
   ~SiteBasedSearchToolRequest() override;
 
   SiteBasedSearchToolRequest(const SiteBasedSearchToolRequest&);
   SiteBasedSearchToolRequest& operator=(const SiteBasedSearchToolRequest&);
-
-  // Model-facing tool name for registry lookup.
-  static constexpr std::string_view kModelFacingName = "site_based_search";
 
   // Returns the `ToolId::kSiteBasedSearch` tool schema definition.
   static std::optional<ToolDefinition> GetToolDefinition();
@@ -44,17 +61,16 @@ class SiteBasedSearchToolRequest : public TabToolRequest {
   bool RequiresUrlCheckInCurrentTab() const override;
   CreateToolResult CreateTool(TaskId task_id,
                               ToolDelegate& tool_delegate) const override;
+  std::unique_ptr<ExecutionEngineDispatcher> CreateDispatcher() const override;
   void Apply(ToolRequestVisitorFunctor& f) const override;
   std::string_view Name() const override;
 
+  const GURL& site_url() const { return site_url_; }
   const std::string& query() const { return query_; }
-  const std::string& document_identifier() const {
-    return document_identifier_;
-  }
 
  private:
+  GURL site_url_;
   std::string query_;
-  std::string document_identifier_;
 };
 
 }  // namespace actor

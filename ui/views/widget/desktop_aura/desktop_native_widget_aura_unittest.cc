@@ -30,6 +30,7 @@
 #include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
+#include "ui/base/owned_window_anchor.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/display/screen.h"
 #include "ui/events/event_processor.h"
@@ -1000,6 +1001,39 @@ TEST_F(DesktopNativeWidgetAuraTest,
   RunPendingMessages();
 }
 
+// Verifies that an anchor set on a menu popup after it is shown is forwarded
+// to the top-level wrapper widget's content window, which the platform window
+// is placed from.
+TEST_F(DesktopNativeWidgetAuraTest, TopLevelOwnedPopupForwardsAnchorUpdates) {
+  DesktopAuraTopLevelWindowTest popup_window;
+  ASSERT_NO_FATAL_FAILURE(popup_window.CreateTopLevelWindow(
+      gfx::Rect(0, 0, 200, 200), /*fullscreen=*/false));
+
+  aura::Window* content_window =
+      popup_window.top_level_widget()->GetNativeView();
+  EXPECT_FALSE(content_window->GetProperty(aura::client::kOwnedWindowAnchor));
+
+  const ui::OwnedWindowAnchor anchor{
+      gfx::Rect(10, 20, 30, 40), ui::OwnedWindowAnchorPosition::kBottomLeft,
+      ui::OwnedWindowAnchorGravity::kBottomRight,
+      ui::OwnedWindowConstraintAdjustment::kAdjustmentNone};
+  popup_window.owned_window()->SetProperty(aura::client::kOwnedWindowAnchor,
+                                           anchor);
+  const ui::OwnedWindowAnchor* forwarded_anchor =
+      content_window->GetProperty(aura::client::kOwnedWindowAnchor);
+  // Not ASSERT_TRUE(): the owned window must be destroyed below either way.
+  EXPECT_TRUE(forwarded_anchor);
+  if (forwarded_anchor) {
+    EXPECT_EQ(anchor.anchor_rect, forwarded_anchor->anchor_rect);
+    EXPECT_EQ(anchor.constraint_adjustment,
+              forwarded_anchor->constraint_adjustment);
+  }
+
+  RunPendingMessages();
+  ASSERT_NO_FATAL_FAILURE(popup_window.DestroyOwnedWindow());
+  RunPendingMessages();
+}
+
 TEST_F(DesktopNativeWidgetAuraTest,
        TopLevelOwnedShadowlessTransparentPopupKeepsNativeFrameWhenDisabled) {
   base::test::ScopedFeatureList feature_list;
@@ -1163,6 +1197,47 @@ TEST_F(DesktopNativeWidgetAuraTest, TopLevelOwnedPopupRealignedOnPureMove) {
             popup_window.top_level_widget()->GetWindowBoundsInScreen());
   EXPECT_EQ(gfx::Rect(popup_size), popup_window.owned_window()->bounds());
   EXPECT_EQ(moved_bounds, popup_window.owned_window()->GetBoundsInScreen());
+
+  ASSERT_NO_FATAL_FAILURE(popup_window.DestroyOwnedWindow());
+}
+
+// This test validates that an owned popup keeps the screen position it asked
+// for when the hosting widget lands a rounding step away from it, as happens
+// on fractional device scale factors. Realigning the popup to the widget's
+// origin would move it off the requested position, and the popup's owner
+// would request it again forever.
+TEST_F(DesktopNativeWidgetAuraTest, TopLevelOwnedPopupKeepsRoundedPosition) {
+  base::test::ScopedFeatureList feature_list(
+      ::features::kChildWindowRealignedOnWidgetMove);
+  DesktopAuraTopLevelWindowTest popup_window;
+
+  popup_window.set_use_async_mode(false);
+
+  ASSERT_NO_FATAL_FAILURE(
+      popup_window.CreateTopLevelWindow(gfx::Rect(0, 0, 200, 200), false));
+
+  const gfx::Rect requested_bounds(
+      gfx::Point(40, 60), popup_window.owned_window()->bounds().size());
+  popup_window.owned_window()->SetBoundsInScreen(
+      requested_bounds,
+      display::Screen::Get()->GetDisplayNearestPoint(gfx::Point()));
+
+  // Simulate the hosting widget's origin being rounded one DIP up.
+  views::Widget* top_level_widget = popup_window.top_level_widget();
+  const gfx::Rect rounded_bounds(gfx::Point(40, 59), requested_bounds.size());
+  top_level_widget->SetBounds(rounded_bounds);
+
+  EXPECT_EQ(rounded_bounds, top_level_widget->GetWindowBoundsInScreen());
+  EXPECT_EQ(requested_bounds, popup_window.owned_window()->GetBoundsInScreen());
+
+  // Moving the widget by more than a rounding step realigns the popup to
+  // (0, 0).
+  const gfx::Rect far_bounds(gfx::Point(40, 70), requested_bounds.size());
+  top_level_widget->SetBounds(far_bounds);
+
+  EXPECT_EQ(far_bounds, top_level_widget->GetWindowBoundsInScreen());
+  EXPECT_EQ(gfx::Point(), popup_window.owned_window()->bounds().origin());
+  EXPECT_EQ(far_bounds, popup_window.owned_window()->GetBoundsInScreen());
 
   ASSERT_NO_FATAL_FAILURE(popup_window.DestroyOwnedWindow());
 }

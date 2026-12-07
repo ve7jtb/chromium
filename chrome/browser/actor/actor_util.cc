@@ -8,8 +8,6 @@
 #include <vector>
 
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_surface.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/glic/public/glic_instance.h"
@@ -17,6 +15,8 @@
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "components/actor/core/actor_surface.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/task_source_info.h"
 #include "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #include "components/tabs/public/tab_interface.h"
@@ -58,14 +58,20 @@ glic::GlicInstance* GetGlicInstanceForTask(const ActorTask& task) {
     return instance;
   }
 
-  const std::optional<std::string>& source_id = task.source_info().id;
-  if (source_id.has_value() && !source_id->empty()) {
-    if (glic::GlicInstance* instance =
-            coordinator.GetInstanceForConversationId(*source_id)) {
-      return instance;
+  const TaskSourceInfo& source_info = task.source_info();
+  if (source_info.conversation) {
+    switch (source_info.conversation->provider) {
+      case TaskSourceInfo::Conversation::Provider::kGemini:
+        return coordinator.GetInstanceForConversationId(
+            source_info.conversation->id);
     }
   }
-
+  // TODO(crbug.com/589839707): Remove once tasks are created via the actuation
+  // transport and set `conversation` instead.
+  if (source_info.type == TaskSourceInfo::Client::kGlic && source_info.id &&
+      !source_info.id->empty()) {
+    return coordinator.GetInstanceForConversationId(*source_info.id);
+  }
   return nullptr;
 }
 

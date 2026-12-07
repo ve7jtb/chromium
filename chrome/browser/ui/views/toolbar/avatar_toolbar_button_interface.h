@@ -16,7 +16,6 @@
 #include "components/signin/public/base/signin_buildflags.h"
 #include "ui/views/bubble/bubble_anchor.h"
 
-class BrowserWindowInterface;
 class Profile;
 
 namespace views {
@@ -69,11 +68,6 @@ class AvatarToolbarButtonInterface {
   // destroyed before becoming visible, `callback` is not invoked.
   virtual void RunWhenVisible(WhenVisibleCallback callback) = 0;
 
-  // Returns the anchor to use for avatar button bubbles.
-  // TODO(crbug.com/580760684): Remove once all callers are migrated to
-  // RunWhenVisible().
-  static views::BubbleAnchor GetBubbleAnchor(BrowserWindowInterface& browser);
-
   virtual void ButtonPressed(bool is_source_accelerator) = 0;
 
   // Sets the button state to show the provided text with the provided
@@ -92,6 +86,10 @@ class AvatarToolbarButtonInterface {
       bool should_announce = false) = 0;
   // Returns whether the button currently has an explicit state set.
   virtual bool HasExplicitButtonState() const = 0;
+
+  // Returns whether the button currently has an active promo state (e.g.,
+  // History Sync or Signin pill expansion promo).
+  virtual bool HasActivePromo() const = 0;
 
   // Returns whether the control is ready for an avatar IPH request. WebUI
   // controls must be attached to a widget before accepting these requests.

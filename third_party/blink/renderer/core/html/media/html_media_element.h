@@ -339,6 +339,7 @@ class CORE_EXPORT HTMLMediaElement
   void TextTrackReadyStateChanged(TextTrack*);
 
   void TextTrackModeChanged(TextTrack*);
+  void TextTrackKindChanged(TextTrack*);
   void DisableAutomaticTextTrackSelection();
 
   // EventTarget function.
@@ -541,6 +542,7 @@ class CORE_EXPORT HTMLMediaElement
   LazyMediaLoadState GetLazyMediaLoadState() const {
     return lazy_media_load_state_;
   }
+  bool LoadIsDeferred() const;
 
  private:
   // Friend class for testing.
@@ -726,6 +728,7 @@ class CORE_EXPORT HTMLMediaElement
   void LoadNextSourceChild();
   void ClearMediaPlayer();
   void ClearMediaPlayerAndAudioSourceProviderClientWithoutLocking();
+  void ResetActiveLoadIfNeeded();
   bool HavePotentialSourceChild();
   void NoneSupported(const String&);
   void MediaEngineError(MediaError*);
@@ -738,7 +741,6 @@ class CORE_EXPORT HTMLMediaElement
   void MediaLoadingFailed(WebMediaPlayer::NetworkState, const String&);
 
   // deferred loading (preload=none)
-  bool LoadIsDeferred() const;
   void DeferLoad();
   void CancelDeferredLoad();
   void StartDeferredLoad();
@@ -788,6 +790,9 @@ class CORE_EXPORT HTMLMediaElement
   virtual void UpdateVideoFrameAvailability() {}
 
   TextTrackContainer& EnsureTextTrackContainer();
+  void UpdateTextTrackStyleRegistration(TextTrack&);
+  void AddRenderedTextTracksToStyleEngine();
+  void RemoveAllTextTracksFromStyleEngine(Document&);
 
   void ChangeNetworkStateFromLoadingToIdle();
 

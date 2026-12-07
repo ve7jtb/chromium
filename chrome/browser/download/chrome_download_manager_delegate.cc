@@ -188,6 +188,11 @@
 #endif  // BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
 #endif  // BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
 
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) && \
+    BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/enterprise/connectors/reporting/extension_actor_tracker.h"
+#endif
+
 using content::BrowserThread;
 using content::DownloadManager;
 using download::DownloadItem;
@@ -213,9 +218,8 @@ constexpr base::TimeDelta kEphemeralWarningLifetimeBeforeCancel =
     base::Hours(1);
 
 bool IsEphemeralWarningCancellationEnabled() {
-#if BUILDFLAG(IS_ANDROID)
-  return ShouldShowSafeBrowsingAndroidDownloadWarnings();
-#elif BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_CHROMEOS) || \
+    (BUILDFLAG(IS_ANDROID) && !BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION))
   return false;
 #else
   return true;
@@ -1126,8 +1130,7 @@ bool ChromeDownloadManagerDelegate::
         download::DownloadItem* item,
         const SafeBrowsingState& state) const {
   // The download of the APK should be complete before a warning is shown.
-  if (!ShouldShowSafeBrowsingAndroidDownloadWarnings() || !IsApkFile(item) ||
-      !state.is_complete()) {
+  if (!IsApkFile(item) || !state.is_complete()) {
     return false;
   }
 
@@ -2088,9 +2091,7 @@ void ChromeDownloadManagerDelegate::CheckClientDownloadDone(
 #if BUILDFLAG(IS_ANDROID)
         // Only on Android APK files, UNKNOWN verdicts are considered a
         // DANGEROUS_FILE and produce a generic warning.
-        if (base::FeatureList::IsEnabled(
-                safe_browsing::kMaliciousApkDownloadCheck) &&
-            IsApkFile(item)) {
+        if (IsApkFile(item)) {
           danger_type = download::DOWNLOAD_DANGER_TYPE_DANGEROUS_FILE;
           break;
         }
@@ -2576,6 +2577,14 @@ void ChromeDownloadManagerDelegate::CheckDownloadAllowed(
   }
 #endif
 
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) && \
+    BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  // Save the extension acting on the tab now, for `AttachExtraInfo()`.
+  enterprise_connectors::ExtensionActorTracker::RecordPendingDownload(
+      web_contents, url, content_initiated,
+      from_download_cross_origin_redirect);
+#endif
+
   CanDownloadCallback cb = base::BindOnce(
       &ChromeDownloadManagerDelegate::OnCheckDownloadAllowedComplete,
       weak_ptr_factory_.GetWeakPtr(), std::move(check_download_allowed_cb));
@@ -2699,6 +2708,12 @@ void ChromeDownloadManagerDelegate::AttachExtraInfo(
     DownloadItemWebAppData::CreateAndAttachToItem(
         item, web_app::AppBrowserController::From(browser)->app_id());
   }
+
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) && \
+    BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  // Attach the extension that `CheckDownloadAllowed()` saved for this download.
+  enterprise_connectors::ExtensionActorTracker::TagDownload(item);
+#endif
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 

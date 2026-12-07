@@ -5,7 +5,7 @@
 import 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 
 import type {ReadAnythingLogger} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
-import {LinkStatus, ReadAloudSettingsChange, ReadAnythingMathMlDistillationStatus, ReadAnythingSettingsAction, ReadAnythingSettingsChange, ReadAnythingVoiceType, SpeechControls, TimeFrom} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {HighlightGranularity, LinkStatus, ReadAloudSettingsChange, ReadAnythingMathMlDistillationStatus, ReadAnythingPresentationState, ReadAnythingSettingsAction, ReadAnythingSettingsChange, ReadAnythingVoiceType, SpeechControls, TimeFrom} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import {assertEquals, assertGT, assertLE, assertNotEquals, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
 
 import {createSpeechSynthesisVoice, setupTestEnvironment} from './common.js';
@@ -81,8 +81,8 @@ suite('Logger', () => {
   });
 
   test('highlight granularity change', () => {
-    logger.logHighlightGranularity(0);
-    logger.logHighlightGranularity(4);
+    logger.logHighlightGranularity(HighlightGranularity.kOn);
+    logger.logHighlightGranularity(HighlightGranularity.kSentence);
 
     assertEquals(2, metrics.getCallCount('recordHighlightGranularity'));
   });
@@ -312,7 +312,7 @@ suite('Logger', () => {
 
         visualBrowserProxy.pdf = false;
         visualBrowserProxy.activePresentationState =
-            visualBrowserProxy.inImmersiveOverlayPresentationState;
+            ReadAnythingPresentationState.kInImmersiveOverlay;
         logger.logSpeechPlaySession(startTime, null);
         let args = await metrics.whenCalled('recordSpeechPlaybackLength');
         assertEquals(
@@ -321,7 +321,7 @@ suite('Logger', () => {
 
         metrics.reset();
         visualBrowserProxy.activePresentationState =
-            visualBrowserProxy.inSidePanelPresentationState;
+            ReadAnythingPresentationState.kInSidePanel;
         logger.logSpeechPlaySession(startTime, null);
         args = await metrics.whenCalled('recordSpeechPlaybackLength');
         assertEquals(
@@ -333,23 +333,24 @@ suite('Logger', () => {
         logger.logSpeechPlaySession(startTime, null);
         args = await metrics.whenCalled('recordSpeechPlaybackLength');
         assertEquals(
-            'Accessibility.ReadAnything.SpeechPlaybackSession.PDFInSidePanel',
+            'Accessibility.ReadAnything.SpeechPlaybackSession.PdfInSidePanel',
             args[0]);
 
         metrics.reset();
         visualBrowserProxy.activePresentationState =
-            visualBrowserProxy.inImmersiveOverlayPresentationState;
+            ReadAnythingPresentationState.kInImmersiveOverlay;
         logger.logSpeechPlaySession(startTime, null);
         args = await metrics.whenCalled('recordSpeechPlaybackLength');
         assertEquals(
-            'Accessibility.ReadAnything.SpeechPlaybackSession.PDFInFullPage',
+            'Accessibility.ReadAnything.SpeechPlaybackSession.PdfInFullPage',
             args[0]);
       });
 
   test('logSpeechPlaySession does not record with invalid page type', () => {
     const startTime = Date.now();
     visualBrowserProxy.pdf = false;
-    visualBrowserProxy.activePresentationState = 10000;
+    visualBrowserProxy.activePresentationState =
+        ReadAnythingPresentationState.kUndefined;
 
     logger.logSpeechPlaySession(startTime, null);
 

@@ -14,12 +14,14 @@
 <translation id="1006873397406093306">Гэта пашырэнне можа чытаць і змяняць вашы даныя на сайтах. Вы можаце вызначыць, да якіх сайтаў яно мае доступ.</translation>
 <translation id="1008186147501209563">Экспарт закладак</translation>
 <translation id="1008261151167010035"><ph name="BRAND" /> запамінае вашы даныя для ўваходу і, калі магчыма, будзе выконваць уваход аўтаматычна. Калі гэтая функцыя выключана, ад вас будзе патрабавацца пацвярджэнне пры кожным уваходзе.</translation>
+<translation id="1008557486741366299">Не зараз</translation>
 <translation id="100881991356161927">Назва сайта</translation>
 <translation id="1010833424573920260">{NUM_PAGES,plural, =1{Старонка не адказвае}one{Старонкі не адказваюць}few{Старонкі не адказваюць}many{Старонкі не адказваюць}other{Старонкі не адказваюць}}</translation>
 <translation id="1011431628606634753">Змяніце рэзервовы PIN-код для Менеджара пароляў Google</translation>
 <translation id="1015318665228971643">Змяніць назву папкі</translation>
 <translation id="1016566241875885511">Дадатковыя звесткі (неабавязкова)</translation>
 <translation id="1016876401615857435">Каб выкарыстоўваць ключы доступу на гэтай прыладзе, прайдзіце спраўджанне асобы</translation>
+<translation id="1017274157068243337">Каб працягнуць карыстацца бягучай версіяй Gemini, перазапусціце браўзер</translation>
 <translation id="1017280919048282932">&amp;Дадаць у слоўнік</translation>
 <translation id="1018656279737460067">Скасавана</translation>
 <translation id="1020008977311763380">Намінальны ўзровень прадукцыйнасці: <ph name="CPU_TIER" /></translation>
@@ -211,13 +213,13 @@
 <translation id="1203247227716551969">Спраўдзіце ўліковы запіс</translation>
 <translation id="1203942045716040624">Агульны рабочы працэс: <ph name="SCRIPT_URL" /></translation>
 <translation id="1206832039833782423">Код бяспекі знаходзіцца на адваротным баку вашай карткі</translation>
+<translation id="1207569719181453240">Выкарыстаць рэкамендаваны профіль</translation>
 <translation id="1208339823324516598">{GROUP_COUNT,plural, =1{Выдаліць групу}one{Выдаліць групы}few{Выдаліць групы}many{Выдаліць групы}other{Выдаліць групы}}</translation>
 <translation id="1210376751550516429">Выберыце прыладу для вываду аўдыя</translation>
 <translation id="1211769675100312947">Ярлыкі, падабраныя вамі</translation>
 <translation id="1215411991991485844">Дададзена новая фонавая праграма</translation>
 <translation id="121586831132481915">Выключыць аўтаматычнае разгортванне ўкладак</translation>
 <translation id="1216628023580643945">Дайце навыку назву</translation>
-<translation id="1216649545251458081">Вы можаце працягнуць выкарыстоўваць Gemini ў Chrome, але гэты сэрвіс больш не будзе знаходзіць інфармацыю, якой кіруе ваша арганізацыя, і спасылацца на яе. Гісторыя чата можа не перанесціся.</translation>
 <translation id="1216891999012841486">Даведацца больш пра выпраўленне памылак пры абнаўленні</translation>
 <translation id="1217117837721346030">Спампаваць падазроны файл</translation>
 <translation id="1217437913373100941">Новая ўкладка ў групе "<ph name="GROUP_NAME" />"</translation>
@@ -374,7 +376,6 @@
 <translation id="1407970155431887387">Націсніце, каб адкрыць дыялогавае акно рэдагавання для пункта "<ph name="SEARCH_ENGINE_NAME" />"</translation>
 <translation id="1410197035576869800">Значок праграмы</translation>
 <translation id="1410616244180625362">І далей даваць <ph name="HOST" /> доступ да камеры</translation>
-<translation id="1410797069449661718">Прагартаць у бок першай укладкі</translation>
 <translation id="1411400282355634827">Скінуць усе дазволы прылады з Bluetooth?</translation>
 <translation id="1414315029670184034">Не дазваляць сайтам выкарыстоўваць камеру</translation>
 <translation id="1415708812149920388">Доступ да чытання буфера абмену забаронены</translation>
@@ -540,6 +541,7 @@
 <translation id="1594703455918849716">Перайсці на старонку праверкі</translation>
 <translation id="1596286373007273895">Даступна</translation>
 <translation id="1596780725094407793">– у тым ліку субдамены</translation>
+<translation id="1597359766734075461">Атрымайце закладкі на тэлефоне</translation>
 <translation id="1598163867407640634">Выкарыстоўвайце вэб-сайт <ph name="SITE_ETLD_PLUS_ONE" /> праз сэрвіс "<ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />"</translation>
 <translation id="1598233202702788831">Адміністратар выключыў абнаўленні.</translation>
 <translation id="1598293830962835699">Хутка запускайце падзелены экран, калі ён вам спатрэбіцца</translation>
@@ -660,7 +662,6 @@
 <translation id="1722460139690167654">Ваша <ph name="BEGIN_LINK" />прылада <ph name="DEVICE_TYPE" /> знаходзіцца пад кіраваннем<ph name="END_LINK" /> дамена <ph name="ENROLLMENT_DOMAIN" /></translation>
 <translation id="1723824996674794290">&amp;Новае акно</translation>
 <translation id="1729533290416704613">Таксама вызначае, якая старонка паказваецца пры пошуку ў амнібоксе.</translation>
-<translation id="1730989807608739928">Прагартаць у бок апошняй укладкі</translation>
 <translation id="1731520826054843792">Шаблон сертыфіката Microsoft</translation>
 <translation id="1731911755844941020">Ідзе адпраўка запыту...</translation>
 <translation id="1732380773380808394">Таксама вы зможаце выкарыстоўваць паролі і іншыя даныя з Уліковага запісу Google.</translation>
@@ -722,6 +723,7 @@
 <translation id="1798726622311813209">Крэдытныя і дэбетовыя карткі</translation>
 <translation id="1802687198411089702">Старонка не адказвае. Можна пачакаць або закрыць яе.</translation>
 <translation id="1803287124763873748">Увайсці на тэлефоне?</translation>
+<translation id="1803357771926359311">Гэта можа паўплываць на гісторыю чата або налады.</translation>
 <translation id="1803531841600994172">На якую мову перакласці</translation>
 <translation id="1803703903842028149">Крэдытныя і дэбетовыя карткі, а таксама нумары IBAN</translation>
 <translation id="180441032496361123">Націсніце, каб актываваць пункт "<ph name="SEARCH_ENGINE_NAME" />"</translation>
@@ -780,7 +782,9 @@
 <translation id="1850508293116537636">Павярнуць &amp;па гадзіннікавай стрэлцы</translation>
 <translation id="1851551847729706116">Укладка <ph name="TAB_NAME" /> абагулена на гэтай укладцы</translation>
 <translation id="1854180393107901205">Спыніць трансляцыю</translation>
+<translation id="1854463785401910334">Пошук у адкрытых укладках</translation>
 <translation id="1857044401921988155">Пасля націскання кнопкі "Захаваць" гэтыя групы ўкладак стануць папкамі закладак і будуць выдалены з вашых груп на ўсіх прыладах</translation>
+<translation id="1858652634014471688">Цяпер гэта пашырэнне можа атрымліваць доступ да вашых даных на гэтым сайце, толькі калі вы націскаеце на значок пашырэння</translation>
 <translation id="1859294693760125695">Больш не цікава</translation>
 <translation id="1859339856433307593">Пароль для гэтага ўліковага запісу (<ph name="USER_EMAIL" />) ужо захаваны ў <ph name="BRAND" /></translation>
 <translation id="1861262398884155592">Гэта папка пустая</translation>
@@ -793,7 +797,6 @@
 <translation id="1871131409931646355">Поўная гісторыя спампоўвання</translation>
 <translation id="1872846000961079826">У ходзе змянення пароля змесціва са старонак з паролямі і звязаная інфармацыя адпраўляюцца ў Google, дзе іх могуць разглядаць спецыялісты, каб палепшыць якасць гэтай функцыі</translation>
 <translation id="1873513359268939357">Каляндар Outlook</translation>
-<translation id="1873841881061248761">Ваша арганізацыя змяніла палітыкі і патрабуе перазапусціць Chrome, каб вы маглі і далей выкарыстоўваць Gemini Enterprise ў Chrome</translation>
 <translation id="1873920700418191231">Даць дазволы вэб-сайту <ph name="WEBSITE" /> зноў</translation>
 <translation id="1874248162548993294">Дазволена паказваць любую рэкламу</translation>
 <translation id="1874972853365565008">{NUM_TABS,plural, =1{Перамясціць укладку ў іншае акно}one{Перамясціць укладкі ў іншае акно}few{Перамясціць укладкі ў іншае акно}many{Перамясціць укладкі ў іншае акно}other{Перамясціць укладкі ў іншае акно}}</translation>
@@ -807,7 +810,6 @@
 <translation id="1885066963699478692">Файлы XML, якія выкарыстоўваюцца для таго, каб задаваць палітыкі.</translation>
 <translation id="1885089541024391265">Google Каляндар</translation>
 <translation id="188537499764410817">Тут будуць паказвацца сайты, на якіх Gemini можа выконваць уваход ва ўліковы запіс ад вашага імя</translation>
-<translation id="1886996562706621347">Дазволіць сайтам запытваць права быць стандартнымі апрацоўшчыкамі пратаколаў (рэкамендуецца)</translation>
 <translation id="1887210448491286312">Спыніць трансляцыю ўкладкі на прыладу "<ph name="DEVICE_NAME" />"</translation>
 <translation id="1888096615505794228">Праверыць дзеянні</translation>
 <translation id="1888692623866312036">Навык захаваны</translation>
@@ -1005,6 +1007,7 @@
 <translation id="2114326799768592691">Перазагрузіць &amp;фрэйм</translation>
 <translation id="2115808389282428160">Не дазваляць сайтам атрымліваць доступ да іншых праграм і сэрвісаў на гэтай прыладзе</translation>
 <translation id="2116619964159595185">Сайты звычайна падключаюцца да прылад з Bluetooth для работы такіх функцый, як наладжванне або сінхранізацыя маячкоў з нізкім энергаспажываннем, фітнес-трэкераў або разумных лямпачак</translation>
+<translation id="2117418736479959999">Націсніце на значок пашырэнняў, каб кіраваць імі</translation>
 <translation id="2118594521750010466">Выправіць</translation>
 <translation id="2119602978828978573">Мовы аўтаматычных субцітраў</translation>
 <translation id="2120639962942052471">Блакіроўка (<ph name="PERMISSION" />)</translation>
@@ -1024,6 +1027,7 @@
 <translation id="2135420518376202233">Назвы прылад з Bluetooth</translation>
 <translation id="21354425047973905">Не паказваць PIN-коды</translation>
 <translation id="2135787500304447609">&amp;Узнавіць</translation>
+<translation id="2135817401849813046">Стварыць профіль?</translation>
 <translation id="2136476978468204130">Уведзена няправільная фраза-пароль</translation>
 <translation id="2137871148058020508">Даведка па прадукце: пераклады файлаў PDF паказваюцца на бакавой панэлі рэжыму чытання</translation>
 <translation id="2142328300403846845">Адкрыць спасылку як</translation>
@@ -1158,6 +1162,7 @@
 <translation id="2271452184061378400">Тут захоўваюцца групы ўкладак</translation>
 <translation id="2271986192355138465">Даведацца, як усталёўваць вэб-праграмы</translation>
 <translation id="2275352532065325930">Пазіцыя пошуку па ўкладках</translation>
+<translation id="2276192166848926921">Змяніць уліковы запіс?</translation>
 <translation id="227763434929139750">Не дазваляць сайтам выкарыстоўваць датчыкі руху і святла</translation>
 <translation id="2278193750452754829">Пашырэнні дазволены для гэтага сайта. Каб адкрыць меню, выберыце гэта.</translation>
 <translation id="2278562042389100163">Адкрыць акно браўзера</translation>
@@ -1219,10 +1224,11 @@
 <translation id="2343160676229467122">На сайце <ph name="SITE_NAME" /> пашырэнні забаронены</translation>
 <translation id="2343390523044483367">Нацыянальны парк Скалістыя горы</translation>
 <translation id="234559068082989648">Старыя версіі праграм Chrome перастануць адкрывацца пасля снежня 2022 г. Выдаліце гэту праграму або звяжыцеся з адміністратарам, каб абнавіць яе.</translation>
+<translation id="2346930159146218161">На гэтым камп’ютары</translation>
 <translation id="2348729153658512593"><ph name="WINDOW_TITLE" /> – Запытаны дазвол. Каб адказаць, націсніце Ctrl + Forward</translation>
 <translation id="2349610121459545414">Працягваць дазваляць гэтаму сайту доступ да даных пра ваша месцазнаходжанне</translation>
 <translation id="2350133097354918058">Перазагружана</translation>
-<translation id="2351165193188463938">Цяпер вы працуеце ў браўзеры з Gemini Enterprise</translation>
+<translation id="2350411688004301551">Пераключыцца на Gemini Enterprise</translation>
 <translation id="2352662711729498748">&lt; 1 МБ</translation>
 <translation id="2353297238722298836">Камера і мікрафон дазволены</translation>
 <translation id="2353682139907904963">Замацаваць новыя пашырэнні на панэлі інструментаў</translation>
@@ -1353,6 +1359,7 @@
 <translation id="2491587035099903063">праслухаць голас для наступнай мовы: <ph name="LANGUAGE" /></translation>
 <translation id="2492461744635776704">Рыхтуецца запыт на подпіс сертыфіката</translation>
 <translation id="2496180316473517155">Гісторыя прагляду сайтаў</translation>
+<translation id="2496341582341465204">Вы можаце працягнуць працу ў браўзеры і выкарыстоўваць Gemini, але гэты сэрвіс не будзе падключаны да крыніц вашай арганізацыі. Адказы не будуць грунтавацца на файлах і сэрвісах вашай арганізацыі, а гісторыя чата не будзе перанесена.</translation>
 <translation id="2496616243169085015">Фатаграфія</translation>
 <translation id="24977856422126200"><ph name="WINDOW_TITLE" />. Вы абагульваеце гэту ўкладку з Gemini на працягу гэтай размовы.</translation>
 <translation id="2498539833203011245">Згарнуць</translation>
@@ -1386,7 +1393,6 @@
 <translation id="2523184218357549926">Адпраўка URL-адрасоў наведаных вамі старонак у Google</translation>
 <translation id="252513908494776481">Задаць пытанне пра гэту ўкладку</translation>
 <translation id="2525746158911982776">Не ўдалося выканаць абнаўленне, бо ў сістэме недастаткова месца ў сховішчы.</translation>
-<translation id="2525842906387880861">Прапановы на гэтай старонцы больш паказвацца не будуць</translation>
 <translation id="2526346836766369775">Новая асобная &amp;укладка</translation>
 <translation id="2526590354069164005">Працоўны стол</translation>
 <translation id="2526619973349913024">Праверыць наяўнасць абнаўленняў</translation>
@@ -1462,7 +1468,6 @@
 <translation id="2620215283731032047">Бяспечна спампаваць файл "<ph name="FILE_NAME" />" нельга.</translation>
 <translation id="2620436844016719705">Сістэма</translation>
 <translation id="2622280935687585828">Выдаліць сайт "<ph name="SITE_NAME" />" з адключаных сайтаў</translation>
-<translation id="26224892172169984">Не дазваляць ніякім сайтам кіраваць пратаколамі</translation>
 <translation id="2624045385113367716">Кіраванне прыладамі MIDI і іх перапраграмаванне дазволена</translation>
 <translation id="2624142942574147739">Гэта старонка мае доступ да вашай камеры і мікрафона.</translation>
 <translation id="2626746300781063303">Сайты, у тым ліку Google, могуць не рэагаваць на гэты запыт</translation>
@@ -1680,7 +1685,6 @@
 <translation id="2849926636739429924">Іншыя варыянты для групы ўкладак "<ph name="TAB_GROUP_NAME" />"</translation>
 <translation id="285033512555869047">Закрытая</translation>
 <translation id="2851291081585704741">Вы па-за сеткай</translation>
-<translation id="2851527955600412545">Ваша арганізацыя змяніла палітыкі для Gemini Enterprise ў Chrome. Гісторыя чата можа не перанесціся.</translation>
 <translation id="285237063405807022">(загружаецца)</translation>
 <translation id="2853121255651601031">Пароль захаваны</translation>
 <translation id="2855243985454069333">Гісторыя будзе выдалена з усіх сінхранізаваных прылад</translation>
@@ -1697,6 +1701,7 @@
 <translation id="2871029453856004998">Гэта праграма патэнцыйна небяспечная і была заблакіравана Google</translation>
 <translation id="2871733351037274014">Перадзагрузка старонак</translation>
 <translation id="2871813825302180988">Гэты ўліковы запіс ужо выкарыстоўваецца на гэтай прыладзе.</translation>
+<translation id="2872736500963950098">Ваша арганізацыя змяніла палітыкі для Gemini Enterprise ў Chrome</translation>
 <translation id="2874939134665556319">Папярэдні трэк</translation>
 <translation id="2875698561019555027">(Старонкі памылак Chrome)</translation>
 <translation id="2876369937070532032">Адпраўляе URL-адрасы некаторых наведаных вамі старонак у Google, калі ваша бяспека пад пагрозай</translation>
@@ -1745,6 +1750,7 @@
 <translation id="2920346489891435227">Адкрыць спасылку ў правым акне</translation>
 <translation id="2920852127376356161">Не маюць дазволу кіраваць пратаколамі</translation>
 <translation id="292371311537977079">Налады Chrome</translation>
+<translation id="2924766244879918241">Профіль створаны</translation>
 <translation id="2926085873880284723">Аднавіць стандартныя ярлыкі</translation>
 <translation id="2926708162326352948">Тэма зменена на запампаваны відарыс</translation>
 <translation id="2928030851119977280">Выбар захаваны. Ваш выбар будзе прыменены пры ўваходзе ў іншыя сэрвісы Google.</translation>
@@ -1875,6 +1881,7 @@
 <translation id="3048742847101793553">Ваша арганізацыя заблакіравала гэты файл, бо яго не ўдалося праверыць.</translation>
 <translation id="3048917188684939573">Журналы прылады і трансляцыі</translation>
 <translation id="3049356453907822148">Дадаць новы навык</translation>
+<translation id="3049518648433463756">Iснуючы</translation>
 <translation id="3053273573829329829">Уключыць PIN-код карыстальніка</translation>
 <translation id="3057938290530993634">Націсніце і ўтрымлівайце, каб замацаваць вэб-сайты, якія вы наведваеце часцей за ўсё, для лёгкага доступу да іх пазней</translation>
 <translation id="3058498974290601450">Сінхранізацыю можна ўключыць у любы момант у наладах</translation>
@@ -1969,6 +1976,7 @@
 <translation id="3159335509547415276">Даведацца больш пра заблакіраваныя ўліковыя запісы</translation>
 <translation id="3159493096109238499">Бэжавы</translation>
 <translation id="3163085718713826852">Увядзіце пароль сертыфіката</translation>
+<translation id="3163123168164085995">Сэрвіс Gemini Enterprise ў Chrome зараз даступны</translation>
 <translation id="3163201441334626963">Невядомы прадукт <ph name="PRODUCT_ID" /> ад пастаўшчыка <ph name="VENDOR_ID" /></translation>
 <translation id="3164329792803560526">Укладка абагульваецца з <ph name="APP_NAME" /></translation>
 <translation id="3164924738522238507">Дом, праца і іншае</translation>
@@ -2007,7 +2015,6 @@
 <translation id="3195773549050092642">Gemini спыніць выкананне задачы</translation>
 <translation id="3199637719075529971">Гэта ўкладка падключана да паслядоўнага порта</translation>
 <translation id="3201237270673604992">У адваротным алфавітным парадку</translation>
-<translation id="3201749168732432347">Прапановы і карткі лаяльнасці</translation>
 <translation id="3202499879214571401">Прыпыніць трансляцыю экрана на прыладу "<ph name="DEVICE_NAME" />"</translation>
 <translation id="3202578601642193415">самыя новыя</translation>
 <translation id="3207344462385471911">Вы бачыце рэкамендацыі пошукавых запытаў і скідкі, якія могуць быць вам цікавыя (на падставе вашых нядаўніх дзеянняў).
@@ -2521,6 +2528,7 @@
 <translation id="3721119614952978349">Вы і Google</translation>
 <translation id="3721178866505920080">Дадатковая інфармацыя пра ўключэнне функцыі пашыранай перадзагрузкі</translation>
 <translation id="3722624153992426516">Атрымана інструкцыя: <ph name="IMPORT_CERTIFICATE__INSTRUCTION_NAME" /></translation>
+<translation id="3722965255780629153">Уліковы запіс зменены</translation>
 <translation id="3726334084188857295"><ph name="SITE_ETLD_PLUS_ONE" /> • <ph name="LAST_USED" /></translation>
 <translation id="3726965532284929944">QT</translation>
 <translation id="3727187387656390258">Праверыць выплыўное акно</translation>
@@ -2562,7 +2570,6 @@
 <translation id="3756806135608816820">Сайты могуць запытваць дазвол на пошук прылад з Bluetooth</translation>
 <translation id="3756823472711156529">Аднавіць групу</translation>
 <translation id="3757567010566591880">Адмацаваць ад панэлі інструментаў</translation>
-<translation id="3757645900890881944">Інструменты пошуку</translation>
 <translation id="3757733214359997190">Сайты не знойдзены</translation>
 <translation id="375841316537350618">Ідзе спампоўванне сцэнарыя проксі-сервера...</translation>
 <translation id="375962596908891207"><ph name="DROPDOWN_NAME" />: месяц</translation>
@@ -2583,6 +2590,7 @@
 <translation id="3771721161825963003">Паказваць укладкі вертыкальна</translation>
 <translation id="3771851622616482156">Будзе выкананы выхад з гэтага сайта, у тым ліку на адкрытых укладках</translation>
 <translation id="3772951945682043324">Няма нядаўна закрытых укладак</translation>
+<translation id="3775389358290351377">Выбраць іншага пастаўшчыка (Tab)</translation>
 <translation id="3775432569830822555">Сертыфікат сервера SSL</translation>
 <translation id="3776508619697147021">Сайты могуць запытваць дазвол на аўтаматычнае спампоўванне некалькіх файлаў</translation>
 <translation id="3776796446459804932">Гэта пашырэнне парушае палітыку Вэб-крамы Chrome.</translation>
@@ -2766,6 +2774,7 @@
 <translation id="3950479158728806902">Аўтаматычна ствараць ключ доступу, каб паскорыць уваход</translation>
 <translation id="3950755269510650933">Кіруйце інфармацыяй, якую Gemini можа выкарыстоўваць для персаналізацыі</translation>
 <translation id="3950820424414687140">Увайсці</translation>
+<translation id="3953908535048190971">Сэрвіс Gemini Enterprise ў Chrome недаступны з-за палітык вашай арганізацыі. Вы можаце працягнуць працу ў браўзеры і выкарыстоўваць Gemini, але гэты сэрвіс не будзе падключаны да крыніц вашай арганізацыі. Адказы не будуць грунтавацца на файлах і сэрвісах вашай арганізацыі.</translation>
 <translation id="3954953195017194676">У вас няма апошніх журналаў падзей WebRTC.</translation>
 <translation id="3955321697524543127">Не дазваляць сайтам падключацца да прылад USB</translation>
 <translation id="3957663711862465084">Налады USB</translation>
@@ -3048,6 +3057,7 @@
 <translation id="429530814437327574">Паказаць у выглядзе стоса</translation>
 <translation id="4296632172536745000">Ваш зыходны пароль для гэтага вэб-сайта аказаўся сярод агульнадаступных даных у выніку ўцечкі. <ph name="DATE" /> вы звярнуліся ў сэрвіс "<ph name="BRAND" />", каб аўтаматычна змяніць свой пароль.</translation>
 <translation id="42981349822642051">Разгарнуць</translation>
+<translation id="4298381759837744019">Шукаць у наладах "<ph name="QUERY" />"</translation>
 <translation id="4298660926525614540">Назвы здымных сховішч</translation>
 <translation id="4299022904780065004">Новае &amp;акно ў рэжыме інкогніта</translation>
 <translation id="4301231341924904092">Змяніць для мяне</translation>
@@ -3082,6 +3092,7 @@
 <translation id="4330963457501417204">Разгортваць згорнутыя ўкладкі навядзеннем курсора</translation>
 <translation id="4334768748331667190"><ph name="MODULE_NAME" /> больш не будзе паказвацца</translation>
 <translation id="4335835283689002019">"Бяспечны прагляд" выключаны</translation>
+<translation id="4336342431188283719">Выкарыстаць рэкамендаваны профіль</translation>
 <translation id="4336967529148557673">Перш чым Chromium зможа завяршыць гэту задачу, вам трэба ўвайсці ва ўліковы запіс</translation>
 <translation id="433776600277609450">Дадаць фільтр</translation>
 <translation id="4339203724549370495">Выдаліць праграму</translation>
@@ -3117,6 +3128,7 @@
 <translation id="4370759810292068807">Гэтыя функцыі выкарыстоўваюць тэхналогіі штучнага інтэлекту і знаходзяцца на раннім этапе распрацоўкі, таму не заўсёды працуюць бездакорна</translation>
 <translation id="4373973310429385827">Маяк</translation>
 <translation id="4375035964737468845">Адкрыць спампаваныя файлы</translation>
+<translation id="4375713324844644827">На прыладзе "<ph name="DEVICE" />"</translation>
 <translation id="4376226992615520204">Вызначэнне месцазнаходжання выключана</translation>
 <translation id="4377363674125277448">Узнікла праблема з сертыфікатам сервера.</translation>
 <translation id="4378154925671717803">Тэлефон</translation>
@@ -3223,6 +3235,7 @@
 <translation id="4490798467014431984">Пашырэнні забаронены на гэтым сайце</translation>
 <translation id="4492265221907525667">Каб выкарыстоўваць гэту новую эксперыментальную функцыю, увайдзіце ва ўліковы запіс.</translation>
 <translation id="449232563137139956">Сайты звычайна паказваюць відарысы для ілюстрацыі (напрыклад, фота да артыкулаў з навінамі або тавараў у інтэрнэт крамах)</translation>
+<translation id="4492544090316143330">Атрымайце паролі на тэлефоне</translation>
 <translation id="4493167769966437077">Выдаліць гэту мову (<ph name="LANGUAGE_NAME" />) са спіса моў, з якіх ніколі не трэба прапаноўваць пераклад</translation>
 <translation id="4495002167047709180">Дазволіць гэтаму пашырэнню запускацца на сайце <ph name="SITE" />?</translation>
 <translation id="4500055235123625757">Gemini можа адказваць на пытанні пра відэа ці аўдыя, якія вы прайгравалі на <ph name="LINK_BEGIN" />некаторых вэб-сайтах<ph name="LINK_END" />.</translation>
@@ -3250,6 +3263,7 @@
 <translation id="4522570452068850558">Падрабязнасці</translation>
 <translation id="4522600456902129422">Працягваць дазваляць гэтаму сайту праглядаць буфер абмену</translation>
 <translation id="4523876148417776526">Спісы сайтаў у фармаце XML яшчэ не загружаны.</translation>
+<translation id="4525145875333990752">Сэрвіс Gemini Enterprise ў Chrome недаступны</translation>
 <translation id="4526051299161934899">Схаваныя групы ўкладак (захаваныя)</translation>
 <translation id="4528216716764031072">Сучасны (празрысты)</translation>
 <translation id="4529455689802245339">Функцыя Chrome "Імгненныя субцітры" можа не працаваць</translation>
@@ -3310,6 +3324,7 @@
 <translation id="4593021220803146968">&amp;Перайсці на старонку <ph name="URL" /></translation>
 <translation id="4593962599442730215">Змяніць параметры</translation>
 <translation id="4595560905247879544">Толькі менеджар (<ph name="CUSTODIAN_NAME" />) можа змяняць праграмы і пашырэнні.</translation>
+<translation id="4595827772758283031">Гэта можа паўплываць на гісторыю чата або налады</translation>
 <translation id="4598345735110653698">Кіраваць ключамі доступу</translation>
 <translation id="4600978165652322776">Памылка сеткі. Праверце падключэнне да інтэрнэту і налады сеткі.</translation>
 <translation id="4601095002996233687">Выконвае дэталёвую праверку падазроных спамповак.</translation>
@@ -3375,6 +3390,7 @@
 <translation id="4666483368282673356">Кіраванне гісторыяй Gemini</translation>
 <translation id="4667646546186544608">паменшыць маштаб, сціснуць, менш, скараціць, знізіць, паменшыць памер, маштаб старонкі</translation>
 <translation id="4668929960204016307">,</translation>
+<translation id="4670516938999126440">Каб працягнуць прагляд з Gemini, першапачаткова звязаным з вашым Уліковым запісам Google, трэба перазапусціць Chrome</translation>
 <translation id="4670909875730475086">Віншуем! Праграма "<ph name="APP_NAME" />" была ўсталявана на вашу прыладу</translation>
 <translation id="4672759829555593783">Адкрыць файл "<ph name="FILE_NAME" />"</translation>
 <translation id="4673785607287397025">Праблемы з падключэннем. Упэўніцеся, што ваш Chromecast і камп’ютар знаходзяцца ў адной сетцы, і паўтарыце спробу.</translation>
@@ -3411,8 +3427,10 @@
 <translation id="4699172675775169585">Відарысы і файлы ў кэшы</translation>
 <translation id="4699357559218762027">(аўтаматычны запуск)</translation>
 <translation id="4699473989647132421">Марскі бераг</translation>
+<translation id="4700248816060146237">Вітаем у Gemini Enterprise ў Chrome</translation>
 <translation id="4700734033170984447">Падсумаваць змесціва гэтай старонкі з дапамогай Gemini</translation>
 <translation id="4705082603944362042">{MIN_PIN_LENGTH,plural, =1{Увядзіце новы PIN-код. Мінімум адзін сімвал; дазваляюцца літары, лічбы і іншыя сімвалы.}one{Увядзіце новы PIN-код. Мінімум # сімвал; дазваляюцца літары, лічбы і іншыя сімвалы.}few{Увядзіце новы PIN-код. Мінімум # сімвалы; дазваляюцца літары, лічбы і іншыя сімвалы.}many{Увядзіце новы PIN-код. Мінімум # сімвалаў; дазваляюцца літары, лічбы і іншыя сімвалы.}other{Увядзіце новы PIN-код. Мінімум # сімвала; дазваляюцца літары, лічбы і іншыя сімвалы.}}</translation>
+<translation id="4705416609012354006">Выкарыстоўвайце ў новым акне профілю ўліковы запіс <ph name="USER_EMAIL_ADDRESS" />. Бягучыя ўкладкі застануцца адкрытымі.</translation>
 <translation id="4707337002099455863">Заўсёды на ўсіх сайтах</translation>
 <translation id="4708849949179781599">Выйсці з браўзера <ph name="PRODUCT_NAME" /></translation>
 <translation id="4708892882822652439">Дазволіць таксама прайграванне гуку з укладкі</translation>
@@ -3425,6 +3443,7 @@
 <translation id="4715631922189108923">Змяніць імя карыстальніка</translation>
 <translation id="47158868804223727">Каб разгарнуць або згарнуць групу, націсніце на яе назву</translation>
 <translation id="471759229191973607">Змяніць тэму</translation>
+<translation id="4721436080211542611">Ваша арганізацыя змяніла палітыкі для Gemini Enterprise ў Chrome і патрабуе перазапусціць браўзер, каб вы маглі прымяніць гэтыя змяненні.</translation>
 <translation id="4722332387043141878">Сайты звычайна выкарыстоўваюць датчыкі руху і святла на прыладзе для работы такіх функцый, як віртуальная рэальнасць або адсочванне фізічнага стану</translation>
 <translation id="4722676601353983425">{GROUP_COUNT,plural, =1{Выдаліць групу}one{Выдаліць групы}few{Выдаліць групы}many{Выдаліць групы}other{Выдаліць групы}}</translation>
 <translation id="4722735765955348426">Пароль карыстальніка <ph name="USERNAME" /></translation>
@@ -3561,7 +3580,6 @@
 <translation id="485480310608090163">Іншыя налады і дазволы</translation>
 <translation id="4857304314344645169">Пакрокавае тлумачэнне любой задачы</translation>
 <translation id="4858913220355269194">Бац</translation>
-<translation id="4860012864737017059">Нядаўняя ўкладка</translation>
 <translation id="4864334716800138793">Ваша арганізацыя адключыла магчымасць наладжвання працоўнага профілю</translation>
 <translation id="4865526064010209178">У Chrome ідзе выкананне задачы праграмы Gemini ("<ph name="TASK_TITLE" />") Праверце Chrome на наяўнасць іншых абнаўленняў.</translation>
 <translation id="486635084936119914">Аўтаматычна адкрываць пэўныя тыпы файлаў пасля спампоўвання</translation>
@@ -3616,6 +3634,7 @@
 <translation id="490375751687810070">Вертыкальна</translation>
 <translation id="4906679076183257864">Скінуць да стандартных налад</translation>
 <translation id="4907129260985716018">Выберыце, калі гэта пашырэнне можа счытваць і змяняць даныя сайта</translation>
+<translation id="4908893273698037926">Націсніце "Толькі пасля націскання на пашырэнне", каб убачыць усе варыянты дазволаў</translation>
 <translation id="4912643508233590958">Абуджэнні ад бяздзейнасці</translation>
 <translation id="4913209098186576320">Гэты файл можа быць небяспечным<ph name="LINE_BREAK" />Праверка займае больш часу, чым звычайна...</translation>
 <translation id="4915961947098019832">Дазволена паказваць відарысы</translation>
@@ -3747,6 +3766,7 @@
 <translation id="5068553687099139861">паказаць паролі</translation>
 <translation id="5068919226082848014">Піца</translation>
 <translation id="5070630163913211970">Гэта ўкладка будзе абагульвацца з Gemini, калі вы пачынаеце новы чат. <ph name="LINK_BEGIN" />Даведацца больш пра штучны інтэлект і прыватнасць<ph name="LINK_END" /></translation>
+<translation id="5071044909215005741">Перазапусціце Chrome, каб пачаць працу з Gemini Enterprise.</translation>
 <translation id="5071295820492622726">Вярнуцца да нядаўніх спамповак</translation>
 <translation id="5071892329440114717">Паказаць падрабязныя звесткі аб стандартнай абароне</translation>
 <translation id="5072836811783999860">Паказваць кіруемыя закладкі</translation>
@@ -3873,6 +3893,7 @@
 <translation id="5206980963892466043">Дзейнічаюць нашы <ph name="BEGIN_LINK_TERMS" />Умовы выкарыстання<ph name="END_LINK_TERMS" />, <ph name="BEGIN_LINK_LOCATION_TERMS" />Умовы выкарыстання геаданых у Карэі<ph name="END_LINK_LOCATION_TERMS" /> і <ph name="BEGIN_LINK_PRIVACY" />Паведамленне аб прыватнасці<ph name="END_LINK_PRIVACY" />.</translation>
 <translation id="5209320130288484488">Прылады не знойдзены</translation>
 <translation id="5209513429611499188">Прылады HID з тыпамі выкарыстання са старонкі <ph name="USAGE_PAGE" /></translation>
+<translation id="5210365745912300556">Закрыць укладку</translation>
 <translation id="5211174138048232917">Экспартаваць файлы гісторыі</translation>
 <translation id="5213114823401215820">Зноў адкрыць закрытую групу</translation>
 <translation id="5214639857958972833">Створана закладка "<ph name="BOOKMARK_TITLE" />".</translation>
@@ -4087,7 +4108,6 @@
 <translation id="5459864179070366255">Працягнуць усталёўку</translation>
 <translation id="5460861858595506978">Натхненне</translation>
 <translation id="5463275305984126951">Пералік файлаў у каталогу "<ph name="LOCATION" />"</translation>
-<translation id="5463348003600590648">Адключыць прапановы</translation>
 <translation id="5463625433003343978">Ідзе пошук прылад...</translation>
 <translation id="5463856536939868464">Меню са схаванымі закладкамі</translation>
 <translation id="5465214111614807935">Новае &amp;ізаляванае акно</translation>
@@ -4226,6 +4246,7 @@
 <translation id="5616571005307953937">самыя старыя</translation>
 <translation id="561698261642843490">Закрыць Firefox</translation>
 <translation id="5616991717083739666">Замацаваць групу на панэлі закладак</translation>
+<translation id="5617102698820048861">Некаторым пашырэнням можа патрабавацца пастаянны доступ для належнай працы. Выбар можна змяніць у любы час.</translation>
 <translation id="561748693926762192">Сінхранізуйце свае групы ўкладак</translation>
 <translation id="5620163320393916465">Няма захаваных пароляў</translation>
 <translation id="5620540760831960151">На гэты спіс распаўсюджваюцца наступныя палітыкі: <ph name="BEGIN_LINK1" />{BrowserSwitcherUrlList}<ph name="END_LINK1" />
@@ -4285,6 +4306,7 @@
 <translation id="5689516760719285838">Месцазнаходжанне</translation>
 <translation id="568984110402742489">Не ўдаецца адправіць водгук</translation>
 <translation id="5691772641933328258">Адбітак пальца не распазнаны</translation>
+<translation id="5693100627879528952">Даведацца больш пра налады пошукавай сістэмы і пошуку па сайце</translation>
 <translation id="5693255400847650006">Выкарыстоўваецца мікрафон</translation>
 <translation id="5693806089748511108">Вашы навыкі</translation>
 <translation id="5694689722959820210">Стварыць групу ўкладак</translation>
@@ -4541,6 +4563,7 @@
 <translation id="5990386583461751448">Перакладзена</translation>
 <translation id="5991039386730545918">Выбраная вамі колеравая тэма старонкі выкарыстоўваецца, толькі калі ў сістэме ўключана высокая кантраснасць</translation>
 <translation id="5992652489368666106">Без палёў</translation>
+<translation id="599463189994396731">Тут будуць паказвацца файлы, якія вы адкрываеце або якія абагульваюць з вамі</translation>
 <translation id="5996490984199062729">Ваш профіль не наладжаны</translation>
 <translation id="5997337190805127100">Даведацца больш пра доступ да сайта</translation>
 <translation id="5997562608469198702">Паказаць звесткі пра мадэль "<ph name="MODEL_CATEGORY" />"</translation>
@@ -4843,6 +4866,7 @@
 <translation id="6334414747317381822">Тут будуць паказаны вашы навыкі</translation>
 <translation id="6336496072159969591">Націсніце на гэты значок і захавайце файл на камп’ютары</translation>
 <translation id="6337543438445391085">Некаторая асабістая інфармацыя ўсё яшчэ можа быць уключана ў гэтыя даныя. Не забудзьце праглядзець экспартаваныя файлы.</translation>
+<translation id="633872643108308775">Уліковы запіс зменены</translation>
 <translation id="6339668969738228384">Стварыць новы профіль для карыстальніка <ph name="USER_EMAIL_ADDRESS" /></translation>
 <translation id="6341850831632289108">Вызначаць ваша фізічнае месцазнаходжанне</translation>
 <translation id="6342069812937806050">Толькі што</translation>
@@ -4880,6 +4904,7 @@
 <translation id="6379228010899751161">Каб заўсёды мець магчымасць выкарыстоўваць паролі ва ўліковым запісе <ph name="ACCOUNT_EMAIL" />, пацвердзіце сваю асобу</translation>
 <translation id="6379827283296619736">Не, я хачу працягваць працу ў гэтым профілі</translation>
 <translation id="6380618366311601172">Gemini не зможа выконваць задачы, для якіх патрабуецца ўваход ва ўліковы запіс на сайце "<ph name="DOMAIN" />".</translation>
+<translation id="6382325494528333354">Кіраванне доступам да даных для гэтага пашырэння</translation>
 <translation id="6383382161803538830">Рэжым чытання недаступны на гэтай старонцы</translation>
 <translation id="638418309848716977">Спасылкі, якія падтрымліваюцца</translation>
 <translation id="6384275966486438344">Змяніць налады пошуку і выкарыстоўваць <ph name="SEARCH_HOST" /></translation>
@@ -4894,6 +4919,7 @@
 <translation id="6393550101331051049">Дазволена паказваць небяспечнае змесціва</translation>
 <translation id="6394634179843537518">Дадайце файл</translation>
 <translation id="6395423953133416962">Адпраўляць <ph name="BEGIN_LINK1" />звесткі пра сістэму<ph name="END_LINK1" /> і <ph name="BEGIN_LINK2" />значэнні паказчыкаў<ph name="END_LINK2" /></translation>
+<translation id="6397487714290370018">Перазапусціце браўзер, каб пачаць працу з Gemini Enterprise ў Chrome</translation>
 <translation id="6398765197997659313">Выключыць поўнаэкранны рэжым</translation>
 <translation id="639880411171387127">Ваш выбар у Google Аб’ектыве. Націсніце клавішу "Увод" ці Backspace, каб выдаліць ваш выбар у Google Аб’ектыве.</translation>
 <translation id="6400360390396538896">Заўсёды на <ph name="ORIGIN" /></translation>
@@ -5021,6 +5047,7 @@
 <translation id="6540488083026747005">Вы дазволілі староннія файлы cookie для гэтага сайта</translation>
 <translation id="6541638731489116978">Гэтаму сайту быў заблакіраваны доступ да датыкаў руху.</translation>
 <translation id="6542417422899025860">Аўтаматычна выдаляць большасць асабістай інфармацыі</translation>
+<translation id="6543442716664192638">Стварыць профіль?</translation>
 <translation id="654871471440386944">Уключыць навігацыю клавішамі?</translation>
 <translation id="6549689063733911810">Нядаўнія</translation>
 <translation id="6550675742724504774">Параметры</translation>
@@ -5146,6 +5173,7 @@
 <translation id="6659594942844771486">Укладка</translation>
 <translation id="6660099350750552197"><ph name="WINDOW_TITLE" /> – ідзе запіс на камеру</translation>
 <translation id="6660301751798595791">Выбар голасу</translation>
+<translation id="6660618475263683726">Перазапусціце Chrome, каб працягнуць прагляд з Gemini.</translation>
 <translation id="666099631117081440">Серверы друку</translation>
 <translation id="6662339038589469159">Выберыце тэкст, каб задаць пытанне Gemini</translation>
 <translation id="6662394424395160792">Выкарыстоўвайце Менеджар пароляў Google на ўсіх прыладах для больш хуткага ўваходу на сайтах</translation>
@@ -5160,6 +5188,7 @@
 <translation id="6670767097276846646">Некаторыя пашырэнні могуць дадаваць пошукавыя сістэмы ў Chrome</translation>
 <translation id="6672697278890207089">Увядзіце фразу-пароль</translation>
 <translation id="6673353404516008367">Інфармацыя пра вашы дзеянні ў рэжыме інкогніта <ph name="BEGIN_LINK" />недаступная іншым людзям<ph name="END_LINK" />, якія таксама выкарыстоўваюць вашу прыладу</translation>
+<translation id="6675643386639799976">Калі вы пераключыцеся, гісторыя чата не будзе перанесена, але вы зможаце ў любы час вярнуцца да папярэдняга варыянта ў наладах.</translation>
 <translation id="6675717447295898330">Стварыць новы профіль для працы без маіх існуючых даных</translation>
 <translation id="6678604587151240716">Вялікія хвалі плёскаюцца ў моры, далёка на фоне бачна зямлю. Цёмнае атмасфернае неба з аранжавымі пробліскамі за гарызонтам.</translation>
 <translation id="6678717876183468697">URL запыту</translation>
@@ -5179,6 +5208,7 @@
 <translation id="6694634756612002311">Кіраваць абагульваннем</translation>
 <translation id="6697172646384837537">Выберыце, куды трэба імпартаваць паролі</translation>
 <translation id="6698810901424468597">Прагляд і змена вашых даных на сайтах <ph name="WEBSITE_1" /> і <ph name="WEBSITE_2" /></translation>
+<translation id="6698843902793742388">Пераключайцеся паміж профілямі ў любы час</translation>
 <translation id="6700480081846086223">Трансліраваць <ph name="HOST_NAME" /></translation>
 <translation id="670121579181704262">С&amp;інхранізацыя ўключана</translation>
 <translation id="6701535245008341853">Не ўдалося атрымаць профіль.</translation>
@@ -5419,7 +5449,6 @@
 <translation id="6934597021412437058">Цяпер вы можаце выкарыстоўваць рэжым падзеленага экрана каб параўноўваць даныя, выконваць некалькіх задач адначасова і не толькі</translation>
 <translation id="6941514251635934269">Спытаць пра гэты дакумент</translation>
 <translation id="694168622559714949">Адміністратар задаў стандартную мову, якую нельга змяняць.</translation>
-<translation id="6941953303876950920">Каб працягнуць прагляд з Gemini, патрабуецца перазапуск</translation>
 <translation id="6943803108751887058">Каб закрыць, націсніце Escape</translation>
 <translation id="6944854424004126054">Аднавіць акно</translation>
 <translation id="6945221475159498467">Выбраць</translation>
@@ -5498,7 +5527,7 @@
 <translation id="7015135594296285641">Дазволіць пашырэнні</translation>
 <translation id="7017219178341817193">Дадайце новую старонку</translation>
 <translation id="7017354871202642555">Немагчыма задаць рэжым, калі акно ўжо створана.</translation>
-<translation id="7020606255631609371">Для пераключэння трэба перазапусціць Chrome.</translation>
+<translation id="7017401995560463366">Адміністратар гэтага браўзера ўключыў Gemini Enterprise ў Chrome. Гэты сэрвіс наладжаны для працы даменам <ph name="DOMAIN" />. Ён можа знаходзіць інфармацыю і даваць адказы на падставе файлаў і сэрвісаў арганізацыі.</translation>
 <translation id="7020810150082302220">Стандартны браўзер зменены</translation>
 <translation id="7020961208013161090">Пашырэнні і навыкі</translation>
 <translation id="7022562585984256452">Галоўная старонка зададзена.</translation>
@@ -5617,6 +5646,7 @@
 <translation id="7165263843655074092">Вы атрымліваеце стандартную абарону бяспекі на гэтай прыладзе</translation>
 <translation id="7166017546802325772">Змяненняў у гэтай групе няма</translation>
 <translation id="7167486101654761064">&amp;Заўсёды адкрываць файлы гэтага тыпу</translation>
+<translation id="7167492035723448423">Вярнуцца да ўліковага запісу <ph name="USER_EMAIL" /></translation>
 <translation id="7168109975831002660">Мінімальны памер шрыфту</translation>
 <translation id="7171000599584840888">Дадаць профіль...</translation>
 <translation id="7172470549472604877">{NUM_TABS,plural, =1{Дадаць укладку ў новую групу}one{Дадаць укладкі ў новую групу}few{Дадаць укладкі ў новую групу}many{Дадаць укладкі ў новую групу}other{Дадаць укладкі ў новую групу}}</translation>
@@ -5687,11 +5717,13 @@
 <translation id="7227458944009118910">Пералічаныя ніжэй праграмы таксама могуць апрацоўваць спасылкі пратаколаў. Іншыя праграмы будуць запытваць дазвол.</translation>
 <translation id="7232962679391151113">{BOOKMARK_COUNT,plural, =1{1 закладка і іншыя элементы захаваны толькі на гэтай прыладзе. Каб выкарыстоўваць іх на іншых прыладах, захавайце гэту закладку і элементы ва Уліковым запісе Google.}one{{BOOKMARK_COUNT} закладка і іншыя элементы захаваны толькі на гэтай прыладзе. Каб выкарыстоўваць іх на іншых прыладах, захавайце гэтыя закладкі і элементы ва Уліковым запісе Google.}few{{BOOKMARK_COUNT} закладкі і іншыя элементы захаваны толькі на гэтай прыладзе. Каб выкарыстоўваць іх на іншых прыладах, захавайце гэтыя закладкі і элементы ва Уліковым запісе Google.}many{{BOOKMARK_COUNT} закладак і іншыя элементы захаваны толькі на гэтай прыладзе. Каб выкарыстоўваць іх на іншых прыладах, захавайце гэтыя закладкі і элементы ва Уліковым запісе Google.}other{{BOOKMARK_COUNT} закладкі і іншыя элементы захаваны толькі на гэтай прыладзе. Каб выкарыстоўваць іх на іншых прыладах, захавайце гэтыя закладкі і элементы ва Уліковым запісе Google.}}</translation>
 <translation id="723343421145275488">Шукаць праз <ph name="VISUAL_SEARCH_PROVIDER" /></translation>
+<translation id="7234562059184754703">Пераключыцеся ў гэтым акне на ўліковы запіс <ph name="USER_EMAIL_ADDRESS" />. Бягучыя ўкладкі застануцца адкрытымі.</translation>
 <translation id="7235716375204803342">Ідзе атрыманне дзеянняў...</translation>
 <translation id="7235737137505019098">На вашым ключы бяспекі недастаткова месца для стварэння іншых уліковых запісаў.</translation>
 <translation id="7235873936132740888">Пры націсканні пэўных тыпаў спасылак сайты могуць выконваць адмысловыя задачы, напрыклад, ствараць новыя паведамленні ў паштовым кліенце або дадаваць новыя падзеі ў каляндар у інтэрнэце</translation>
 <translation id="7237454422623102448">сістэмныя налады</translation>
 <translation id="7237820815228048635">Для даменаў <ph name="EXAMPLE_DOMAIN_1" />, <ph name="EXAMPLE_DOMAIN_2" /></translation>
+<translation id="7238677216545503547">Магчыма, вам трэба будзе абнавіць старонкі некаторых праграм Google, напрыклад Gmail або YouTube.</translation>
 <translation id="7239401402533584029">Дапамагае з напісаннем любога тэксту ў інтэрнэце, натхняе на стварэнне новага і паляпшае якасць ужо гатовага.</translation>
 <translation id="7241763419756062043">Задайце параметры пошуку і прагляду сайтаў</translation>
 <translation id="7243092385765551741">Выдаліць ключ доступу?</translation>
@@ -5746,7 +5778,6 @@
 <translation id="7293774463163321848">Гісторыю пошуку, гісторыю ўзаемадзеяння з Gemini і паролі можна выдаліць у наладах кіравання імі</translation>
 <translation id="7296503797589217366">Выберыце папку <ph name="FOLDER_TITLE" /></translation>
 <translation id="7297228218361240128">Захаванне інфармацыі ў Google Кашальку са старонак, якія вы праглядаеце</translation>
-<translation id="7297535265731442945">Налады сэрвісу Gemini Enterprise абноўлены</translation>
 <translation id="7297726121602187087">Цёмна-зялёны</translation>
 <translation id="7298195798382681320">Рэкамендавана</translation>
 <translation id="7299515639584427954">Змяніць стандартную праграму для адкрыцця спасылак, якія падтрымліваюцца?</translation>
@@ -6233,6 +6264,7 @@
 <translation id="7843778027750163580">пошук, шукаць, старонка, тэкст, радок, замяніць, рэдактар, знайсці</translation>
 <translation id="7846161022626028328">Узнікла памылка. Паўтарыце спробу.</translation>
 <translation id="7846296061357476882">Сэрвісы Google</translation>
+<translation id="784652447248278262">Бягучае акно</translation>
 <translation id="7848244988854036372">Адкрыць усе ўкладкі (<ph name="URL_COUNT" />) у новай групе</translation>
 <translation id="7848892492535275379"><ph name="CREDENTIAL_TYPE" /> для карыстальніка <ph name="USER_EMAIL" /></translation>
 <translation id="7849264908733290972">Адкрыць &amp;відарыс у новай укладцы</translation>
@@ -6251,9 +6283,9 @@
 <translation id="7870005751202275328">Націсніце адрасны радок</translation>
 <translation id="7876027585589532670">Не ўдалося змяніць ярлык</translation>
 <translation id="7876243839304621966">Выдаліць усе</translation>
+<translation id="7876303817029245204">Гісторыя чата не будзе перанесена.</translation>
 <translation id="7877212753140190672">Спытаць пра гэты відарыс</translation>
 <translation id="7877451762676714207">Невядомая памылка сервера. Паўтарыце спробу або звярніцеся да адміністратара сервера.</translation>
-<translation id="7878848322697986074">Праграма Gemini Enterprise недаступная для Gemini ў Chrome</translation>
 <translation id="7879631849810108578">Спалучэнне клавіш зададзена: <ph name="IDS_SHORT_SET_COMMAND" /></translation>
 <translation id="788453346724465748">Ідзе загрузка інфармацыі пра ўліковы запіс...</translation>
 <translation id="7887174313503389866">Даведайцеся пра ключавыя налады бяспекі і прыватнасці. Больш інфармацыі вы можаце атрымаць, знаёмячыся з кожнай наладай асобна.</translation>
@@ -6318,6 +6350,7 @@
 <translation id="7946243258100028201">Сайт <ph name="ORIGIN" /> зможа праглядаць файлы ў папцы "<ph name="FOLDERNAME" />" і ствараць іх копіі, пакуль вы не закрыеце ўсе ўкладкі для яго</translation>
 <translation id="7946586320617670168">Крыніца павінна быць бяспечнай</translation>
 <translation id="794676567536738329">Пацвярджэнне дазволаў</translation>
+<translation id="7947179918742716848">Створаны профіль для карыстальніка <ph name="USER_EMAIL" />. Вярнуцца ў іншы профіль можна праз гэта меню.</translation>
 <translation id="7947962633355574091">К&amp;апіраваць адрас відэа</translation>
 <translation id="7947964080535614577">Сайты звычайна паказваюць рэкламу, каб мець магчымасць прапаноўваць змесціва або паслугі бясплатна. Аднак некаторыя сайты паказваюць назойлівую рэкламу або рэкламу, якая ўводзіць у зман.</translation>
 <translation id="7949038991703929816">Не ўдалося загрузіць гісторыю. Упэўніцеся, што файлы змяшчаюць сапраўдныя журналы сродку абнаўлення.</translation>
@@ -6371,6 +6404,8 @@
 <translation id="8000020256436988724">Панэль інструментаў</translation>
 <translation id="800117767980299235">Вылучэнне прачытанага ўслых</translation>
 <translation id="8001561107130904792">Абагульванне змесціва старонкі</translation>
+<translation id="8001891211663742263">Адкрыйце меню пашырэнняў</translation>
+<translation id="8001985815636144092">Выберыце, як яно будзе атрымліваць доступ да вашых даных</translation>
 <translation id="8002597610026749658">Chrome можа ствараць субцітры для паказаных ніжэй моў</translation>
 <translation id="8004092996156083991">Мы паведамім вам, калі вашы паролі будуць раскрыты</translation>
 <translation id="8004582292198964060">Браўзер</translation>
@@ -6436,7 +6471,9 @@
 <translation id="8053390638574070785">Перазагрузіць старонку</translation>
 <translation id="8054517699425078995">Файл гэтага тыпу можа пашкодзіць вашу прыладу. Усё роўна захаваць файл "<ph name="FILE_NAME" />"?</translation>
 <translation id="8054883179223321715">Даступна для канкрэтных сайтаў з відэа</translation>
+<translation id="8056380829138945153">Паказваць Google Аб’ектыў і рэжым AI</translation>
 <translation id="8058655154417507695">Год заканчэння тэрміну дзеяння</translation>
+<translation id="8058859727260002063">Новая назва: <ph name="USER_EMAIL" /></translation>
 <translation id="8058986560951482265">Адрывістая</translation>
 <translation id="8059417245945632445">&amp;Праверыць прылады</translation>
 <translation id="8061091456562007989">Вярнуць ранейшыя налады</translation>
@@ -6529,11 +6566,13 @@
 <translation id="8163152278172770963">Сайты не могуць аўтаматычна запускаць рэжым "відарыс у відарысе"</translation>
 <translation id="8163708146810922598">самыя старыя</translation>
 <translation id="8164842729077473463">Працягваць блакіраваць гэтаму сайту доступ да ідэнтыфікатараў для прайгравання абароненага змесціва</translation>
+<translation id="8168423969194642240">Зараз вы можаце праглядаць вэб-старонкі з дапамогай сэрвісу Gemini, створанага для працы. Ён можа знаходзіць інфармацыю і даваць адказы на падставе файлаў і сэрвісаў вашай арганізацыі.</translation>
 <translation id="8168435359814927499">Змесціва</translation>
 <translation id="8169165065843881617">{NUM_TABS,plural, =1{Дадаць укладку ў спіс чытання}one{Дадаць укладкі ў спіс чытання}few{Дадаць укладкі ў спіс чытання}many{Дадаць укладкі ў спіс чытання}other{Дадаць укладкі ў спіс чытання}}</translation>
 <translation id="8174047975335711832">Інфармацыя аб прыладзе</translation>
 <translation id="8176332201990304395">Ружовы і белы</translation>
 <translation id="8177318697334260664">{NUM_TABS,plural, =1{Перамясціць укладку ў новае акно}one{Перамясціць укладкі ў новае акно}few{Перамясціць укладкі ў новае акно}many{Перамясціць укладкі ў новае акно}other{Перамясціць укладкі ў новае акно}}</translation>
+<translation id="8177438555390725227">Профіль створаны</translation>
 <translation id="8178657161962192959">Вы адкрывалі ўчора</translation>
 <translation id="8180785270975217276">Эканомія энергіі ўключана</translation>
 <translation id="8181132988581553950">Gemini будзе мець доступ да тых жа сайтаў, што і вы, у тым ліку да сайтаў, на якіх вы ўвайшлі ва ўліковы запіс. Сэрвіс будзе абагульваць неабходную інфармацыю з трэцімі бакамі, у тым ліку асабістую інфармацыю, якую вы можаце лічыць канфідэнцыяльнай.</translation>
@@ -6669,7 +6708,6 @@
 <translation id="8323317289166663449">Праглядаць і змяняць усе вашы даныя на вашым камп’ютары і ўсіх вэб-сайтах</translation>
 <translation id="8323518750352551353">Захоўваць інфармацыю пра вашы дзеянні ў браўзеры асобна?</translation>
 <translation id="8323744572398547859">Каб бачыць укладкі са сваіх іншых прылад, увайдзіце ва ўліковы запіс і сінхранізуйце гісторыю. Таксама вы атрымаеце доступ да сваіх пароляў і іншых даных на ўсіх сваіх прыладах. Вы можаце ў любы час спыніць сінхранізацыю ў наладах. Google можа персаналізаваць Пошук і іншыя сэрвісы на аснове вашай гісторыі прагляду сайтаў.</translation>
-<translation id="8324035203198677529">Ваша арганізацыя выключыла Gemini Enterprise ў Chrome. Вы можаце працягнуць выкарыстоўваць Gemini ў Chrome, але гэты сэрвіс больш не будзе знаходзіць інфармацыю, якой кіруе ваша арганізацыя, і спасылацца на яе. Гісторыя чата можа не перанесціся.</translation>
 <translation id="8325413836429495820">Не дазволена праглядаць буфер абмену</translation>
 <translation id="8326478304147373412">PKCS #7, ланцужок сертыфікатаў</translation>
 <translation id="8327386430364625757">Матэматычны шрыфт</translation>
@@ -6742,7 +6780,6 @@
 <translation id="8403807918453631441"><ph name="BRAND" /> можа правяраць толькі захаваныя паролі</translation>
 <translation id="8405118833120731611">{0,plural, =1{Закрыць гэты профіль}one{Закрыць гэты профіль (# акно)}few{Закрыць гэты профіль (# акны)}many{Закрыць гэты профіль (# акон)}other{Закрыць гэты профіль (# акна)}}</translation>
 <translation id="8407199357649073301">Узровень гісторыі:</translation>
-<translation id="8410079205308393430">Паказаць прапановы</translation>
 <translation id="8412136526970428322">Дазволена: <ph name="PERMISSION" /> і яшчэ <ph name="COUNT" /></translation>
 <translation id="8413795581997394485">Абараняе ад заведама небяспечных сайтаў, спамповак і пашырэнняў. Калі вы наведваеце сайт, Chrome адпраўляе замаскіраваную частку URL-адраса ў Google праз прыватны сервер, які хавае ваш IP-адрас. Калі сайт робіць нешта падазронае, таксама адпраўляюцца поўныя URL-адрасы і фрагменты змесціва на старонцы.</translation>
 <translation id="8414396119627470038">Увайдзіце на сайт <ph name="SITE_ETLD_PLUS_ONE" />, выкарыстаўшы ідэнтыфікацыйную інфармацыю ад пастаўшчыка <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
@@ -6766,6 +6803,7 @@
 <translation id="8434837876193928924">Падрабязныя звесткі пра групу ўкладак</translation>
 <translation id="8435951291982398331">{NUM_TABS,plural, =1{Адключыць гэту ўкладку}one{Адключыць гэтыя ўкладкі}few{Адключыць гэтыя ўкладкі}many{Адключыць гэтыя ўкладкі}other{Адключыць гэтыя ўкладкі}}</translation>
 <translation id="8436800506934625875">Стварыце літарна-лічбавы рэзервовы PIN-код для Менеджара пароляў Google</translation>
+<translation id="8437114898564982762">Вы ўвайшлі ў іншыя праграмы Google на гэтым камп’ютары як <ph name="USER_EMAIL" /></translation>
 <translation id="8438518537545182071">Цяпер параметры, наладжаныя тваімі бацькамі, дапамогуць табе заставацца ў бяспецы ў інтэрнэце</translation>
 <translation id="8438566539970814960">Палепшыць пошук і прагляд</translation>
 <translation id="8439351243086395033">Адпраўка паведамленняў на прылады з Bluetooth з нізкім энергаспажываннем і атрыманне паведамленняў ад іх.</translation>
@@ -6923,6 +6961,7 @@
 <translation id="8606857385325125054">Гэту праграму ўсталявала праграма "<ph name="PARENT_APP_NAME" />". Выдаленне праграмы "<ph name="APP_NAME" />" не паўплывае на праграму "<ph name="PARENT_APP_NAME" />" і іншыя праграмы, якія яна ўсталявала.</translation>
 <translation id="8607661817136110841">Вашы групы ўкладак</translation>
 <translation id="860907040896565281">Наладзіць спалучэнне клавіш…</translation>
+<translation id="8609384931113445781">Гісторыя чата не будзе перанесена, але вы зможаце знайсці яе тут: <ph name="GEMINI_URL" />. Вы таксама можаце ў любы час вярнуцца да сэрвісу Gemini, які першапачаткова быў звязаны з вашым Уліковым запісам Google, у наладах.</translation>
 <translation id="8609465669617005112">Перамясціць уверх</translation>
 <translation id="8611922158252451755">Любы карыстальнік, які мае спасылку, можа рэдагаваць усе ўкладкі, таму будзьце асцярожныя пры абагульванні. Тэрмін дзеяння спасылкі скончыцца праз 48 гадзін.</translation>
 <translation id="8612252270453580753">&amp;Знайсці кадр відэа (<ph name="VISUAL_SEARCH_PROVIDER" />)</translation>
@@ -6969,7 +7008,6 @@
 <translation id="8651806635673244884">Каб вярнуць укладкі ў верхнюю частку, націсніце на любую з іх правай кнопкай мышы і выберыце "Паказваць укладкі гарызантальна"</translation>
 <translation id="8652400352452647993">Не ўдалося ўпакаваць пашырэнне</translation>
 <translation id="8654151524613148204">Файл занадта вялікі для вашага камп’ютара. Прабачце.</translation>
-<translation id="8654872240409864765">Ваша арганізацыя наладзіла Gemini Enterprise ў Chrome. Задавайце Gemini пытанні пра любое змесціва падчас прагляду і атрымлівайце адказы на аснове файлаў і сэрвісаў вашай арганізацыі.</translation>
 <translation id="8657393004602556571">Скасаваць адпраўку водгуку?</translation>
 <translation id="865857184419171576">Перакласці субцітры на мову:</translation>
 <translation id="865936634714975126">Дадайце параметр запыту ў URL-адрас для выбару тыпаў пры загрузцы старонкі Прыклад: chrome://device-log/?types=Bluetooth,USB</translation>
@@ -7042,6 +7080,7 @@
 <translation id="8715480913140015283">Фонавая ўкладка выкарыстоўвае камеру</translation>
 <translation id="8716050156658570300">Сайты могуць запытваць дазвол на выкарыстанне датчыкаў руху і святла</translation>
 <translation id="8717864919010420084">Скапіраваць спасылку</translation>
+<translation id="871802252366489669">Вярнуцца да ўліковага запісу <ph name="USER_EMAIL" /></translation>
 <translation id="8719472795285728850">Чакаюцца дзеянні пашырэнняў...</translation>
 <translation id="8721093493695533465">Будзе выдалена <ph name="TOTAL_USAGE" /> даных, захаваных указанымі сайтамі і ўсталяванымі праграмамі</translation>
 <translation id="8724859055372736596">&amp;Паказаць у папцы</translation>
@@ -7160,6 +7199,7 @@
 <translation id="8845001906332463065">Атрымаць даведку</translation>
 <translation id="8846132060409673887">Чытаць даныя пра вытворцу і мадэль гэтага камп’ютара</translation>
 <translation id="8847988622838149491">USB</translation>
+<translation id="8848795681217461838">Кіруйце доступам пашырэння "<ph name="EXTENSION_NAME" />" да вашых даных</translation>
 <translation id="8849262417389398097"><ph name="CHECKED" /> з <ph name="CHECKING" /></translation>
 <translation id="885246833287407341">Аргументы функцыі API</translation>
 <translation id="8853586775156634952">Гэта картка захаваецца толькі на гэту прыладу</translation>
@@ -7173,7 +7213,7 @@
 <translation id="8863753581171631212">Адкрыць спасылку ў новым акне праграмы <ph name="APP" /></translation>
 <translation id="8864055848767439877">Укладка "<ph name="TAB_NAME" />" абагульваецца з <ph name="APP_NAME" /></translation>
 <translation id="8864104359314908853">Пароль захаваны</translation>
-<translation id="8865924457197342642">Сэрвіс Gemini Enterprise больш не даступны</translation>
+<translation id="8864621997418130768">Каб працягнуць прагляд з Gemini, перазапусціце браўзер</translation>
 <translation id="8866424952450451412">Кіраванне карыстальніцкімі рабочымі працэсамі на платформе</translation>
 <translation id="8867102760244540173">Пошук укладак...</translation>
 <translation id="8867568208303837180">Ідзе адпраўка...</translation>
@@ -7371,6 +7411,7 @@
 <translation id="9084064520949870008">Адкрыць як акно</translation>
 <translation id="9084383457260170045">Ізаляваныя вэб-праграмы змогуць запытваць дазвол на кіраванне кардрыдарамі для разумных картак</translation>
 <translation id="9085256200913095638">Дубліраваць выбраную ўкладку</translation>
+<translation id="9087278630667466898">Пакуль няма файлаў</translation>
 <translation id="9088234649737575428">Убудова "<ph name="PLUGIN_NAME" />" заблакіравана карпаратыўнай палітыкай</translation>
 <translation id="90885733430013283">SSID для Wi-Fi</translation>
 <translation id="9088578317174654338">Ніжні аркуш Gemini закрыты.</translation>
@@ -7428,6 +7469,7 @@
 <translation id="9148126808321036104">Увайсці зноў</translation>
 <translation id="9148963623915467028">Гэты сайт можа атрымліваць доступ да даных пра ваша месцазнаходжанне.</translation>
 <translation id="9149350223856106714">Спытаць у Google пра гэту старонку</translation>
+<translation id="9149838591339335235">Змяніць уліковы запіс?</translation>
 <translation id="9149866541089851383">Змяніць...</translation>
 <translation id="9150045010208374699">Выкарыстоўваць камеру</translation>
 <translation id="9154194610265714752">Абноўлена</translation>

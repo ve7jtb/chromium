@@ -41,7 +41,6 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/regional_capabilities/regional_capabilities_service_factory.h"
-#include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/ssl/https_upgrades_util.h"
 #include "chrome/browser/subscription_eligibility/subscription_eligibility_service_factory.h"
@@ -141,7 +140,7 @@
 #include "components/safe_browsing/core/common/features.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_switches.h"
 #include "components/search_engines/search_engines_switches.h"
-#include "components/search_engines/template_url_service.h"
+#include "components/signin/public/base/signin_buildflags.h"
 #include "components/signin/public/base/signin_pref_names.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/strings/grit/components_strings.h"
@@ -155,10 +154,8 @@
 #include "content/public/browser/web_ui_data_source.h"
 #include "content/public/common/content_features.h"
 #include "crypto/crypto_buildflags.h"
-#include "device/vr/buildflags/buildflags.h"
 #include "printing/buildflags/buildflags.h"
 #include "services/device/public/cpp/device_features.h"
-#include "services/network/public/cpp/features.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/public_buildflags.h"
 #include "ui/base/interaction/element_identifier.h"
@@ -218,10 +215,6 @@
 #if BUILDFLAG(IS_WIN)
 #include "chrome/install_static/install_util.h"
 #endif  // BUILDFLAG(IS_WIN)
-
-#if BUILDFLAG(ENABLE_VR)
-#include "device/vr/public/cpp/features.h"
-#endif
 
 namespace settings {
 
@@ -346,6 +339,13 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
                                                profile->GetPrefs()->GetBoolean(
                                                    prefs::kSigninAllowed));
 
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  html_source->AddBoolean("replaceManageProfileWithDialog",
+                          switches::IsManageProfileDialogEnabled());
+#else
+  html_source->AddBoolean("replaceManageProfileWithDialog", false);
+#endif
+
   html_source->AddBoolean("shouldUseMetricsConsentRestructure",
                           metrics::MetricsReportingChoiceService::
                               ShouldUseMetricsConsentRestructure());
@@ -370,11 +370,9 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
         ->FetchPriceEmailPref();
   }
 
-  TemplateURLService* template_url_service =
-      TemplateURLServiceFactory::GetForProfile(profile);
   html_source->AddBoolean(
       "showSearchAggregatorSuggest",
-      template_url_service->GetEnterpriseSearchAggregatorEngine());
+      settings_utils::ShouldShowSearchAggregatorSuggest(profile));
 
   regional_capabilities::RegionalCapabilitiesService* regional_capabilties =
       regional_capabilities::RegionalCapabilitiesServiceFactory::GetForProfile(
@@ -400,12 +398,9 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
       (!ShouldDisplayManagedUi(profile) && !profile->IsChild());
   html_source->AddBoolean("showPrivacyGuide", show_privacy_guide);
 
-  html_source->AddBoolean("enableHandTrackingContentSetting",
-#if BUILDFLAG(ENABLE_VR)
-                          device::features::IsHandTrackingEnabled());
-#else
-                          false);
-#endif
+  html_source->AddBoolean(
+      "enableHandTrackingContentSetting",
+      settings_utils::IsHandTrackingContentSettingEnabled());
 
   html_source->AddBoolean("sensorsAllowAskBlockPermissionModelEnabled",
                           base::FeatureList::IsEnabled(
@@ -513,8 +508,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
 #if BUILDFLAG(ENABLE_SMART_CARD)
   html_source->AddBoolean(
       "enableSmartCardReadersContentSetting",
-      base::FeatureList::IsEnabled(blink::features::kSmartCard) &&
-          content::AreIsolatedWebAppsEnabled(profile));
+      settings_utils::IsSmartCardReadersContentSettingEnabled(profile));
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -542,11 +536,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
       "enableWebAppInstallation",
       base::FeatureList::IsEnabled(blink::features::kWebAppInstallation));
 
-  html_source->AddBoolean(
-      "enableLocalNetworkAccessSetting",
-      base::FeatureList::IsEnabled(
-          network::features::kLocalNetworkAccessChecks) &&
-          !network::features::kLocalNetworkAccessChecksWarn.Get());
+  html_source->AddBoolean("enableLocalNetworkAccessSetting",
+                          settings_utils::IsLocalNetworkAccessSettingEnabled());
 
   // Autofill
   const auto& autofill_client =
@@ -585,11 +576,6 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
           features::kGlicActorAutofillOneTimePassword) ||
           base::FeatureList::IsEnabled(
               autofill::features::kAutofillShowGmailOtpSuggestions));
-
-  html_source->AddBoolean(
-      "autofillEnableWalletBranding",
-      base::FeatureList::IsEnabled(
-          autofill::features::kAutofillEnableWalletBranding));
 
   html_source->AddBoolean(
       "autofillEnableGradientGoogleLogos",

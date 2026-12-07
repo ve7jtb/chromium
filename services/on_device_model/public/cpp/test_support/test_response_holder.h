@@ -5,10 +5,12 @@
 #ifndef SERVICES_ON_DEVICE_MODEL_PUBLIC_CPP_TEST_SUPPORT_TEST_RESPONSE_HOLDER_H_
 #define SERVICES_ON_DEVICE_MODEL_PUBLIC_CPP_TEST_SUPPORT_TEST_RESPONSE_HOLDER_H_
 
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "base/run_loop.h"
+#include "base/time/time.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "services/on_device_model/public/mojom/on_device_model.mojom.h"
@@ -125,6 +127,30 @@ class TestAsrResponseHolder
  private:
   std::vector<std::string> responses_;
   bool wait_for_response_;
+};
+
+// Helper to wait for context processing to complete. This is only used by
+// downstream clients, but is defined upstream to avoid downstream mojom
+// dependencies.
+class TestContextClient : public mojom::ContextClient {
+ public:
+  TestContextClient();
+  ~TestContextClient() override;
+
+  mojo::PendingRemote<mojom::ContextClient> BindRemote();
+
+  // Spins a RunLoop until OnComplete() is called and returns the number of
+  // tokens processed.
+  int WaitForCompletion();
+
+  // mojom::ContextClient:
+  void OnComplete(uint32_t tokens_processed,
+                  std::optional<base::TimeDelta> execution_duration) override;
+
+ private:
+  base::RunLoop run_loop_;
+  mojo::Receiver<mojom::ContextClient> receiver_{this};
+  int tokens_processed_ = 0;
 };
 
 }  // namespace on_device_model

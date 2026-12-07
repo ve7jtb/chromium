@@ -9,7 +9,6 @@
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
-#include "chrome/browser/actor/actor_surface.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/site_policy.h"
 #include "chrome/browser/actor/tools/navigate_tool_request.h"
@@ -23,6 +22,7 @@
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_surface.h"
 #include "components/actor/core/journal_details_builder.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "content/public/browser/browser_thread.h"
@@ -74,7 +74,7 @@ void NavigateTool::Invoke(DeprecatedToolCallback callback) {
   if (window_id_.has_value()) {
     create_tab_tool_ = std::make_unique<TabManagementTool>(
         task_id(), tool_delegate(), window_id_->id(),
-        ::ui::mojom::WindowOpenDisposition::kNewForegroundTab);
+        ::ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
     create_tab_tool_->Invoke(base::BindOnce(&NavigateTool::OnTabCreated,
                                             weak_ptr_factory_.GetWeakPtr(),
                                             std::move(callback)));
@@ -144,9 +144,9 @@ void NavigateTool::UpdateTaskAfterInvoke(ActorTask& task,
 }
 
 void NavigateTool::OnTabCreated(DeprecatedToolCallback callback,
-                                mojom::ActionResultPtr result) {
-  if (!IsOk(*result)) {
-    std::move(callback).Run(std::move(result));
+                                ToolResult result) {
+  if (!result.Ok()) {
+    std::move(callback).Run(std::move(result.deprecated_action_result()));
     return;
   }
 

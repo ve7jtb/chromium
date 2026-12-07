@@ -168,6 +168,10 @@ class MockReadAnythingUntrustedPageHandler
               (override));
   MOCK_METHOD(void, OnReadAloudAudioStateChange, (bool playing), (override));
   MOCK_METHOD(void, OnAiPlaybackStateChanged, (bool enabled), (override));
+  MOCK_METHOD(void,
+              OnAiPlaybackFeedback,
+              (read_anything::mojom::AiPlaybackFeedbackPtr feedback),
+              (override));
   MOCK_METHOD(void, LogExtensionState, (), (override));
   MOCK_METHOD(void,
               OnDistillationStatus,
@@ -1873,15 +1877,15 @@ TEST_F(ReadAnythingAppControllerTest,
 
 TEST_F(ReadAnythingAppControllerTest, GetDisplayNameForLocale) {
   EXPECT_EQ(controller().GetDisplayNameForLocale("en-US", "en"),
-            "English (United States)");
+            u"English (United States)");
   EXPECT_EQ(controller().GetDisplayNameForLocale("en-US", "es"),
-            "Inglés (Estados Unidos)");
+            u"Inglés (Estados Unidos)");
   EXPECT_EQ(controller().GetDisplayNameForLocale("en-US", "en-US"),
-            "English (United States)");
+            u"English (United States)");
   EXPECT_EQ(controller().GetDisplayNameForLocale("en-UK", "en"),
-            "English (United Kingdom)");
-  EXPECT_EQ(controller().GetDisplayNameForLocale("en-UK", "foo5"), "");
-  EXPECT_EQ(controller().GetDisplayNameForLocale("foo", "en"), "");
+            u"English (United Kingdom)");
+  EXPECT_EQ(controller().GetDisplayNameForLocale("en-UK", "foo5"), u"");
+  EXPECT_EQ(controller().GetDisplayNameForLocale("foo", "en"), u"");
 }
 
 TEST_F(ReadAnythingAppControllerTest, GetUrl) {
@@ -3524,6 +3528,20 @@ TEST_F(ReadAnythingAppControllerTest, TurnedHighlightOff_SavesHighlightState) {
   EXPECT_FALSE(controller().IsHighlightOn());
 }
 
+TEST_F(ReadAnythingAppControllerTest,
+       OnHighlightGranularityChanged_InvalidValue_Ignored) {
+  EXPECT_CALL(page_handler_, OnHighlightGranularityChanged).Times(0);
+
+  controller().OnHighlightGranularityChanged(-1);
+  const int out_of_range =
+      std::to_underlying(
+          read_anything::mojom::HighlightGranularity::kMaxValue) +
+      1;
+  controller().OnHighlightGranularityChanged(out_of_range);
+
+  EXPECT_TRUE(controller().IsHighlightOn());
+}
+
 TEST_F(ReadAnythingAppControllerTest, OnLineFocusChanged_SetsLineFocus) {
   auto line_focus = read_anything::mojom::LineFocus::kLineCursor;
   EXPECT_CALL(page_handler_, OnLineFocusChanged(line_focus, line_focus))
@@ -3547,6 +3565,20 @@ TEST_F(ReadAnythingAppControllerTest,
 
   ASSERT_EQ(line_focus, model().last_non_disabled_line_focus());
   ASSERT_FALSE(controller().IsLineFocusOn());
+}
+
+TEST_F(ReadAnythingAppControllerTest, OnLineFocusChanged_InvalidValue_Ignored) {
+  EXPECT_CALL(page_handler_, OnLineFocusChanged).Times(0);
+
+  // Removed gap values (1..3) and out-of-range values should be rejected.
+  const int valid =
+      std::to_underlying(read_anything::mojom::LineFocus::kLineCursor);
+  controller().OnLineFocusChanged(1, valid);
+  controller().OnLineFocusChanged(valid, 2);
+  controller().OnLineFocusChanged(
+      -1, std::to_underlying(read_anything::mojom::LineFocus::kMaxValue) + 1);
+
+  EXPECT_FALSE(controller().IsLineFocusOn());
 }
 
 TEST_F(ReadAnythingAppControllerTest, SetLanguageCode_UpdatesModelLanguage) {
@@ -6646,7 +6678,7 @@ TEST_F(ReadAnythingAppControllerTest, LogPageDuration_PdfInSidePanel) {
   base::HistogramTester histograms;
 
   model().SetIsPdf(true);
-  model().set_active_presentation_state(
+  model().set_web_ui_owner(
       read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
   model().set_page_start_time(base::TimeTicks::Now() - base::Seconds(15));
 
@@ -6681,7 +6713,7 @@ TEST_F(ReadAnythingAppControllerTest,
       "Accessibility.ReadAnything.PageDuration.WebPageInFullPage", 1);
   histograms.ExpectTotalCount(
       "Accessibility.ReadAnything.PageDuration.WebPageInSidePanel", 0);
-  EXPECT_EQ(model().active_presentation_state(),
+  EXPECT_EQ(model().web_ui_owner(),
             read_anything::mojom::ReadAnythingPresentationState::kInactive);
 }
 
@@ -6689,7 +6721,7 @@ TEST_F(ReadAnythingAppControllerTest, LogPageDuration_WebPageInFullPage) {
   base::HistogramTester histograms;
 
   model().SetIsPdf(false);
-  model().set_active_presentation_state(
+  model().set_web_ui_owner(
       read_anything::mojom::ReadAnythingPresentationState::kInImmersiveOverlay);
   model().set_page_start_time(base::TimeTicks::Now() - base::Seconds(30));
 
@@ -6698,7 +6730,7 @@ TEST_F(ReadAnythingAppControllerTest, LogPageDuration_WebPageInFullPage) {
   histograms.ExpectTotalCount(
       "Accessibility.ReadAnything.PageDuration.WebPageInFullPage", 1);
   EXPECT_FALSE(model().page_start_time().has_value());
-  EXPECT_EQ(model().active_presentation_state(),
+  EXPECT_EQ(model().web_ui_owner(),
             read_anything::mojom::ReadAnythingPresentationState::kInactive);
 }
 
@@ -7177,7 +7209,7 @@ TEST_F(ReadAnythingAppControllerTest,
   controller().OnReadingModeHidden(
       /*tab_active=*/true,
       read_anything::mojom::ReadAnythingPresentationState::kInactive);
-  model().set_active_presentation_state(
+  model().set_web_ui_owner(
       read_anything::mojom::ReadAnythingPresentationState::kUndefined);
 
   // Content drawn while a cold host loads isn't recorded until Reading Mode is

@@ -775,6 +775,11 @@ class DevToolsUIBindings::FrontendWebContentsObserver
       content::NavigationHandle* navigation_handle) override;
   void DocumentOnLoadCompletedInPrimaryMainFrame() override;
   void PrimaryPageChanged(content::Page& page) override;
+#if BUILDFLAG(IS_ANDROID)
+  // On desktop, theme changes arrive via
+  // ThemeServiceObserver::OnThemeChanged().
+  void OnColorProviderChanged() override;
+#endif
 
   raw_ptr<DevToolsUIBindings> devtools_bindings_;
 };
@@ -861,6 +866,12 @@ void DevToolsUIBindings::FrontendWebContentsObserver::PrimaryPageChanged(
   devtools_bindings_->PrimaryPageChanged();
 }
 
+#if BUILDFLAG(IS_ANDROID)
+void DevToolsUIBindings::FrontendWebContentsObserver::OnColorProviderChanged() {
+  devtools_bindings_->OnColorProviderChanged();
+}
+#endif
+
 // DevToolsUIBindings ---------------------------------------------------------
 
 DevToolsUIBindings* DevToolsUIBindings::ForWebContents(
@@ -941,6 +952,8 @@ DevToolsUIBindings::DevToolsUIBindings(content::WebContents* web_contents)
   is_local_frontend_ =
       (!previous_bindings || previous_bindings->is_local_frontend_) &&
       !HasUntrustedOpenerChain(web_contents_);
+  is_privileged_inspected_target_ =
+      previous_bindings && previous_bindings->is_privileged_inspected_target_;
   has_previous_frontend_host_ =
       previous_bindings && (previous_bindings->frontend_host_ ||
                             previous_bindings->has_previous_frontend_host_);
@@ -2625,7 +2638,7 @@ void DevToolsUIBindings::MaybeStartLogging() {
     session_start_time_ = base::TimeTicks::Now();
     base::DictValue sync_info = GetSyncInformationForProfile(profile_);
     int64_t session_tags = 0;
-    bool is_signed_in = sync_info.FindBool("accountEmail").has_value() &&
+    bool is_signed_in = sync_info.FindStr("accountEmail").has_value() &&
                         !sync_info.FindBool("isSyncPaused").value_or(false);
     if (is_signed_in) {
       session_tags |= SessionTags::kUserSignedIn;
@@ -3003,10 +3016,55 @@ void DevToolsUIBindings::OnPermissionDialogResult(
   std::move(callback).Run(result == permissions::PermissionAction::GRANTED);
 }
 
+void DevToolsUIBindings::UpdateIsPrivilegedInspectedTarget(
+    content::DevToolsAgentHost* target) {
+  if (is_privileged_inspected_target_) {
+    return;
+  }
+  auto is_privileged_web_contents = [](content::WebContents* wc) {
+    return wc && (wc->IsPrivileged() ||
+                  wc->GetOutermostWebContents()->IsPrivileged());
+  };
+  auto is_privileged_agent_host = [&](content::DevToolsAgentHost* host) {
+    if (!host) {
+      return false;
+    }
+    if (is_privileged_web_contents(host->GetWebContents())) {
+      return true;
+    }
+    content::RenderProcessHost* process_host = host->GetProcessHost();
+    return process_host && process_host->IsPrivileged();
+  };
+
+  if (is_privileged_web_contents(delegate_->GetInspectedWebContents()) ||
+      is_privileged_agent_host(target ? target : agent_host_.get())) {
+    is_privileged_inspected_target_ = true;
+    return;
+  }
+  if (!initial_target_id_.empty()) {
+    scoped_refptr<content::DevToolsAgentHost> initial_target =
+        content::DevToolsAgentHost::GetForId(initial_target_id_);
+    if (is_privileged_agent_host(initial_target.get())) {
+      is_privileged_inspected_target_ = true;
+    }
+  }
+}
+
+bool DevToolsUIBindings::IsInspectingPrivilegedTarget() {
+  UpdateIsPrivilegedInspectedTarget();
+  return is_privileged_inspected_target_;
+}
+
 void DevToolsUIBindings::AddDevToolsExtensionsToClient() {
   // Remote frontends are untrusted: do not expose the installed extension
   // inventory/policies or grant extension origins to their process.
   if (!is_local_frontend_) {
+    return;
+  }
+  // Privileged WebContents (and frames/workers hosted in their processes) must
+  // be invisible to extensions, matching the invariant in
+  // chrome/browser/extensions/api/debugger/debugger_api.cc.
+  if (IsInspectingPrivilegedTarget()) {
     return;
   }
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
@@ -3077,7 +3135,7 @@ void DevToolsUIBindings::AddDevToolsExtensionsToClient() {
 }
 
 void DevToolsUIBindings::UpdateOriginsForbiddenForExtensions() {
-  if (!is_local_frontend_) {
+  if (!is_local_frontend_ || IsInspectingPrivilegedTarget()) {
     return;
   }
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
@@ -3144,7 +3202,7 @@ void DevToolsUIBindings::OnShutdown(extensions::ExtensionRegistry* registry) {
 
 void DevToolsUIBindings::RegisterExtensionsAPI(const std::string& origin,
                                                const std::string& script) {
-  if (!is_local_frontend_) {
+  if (!is_local_frontend_ || IsInspectingPrivilegedTarget()) {
     return;
   }
   extensions_api_[origin + "/"] = script;
@@ -3246,11 +3304,14 @@ void DevToolsUIBindings::RegisterAidaClientEvent(DispatchCallback callback,
 
 void DevToolsUIBindings::SetDelegate(Delegate* delegate) {
   delegate_.reset(delegate);
+  UpdateIsPrivilegedInspectedTarget();
   MaybeStartLogging();
 }
 
 void DevToolsUIBindings::TransferDelegate(DevToolsUIBindings& other) {
   std::swap(delegate_, other.delegate_);
+  other.is_privileged_inspected_target_ |= is_privileged_inspected_target_;
+  other.UpdateIsPrivilegedInspectedTarget();
   if (auto agent_host = agent_host_) {
     Detach();
     other.AttachTo(agent_host);
@@ -3263,6 +3324,7 @@ void DevToolsUIBindings::AttachTo(
     Detach();
   }
   agent_host_ = agent_host;
+  UpdateIsPrivilegedInspectedTarget(agent_host_.get());
   InnerAttach();
 }
 
@@ -3271,6 +3333,7 @@ void DevToolsUIBindings::AttachViaBrowserTarget(
   CHECK(!agent_host_ ||
             agent_host->GetType() == content::DevToolsAgentHost::kTypeBrowser,
         base::NotFatalUntil::M161);
+  UpdateIsPrivilegedInspectedTarget(agent_host.get());
   if (!agent_host_) {
     agent_host_ = content::DevToolsAgentHost::CreateForBrowser(
         nullptr /* tethering_task_runner */,
@@ -3419,7 +3482,8 @@ void DevToolsUIBindings::ReadyToCommitNavigation(
     return;
   }
 
-  if (!frontend_host_ || !is_local_frontend_) {
+  if (!frontend_host_ || !is_local_frontend_ ||
+      IsInspectingPrivilegedTarget()) {
     return;
   }
 
@@ -3450,6 +3514,13 @@ void DevToolsUIBindings::PrimaryPageChanged() {
     SetDevicesUpdatesEnabled(false);
   }
 }
+
+#if BUILDFLAG(IS_ANDROID)
+void DevToolsUIBindings::OnColorProviderChanged() {
+  CallClientMethod("DevToolsAPI", "colorThemeChanged",
+                   base::Value(GetUserColorSource(profile_)));
+}
+#endif
 
 void DevToolsUIBindings::FrontendLoaded() {
   if (frontend_loaded_) {

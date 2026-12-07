@@ -39,6 +39,7 @@
 #include "chromeos/ash/components/disks/disk_mount_manager.h"
 #include "chromeos/ash/components/disks/mock_disk_mount_manager.h"
 #include "chromeos/ash/experiences/arc/arc_util.h"
+#include "components/prefs/pref_service.h"
 #include "services/device/public/cpp/test/fake_usb_device_info.h"
 #include "services/device/public/cpp/test/fake_usb_device_manager.h"
 #include "services/device/public/mojom/usb_device.mojom.h"
@@ -388,7 +389,8 @@ TEST_F(CrosUsbDetectorTest, NotificationShown) {
   base::RunLoop().RunUntilIdle();
 
   // Now should have 3 buttons when Bruschetta is enabled.
-  AddContainerToPrefs(profile(), bruschetta::GetBruschettaAlphaId(), {});
+  AddContainerToPrefs(*profile()->GetPrefs(),
+                      bruschetta::GetBruschettaAlphaId(), {});
   device_manager_.AddDevice(device);
   base::RunLoop().RunUntilIdle();
   notification = GetNotification(notification_id);

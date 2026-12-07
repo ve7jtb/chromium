@@ -74,7 +74,7 @@ class HTMLConstructionSite final {
 
    public:
     bool IsValid() const {
-      return !next_child || next_child->parentNode() == parent;
+      return parent && (!next_child || next_child->parentNode() == parent);
     }
 
     ContainerNode* parent = nullptr;
@@ -272,6 +272,8 @@ class HTMLConstructionSite final {
   // constructed nodes. It points to a DocumentFragment when parsing fragments
   // and a Document in all other cases.
   Member<ContainerNode> attachment_root_;
+
+  Member<Element> context_element_;
 
   Member<ParserRootInsertionPoint> root_insertion_point_;
 

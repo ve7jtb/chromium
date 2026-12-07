@@ -135,7 +135,14 @@ class PLATFORM_EXPORT FontCache final {
 
   void AddClient(FontCacheClient*);
 
+  // Invalidates all font caches and notifies registered FontCacheClients. Use
+  // when the set of available system fonts changes.
   void Invalidate();
+
+  // Releases strong non-document font pins and unbounded negative lookup caches
+  // under memory pressure without notifying FontCacheClients. Unreferenced
+  // entries in weak maps are reclaimed on the next Oilpan GC.
+  void ReleaseMemory();
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
   static WebFontPrewarmer* GetFontPrewarmer() { return prewarmer_; }
@@ -189,7 +196,9 @@ class PLATFORM_EXPORT FontCache final {
                                    int32_t font_height);
   static int32_t MenuFontHeight() { return menu_font_height_; }
   static const AtomicString& MenuFontFamily() {
-    return *menu_font_family_name_;
+    // TODO(crbug.com/585429637): `menu_font_family_name_` is used before
+    // caching a valid family name.
+    return menu_font_family_name_ ? *menu_font_family_name_ : g_null_atom;
   }
   static int32_t SmallCaptionFontHeight() { return small_caption_font_height_; }
   static const AtomicString& SmallCaptionFontFamily() {

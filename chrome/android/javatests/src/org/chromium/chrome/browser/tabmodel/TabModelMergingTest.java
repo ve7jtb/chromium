@@ -18,6 +18,7 @@ import androidx.test.filters.LargeTest;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.hamcrest.Matchers;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -56,6 +57,7 @@ import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.ChromeTriggers;
 import org.chromium.chrome.test.transit.FreshCtaTransitTestRule;
 import org.chromium.chrome.test.transit.hub.RegularTabSwitcherStation;
+import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.ui.base.DeviceFormFactor;
@@ -66,7 +68,6 @@ import java.util.concurrent.TimeoutException;
 /** Tests merging tab models for Android N+ multi-instance. */
 @RunWith(ChromeJUnit4ClassRunner.class)
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
-@DisableIf.Build(sdk_is_greater_than = VERSION_CODES.R) // https://crbug.com/40215137
 public class TabModelMergingTest {
     @Rule
     public FreshCtaTransitTestRule mActivityTestRule =
@@ -90,9 +91,11 @@ public class TabModelMergingTest {
 
     CallbackHelper mNewCTA2CallbackHelper = new CallbackHelper();
     private ChromeTabbedActivity2 mNewCTA2;
+    private ActivityStateListener mActivityStateListener;
 
     @Before
     public void setUp() throws Exception {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(false);
         mActivityTestRule.startOnBlankPage();
 
         // Make sure file migrations don't run as they are unnecessary since app data was cleared.
@@ -122,7 +125,7 @@ public class TabModelMergingTest {
                     // Initialize activity states and register for state change events.
                     mActivity1State = ApplicationStatus.getStateForActivity(mActivity1);
                     mActivity2State = ApplicationStatus.getStateForActivity(mActivity2);
-                    ApplicationStatus.registerStateListenerForAllActivities(
+                    mActivityStateListener =
                             new ActivityStateListener() {
                                 @Override
                                 public void onActivityStateChange(Activity activity, int newState) {
@@ -136,7 +139,19 @@ public class TabModelMergingTest {
                                         mNewCTA2CallbackHelper.notifyCalled();
                                     }
                                 }
-                            });
+                            };
+                    ApplicationStatus.registerStateListenerForAllActivities(mActivityStateListener);
+                });
+    }
+
+    @After
+    public void tearDown() {
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    if (mActivityStateListener != null) {
+                        ApplicationStatus.unregisterActivityStateListener(mActivityStateListener);
+                        mActivityStateListener = null;
+                    }
                 });
     }
 
@@ -585,11 +600,23 @@ public class TabModelMergingTest {
     @Feature({"TabPersistentStore", "MultiWindow"})
     @DisabledTest(message = "https://crbug.com/40755755")
     public void testMergingIncognitoTabs() {
-        // Incognito tabs must be fully loaded so that their tab states are written out.
-        ChromeTabUtils.fullyLoadUrlInNewTab(
-                InstrumentationRegistry.getInstrumentation(), mActivity1, TEST_URL_5, true);
-        ChromeTabUtils.fullyLoadUrlInNewTab(
-                InstrumentationRegistry.getInstrumentation(), mActivity2, TEST_URL_6, true);
+        // Incognito tabs must be fully loaded so that their tab states are written out. Wait with
+        // Conditions rather than hopping on to a Station, since mActivity1 is behind mActivity2
+        // (not RESUMED).
+        TabModel incognitoModel1 = mActivity1.getTabModelSelector().getModel(/* incognito= */ true);
+        Triggers.runOnUiThreadTo(
+                        () ->
+                                mActivity1
+                                        .getTabCreator(/* incognito= */ true)
+                                        .launchUrl(TEST_URL_5, TabLaunchType.FROM_CHROME_UI))
+                .reach(CtaPageStation.backgroundTabLoaded(incognitoModel1, TEST_URL_5));
+        TabModel incognitoModel2 = mActivity2.getTabModelSelector().getModel(/* incognito= */ true);
+        Triggers.runOnUiThreadTo(
+                        () ->
+                                mActivity2
+                                        .getTabCreator(/* incognito= */ true)
+                                        .launchUrl(TEST_URL_6, TabLaunchType.FROM_CHROME_UI))
+                .reach(CtaPageStation.backgroundTabLoaded(incognitoModel2, TEST_URL_6));
 
         // Save state.
         ThreadUtils.runOnUiThreadBlocking(
@@ -625,6 +652,7 @@ public class TabModelMergingTest {
     @Test
     @LargeTest
     @DisableIf.Device(DeviceFormFactor.ONLY_TABLET) // https://crbug.com/338997261
+    @DisableIf.Build(sdk_is_greater_than = VERSION_CODES.R, message = "https://crbug.com/40215137")
     public void testMergeOnMultiDisplay_CTA_Resumed_CTA2_Not_Resumed() throws TimeoutException {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
@@ -675,7 +703,6 @@ public class TabModelMergingTest {
 
     @Test
     @LargeTest
-    @DisableIf.Device(DeviceFormFactor.ONLY_TABLET) // https://crbug.com/338997261
     public void testMergeOnMultiDisplay_OnDisplayChanged() throws TimeoutException {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
@@ -689,7 +716,6 @@ public class TabModelMergingTest {
         Intent intent = new Intent(mActivity1, mActivity1.getClass());
         intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         mActivity1.startActivity(intent);
-        waitForActivityStateChange(ActivityState.RESUMED, mActivity2, false);
         waitForActivityStateChange(ActivityState.RESUMED, mActivity1, true);
 
         MultiInstanceManager.setTestDisplayIds(Collections.singletonList(0));

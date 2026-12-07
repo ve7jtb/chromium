@@ -78,16 +78,32 @@ std::unique_ptr<net::test_server::HttpResponse> HandleCoopGuestRequest(
   response->set_content(R"html(<!DOCTYPE html>
 <html>
 <head>
+  <script id="glic-api-script" async src="chrome__glic_api.js"></script>
   <link rel="modulepreload" href="./minimal_client.js">
   <link rel="modulepreload" href="../api_boot.js">
   <script>
+    const recordScreenHeight = () => {
+      if (typeof window.screenHeightAtBootstrap !== 'number') {
+        window.screenHeightAtBootstrap = window.screen.height;
+      }
+    };
     window.addEventListener('message', function onBootstrap(event) {
       if (event.origin === 'chrome://glic' &&
           event.data?.type === 'glic-bootstrap') {
         window.removeEventListener('message', onBootstrap);
-        window.screenHeightAtBootstrap = window.screen.height;
+        recordScreenHeight();
       }
     });
+    const apiScript = document.getElementById('glic-api-script');
+    if (window.internalAutoGlicBoot) {
+      recordScreenHeight();
+    } else if (apiScript) {
+      apiScript.addEventListener('load', () => {
+        if (window.internalAutoGlicBoot) {
+          recordScreenHeight();
+        }
+      }, {once: true});
+    }
   </script>
 </head>
 <body>
@@ -170,18 +186,13 @@ std::string DescribeVisibilityState(GlicInstanceImpl* instance) {
       RunUntilEqual([&]() { return pool.HasWarmedContainerForTesting(); }, true,
                     "Timed out waiting for warmed container"));
   RETURN_IF_ERROR(RunUntilNotNull(
-      [&]() -> content::WebContents* {
-        auto warmed_contents = pool.GetWarmedWebContents();
-        return warmed_contents ? warmed_contents->guest_contents.get()
-                               : nullptr;
-      },
+      [&]() -> content::WebContents* { return pool.GetWarmedWebContents(); },
       "Timed out waiting for warmed guest_contents"));
 
-  auto warmed_contents = pool.GetWarmedWebContents();
-  if (!warmed_contents || !warmed_contents->guest_contents) {
+  content::WebContents* guest_contents = pool.GetWarmedWebContents();
+  if (!guest_contents) {
     return base::unexpected("guest_contents is null after waiting");
   }
-  content::WebContents* guest_contents = warmed_contents->guest_contents.get();
   if (!content::WaitForLoadStop(guest_contents)) {
     return base::unexpected("WaitForLoadStop failed for warmed guest contents");
   }
@@ -362,12 +373,6 @@ std::string DescribeVisibilityState(GlicInstanceImpl* instance) {
                       DescribeVisibilityState(instance), "]"}));
   }
 
-  content::WebContents* webui_contents = instance->host().webui_contents();
-  if (webui_contents && webui_contents != client_contents) {
-    RETURN_IF_ERROR(
-        WaitForWebContentsRendered(instance, webui_contents, "webui_contents"));
-  }
-
   return base::ok();
 }
 
@@ -383,8 +388,7 @@ std::string DescribeVisibilityState(GlicInstanceImpl* instance) {
 // regression this test guards (ScreenInfo / window.screen.height being 0
 // during warmup, reload, conversation switch, or floaty pop-out with
 // GlicContentsInitiallyHidden) does not depend on OS occlusion tracking.
-class GlicVisibilityBrowserTest : public GlicBrowserTest,
-                                  public ::testing::WithParamInterface<bool> {
+class GlicVisibilityBrowserTest : public GlicBrowserTest {
  public:
   GlicVisibilityBrowserTest() {
     std::vector<base::test::FeatureRefAndParams> enabled_features = {
@@ -394,11 +398,6 @@ class GlicVisibilityBrowserTest : public GlicBrowserTest,
     };
     std::vector<base::test::FeatureRef> disabled_features = {
         features::kGlicWarming, ::features::kPopulateUnattachedAuraScreenInfo};
-    if (GetParam()) {
-      enabled_features.push_back({features::kGlicNoWebview, {}});
-    } else {
-      disabled_features.push_back(features::kGlicNoWebview);
-    }
     scoped_feature_list_.InitWithFeaturesAndParameters(enabled_features,
                                                        disabled_features);
 
@@ -446,7 +445,7 @@ class GlicVisibilityBrowserTest : public GlicBrowserTest,
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
-IN_PROC_BROWSER_TEST_P(GlicVisibilityBrowserTest, ReloadInFloatyRendersFrame) {
+IN_PROC_BROWSER_TEST_F(GlicVisibilityBrowserTest, ReloadInFloatyRendersFrame) {
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance,
                        OpenGlicForActiveTabAndDetach());
   ASSERT_OK(WaitForGlicClient(instance));
@@ -466,7 +465,7 @@ IN_PROC_BROWSER_TEST_P(GlicVisibilityBrowserTest, ReloadInFloatyRendersFrame) {
   EXPECT_OK(WaitForClientViewVisible(instance));
 }
 
-IN_PROC_BROWSER_TEST_P(GlicVisibilityBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicVisibilityBrowserTest,
                        SwitchConversationInFloatyRendersFrame) {
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance_a,
                        OpenGlicForActiveTabAndDetach());
@@ -491,22 +490,15 @@ IN_PROC_BROWSER_TEST_P(GlicVisibilityBrowserTest,
   EXPECT_OK(WaitForClientViewVisible(instance_c));
 }
 
-IN_PROC_BROWSER_TEST_P(GlicVisibilityBrowserTest, PopOutToFloatyRendersFrame) {
+IN_PROC_BROWSER_TEST_F(GlicVisibilityBrowserTest, PopOutToFloatyRendersFrame) {
   ASSERT_OK(WarmAndWaitForLoad(pool()));
   VerifySidePanelAndFloatyTransitions();
 }
 
-IN_PROC_BROWSER_TEST_P(GlicVisibilityBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicVisibilityBrowserTest,
                        ColdPopOutToFloatyRendersFrame) {
   ASSERT_FALSE(pool().HasWarmedContainerForTesting());
   VerifySidePanelAndFloatyTransitions();
 }
-
-INSTANTIATE_TEST_SUITE_P(All,
-                         GlicVisibilityBrowserTest,
-                         ::testing::Bool(),
-                         [](const ::testing::TestParamInfo<bool>& info) {
-                           return info.param ? "NoWebview" : "Webview";
-                         });
 
 }  // namespace glic

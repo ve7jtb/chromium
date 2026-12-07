@@ -14,13 +14,20 @@
 #import "components/metrics/test/test_enabled_state_provider.h"
 #import "components/policy/core/common/management/management_service.h"
 #import "components/policy/core/common/management/scoped_management_service_override_for_testing.h"
+#import "components/policy/core/common/policy_pref_names.h"
 #import "components/prefs/testing_pref_service.h"
+#import "components/signin/public/base/consent_level.h"
 #import "components/signin/public/base/signin_metrics.h"
+#import "components/signin/public/identity_manager/account_info.h"
+#import "components/signin/public/identity_manager/identity_manager.h"
+#import "components/signin/public/identity_manager/tribool.h"
 #import "components/sync_preferences/testing_pref_service_syncable.h"
 #import "components/variations/service/test_variations_service.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
+#import "ios/chrome/browser/passwords/model/remote_actor/remote_actor_policy_test_util.h"
 #import "ios/chrome/browser/policy/model/browser_management_service.h"
 #import "ios/chrome/browser/policy/model/browser_management_service_factory.h"
+#import "ios/chrome/browser/policy/model/policy_util.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
@@ -29,6 +36,7 @@
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
+#import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/signin/model/signin_test_util.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
@@ -151,6 +159,61 @@ TEST_F(RemoteActorPolicyUtilTest, ManagedAccountRequiresPolicyEnabled) {
   EXPECT_TRUE(IsRemoteActorCredentialSharingAllowedByPolicy(managed_profile));
 }
 
+// Tests that `IsRemoteActorCredentialSharingAllowedByPolicy()` blocks a
+// personal profile whose primary account's extended `AccountInfo` is managed
+// (isolating `IsPrimaryAccountManaged()` from `IsNonPersonalProfile()`).
+TEST_F(RemoteActorPolicyUtilTest,
+       ManagedPrimaryAccountInPersonalProfileRequiresPolicyEnabled) {
+  SignIn([FakeSystemIdentity fakeIdentity1]);
+  ASSERT_TRUE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
+
+  SetPrimaryAccountHostedDomainForTesting(profile_.get(), "example.com");
+
+  EXPECT_FALSE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
+
+  prefs()->SetManagedPref(prefs::kGeminiSparkSettings,
+                          base::Value(kSparkAllowed));
+  EXPECT_TRUE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
+}
+
+// Tests that `IsRemoteActorCredentialSharingAllowedByPolicy()` blocks a
+// non-personal (work) profile even before `AccountInfo` or user cloud policy
+// finishes loading (`AccountInfo::IsManaged()` is `Tribool::kUnknown` and
+// `BrowserManagementService::IsManaged()` is `false`).
+TEST_F(RemoteActorPolicyUtilTest,
+       NonPersonalProfileRequiresPolicyEnabledBeforeAccountInfoLoads) {
+  FakeSystemIdentity* managed_identity =
+      [FakeSystemIdentity fakeManagedIdentity];
+  FakeSystemIdentityManager* system_identity_manager =
+      FakeSystemIdentityManager::FromSystemIdentityManager(
+          GetApplicationContext()->GetSystemIdentityManager());
+  system_identity_manager->AddIdentity(managed_identity);
+  // Add the managed profile without initializing `AuthenticationService`, so
+  // `AccountInfo` is not yet populated as managed.
+  TestProfileIOS* work_profile =
+      profile_manager_.AddManagedProfileForGaiaIDWithBuilder(
+          managed_identity.gaiaId, CreateProfileBuilder());
+
+  signin::IdentityManager* identity_manager =
+      IdentityManagerFactory::GetForProfile(work_profile);
+  ASSERT_TRUE(identity_manager);
+  ASSERT_EQ(
+      identity_manager
+          ->FindExtendedAccountInfo(identity_manager->GetPrimaryAccountInfo(
+              signin::ConsentLevel::kSignin))
+          .IsManaged(),
+      signin::Tribool::kUnknown);
+  ASSERT_FALSE(
+      policy::BrowserManagementServiceFactory::GetForProfile(work_profile)
+          ->IsManaged());
+
+  EXPECT_FALSE(IsRemoteActorCredentialSharingAllowedByPolicy(work_profile));
+
+  work_profile->GetTestingPrefService()->SetManagedPref(
+      prefs::kGeminiSparkSettings, base::Value(kSparkAllowed));
+  EXPECT_TRUE(IsRemoteActorCredentialSharingAllowedByPolicy(work_profile));
+}
+
 // Tests that `IsRemoteActorCredentialSharingAllowedByPolicy()` respects a
 // policy-managed `kGeminiSparkSettings` preference even without other
 // management signals.
@@ -177,37 +240,23 @@ TEST_F(RemoteActorPolicyUtilTest, PrerequisitePoliciesEnforced) {
   EXPECT_FALSE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
   prefs()->RemoveManagedPref(prefs::kGeminiActOnWebSettings);
 
-  // Disabled via `GeminiSettings` = 1 (`kNotAllowed`).
+  // Disabled via `kGeminiEnabledByPolicy` = 1 (`kNotAllowed`), which reflects
+  // either `GeminiSettings` = 1 or `GenAiDefaultSettings` = 2 fallback.
   prefs()->SetManagedPref(
       prefs::kGeminiEnabledByPolicy,
       base::Value(static_cast<int>(gemini::SettingsPolicy::kNotAllowed)));
   EXPECT_FALSE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
-  prefs()->RemoveManagedPref(prefs::kGeminiEnabledByPolicy);
 
-  // Disabled via `GenAiDefaultSettings` = 2 (`kNotAllowed`) when
-  // `GeminiSettings` is unset.
+  // Allowed when `GeminiSettings` is explicitly `0` (`kAllowed`), even if
+  // `kGenAiEnabledByPolicy` is `kNotAllowed`.
   prefs()->SetManagedPref(
       prefs::kGenAiEnabledByPolicy,
       base::Value(
           static_cast<int>(gemini::GenAiDefaultSettingsPolicy::kNotAllowed)));
-  EXPECT_FALSE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
-
-  // Remains disabled even if `GeminiSettings` is explicitly `0` (`kAllowed`),
-  // matching `gemini::GeminiAllowedByPolicy()`.
   prefs()->SetManagedPref(
       prefs::kGeminiEnabledByPolicy,
       base::Value(static_cast<int>(gemini::SettingsPolicy::kAllowed)));
-  EXPECT_FALSE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
-
-  // Allowed when `GenAiDefaultSettings` is `0` or `1`.
-  for (auto allowed_gen_ai :
-       {gemini::GenAiDefaultSettingsPolicy::kAllowedImprovingModels,
-        gemini::GenAiDefaultSettingsPolicy::kAllowedWithoutImprovingModels}) {
-    SCOPED_TRACE(static_cast<int>(allowed_gen_ai));
-    prefs()->SetManagedPref(prefs::kGenAiEnabledByPolicy,
-                            base::Value(static_cast<int>(allowed_gen_ai)));
-    EXPECT_TRUE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
-  }
+  EXPECT_TRUE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
 }
 
 // Tests that `IsRemoteActorCredentialSharingAllowedByPolicy()` exempts dogfood
@@ -238,6 +287,19 @@ TEST_F(RemoteActorPolicyUtilTest, DogfoodClientExempted) {
       policy::EnterpriseManagementAuthority::CLOUD);
 
   EXPECT_TRUE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
+}
+
+// Tests that `IsRemoteActorCredentialSharingAllowedByPolicy()` returns `false`
+// when Incognito mode is forced by enterprise policy.
+TEST_F(RemoteActorPolicyUtilTest, IncognitoModeForcedDisallowed) {
+  prefs()->SetManagedPref(prefs::kGeminiSparkSettings,
+                          base::Value(kSparkAllowed));
+  ASSERT_TRUE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
+
+  prefs()->SetManagedPref(
+      policy::policy_prefs::kIncognitoModeAvailability,
+      base::Value(static_cast<int>(IncognitoModePrefs::kForced)));
+  EXPECT_FALSE(IsRemoteActorCredentialSharingAllowedByPolicy(profile_.get()));
 }
 
 }  // namespace

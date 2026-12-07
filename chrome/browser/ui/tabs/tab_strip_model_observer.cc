@@ -29,6 +29,7 @@ TabStripModelChange::RemovedTab::RemovedTab(
     tabs::TabInterface::DetachReason tab_detach_reason,
     std::optional<SessionID> session_id)
     : tab(tab),
+      handle(tab ? tab->GetHandle() : tabs::TabHandle::Null()),
       contents(tab ? tab->GetContents() : nullptr),
       index(index),
       remove_reason(remove_reason),
@@ -91,6 +92,7 @@ void TabStripModelChange::RemovedTab::WriteIntoTrace(
   dict.Add("contents", contents);
   dict.Add("index", index);
   dict.Add("remove_reason", remove_reason);
+  dict.Add("handle", handle.raw_value());
 }
 
 void TabStripModelChange::ContentsWithIndex::WriteIntoTrace(
@@ -98,6 +100,7 @@ void TabStripModelChange::ContentsWithIndex::WriteIntoTrace(
   auto dict = std::move(context).WriteDictionary();
   dict.Add("contents", contents);
   dict.Add("index", index);
+  dict.Add("handle", handle.raw_value());
 }
 
 void TabStripModelChange::SelectionOnly::WriteIntoTrace(
@@ -115,7 +118,11 @@ void TabStripModelChange::Remove::WriteIntoTrace(
 
 void TabStripModelChange::Move::WriteIntoTrace(
     perfetto::TracedValue context) const {
-  perfetto::WriteIntoTracedValue(std::move(context), contents);
+  auto dict = std::move(context).WriteDictionary();
+  dict.Add("contents", contents);
+  dict.Add("from_index", from_index);
+  dict.Add("to_index", to_index);
+  dict.Add("handle", handle.raw_value());
 }
 
 void TabStripModelChange::Replace::WriteIntoTrace(
@@ -124,6 +131,7 @@ void TabStripModelChange::Replace::WriteIntoTrace(
   dict.Add("old_contents", old_contents);
   dict.Add("new_contents", new_contents);
   dict.Add("index", index);
+  dict.Add("handle", handle.raw_value());
 }
 
 void TabStripModelChange::WriteIntoTrace(perfetto::TracedValue context) const {
@@ -138,14 +146,8 @@ void TabStripModelChange::WriteIntoTrace(perfetto::TracedValue context) const {
 TabStripSelectionChange::TabStripSelectionChange() = default;
 
 TabStripSelectionChange::TabStripSelectionChange(
-    tabs::TabInterface* tab,
-    const ui::ListSelectionModel& selection_model)
-    : old_tab(tab),
-      new_tab(tab),
-      old_contents(tab ? tab->GetContents() : nullptr),
-      new_contents(tab ? tab->GetContents() : nullptr),
-      old_model(selection_model),
-      new_model(selection_model) {}
+    const tabs::TabStripModelSelectionState& state)
+    : old_state(state.AsDetached()), new_state(old_state) {}
 
 TabStripSelectionChange::~TabStripSelectionChange() = default;
 
@@ -154,6 +156,14 @@ TabStripSelectionChange::TabStripSelectionChange(
 
 TabStripSelectionChange& TabStripSelectionChange::operator=(
     const TabStripSelectionChange& other) = default;
+
+bool TabStripSelectionChange::active_tab_changed() const {
+  // In addition to active-tab switches, treat active-tab WebContents
+  // replacement (tab discarding) as an active-tab change so observers update
+  // their WebContents observations.
+  return old_state.active_tab_handle() != new_state.active_tab_handle() ||
+         (reason & TabStripModelObserver::CHANGE_REASON_REPLACED) != 0;
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // TabGroupChange
@@ -167,6 +177,12 @@ TabGroupChange::TabGroupChange(TabStripModel* model,
 TabGroupChange::~TabGroupChange() = default;
 
 TabGroupChange::VisualsChange::VisualsChange() = default;
+
+TabGroupChange::VisualsChange::VisualsChange(const VisualsChange&) = default;
+
+TabGroupChange::VisualsChange& TabGroupChange::VisualsChange::operator=(
+    const VisualsChange&) = default;
+
 TabGroupChange::VisualsChange::~VisualsChange() = default;
 
 TabGroupChange::CreateChange::CreateChange(
@@ -242,11 +258,11 @@ SplitTabChange::SplitTabChange(TabStripModel* model,
     : split_id(split_id), model(model), type(type), delta(std::move(deltap)) {}
 
 SplitTabChange::AddedChange::AddedChange(
-    const std::vector<std::pair<tabs::TabInterface*, int>>& tabs,
+    const std::vector<tabs::TabHandle>& tab_handles,
     SplitTabAddReason reason,
     const split_tabs::SplitTabVisualData& visual_data,
     std::optional<split_tabs::SplitTabCreatedSource> source)
-    : tabs_(tabs),
+    : tab_handles_(tab_handles),
       reason_(reason),
       visual_data_(visual_data),
       source_(source) {}
@@ -266,17 +282,17 @@ SplitTabChange::VisualsChange::VisualsChange(
 SplitTabChange::VisualsChange::~VisualsChange() = default;
 
 SplitTabChange::ContentsChange::ContentsChange(
-    const std::vector<std::pair<tabs::TabInterface*, int>>& prev_tabs,
-    const std::vector<std::pair<tabs::TabInterface*, int>>& new_tabs)
-    : prev_tabs_(prev_tabs), new_tabs_(new_tabs) {}
+    const std::vector<tabs::TabHandle>& prev_tab_handles,
+    const std::vector<tabs::TabHandle>& new_tab_handles)
+    : prev_tab_handles_(prev_tab_handles), new_tab_handles_(new_tab_handles) {}
 SplitTabChange::ContentsChange::~ContentsChange() = default;
 SplitTabChange::ContentsChange::ContentsChange(
     const SplitTabChange::ContentsChange&) = default;
 
 SplitTabChange::RemovedChange::RemovedChange(
-    const std::vector<std::pair<tabs::TabInterface*, int>>& tabs,
+    const std::vector<tabs::TabHandle>& tab_handles,
     SplitTabRemoveReason reason)
-    : tabs_(tabs), reason_(reason) {}
+    : tab_handles_(tab_handles), reason_(reason) {}
 SplitTabChange::RemovedChange::~RemovedChange() = default;
 SplitTabChange::RemovedChange::RemovedChange(
     const SplitTabChange::RemovedChange&) = default;
@@ -361,14 +377,7 @@ void TabStripModelObserver::OnTabWillBeRemoved(tabs::TabHandle tab) {}
 void TabStripModelObserver::OnTabCloseCancelled(tabs::TabHandle tab) {}
 
 void TabStripModelObserver::OnTabChanged(tabs::TabHandle tab,
-                                         TabChangeType change_type) {
-  if (tabs::TabInterface* tab_ptr = tab.Get()) {
-    OnTabChangedAt(tab_ptr, change_type);
-  }
-}
-
-void TabStripModelObserver::OnTabChangedAt(tabs::TabInterface* tab,
-                                           TabChangeType change_type) {}
+                                         TabChangeType change_type) {}
 
 void TabStripModelObserver::OnTabPinnedStateChanged(tabs::TabHandle tab) {}
 

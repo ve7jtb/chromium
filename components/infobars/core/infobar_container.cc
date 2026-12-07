@@ -4,16 +4,17 @@
 
 #include "components/infobars/core/infobar_container.h"
 
+#include <stddef.h>
+
 #include <algorithm>
+#include <vector>
 
 #include "base/auto_reset.h"
 #include "base/check_op.h"
-#include "base/metrics/histogram_base.h"
 #include "base/metrics/histogram_functions.h"
-#include "base/metrics/metrics_hashes.h"
-#include "build/build_config.h"
 #include "components/infobars/core/infobar.h"
 #include "components/infobars/core/infobar_delegate.h"
+#include "components/infobars/core/infobar_manager.h"
 
 namespace infobars {
 
@@ -74,10 +75,8 @@ void InfoBarContainer::OnInfoBarStateChanged(bool is_animating) {
 
 void InfoBarContainer::RemoveInfoBar(InfoBar* infobar) {
   infobar->set_container(nullptr);
-  auto i = std::ranges::find(infobars_, infobar);
-  CHECK(i != infobars_.end());
+  CHECK_GT(std::erase(infobars_, infobar), 0u);
   PlatformSpecificRemoveInfoBar(infobar);
-  infobars_.erase(i);
 }
 
 bool InfoBarContainer::ShouldHideInFullscreen() const {
@@ -112,7 +111,7 @@ void InfoBarContainer::OnInfoBarReplaced(InfoBar* old_infobar,
   CHECK(i != infobars_.end());
   size_t position = i - infobars_.begin();
   old_infobar->Hide(false);
-  AddInfoBar(new_infobar, position, false);
+  AddInfoBar(new_infobar, std::min(position, infobars_.size()), false);
 }
 
 void InfoBarContainer::OnManagerWillBeDestroyed(

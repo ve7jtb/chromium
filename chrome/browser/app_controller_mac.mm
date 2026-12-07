@@ -1487,8 +1487,10 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
       profiles, std::back_inserter(weakProfiles),
       [](Profile* profile) { return profile->GetWeakPtr(); });
 
-  // Pop the question, and return if the user chooses to quit.
-  if (![self userWillWaitForInProgressDownloads:totalBlockingDownloadCount]) {
+  // Don't cancel the quit if shutdown started while the prompt was open.
+  if (![self userWillWaitForInProgressDownloads:totalBlockingDownloadCount] ||
+      browser_shutdown::HasShutdownStarted() ||
+      g_browser_process->IsShuttingDown()) {
     return YES;
   }
 
@@ -1506,6 +1508,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
       browser = waap::CreateBrowserWindowAndRecordCreationSource(
           BrowserWindowCreateParams(profile.get(), /*user_gesture=*/true),
           waap::NewWindowCreationSource::kNewEmptyWindow);
+      if (!browser) {
+        continue;
+      }
       browser->GetWindow()->Show();
     }
 
@@ -2700,6 +2705,9 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
     browser = waap::CreateBrowserWindowAndRecordCreationSource(
         BrowserWindowCreateParams(profile, true),
         waap::NewWindowCreationSource::kLaunch);
+    if (!browser) {
+      return;
+    }
     browser->GetWindow()->Show();
   }
 
@@ -2712,8 +2720,11 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
       first_run::IsChromeFirstRun() ? chrome::startup::IsFirstRun::kYes
                                     : chrome::startup::IsFirstRun::kNo;
   StartupBrowserCreatorImpl launch(base::FilePath(), dummy, first_run);
-  launch.OpenTabsInBrowser(browser, chrome::startup::IsProcessStartup::kNo,
-                           tabs, StartupBrowserCreatorImpl::TabOverWrite::kNo);
+  if (!launch.OpenTabsInBrowser(browser, chrome::startup::IsProcessStartup::kNo,
+                                tabs,
+                                StartupBrowserCreatorImpl::TabOverWrite::kNo)) {
+    return;
+  }
 
   // This NTP check should be replaced once https://crbug.com/41261582 is fixed.
   if (startupIndex != TabStripModel::kNoTab &&

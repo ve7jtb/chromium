@@ -6,19 +6,29 @@
 
 #import <Foundation/Foundation.h>
 
+#import "base/apple/foundation_util.h"
+#import "base/feature_list.h"
+#import "base/metrics/field_trial.h"
+#import "base/test/metrics/histogram_tester.h"
+#import "base/test/scoped_feature_list.h"
+#import "base/values.h"
+#import "components/prefs/pref_service.h"
 #import "components/sync/test/test_sync_service.h"
 #import "ios/chrome/app/application_delegate/fake_startup_information.h"
 #import "ios/chrome/app/profile/profile_init_stage.h"
 #import "ios/chrome/app/profile/profile_state.h"
 #import "ios/chrome/app/profile/profile_state_test_utils.h"
+#import "ios/chrome/browser/default_browser/promo/post_restore/public/metrics.h"
+#import "ios/chrome/browser/first_run/public/features.h"
 #import "ios/chrome/browser/promos_manager/coordinator/bannered_promo_view_provider.h"
 #import "ios/chrome/browser/promos_manager/coordinator/promos_manager_coordinator+Testing.h"
 #import "ios/chrome/browser/promos_manager/coordinator/standard_promo_action_handler.h"
+#import "ios/chrome/browser/promos_manager/model/constants.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/test/fake_scene_state.h"
+#import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/browser/browser_provider_interface.h"
-#import "ios/chrome/browser/shared/model/prefs/browser_prefs.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
@@ -27,6 +37,7 @@
 #import "ios/chrome/browser/shared/public/commands/promos_manager_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_sign_in_commands.h"
+#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
@@ -45,6 +56,14 @@
 #import "third_party/ocmock/gtest_support.h"
 
 namespace {
+
+// Simulates a tap on `action`. `UIAlertAction` has no public API to trigger
+// its handler, so this reads it through key-value coding.
+void TapAlertAction(UIAlertAction* action) {
+  void (^handler)(UIAlertAction*) = [action valueForKey:@"handler"];
+  ASSERT_TRUE(handler);
+  handler(action);
+}
 
 class PromosManagerCoordinatorTest : public PlatformTest {
  public:
@@ -125,6 +144,18 @@ class PromosManagerCoordinatorTest : public PlatformTest {
   // Sets up the UI to be ready for promo display.
   void SetupUIForPromoDisplay() {
     scene_state_.activationLevel = SceneActivationLevelForegroundActive;
+  }
+
+  // Displays the Post-Restore Default Browser promo and returns its alert.
+  // This promo is used because it is always registered and its cancel action
+  // only records a histogram.
+  UIAlertController* DisplayPostRestoreDefaultBrowserAlert() {
+    [coordinator_
+        displayPromo:PromoDisplayData{.promo = promos_manager::Promo::
+                                          PostRestoreDefaultBrowserAlert,
+                                      .was_forced = true}];
+    return base::apple::ObjCCast<UIAlertController>(
+        view_controller_.presentedViewController);
   }
 
  protected:
@@ -329,6 +360,153 @@ TEST_F(PromosManagerCoordinatorTest,
   // Calling confirmationAlertPrimaryAction should not crash or DCHECK when
   // `stop` clears `coordinator_.provider`.
   [coordinator_ confirmationAlertPrimaryAction];
+}
+
+// Tests that tapping the cancel action of an alert promo runs the cancel
+// action of the promo's provider.
+TEST_F(PromosManagerCoordinatorTest, AlertPromoCancelActionRunsProviderAction) {
+  CreatePromosManagerCoordinator();
+  base::HistogramTester histogram_tester;
+
+  UIAlertController* alert = DisplayPostRestoreDefaultBrowserAlert();
+  ASSERT_TRUE(alert);
+  ASSERT_EQ(2u, alert.actions.count);
+  UIAlertAction* cancel_action = alert.actions[1];
+  EXPECT_EQ(UIAlertActionStyleCancel, cancel_action.style);
+  TapAlertAction(cancel_action);
+
+  histogram_tester.ExpectUniqueSample(
+      post_restore_default_browser::kPromptActionHistogramName,
+      post_restore_default_browser::PromptActionType::kNoThanks, 1);
+}
+
+// Tests that the default action of an alert promo can stop and release the
+// coordinator while it runs, and that the alert does not keep the coordinator
+// alive.
+TEST_F(PromosManagerCoordinatorTest,
+       AlertPromoDefaultActionCanStopCoordinator) {
+  if (!IsDefaultAppsDestinationAvailable()) {
+    GTEST_SKIP() << "Before iOS 18.3, the default action of this promo opens "
+                    "the Settings app instead of dismissing the promo.";
+  }
+  CreatePromosManagerCoordinator();
+  base::HistogramTester histogram_tester;
+  // Mirrors `-[BrowserModalHost dismissCurrentPromo]`, which the default
+  // action of this promo reaches through `PromosManagerCommands`.
+  OCMStub([mock_promos_manager_handler_ dismissCurrentPromo])
+      .andDo(^(NSInvocation* invocation) {
+        [coordinator_ stop];
+        coordinator_ = nil;
+      });
+
+  UIAlertController* alert = nil;
+  __weak PromosManagerCoordinator* weak_coordinator = nil;
+  @autoreleasepool {
+    alert = DisplayPostRestoreDefaultBrowserAlert();
+    ASSERT_TRUE(alert);
+    ASSERT_EQ(2u, alert.actions.count);
+    weak_coordinator = coordinator_;
+    TapAlertAction(alert.actions[0]);
+  }
+
+  EXPECT_FALSE(weak_coordinator);
+  histogram_tester.ExpectUniqueSample(
+      post_restore_default_browser::kPromptActionHistogramName,
+      post_restore_default_browser::PromptActionType::kGoToSettings, 1);
+}
+
+// Tests that tapping an alert action after the coordinator has been stopped and
+// released is ignored and does not run the provider's action.
+TEST_F(PromosManagerCoordinatorTest, AlertPromoActionAfterStopIsIgnored) {
+  CreatePromosManagerCoordinator();
+  base::HistogramTester histogram_tester;
+
+  UIAlertController* alert = nil;
+  __weak PromosManagerCoordinator* weak_coordinator = nil;
+  @autoreleasepool {
+    alert = DisplayPostRestoreDefaultBrowserAlert();
+    ASSERT_TRUE(alert);
+    ASSERT_EQ(2u, alert.actions.count);
+    weak_coordinator = coordinator_;
+    [coordinator_ stop];
+    coordinator_ = nil;
+  }
+
+  EXPECT_FALSE(weak_coordinator);
+  TapAlertAction(alert.actions[0]);
+  TapAlertAction(alert.actions[1]);
+  histogram_tester.ExpectTotalCount(
+      post_restore_default_browser::kPromptActionHistogramName, 0);
+}
+
+// Tests that `Promo::DeferredFirstRun` is registered when
+// `prefs::kFirstRunDeferredScreens` is non-empty and FRE ablation is enabled.
+TEST_F(PromosManagerCoordinatorTest,
+       RegistersDeferredFirstRunPromoWhenDeferredScreensNonEmpty) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(first_run::kFREAblation);
+
+  base::ListValue deferred_screens;
+  deferred_screens.Append(1);
+  GetApplicationContext()->GetLocalState()->SetList(
+      prefs::kFirstRunDeferredScreens, std::move(deferred_screens));
+
+  CreatePromosManagerCoordinator();
+
+  OCMExpect([mock_promos_manager_handler_ showDeferredFirstRunPromo]);
+  PromoDisplayData promo_display_data = {
+      .promo = promos_manager::Promo::DeferredFirstRun, .was_forced = true};
+  [coordinator_ displayPromo:promo_display_data];
+
+  EXPECT_OCMOCK_VERIFY(mock_promos_manager_handler_);
+}
+
+// Tests that `Promo::DeferredFirstRun` is not registered and the `kFREAblation`
+// trial stays inactive when `prefs::kFirstRunDeferredScreens` is empty, even if
+// FRE ablation is enabled.
+TEST_F(PromosManagerCoordinatorTest,
+       DoesNotRegisterDeferredFirstRunPromoWhenDeferredScreensEmpty) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {{first_run::kFREAblation,
+        {{first_run::kFREAblationParam,
+          first_run::kFREAblationParamSkipAllExceptSignInAndChoice}}}},
+      {});
+  base::FieldTrial* trial =
+      base::FeatureList::GetFieldTrial(first_run::kFREAblation);
+  ASSERT_NE(trial, nullptr);
+
+  CreatePromosManagerCoordinator();
+
+  OCMReject([mock_promos_manager_handler_ showDeferredFirstRunPromo]);
+  PromoDisplayData promo_display_data = {
+      .promo = promos_manager::Promo::DeferredFirstRun, .was_forced = true};
+  [coordinator_ displayPromo:promo_display_data];
+
+  EXPECT_OCMOCK_VERIFY(mock_promos_manager_handler_);
+  EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+}
+
+// Tests that `Promo::DeferredFirstRun` is not registered when FRE ablation is
+// disabled, even if `prefs::kFirstRunDeferredScreens` is non-empty.
+TEST_F(PromosManagerCoordinatorTest,
+       DoesNotRegisterDeferredFirstRunPromoWhenFREAblationDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(first_run::kFREAblation);
+
+  base::ListValue deferred_screens;
+  deferred_screens.Append(1);
+  GetApplicationContext()->GetLocalState()->SetList(
+      prefs::kFirstRunDeferredScreens, std::move(deferred_screens));
+
+  CreatePromosManagerCoordinator();
+
+  OCMReject([mock_promos_manager_handler_ showDeferredFirstRunPromo]);
+  PromoDisplayData promo_display_data = {
+      .promo = promos_manager::Promo::DeferredFirstRun, .was_forced = true};
+  [coordinator_ displayPromo:promo_display_data];
+
+  EXPECT_OCMOCK_VERIFY(mock_promos_manager_handler_);
 }
 
 // TODO(crbug.com/40241101): Add unit tests for promoWasDisplayed being

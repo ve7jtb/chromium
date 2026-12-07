@@ -72,24 +72,9 @@ class CONTENT_EXPORT SmartCardEmulationHandler
       device::mojom::SmartCardContext::GetStatusChangeCallback,
       device::mojom::SmartCardStatusChangeResult>;
 
-  class PendingConnect : public PendingRequestImpl<
-                             device::mojom::SmartCardContext::ConnectCallback,
-                             device::mojom::SmartCardConnectResult> {
-   public:
-    PendingConnect(
-        device::mojom::SmartCardContext::ConnectCallback callback,
-        mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher> watcher);
-    ~PendingConnect() override;
-    PendingConnect(PendingConnect&&);
-
-    mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher>
-    TakeWatcher() {
-      return std::move(watcher_);
-    }
-
-   private:
-    mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher> watcher_;
-  };
+  using PendingConnect =
+      PendingRequestImpl<device::mojom::SmartCardContext::ConnectCallback,
+                         device::mojom::SmartCardConnectResult>;
 
   // Handles Cancel, Disconnect, SetAttrib, EndTransaction.
   using PendingPlainResult = PendingRequestImpl<
@@ -109,8 +94,14 @@ class CONTENT_EXPORT SmartCardEmulationHandler
       device::mojom::SmartCardConnection::BeginTransactionCallback,
       device::mojom::SmartCardTransactionResult>;
 
-  struct PendingReleaseContext {
-    void ReportError(device::mojom::SmartCardError error) {}
+  // Has the same callback type as PendingPlainResult, but is a type of its own
+  // so that reportPlainResult can't answer a releaseContextRequested event.
+  class PendingReleaseContext
+      : public PendingRequestImpl<
+            base::OnceCallback<void(device::mojom::SmartCardResultPtr)>,
+            device::mojom::SmartCardResult> {
+   public:
+    using PendingRequestImpl::PendingRequestImpl;
   };
 
   using PendingRequest = std::variant<PendingCreateContext,
@@ -203,7 +194,6 @@ class CONTENT_EXPORT SmartCardEmulationHandler
       const std::string& reader,
       device::mojom::SmartCardShareMode share_mode,
       device::mojom::SmartCardProtocolsPtr preferred_protocols,
-      mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher> watcher,
       device::mojom::SmartCardContext::ConnectCallback callback) override;
 
   void OnDisconnect(
@@ -249,7 +239,10 @@ class CONTENT_EXPORT SmartCardEmulationHandler
       device::mojom::SmartCardTransaction::EndTransactionCallback callback)
       override;
 
-  void OnReleaseContext(uint32_t context_id) override;
+  void OnReleaseContext(
+      uint32_t context_id,
+      base::OnceCallback<void(device::mojom::SmartCardResultPtr)> callback)
+      override;
 
   void AddPendingRequest(const std::string& request_id, PendingRequest request);
 

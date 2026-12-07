@@ -54,8 +54,10 @@ export class ComposeboxToolChipElement extends I18nMixinLit
         return config.chipLabel;
       }
     }
-    // Fallback to i18n strings
-    switch (this.inputState.activeTool) {
+    // Fallback to i18n strings. The server can send tools that this client
+    // doesn't know, so this switches on a plain number.
+    const tool: number = this.inputState.activeTool;
+    switch (tool) {
       case ToolMode.kDeepSearch:
         return this.i18n('deepSearch');
       case ToolMode.kImageGen:
@@ -85,7 +87,8 @@ export class ComposeboxToolChipElement extends I18nMixinLit
       return `searchbox_config:${config ? config.icon : 0}`;
     }
 
-    switch (this.inputState.activeTool) {
+    const tool: number = this.inputState.activeTool;
+    switch (tool) {
       case ToolMode.kDeepSearch:
         return 'composebox:travel-explore';
       case ToolMode.kImageGen:

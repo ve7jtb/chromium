@@ -23,6 +23,7 @@
 #include "net/base/net_errors.h"
 #include "net/http/http_byte_range.h"
 #include "net/http/http_request_headers.h"
+#include "net/http/http_util.h"
 #include "services/network/public/cpp/cors/cors.h"
 #include "services/network/public/mojom/cors.mojom-blink.h"
 #include "services/network/public/mojom/fetch_api.mojom-blink.h"
@@ -50,6 +51,39 @@ ResourceMultiBufferDataProvider::RedirectState GetInitialRedirectState(
                                  url_data.security_origin()->ToUrlOrigin()),
       .service_worker_mode = url_data.service_worker_mode(),
   };
+}
+
+bool HasNonIdentityContentEncoding(const WebURLResponse& response) {
+  const std::string content_encoding =
+      response.HttpHeaderField("Content-Encoding").Utf8();
+  net::HttpUtil::ValuesIterator it(content_encoding, ',');
+  while (it.GetNext()) {
+    if (!base::EqualsCaseInsensitiveASCII(it.value(), "identity")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool IsCompatibleEncodedOkLength(const UrlData& url_data,
+                                 int64_t content_length) {
+  if (url_data.encoded_content_length() != kPositionNotSpecified) {
+    return url_data.encoded_content_length() == content_length;
+  }
+  return url_data.length() == kPositionNotSpecified;
+}
+
+bool IsRedirectError(int reason) {
+  return reason == net::ERR_TOO_MANY_REDIRECTS ||
+         reason == net::ERR_INVALID_REDIRECT ||
+         reason == net::ERR_UNSAFE_REDIRECT;
+}
+
+bool IsInvalidTargetUrlError(int reason) {
+  return reason == net::ERR_INVALID_URL ||
+         reason == net::ERR_DISALLOWED_URL_SCHEME ||
+         reason == net::ERR_UNKNOWN_URL_SCHEME ||
+         reason == net::ERR_UNSAFE_PORT;
 }
 
 }  // namespace
@@ -229,6 +263,15 @@ bool ResourceMultiBufferDataProvider::WillFollowRedirect(
     FailForInvalidResponse(/*cross_origin_failure=*/false);
     return false;  // "this" may be deleted now.
   }
+
+  // Note: Initial `data:` media loads bypass MultiBuffer (handled directly by
+  // `media::MemoryDataSource` and `media::HlsDataSourceProviderImpl`), and
+  // `//net` blocks network HTTP redirects to `data:` URLs in
+  // `URLRequestJob::CanFollowRedirect()`. However, `new_url` can still be a
+  // `data:` URL here via extension `declarativeNetRequest` / `webRequest`
+  // redirect rules (e.g., MV3 content blockers rewriting media requests to
+  // blank `data:` payloads; see crbug.com/587484147) or Service Worker
+  // synthetic redirects (`Response.redirect('data:...', 302)`).
   const KURL& previous_url = redirect_state_.redirects_to.IsEmpty()
                                  ? url_data_->request_url()
                                  : redirect_state_.redirects_to;
@@ -259,9 +302,12 @@ bool ResourceMultiBufferDataProvider::WillFollowRedirect(
   // intercept synthetic offline redirects (`Response.redirect(...)`). Gated on
   // `kDisallowMixedOpaqueMediaResponses` so Finch can roll back Service Worker
   // range-request changes together if needed.
-  if (!redirect_response.WasFetchedViaServiceWorker() &&
-      base::FeatureList::IsEnabled(media::kDisallowMixedOpaqueMediaResponses)) {
-    redirect_state_.service_worker_mode = UrlData::ServiceWorkerMode::kSkip;
+  if (base::FeatureList::IsEnabled(media::kDisallowMixedOpaqueMediaResponses)) {
+    if (redirect_response.WasFetchedViaServiceWorker()) {
+      redirect_state_.had_service_worker_redirect = true;
+    } else {
+      redirect_state_.service_worker_mode = UrlData::ServiceWorkerMode::kSkip;
+    }
   }
 
   url_data_->set_valid_until(base::Time::Now() +
@@ -332,6 +378,15 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
   } else {
     response_url = response.ResponseUrl();
   }
+  // Treat a request whose redirect chain included a Service Worker hop as
+  // Service-Worker-involved even if the final response came from the network,
+  // so a Service Worker cannot splice a different same-origin URL via a
+  // mid-stream `Response.redirect()` that falls back to the network
+  // (crbug.com/592649364). Keep `was_fetched_via_service_worker` separate for
+  // extracting `response_url` via `HasUrlListViaServiceWorker()`.
+  const bool has_service_worker_involvement =
+      was_fetched_via_service_worker ||
+      redirect_state_.had_service_worker_redirect;
   const bool is_opaque_response =
       network::cors::IsCorsCrossOriginResponseType(response.GetType());
 
@@ -341,7 +396,7 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
     const net::OriginRelation final_relation = net::GetOriginRelation(
         GURL(redirects_to), url_data_->security_origin()->ToUrlOrigin());
     const bool is_opaque_service_worker_redirect =
-        was_fetched_via_service_worker &&
+        has_service_worker_involvement &&
         (is_opaque_response || (cors_mode_ == UrlData::CORS_UNSPECIFIED &&
                                 redirect_state_.has_cross_origin_redirect));
     // Matching `services/network/sec_header_helpers.cc`,
@@ -405,16 +460,21 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
       is_cors_cross_origin ||
       (migrating_url_data && old_url_data->is_cors_cross_origin());
   const bool destination_was_fetched_via_service_worker =
-      was_fetched_via_service_worker ||
+      has_service_worker_involvement ||
       (migrating_url_data && old_url_data->HasOpaqueServiceWorkerResponse());
   const bool cross_origin_failure = destination_is_cors_cross_origin ||
                                     (cors_mode_ == UrlData::CORS_UNSPECIFIED &&
                                      redirect_state_.has_cross_origin_redirect);
+  const bool has_missing_response_url =
+      (!was_fetched_via_service_worker ||
+       response.HasUrlListViaServiceWorker() || is_opaque_response) &&
+      !response_url.IsValid();
 
-  if (!old_url_data->CanAcceptDataFrom(
+  if (has_missing_response_url ||
+      !old_url_data->CanAcceptDataFrom(
           response_url, is_cors_cross_origin,
           redirect_state_.has_cross_origin_redirect,
-          was_fetched_via_service_worker) ||
+          has_service_worker_involvement) ||
       !destination_url_data->CanAcceptDataFrom(
           response_url, destination_is_cors_cross_origin,
           destination_has_cross_origin_redirect,
@@ -427,15 +487,23 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
   // |content_length_| is not specified and this is a streaming response.
   int64_t content_length = response.ExpectedContentLength();
   int64_t resolved_length = kPositionNotSpecified;
+  int64_t encoded_content_length = kPositionNotSpecified;
   uint64_t bytes_to_discard = 0;
   bool end_of_file = false;
   bool range_supported = false;
 
-  // We make a strong assumption that when we reach here we have either
-  // received a response from HTTP/HTTPS protocol or the request was
-  // successful (in particular range request). So we only verify the partial
-  // response for HTTP and HTTPS protocol.
-  if (destination_url_data->url().ProtocolIsInHttpFamily()) {
+  // Verify HTTP status and `Content-Range` whenever either the destination URL
+  // or final response URL is HTTP(S), or the response came from a Service
+  // Worker (gated on `kDisallowMixedOpaqueMediaResponses` so Finch can roll
+  // back redirect-hardening changes together if needed). Otherwise a redirect
+  // to a non-HTTP(S) scheme (e.g. `ws:`) whose response is served by a Service
+  // Worker from Cache Storage would bypass status and `Content-Range` checks
+  // and place arbitrary slices directly at `byte_pos()` (crbug.com/592700905).
+  if (destination_url_data->url().ProtocolIsInHttpFamily() ||
+      (base::FeatureList::IsEnabled(
+           media::kDisallowMixedOpaqueMediaResponses) &&
+       (response_url.ProtocolIsInHttpFamily() ||
+        was_fetched_via_service_worker))) {
     // Check to see whether the server supports byte ranges.
     std::string accept_ranges =
         response.HttpHeaderField("Accept-Ranges").Utf8();
@@ -452,16 +520,31 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
         // if the server omitted "Accept-Ranges: bytes".
         range_supported = true;
         break;
-      case kHttpOK:
+      case kHttpOK: {
+        const bool has_content_encoding =
+            HasNonIdentityContentEncoding(response);
         if (!VerifyOkResponse(*destination_url_data, content_length,
+                              has_content_encoding,
                               destination_is_cors_cross_origin,
                               destination_was_fetched_via_service_worker)) {
           FailForInvalidResponse(cross_origin_failure);
           return;  // "this" may be deleted now.
         }
-        resolved_length = content_length;
+        if (has_content_encoding && content_length != kPositionNotSpecified) {
+          encoded_content_length = content_length;
+          // Preserve an already-established length (e.g. the decoded byte count
+          // recorded in DidFinishLoading() on an earlier play) rather than
+          // overwriting it with the compressed wire Content-Length.
+          if (url_data_->length() == kPositionNotSpecified &&
+              destination_url_data->length() == kPositionNotSpecified) {
+            resolved_length = content_length;
+          }
+        } else {
+          resolved_length = content_length;
+        }
         bytes_to_discard = byte_pos();
         break;
+      }
       case kHttpRangeNotSatisfiable:
         if (!VerifyRangeNotSatisfiableResponse(
                 *destination_url_data, destination_is_cors_cross_origin)) {
@@ -495,6 +578,7 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
 
   bytes_to_discard_ = bytes_to_discard;
   destination_url_data->set_length(resolved_length);
+  destination_url_data->set_encoded_content_length(encoded_content_length);
   destination_url_data->SetDataOrigin(
       response_url, destination_is_cors_cross_origin,
       destination_has_cross_origin_redirect,
@@ -710,18 +794,18 @@ void ResourceMultiBufferDataProvider::DidFail(const WebURLError& error) {
     return;  // "this" may be deleted now.
   }
 
-  // Service worker responses are not retried on failure, as they are
-  // synthesized or proxied by script and retrying exposes internal buffer
-  // positions via follow-up Range headers.
-  if (was_fetched_via_service_worker_ ||
-      net::IsRequestBlockedError(error.reason()) ||
-      net::IsCertificateError(error.reason()) ||
-      net::IsClientCertificateError(error.reason())) {
-    url_data_->Fail();
-    return;  // "this" may be deleted now.
-  }
-
-  if (!url_data_->HasFailed() && retries_ < kMaxRetries && pos_ != 0) {
+  // Service worker responses (synthesized or proxied by script, where retrying
+  // exposes internal buffer positions via follow-up Range headers) and
+  // deterministic redirect, target-URL, request-blocked, and certificate errors
+  // are not retried.
+  const bool can_retry = !was_fetched_via_service_worker_ &&
+                         !IsRedirectError(error.reason()) &&
+                         !IsInvalidTargetUrlError(error.reason()) &&
+                         !net::IsRequestBlockedError(error.reason()) &&
+                         !net::IsCertificateError(error.reason()) &&
+                         !net::IsClientCertificateError(error.reason());
+  if (can_retry && !url_data_->HasFailed() && retries_ < kMaxRetries &&
+      pos_ != 0) {
     retries_++;
     task_runner_->PostDelayedTask(
         FROM_HERE,
@@ -729,9 +813,28 @@ void ResourceMultiBufferDataProvider::DidFail(const WebURLError& error) {
                         weak_factory_.GetWeakPtr()),
         base::Milliseconds(kLoaderFailedRetryDelayMs +
                            kAdditionalDelayPerRetryMs * retries_));
+    return;
+  }
+
+  // Any pre-response failure for a cross-origin request or redirect (e.g.
+  // DNS/connection failures, HTTP 1xx/407, redirect failures, or CSP-blocked
+  // redirects) must also mark `url_data_` as cross-origin so HTMLMediaElement
+  // exposes the same empty MediaError.message as other opaque cross-origin
+  // failures.
+  const KURL error_url(error.url());
+  const bool is_cross_origin_failure =
+      redirect_state_.has_cross_origin_redirect ||
+      url_data_->has_cross_origin_redirect() ||
+      !url_data_->security_origin()->CanReadContent(url_data_->request_url()) ||
+      (!error_url.IsEmpty() &&
+       !url_data_->security_origin()->CanReadContent(error_url));
+
+  // We don't need to continue loading after failure.
+  // Note that calling Fail()/CrossOriginFail() will most likely delete this
+  // object.
+  if (is_cross_origin_failure) {
+    url_data_->CrossOriginFail();
   } else {
-    // We don't need to continue loading after failure.
-    // Note that calling Fail() will most likely delete this object.
     url_data_->Fail();
   }
 }
@@ -844,6 +947,7 @@ bool ResourceMultiBufferDataProvider::VerifyPartialResponse(
 bool ResourceMultiBufferDataProvider::VerifyOkResponse(
     const UrlData& destination_url_data,
     int64_t content_length,
+    bool has_content_encoding,
     bool is_cors_cross_origin,
     bool was_fetched_via_service_worker) const {
   // Opaque service worker responses at non-zero offsets must be 206 Partial
@@ -852,6 +956,19 @@ bool ResourceMultiBufferDataProvider::VerifyOkResponse(
   if (is_cors_cross_origin && was_fetched_via_service_worker &&
       byte_pos() > 0) {
     return false;
+  }
+
+  // Content-encoded 200 OK responses (e.g. gzip audio cached by a service
+  // worker or decoded client-side) report their compressed wire Content-Length
+  // in `ExpectedContentLength()` while delivering decoded bytes, so
+  // `DidFinishLoading()` updates `UrlData::length()` to the decoded size.
+  // Require subsequent content-encoded responses to match the recorded wire
+  // Content-Length instead of failing against the decoded length.
+  if (has_content_encoding && content_length != kPositionNotSpecified) {
+    return IsCompatibleEncodedOkLength(*url_data_, content_length) &&
+           IsCompatibleEncodedOkLength(destination_url_data, content_length) &&
+           (url_data_->length() == kPositionNotSpecified ||
+            destination_url_data.HasCompatibleLength(url_data_->length()));
   }
 
   // We accept a 200 response for a Range:0- request, trusting the

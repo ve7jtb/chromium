@@ -13,7 +13,6 @@
 #include "base/time/time.h"
 #include "base/unguessable_token.h"
 #include "build/buildflag.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_surface_impl.h"
 #include "chrome/browser/actor/tools/autofill/attempt_form_filling/attempt_form_filling_tool_request.h"
 #include "chrome/browser/actor/tools/click_tool_request.h"
@@ -45,6 +44,7 @@
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
 #include "chrome/common/buildflags.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/shared_types.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/tabs/public/tab_interface.h"
@@ -147,7 +147,8 @@ TEST_F(ToolRequestTest, SubclassSurfaceConstructorsStoreTarget) {
   expect_targets_surface(
       FindAndHighlightToolRequest(actor_surface_handle_, "query"));
   expect_targets_surface(GetPointerToolRequest(
-      actor_surface_handle_, /*locations=*/{}, GetPointerResultOptions()));
+      actor_surface_handle_, /*locations=*/{}, GetPointerResultOptions(),
+      /*capture_timeout=*/base::Seconds(1)));
   expect_targets_surface(GetScreenshotToolRequest(actor_surface_handle_));
   expect_targets_surface(HistoryBackToolRequest(actor_surface_handle_));
   expect_targets_surface(HistoryForwardToolRequest(actor_surface_handle_));
@@ -179,8 +180,8 @@ TEST_F(ToolRequestTest, SubclassSurfaceConstructorsStoreTarget) {
                                            /*distance=*/10));
   expect_targets_surface(
       SelectToolRequest(actor_surface_handle_, target, "value"));
-  expect_targets_surface(SiteBasedSearchToolRequest(actor_surface_handle_,
-                                                    "query", "document_id"));
+  expect_targets_surface(SiteBasedSearchToolRequest(
+      actor_surface_handle_, GURL("https://example.com"), "query"));
 #if !BUILDFLAG(SKIP_ANDROID_UNMIGRATED_ACTOR_FILES)
   expect_targets_surface(ActivateTabToolRequest(actor_surface_handle_));
   expect_targets_surface(CloseTabToolRequest(actor_surface_handle_));

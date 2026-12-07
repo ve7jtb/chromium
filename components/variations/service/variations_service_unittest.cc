@@ -28,6 +28,7 @@
 #include "base/strings/string_util.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
@@ -354,8 +355,8 @@ class TestVariationsService : public VariationsService {
           std::move(country_code), std::move(geo_level1), seed_date,
           is_delta_compressed, is_gzip_compressed);
     } else {
-      OnSeedStoreResult(is_delta_compressed, /*geo_or_day_changed=*/false,
-                        seed_stores_succeed_, VariationsSeed());
+      OnSeedStoreResult(is_delta_compressed, seed_stores_succeed_,
+                        VariationsSeed());
     }
   }
 
@@ -412,6 +413,14 @@ class TestVariationsServiceObserver : public VariationsService::Observer {
 
   void OnCountryOrAdminAreaChanged() override {
     ++country_or_admin_area_changed_notified_;
+    if (on_country_or_admin_area_changed_callback_) {
+      on_country_or_admin_area_changed_callback_.Run();
+    }
+  }
+
+  void set_on_country_or_admin_area_changed_callback(
+      base::RepeatingClosure callback) {
+    on_country_or_admin_area_changed_callback_ = std::move(callback);
   }
 
   int best_effort_changes_notified() const {
@@ -438,6 +447,8 @@ class TestVariationsServiceObserver : public VariationsService::Observer {
 
   // Number of notifications received for country / admin area / day changes.
   int country_or_admin_area_changed_notified_ = 0;
+
+  base::RepeatingClosure on_country_or_admin_area_changed_callback_;
 };
 
 // Constants used to create the test seed.
@@ -1038,10 +1049,13 @@ TEST_F(VariationsServiceTest, Observer_OnExperimentChangesDetected) {
 }
 
 TEST_F(VariationsServiceTest, Observer_OnSeedFetched) {
+  VariationsService::EnableFetchForTesting();
   TestVariationsService service(
       std::make_unique<web_resource::TestRequestAllowedNotifier>(
           &prefs_, network_tracker_),
       &prefs_, GetMetricsStateManager(), /*use_secure_url=*/true);
+  service.client()->set_network_time_tracker(network_time_tracker());
+  service.set_intercepts_fetch(false);
 
   TestVariationsServiceObserver observer;
   service.AddObserver(&observer);
@@ -1051,30 +1065,41 @@ TEST_F(VariationsServiceTest, Observer_OnSeedFetched) {
   // Simulating a successful seed store should trigger OnSeedFetched()
   // notification.
   service.OnSeedStoreResult(/*is_delta_compressed=*/false,
-                            /*geo_or_day_changed=*/false,
                             /*store_success=*/true, VariationsSeed());
   EXPECT_EQ(1, observer.seed_fetched_notified());
 
   // Failed seed store should not trigger OnSeedFetched() notification.
   service.OnSeedStoreResult(/*is_delta_compressed=*/false,
-                            /*geo_or_day_changed=*/false,
                             /*store_success=*/false, VariationsSeed());
   EXPECT_EQ(1, observer.seed_fetched_notified());
 
-  // 304 response (RecordSuccessfulFetchSeedNotModified) should not trigger
-  // OnSeedFetched() notification, even if geo or date changes.
-  service.RecordSuccessfulFetchSeedNotModified(base::Time::Now(), "us",
-                                               "us-ca");
+  // 304 response should not trigger OnSeedFetched() notification, even if geo
+  // or date changes.
+  std::string headers("HTTP/1.1 304 Not Modified\n\n");
+  auto head = network::mojom::URLResponseHead::New();
+  head->headers = base::MakeRefCounted<net::HttpResponseHeaders>(
+      net::HttpUtil::AssembleRawHeaders(headers));
+  head->headers->SetHeader("Date",
+                           net::HttpUtil::TimeFormatHTTP(base::Time::Now()));
+  head->headers->SetHeader("X-Country", "us");
+  head->headers->SetHeader("X-Geo-Level-1", "us-ca");
+  service.test_url_loader_factory()->AddResponse(
+      service.interception_url(), std::move(head), "",
+      network::URLLoaderCompletionStatus());
+  service.DoActualFetch();
   EXPECT_EQ(1, observer.seed_fetched_notified());
 
   service.RemoveObserver(&observer);
 }
 
 TEST_F(VariationsServiceTest, Observer_OnCountryOrAdminAreaChanged) {
+  VariationsService::EnableFetchForTesting();
   TestVariationsService service(
       std::make_unique<web_resource::TestRequestAllowedNotifier>(
           &prefs_, network_tracker_),
       &prefs_, GetMetricsStateManager(), /*use_secure_url=*/true);
+  service.client()->set_network_time_tracker(network_time_tracker());
+  service.set_intercepts_fetch(false);
 
   TestVariationsServiceObserver observer;
   service.AddObserver(&observer);
@@ -1086,40 +1111,184 @@ TEST_F(VariationsServiceTest, Observer_OnCountryOrAdminAreaChanged) {
       base::Time::FromUTCString("2024-01-01 00:00:00 UTC", &initial_time));
   prefs_.SetTime(prefs::kVariationsSeedDate, initial_time);
 
+  auto add_response = [&](const std::string& status_line,
+                          const std::string& body, base::Time date,
+                          std::string_view country, std::string_view geo_level1,
+                          std::string_view im = "") {
+    auto head = network::mojom::URLResponseHead::New();
+    head->headers = base::MakeRefCounted<net::HttpResponseHeaders>(
+        net::HttpUtil::AssembleRawHeaders(status_line + "\n\n"));
+    head->headers->SetHeader("Date", net::HttpUtil::TimeFormatHTTP(date));
+    if (!country.empty()) {
+      head->headers->SetHeader("X-Country", country);
+    }
+    if (!geo_level1.empty()) {
+      head->headers->SetHeader("X-Geo-Level-1", geo_level1);
+    }
+    if (!im.empty()) {
+      head->headers->SetHeader("IM", im);
+    }
+    network::URLLoaderCompletionStatus status;
+    status.decoded_body_length = base::ByteSize(body.size());
+    service.test_url_loader_factory()->ClearResponses();
+    service.test_url_loader_factory()->AddResponse(
+        service.interception_url(), std::move(head), body, status);
+  };
+
   // 304 response on the same day with no geo change should not trigger
   // OnCountryOrAdminAreaChanged() notification.
-  service.RecordSuccessfulFetchSeedNotModified(initial_time);
+  add_response("HTTP/1.1 304 Not Modified", "", initial_time, "", "");
+  service.DoActualFetch();
   EXPECT_EQ(0, observer.country_or_admin_area_changed_notified());
 
   // 304 response with updated geo headers should trigger
   // OnCountryOrAdminAreaChanged().
-  service.RecordSuccessfulFetchSeedNotModified(initial_time, "us", "us-ca");
+  add_response("HTTP/1.1 304 Not Modified", "", initial_time, "us", "us-ca");
+  service.DoActualFetch();
   EXPECT_EQ(1, observer.country_or_admin_area_changed_notified());
 
   // Subsequent 304 response on the same day with identical geo headers should
   // not trigger OnCountryOrAdminAreaChanged().
-  service.RecordSuccessfulFetchSeedNotModified(initial_time, "us", "us-ca");
+  add_response("HTTP/1.1 304 Not Modified", "", initial_time, "us", "us-ca");
+  service.DoActualFetch();
   EXPECT_EQ(1, observer.country_or_admin_area_changed_notified());
 
   // 304 response on a new UTC day should trigger OnCountryOrAdminAreaChanged()
   // even if geo headers are unchanged.
-  service.RecordSuccessfulFetchSeedNotModified(initial_time + base::Days(1),
-                                               "us", "us-ca");
+  add_response("HTTP/1.1 304 Not Modified", "", initial_time + base::Days(1),
+               "us", "us-ca");
+  service.DoActualFetch();
   EXPECT_EQ(2, observer.country_or_admin_area_changed_notified());
 
-  // 200 OK seed store with geo_or_day_changed=true should also trigger
+  // 200 response with updated geo headers on the same day should trigger
   // OnCountryOrAdminAreaChanged().
-  service.OnSeedStoreResult(/*is_delta_compressed=*/false,
-                            /*geo_or_day_changed=*/true,
-                            /*store_success=*/true, VariationsSeed());
+  std::string seed_data;
+  ASSERT_TRUE(base::Base64Decode(kBase64SeedData, &seed_data));
+  add_response("HTTP/1.1 200 OK", seed_data, initial_time + base::Days(1), "us",
+               "us-ny");
+  service.DoActualFetch();
   EXPECT_EQ(3, observer.country_or_admin_area_changed_notified());
 
-  // 200 OK seed store with geo_or_day_changed=false should not trigger
-  // OnCountryOrAdminAreaChanged().
-  service.OnSeedStoreResult(/*is_delta_compressed=*/false,
-                            /*geo_or_day_changed=*/false,
-                            /*store_success=*/true, VariationsSeed());
+  // 200 response with unsupported IM header should not update geo or notify.
+  add_response("HTTP/1.1 200 OK", seed_data, initial_time + base::Days(2), "ca",
+               "ca-on", "gzip,x-bm");
+  service.DoActualFetch();
   EXPECT_EQ(3, observer.country_or_admin_area_changed_notified());
+  EXPECT_EQ("us", service.GetLatestCountry());
+  EXPECT_EQ("us-ny", service.GetLatestGeoLevel1());
+
+  service.RemoveObserver(&observer);
+}
+
+TEST_F(VariationsServiceTest,
+       SeedFetch_UpdatesCountryImmediatelyBeforeAsyncStoreCompletes) {
+  std::string seed_data;
+  ASSERT_TRUE(base::Base64Decode(kBase64SeedData, &seed_data));
+  VariationsService::EnableFetchForTesting();
+
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), /*use_secure_url=*/true);
+  service.client()->set_network_time_tracker(network_time_tracker());
+  service.set_intercepts_fetch(false);
+  service.set_use_real_store_seed(true);
+
+  std::string country_during_callback;
+  std::string geo_during_callback;
+  int seed_fetched_during_callback = -1;
+  TestVariationsServiceObserver observer;
+  observer.set_on_country_or_admin_area_changed_callback(
+      base::BindLambdaForTesting([&]() {
+        country_during_callback = service.GetLatestCountry();
+        geo_during_callback = service.GetLatestGeoLevel1();
+        seed_fetched_during_callback = observer.seed_fetched_notified();
+      }));
+  service.AddObserver(&observer);
+
+  base::Time initial_time;
+  ASSERT_TRUE(
+      base::Time::FromUTCString("2024-01-01 00:00:00 UTC", &initial_time));
+
+  auto add_seed_response = [&](base::Time date, std::string_view country,
+                               std::string_view geo_level1,
+                               std::string_view body,
+                               std::string_view signature) {
+    auto head = network::mojom::URLResponseHead::New();
+    head->headers = base::MakeRefCounted<net::HttpResponseHeaders>(
+        net::HttpUtil::AssembleRawHeaders("HTTP/1.1 200 OK\n\n"));
+    head->headers->SetHeader("Date", net::HttpUtil::TimeFormatHTTP(date));
+    head->headers->SetHeader("X-Seed-Signature", signature);
+    head->headers->SetHeader("X-Country", country);
+    head->headers->SetHeader("X-Geo-Level-1", geo_level1);
+    network::URLLoaderCompletionStatus status;
+    status.decoded_body_length = base::ByteSize(body.size());
+    service.test_url_loader_factory()->ClearResponses();
+    service.test_url_loader_factory()->AddResponse(
+        service.interception_url(), std::move(head), std::string(body), status);
+  };
+
+  // Both geo and day changed (no prior seed date or country). Country/geo must
+  // be exposed and notified synchronously before async BEST_EFFORT seed storage
+  // completes, without double-notifying when `OnSeedStoreResult()` runs.
+  add_seed_response(initial_time, "us", "us-ca", seed_data,
+                    kBase64SeedSignature);
+  service.DoActualFetch();
+
+  EXPECT_EQ("us", country_during_callback);
+  EXPECT_EQ("us-ca", geo_during_callback);
+  EXPECT_EQ(0, seed_fetched_during_callback);
+
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return observer.seed_fetched_notified() == 1; }));
+
+  EXPECT_EQ(1, observer.seed_fetched_notified());
+  EXPECT_EQ(1, observer.country_or_admin_area_changed_notified());
+  EXPECT_EQ("us", service.GetLatestCountry());
+  EXPECT_EQ("us-ca", service.GetLatestGeoLevel1());
+
+  // Same geo on a new UTC day should notify immediately before async seed
+  // storage completes and not double-notify once `OnSeedStoreResult()` runs.
+  add_seed_response(initial_time + base::Days(1), "us", "us-ca", seed_data,
+                    kBase64SeedSignature);
+  service.DoActualFetch();
+
+  EXPECT_EQ(1, seed_fetched_during_callback);
+
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return observer.seed_fetched_notified() == 2; }));
+
+  EXPECT_EQ(2, observer.seed_fetched_notified());
+  EXPECT_EQ(2, observer.country_or_admin_area_changed_notified());
+
+  // Same geo on the same UTC day should not notify either synchronously or on
+  // completion.
+  add_seed_response(initial_time + base::Days(1), "us", "us-ca", seed_data,
+                    kBase64SeedSignature);
+  service.DoActualFetch();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return observer.seed_fetched_notified() == 3; }));
+
+  EXPECT_EQ(3, observer.seed_fetched_notified());
+  EXPECT_EQ(2, observer.country_or_admin_area_changed_notified());
+
+  // Updated geo with an invalid seed should still update country/geo and fire
+  // `OnCountryOrAdminAreaChanged()`, even though seed validation/storage fails.
+  add_seed_response(initial_time + base::Days(1), "ca", "ca-on",
+                    "invalid seed data", "invalid signature");
+  service.DoActualFetch();
+
+  EXPECT_EQ("ca", country_during_callback);
+  EXPECT_EQ("ca-on", geo_during_callback);
+  EXPECT_EQ(3, seed_fetched_during_callback);
+  EXPECT_EQ(3, observer.country_or_admin_area_changed_notified());
+
+  task_environment_.RunUntilIdle();
+
+  EXPECT_EQ(3, observer.seed_fetched_notified());
+  EXPECT_EQ(3, observer.country_or_admin_area_changed_notified());
+  EXPECT_EQ("ca", service.GetLatestCountry());
+  EXPECT_EQ("ca-on", service.GetLatestGeoLevel1());
 
   service.RemoveObserver(&observer);
 }
@@ -1742,9 +1911,6 @@ VariationsSeed CreateTestRuntimeMutableSeed(
 TEST_F(VariationsServiceTest,
        SimulateAndApplyRuntimeMutableChanges_CalledOnSeedStore) {
   VariationsService::EnableFetchForTesting();
-
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(kVariationsRuntimeMutability);
 
   // A successful seed store should trigger a runtime mutation simulation.
   {
@@ -4175,9 +4341,6 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_RotatesUmaLog) {
 
   base::test::ScopedFeatureList scoped_feature_list;
   auto feature_list = std::make_unique<base::FeatureList>();
-  feature_list->InitFromCommandLine(
-      "VariationsRuntimeMutability:rotate_uma_log/true",
-      base::features::kFeatureParamWithCache.name);
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
       /*pre_mutation_callback=*/
@@ -4276,21 +4439,28 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_RotatesUmaLog) {
   }
 }
 
-// Verifies that when the rotate_uma_log param is false (the default),
+// Verifies that when the rotate_uma_log param is false,
 // RotateUmaLogForRuntimeMutability is not called when applying mutations, and
 // seed processing is not delayed even if ShouldDelayRuntimeMutability() returns
 // true.
-TEST_F(VariationsServiceTest,
-       ApplyRuntimeMutableChanges_RotateUmaLogDisabledByDefault) {
+TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_RotateUmaLogDisabled) {
   TestVariationsService service(
       std::make_unique<web_resource::TestRequestAllowedNotifier>(
           &prefs_, network_tracker_),
       &prefs_, GetMetricsStateManager(), true);
   service.client()->set_should_delay_runtime_mutability(true);
 
+  // `kFeatureParamWithCache` must be disabled for the `rotate_uma_log`
+  // override to take effect: BASE_FEATURE_PARAM() caches the param value in a
+  // process-wide static on first Get(), so this test would otherwise read the
+  // default value cached by an earlier test in the same process.
+  // `ScopedFeatureList` does not disable the cache automatically when
+  // InitWithFeatureList() is used.
   base::test::ScopedFeatureList scoped_feature_list;
   auto feature_list = std::make_unique<base::FeatureList>();
-  feature_list->InitFromCommandLine("VariationsRuntimeMutability", "");
+  feature_list->InitFromCommandLine(
+      /*enable_features=*/"VariationsRuntimeMutability:rotate_uma_log/false",
+      /*disable_features=*/base::features::kFeatureParamWithCache.name);
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
       /*pre_mutation_callback=*/base::DoNothing(),
@@ -4324,9 +4494,6 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_RotateUmaLogFails) {
 
   base::test::ScopedFeatureList scoped_feature_list;
   auto feature_list = std::make_unique<base::FeatureList>();
-  feature_list->InitFromCommandLine(
-      "VariationsRuntimeMutability:rotate_uma_log/true",
-      base::features::kFeatureParamWithCache.name);
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
       /*pre_mutation_callback=*/base::DoNothing(),
@@ -4362,9 +4529,6 @@ TEST_F(VariationsServiceTest,
 
   base::test::ScopedFeatureList scoped_feature_list;
   auto feature_list = std::make_unique<base::FeatureList>();
-  feature_list->InitFromCommandLine(
-      "VariationsRuntimeMutability:rotate_uma_log/true",
-      base::features::kFeatureParamWithCache.name);
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
       /*pre_mutation_callback=*/
@@ -4451,9 +4615,6 @@ TEST_F(VariationsServiceTest,
 
   base::test::ScopedFeatureList scoped_feature_list;
   auto feature_list = std::make_unique<base::FeatureList>();
-  feature_list->InitFromCommandLine(
-      "VariationsRuntimeMutability:rotate_uma_log/true",
-      base::features::kFeatureParamWithCache.name);
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
       /*pre_mutation_callback=*/base::DoNothing(),
@@ -4519,9 +4680,6 @@ TEST_F(VariationsServiceTest,
 
   base::test::ScopedFeatureList scoped_feature_list;
   auto feature_list = std::make_unique<base::FeatureList>();
-  feature_list->InitFromCommandLine(
-      "VariationsRuntimeMutability:rotate_uma_log/true",
-      base::features::kFeatureParamWithCache.name);
   auto record_post_mutation = base::BindLambdaForTesting(
       [&applied_features](std::reference_wrapper<const base::Feature> feature,
                           std::string_view study_name,
@@ -4597,9 +4755,6 @@ TEST_F(VariationsServiceTest,
 
   base::test::ScopedFeatureList scoped_feature_list;
   auto feature_list = std::make_unique<base::FeatureList>();
-  feature_list->InitFromCommandLine(
-      "VariationsRuntimeMutability:rotate_uma_log/true",
-      base::features::kFeatureParamWithCache.name);
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
       /*pre_mutation_callback=*/base::DoNothing(),

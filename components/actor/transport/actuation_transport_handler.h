@@ -68,7 +68,7 @@ class ActuationTransportHandler : public stream_transport::TransportHandler {
                        const proto::PauseTaskRequest& request);
   void OnPauseTaskComplete(const std::string& request_id,
                            const std::string& task_id_str,
-                           bool success);
+                           proto::PauseTaskResponse response);
 
   void HandleResumeTask(const std::string& request_id,
                         const std::string& task_id_str,
@@ -83,6 +83,16 @@ class ActuationTransportHandler : public stream_transport::TransportHandler {
   void OnActComplete(const std::string& request_id,
                      const std::string& task_id_str,
                      proto::PerformActionsResponse response);
+
+  void HandleResolveYield(const std::string& request_id,
+                          const std::string& task_id_str,
+                          const proto::ResolveYieldRequest& request);
+  void OnResolveYieldComplete(const std::string& request_id,
+                              const std::string& task_id_str,
+                              proto::ResolveYieldResponse response);
+
+  void MaybeEraseStoppedTask(const std::string& task_id_str,
+                             const proto::PerformActionsResponse& response);
 
   std::unique_ptr<ActuationDelegate> delegate_;
   // Maps server-owned task_id strings to Chrome-internal TaskIds for tasks

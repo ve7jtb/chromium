@@ -44,7 +44,6 @@
 #include "chrome/browser/glic/host/glic_client_data_storage.h"
 #include "chrome/browser/glic/host/glic_features.mojom.h"
 #include "chrome/browser/glic/host/glic_guest_observer.h"
-#include "chrome/browser/glic/host/glic_ui.h"
 #include "chrome/browser/glic/host/glic_web_client_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager.h"
 #include "chrome/browser/glic/host/guest_util_internal.h"
@@ -73,9 +72,6 @@
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/enterprise/buildflags/buildflags.h"
 #include "components/google/core/common/google_util.h"
-#include "components/guest_view/browser/guest_view_base.h"
-#include "components/guest_view/browser/guest_view_manager.h"
-#include "components/guest_view/buildflags/buildflags.h"
 #include "components/optimization_guide/content/browser/page_context_eligibility.h"
 #include "components/origin_matcher/origin_matcher.h"
 #include "components/prefs/pref_service.h"
@@ -87,17 +83,14 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/clipboard_types.h"
-#include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/common/content_features.h"
-#include "extensions/buildflags/buildflags.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "net/base/url_util.h"
 #include "pdf/buildflags.h"
@@ -105,7 +98,6 @@
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/features.h"
-#include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/autoplay/autoplay.mojom.h"
 #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
@@ -131,12 +123,6 @@
 #include "chrome/browser/glic/android/settings/glic_navigation_utils_android.h"
 #include "ui/android/event_forwarder.h"
 #include "ui/android/view_android.h"
-#endif
-
-#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-#include "extensions/browser/guest_view/web_view/web_view_guest.h"
-#else
-#include "components/guest_view/browser/slim_web_view/slim_web_view_guest.h"  // nogncheck
 #endif
 
 #if BUILDFLAG(ENABLE_PDF)
@@ -179,53 +165,6 @@ enum class GlicPasteFailedEligibilityReason {
 };
 
 namespace {
-
-// Attached to the WebUI WebContents using WebContentsUserData.
-// Acts as both a marker for Glic WebUI and a link to its guest WebContents.
-class GlicWebUiData : public content::WebContentsUserData<GlicWebUiData>,
-                      public content::WebContentsObserver {
- public:
-  ~GlicWebUiData() override = default;
-
-  // Call this when the guest is attached to establish the link.
-  void SetGuestContents(content::WebContents* guest_contents) {
-    Observe(guest_contents);
-  }
-
-  void SetContentsManager(GlicWebContentsManager* contents_manager) {
-    contents_manager_ = contents_manager;
-  }
-  GlicWebContentsManager* contents_manager() const { return contents_manager_; }
-
-  // Returns the guest WebContents if it is attached and valid, nullptr
-  // otherwise.
-  content::WebContents* guest_contents() const {
-    content::WebContents* guest = web_contents();
-    if (!guest) {
-      return nullptr;
-    }
-    auto* guest_view = guest_view::GuestViewBase::FromWebContents(guest);
-    if (guest_view && !guest_view->attached()) {
-      return nullptr;
-    }
-    return guest;
-  }
-
- private:
-  explicit GlicWebUiData(content::WebContents* webui_contents)
-      : content::WebContentsUserData<GlicWebUiData>(*webui_contents),
-        content::WebContentsObserver(nullptr),
-        webui_contents_(webui_contents) {}
-  friend class content::WebContentsUserData<GlicWebUiData>;
-  WEB_CONTENTS_USER_DATA_KEY_DECL();
-
-  using WebContentsObserver::web_contents;
-
-  raw_ptr<GlicWebContentsManager> contents_manager_ = nullptr;
-  raw_ptr<content::WebContents> webui_contents_;
-};
-
-WEB_CONTENTS_USER_DATA_KEY_IMPL(GlicWebUiData);
 
 // Attached to the overlay WebContents using WebContentsUserData.
 class GlicOverlayData : public content::WebContentsUserData<GlicOverlayData> {
@@ -289,33 +228,6 @@ class CachedOriginMatcher {
   origin_matcher::OriginMatcher matcher_;
 };
 
-void ConfigureGuestZoom(content::WebContents& guest_contents) {
-#if BUILDFLAG(IS_ANDROID)
-  // Apply the persisted zoom level to the guest WebContents.
-  if (Profile* profile =
-          Profile::FromBrowserContext(guest_contents.GetBrowserContext())) {
-    double zoom_factor = GetZoomFactor(profile->GetPrefs());
-    double zoom_level = blink::ZoomFactorToZoomLevel(zoom_factor);
-    content::HostZoomMap::SetZoomLevel(&guest_contents, zoom_level);
-    // Glic's zoom is its own (see prefs::kGlicZoomLevel), not the embedder's.
-    // Setting it on the <webview> guest marks it as explicit, so the guest
-    // doesn't take the embedder's zoom instead (e.g. after it navigates; see
-    // guest_view::kGuestViewMatchEmbedderZoomAfterNavigation).
-#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-    if (auto* guest =
-            extensions::WebViewGuest::FromWebContents(&guest_contents)) {
-      guest->SetZoom(zoom_factor);
-    }
-#else
-    if (auto* guest =
-            guest_view::SlimWebViewGuest::FromWebContents(&guest_contents)) {
-      guest->SetZoom(zoom_factor);
-    }
-#endif
-  }
-#endif
-}
-
 }  // namespace
 
 void PrepareGlicGuestWebContents(content::WebContents& guest_contents,
@@ -323,31 +235,17 @@ void PrepareGlicGuestWebContents(content::WebContents& guest_contents,
   GlicGuestObserver::CreateForWebContents(guest_contents, contents_manager);
 
   content::RenderFrameHost* rfh = guest_contents.GetPrimaryMainFrame();
-  if (GlicKeyedService::IsNoWebviewEnabled(
-          guest_contents.GetBrowserContext())) {
-    if (rfh && rfh->GetProcess()->IsPrivileged()) {
-      GlicProcessUserData::MarkProcess(rfh->GetProcess());
-    }
-  } else {
-    if (rfh && rfh->GetProcess()->IsForGuestsOnly()) {
-      GlicProcessUserData::MarkProcess(rfh->GetProcess());
-    }
+  if (rfh && rfh->GetProcess()->IsPrivileged()) {
+    GlicProcessUserData::MarkProcess(rfh->GetProcess());
   }
 
   PrefsTabHelper::CreateForWebContents(&guest_contents);
-  ConfigureGuestZoom(guest_contents);
 #if BUILDFLAG(IS_ANDROID)
   ConfigureGlicDragAndDropForWebContents(&guest_contents);
 #endif
 
 #if BUILDFLAG(ENABLE_PRINTING)
-  // In <webview> mode, WebViewGuest attaches printing helpers via
-  // ChromeExtensionsAPIClient::AttachWebContentsHelpers. In NoWebview mode,
-  // initialize printing explicitly on the guest WebContents.
-  if (GlicKeyedService::IsNoWebviewEnabled(
-          guest_contents.GetBrowserContext())) {
-    printing::InitializePrintingForWebContents(&guest_contents);
-  }
+  printing::InitializePrintingForWebContents(&guest_contents);
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -435,23 +333,8 @@ void MarkProcessAsGlic(content::RenderProcessHost* rph) {
   GlicProcessUserData::MarkProcess(rph);
 }
 
-void CreateGlicWebUiData(content::WebContents* webui_contents) {
-  GlicWebUiData::CreateForWebContents(webui_contents);
-}
-
 void CreateGlicOverlayData(content::WebContents* overlay_contents) {
   GlicOverlayData::CreateForWebContents(overlay_contents);
-}
-
-void SetContentsManagerForWebContents(
-    content::WebContents* web_contents,
-    GlicWebContentsManager* contents_manager) {
-  if (!web_contents) {
-    return;
-  }
-  if (auto* data = GlicWebUiData::FromWebContents(web_contents)) {
-    data->SetContentsManager(contents_manager);
-  }
 }
 
 GlicWebContentsManager* GetContentsManagerForWebContents(
@@ -461,13 +344,6 @@ GlicWebContentsManager* GetContentsManagerForWebContents(
   }
   if (auto* observer = GlicGuestObserver::FromWebContents(web_contents)) {
     return &observer->contents_manager();
-  }
-  // Only needed for the legacy nested <webview> mode where the outer WebUI
-  // WebContents holds the GlicWebUiData.
-  if (auto* data = GlicWebUiData::FromWebContents(web_contents)) {
-    if (data->contents_manager()) {
-      return data->contents_manager();
-    }
   }
   return nullptr;
 }
@@ -692,7 +568,7 @@ BlockedGuestNavigation ClassifyBlockedGuestNavigation(
     return {mojom::GuestPageType::kSignInRequired,
             std::move(workforce_auth_url)};
   }
-  return {mojom::GuestPageType::kOriginBlocked, GURL()};
+  return {mojom::GuestPageType::kOriginBlocked, navigation_handle.GetURL()};
 }
 
 base::CallbackListSubscription RegisterGlicSignInCompletedCallback(
@@ -742,11 +618,10 @@ bool IsGuestOriginAllowed(const url::Origin& origin,
 
   // Allow 302 redirect transit through the Workforce Identity Auth Portal
   // paired with the guest URL (e.g. auth.cloud.google /select-session,
-  // /refreshcookies, /submit) when GlicGuestNavigationThrottle is active.
+  // /refreshcookies, /submit).
   // GlicGuestNavigationThrottle::WillProcessResponse prevents any document on
   // this origin from committing in the guest.
-  if (base::FeatureList::IsEnabled(features::kGlicDisconnectedWebview) &&
-      IsPairedWorkforceAuthOrigin(origin, browser_context)) {
+  if (IsPairedWorkforceAuthOrigin(origin, browser_context)) {
     return true;
   }
 
@@ -804,6 +679,28 @@ bool IsAdminBlockedUrl(const GURL& url) {
     }
   }
   return false;
+}
+
+ClientLoadErrorReason GetGuestOriginBlockedReason(
+    const GURL& blocked_url,
+    content::BrowserContext* browser_context) {
+  if (!blocked_url.is_valid()) {
+    return ClientLoadErrorReason::kGuestOriginBlocked;
+  }
+  if (!blocked_url.SchemeIsHTTPOrHTTPS()) {
+    return ClientLoadErrorReason::kGuestOriginBlockedNonHttp;
+  }
+  const url::Origin blocked_origin = url::Origin::Create(blocked_url);
+  if (blocked_origin.IsSameOriginWith(GetGuestOrigin(browser_context))) {
+    return ClientLoadErrorReason::kGuestOriginBlockedGuestOrigin;
+  }
+  // `IsGoogleAssociatedDomainUrl()` does not cover the `.google` TLD (e.g.
+  // `*.cloud.google`, `gemini.google`).
+  if (google_util::IsGoogleAssociatedDomainUrl(blocked_url) ||
+      blocked_origin.DomainIs("google")) {
+    return ClientLoadErrorReason::kGuestOriginBlockedGoogleDomain;
+  }
+  return ClientLoadErrorReason::kGuestOriginBlocked;
 }
 
 bool IsFrameAllowedGlicApi(content::RenderFrameHost& frame_host) {
@@ -916,11 +813,6 @@ GURL GetLocalizedGuestURL(const GURL& guest_url) {
                                    google_util::GetGoogleLocale(locale));
 }
 
-bool IsGlicWebUI(const content::WebContents* web_contents) {
-  return web_contents &&
-         GlicWebUiData::FromWebContents(web_contents) != nullptr;
-}
-
 bool IsGlicOverlay(const content::WebContents* web_contents) {
   return web_contents &&
          GlicOverlayData::FromWebContents(web_contents) != nullptr;
@@ -930,8 +822,7 @@ bool IsAnyGlicWebContents(const content::WebContents* web_contents) {
   if (!web_contents) {
     return false;
   }
-  return IsGlicGuest(web_contents) || IsGlicWebUI(web_contents) ||
-         IsGlicOverlay(web_contents);
+  return IsGlicGuest(web_contents) || IsGlicOverlay(web_contents);
 }
 
 bool IsProcessHostForGlic(content::RenderProcessHost* process_host) {
@@ -944,74 +835,10 @@ content::WebContents* GetGlicGuestWebContents(
   if (!web_contents) {
     return nullptr;
   }
-  if (auto* data = GlicWebUiData::FromWebContents(web_contents)) {
-    return data->guest_contents();
-  }
   if (IsGlicGuest(web_contents)) {
     return web_contents;
   }
   return nullptr;
-}
-
-GlicUI* GetGlicUiForGuest(content::WebContents* guest_contents) {
-  if (!IsGlicGuest(guest_contents)) {
-    return nullptr;
-  }
-  content::WebContents* top =
-      guest_view::GuestViewBase::GetTopLevelWebContents(guest_contents);
-  if (!top) {
-    return nullptr;
-  }
-  return GlicUI::From(top);
-}
-
-Host* GetGlicHostForGuest(content::WebContents* guest_contents) {
-  auto* glic_ui = GetGlicUiForGuest(guest_contents);
-  return glic_ui ? glic_ui->host() : nullptr;
-}
-
-// Called by Chrome's GuestView subsystem when a `<webview>` guest is created.
-// Not used in NoWebview mode, where PrivilegedWebContents is used instead.
-bool OnGuestAdded(content::WebContents* guest_contents) {
-#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-  if (!extensions::WebViewGuest::FromWebContents(guest_contents)) {
-    return false;
-  }
-#else
-  if (!guest_view::SlimWebViewGuest::FromWebContents(guest_contents)) {
-    return false;
-  }
-#endif
-  if (guest_contents->HasLiveOriginalOpenerChain()) {
-    return false;
-  }
-
-  content::WebContents* top =
-      guest_view::GuestViewBase::GetTopLevelWebContents(guest_contents);
-  CHECK(top);
-  if (!IsGlicWebUI(top)) {
-    return false;
-  }
-  GlicKeyedService* service = GlicKeyedServiceFactory::GetGlicKeyedService(
-      top->GetBrowserContext(), /*create=*/false);
-  if (!service) {
-    return false;
-  }
-
-  // The outer WebUI WebContents (top) is always created and managed by a
-  // GlicWebUIContentsManager in <webview> mode.
-  GlicWebContentsManager* contents_manager =
-      GetContentsManagerForWebContents(top);
-  CHECK(contents_manager);
-  if (auto* data = GlicWebUiData::FromWebContents(top)) {
-    data->SetGuestContents(guest_contents);
-    PrepareGlicGuestWebContents(*guest_contents, *contents_manager);
-  }
-
-  if (contents_manager) {
-    contents_manager->web_client_manager().AttachGuestContents(guest_contents);
-  }
-  return true;
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -1023,7 +850,7 @@ void ConfigureGlicDragAndDropForWebContents(
           features::kGlicDragAndDropFileUploadAndroid)) {
     return;
   }
-  if (IsGlicWebUI(web_contents) || IsGlicGuest(web_contents)) {
+  if (IsGlicGuest(web_contents)) {
     if (auto* view = web_contents->GetNativeView()) {
       // Enable regardless of `kGlicWebDragAndDropFileUpload` (checked in
       // `CanDragEnter` and `StartDragAndDropInvoke`) so `DropDataProvider` URIs
@@ -1094,6 +921,7 @@ std::optional<std::string> GetOnboardingArm(Profile* profile) {
 
 void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
                                       Profile* profile) {
+  auto* glic_service = GlicKeyedService::Get(profile);
   state->chrome_version = version_info::GetVersion();
   state->platform = GetGlicPlatform();
   state->form_factor = GetGlicFormFactor(ui::GetDeviceFormFactor());
@@ -1119,8 +947,10 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
   // LINT.ThenChange(//chrome/browser/glic/host/glic_web_client_handler.cc:GlicZeroStateSuggestionsEnabled)
   state->enable_cached_get_user_profile_info = base::FeatureList::IsEnabled(
       features::kGlicEnableCachedGetUserProfileInfo);
+  const bool actuation_supported =
+      GetGlicProviderSpec(profile).IsActuationSupported();
   state->enable_act_in_focused_tab =
-      base::FeatureList::IsEnabled(features::kGlicActor);
+      actuation_supported && base::FeatureList::IsEnabled(features::kGlicActor);
   state->enable_scroll_to =
       base::FeatureList::IsEnabled(features::kGlicScrollTo);
   state->enable_default_tab_context_setting_feature =
@@ -1133,14 +963,16 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
       base::FeatureList::IsEnabled(features::kGlicUserStatusCheck) &&
       features::kGlicUserStatusRefreshApi.Get();
   state->enable_get_context_actor =
+      state->enable_act_in_focused_tab &&
       base::FeatureList::IsEnabled(glic::mojom::features::kGlicActorTabContext);
   state->enable_web_actuation_setting_feature =
+      actuation_supported &&
       base::FeatureList::IsEnabled(features::kGlicWebActuationSetting);
 
-  auto* glic_service = GlicKeyedServiceFactory::GetGlicKeyedService(profile);
   state->actuation_on_web_setting_enabled =
-      glic_service ? glic_service->enabling().GetUserEnabledActuationOnWeb()
-                   : false;
+      actuation_supported && glic_service
+          ? glic_service->enabling().GetUserEnabledActuationOnWeb()
+          : false;
 
 #if BUILDFLAG(ENABLE_PDF)
   if (features::kGlicScrollToPDF.Get()) {
@@ -1159,9 +991,7 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
     state->host_capabilities.push_back(mojom::HostCapability::kNoWebUiLoader);
   }
 
-  if (GlicKeyedService::IsNoWebviewEnabled(profile)) {
-    state->host_capabilities.push_back(mojom::HostCapability::kNoWebview);
-  }
+  state->host_capabilities.push_back(mojom::HostCapability::kNoWebview);
 
   if (base::FeatureList::IsEnabled(features::kGlicPasteEligibilityCheck)) {
     state->host_capabilities.push_back(
@@ -1192,20 +1022,22 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
     state->host_capabilities.push_back(
         mojom::HostCapability::kShareAdditionalImageContext);
   }
-  if (!GlicEnabling::IsLiveAndFloatyEnabledByFlags()) {
+  if (!GlicEnabling::IsLiveAndFloatyEnabledForProfile(profile)) {
     state->host_capabilities.push_back(mojom::HostCapability::kNoLiveMode);
   }
-  if (base::FeatureList::IsEnabled(features::kFedCmEmbedderInitiatedLogin)) {
-    state->host_capabilities.push_back(
-        mojom::HostCapability::kAutoLoginSignInWithGoogle);
-  }
-  if (base::FeatureList::IsEnabled(
-          features::kGlicActorAutofillOneTimePassword)) {
-    state->host_capabilities.push_back(
-        mojom::HostCapability::kAttemptOtpFilling);
-  }
-  if (base::FeatureList::IsEnabled(actor::kActorExecuteJsTool)) {
-    state->host_capabilities.push_back(mojom::HostCapability::kExecuteJs);
+  if (state->enable_act_in_focused_tab) {
+    if (base::FeatureList::IsEnabled(features::kFedCmEmbedderInitiatedLogin)) {
+      state->host_capabilities.push_back(
+          mojom::HostCapability::kAutoLoginSignInWithGoogle);
+    }
+    if (base::FeatureList::IsEnabled(
+            features::kGlicActorAutofillOneTimePassword)) {
+      state->host_capabilities.push_back(
+          mojom::HostCapability::kAttemptOtpFilling);
+    }
+    if (base::FeatureList::IsEnabled(actor::kActorExecuteJsTool)) {
+      state->host_capabilities.push_back(mojom::HostCapability::kExecuteJs);
+    }
   }
   if (GetGlicProviderSpec(profile).SupportsFeature(
           GlicFeature::kDynamicChromeTools)) {
@@ -1230,7 +1062,7 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
   state->enable_capture_region =
       GetGlicProviderSpec(profile).SupportsFeature(GlicFeature::kCaptureRegion);
   state->can_act_on_web = false;
-  if (base::FeatureList::IsEnabled(features::kGlicActor)) {
+  if (state->enable_act_in_focused_tab) {
     state->can_act_on_web =
         glic_service ? glic_service->actor_policy_checker().CanActOnWeb()
                      : false;
@@ -1255,14 +1087,16 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
       base::FeatureList::IsEnabled(features::kGlicProcessCounterAbuseVerdict);
 
   state->enable_gmail_otp_opt_in =
+      state->enable_act_in_focused_tab &&
       base::FeatureList::IsEnabled(features::kGlicActorAutofillOneTimePassword);
   state->enable_gmail_otp_confirmation =
+      state->enable_act_in_focused_tab &&
       base::FeatureList::IsEnabled(features::kGlicActorAutofillOneTimePassword);
   state->file_upload_policy_state =
       glic::prefs::GetFileUploadAllowedCapability(profile->GetPrefs());
 
   state->enable_client_storage =
-      glic_service && glic_service->IsNoWebviewEnabled() &&
+      glic_service &&
       base::FeatureList::IsEnabled(features::kGlicClientDataStorage);
   state->actuation_locality =
       mojom::ActuationLocalityState::NewNotLocal(std::monostate{});
@@ -1278,8 +1112,7 @@ double GetZoomFactor(PrefService* pref_service) {
   int zoom_percent =
       std::clamp(pref_service->GetInteger(prefs::kGlicZoomLevel), 100, 200);
   return zoom_percent / 100.0;
-  // LINT.ThenChange(//chrome/browser/resources/glic/webview.ts:GlicZoomFactors,
-  // //chrome/browser/glic/host/glic_page_handler.cc:GlicZoomFactors)
+  // LINT.ThenChange(//chrome/browser/glic/host/glic_zoom_controller.h:GlicZoomFactors)
 }
 
 void LogPasteAttempt(const content::ClipboardEndpoint& source,
@@ -1361,7 +1194,17 @@ class GlicClipboardEligibilityMonitor : public ui::ClipboardObserver {
     if (!clipboard) {
       return;
     }
-    last_seqno_ = clipboard->GetSequenceNumber(ui::ClipboardBuffer::kCopyPaste);
+    const ui::ClipboardSequenceNumberToken current_seqno =
+        clipboard->GetSequenceNumber(ui::ClipboardBuffer::kCopyPaste);
+    if (pending_baseline_seqno_.has_value() &&
+        current_seqno == *pending_baseline_seqno_) {
+      // The clipboard has not changed since the copy was staged, so this
+      // notification can't be for this copy's write (e.g., a late or spurious
+      // platform notification; see b/590451994). Keep the copy pending until
+      // its own write lands.
+      return;
+    }
+    last_seqno_ = current_seqno;
     last_eligibility_ = *pending_eligibility_;
     ScheduleFinalizePendingCopy();
   }

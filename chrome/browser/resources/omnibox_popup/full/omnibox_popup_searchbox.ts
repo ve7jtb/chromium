@@ -21,6 +21,7 @@ import {selectionIsNativelySupported, selectionsEqual} from '//resources/cr_comp
 import {afterNextPaint, markOnce, sanitizeTextForPaste, stripJavascriptSchemas} from '//resources/cr_components/searchbox/utils.js';
 import {I18nMixinLit} from '//resources/cr_elements/i18n_mixin_lit.js';
 import {WebUiListenerMixinLit} from '//resources/cr_elements/web_ui_listener_mixin_lit.js';
+import {assertNotReachedCase} from '//resources/js/assert.js';
 import {EventTracker} from '//resources/js/event_tracker.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {isMac} from '//resources/js/platform.js';
@@ -831,6 +832,20 @@ export class OmniboxPopupSearchboxElement extends
     return true;
   }
 
+  /**
+   * Results without matches (e.g. after moving the window stops autocomplete)
+   * don't change what the user typed, so keep the inline autocompletion the
+   * input shows if it's the previous results' default match, e.g.
+   * "exa[mple.com]" for the results for "exa". One left over from older results
+   * (e.g. while the user types its next character) is still removed.
+   */
+  override shouldKeepInlineAutocompletionWithoutMatches(
+      previousResult: AutocompleteResult|null): boolean {
+    const input = this.getInputElement().lastInput();
+    return !!input.inline && previousResult?.input === input.text &&
+        previousResult.matches[0]?.inlineAutocompletion === input.inline;
+  }
+
   override shouldTabWaitForResults(): boolean {
     return this.virtualFocusEnabled;
   }
@@ -891,8 +906,17 @@ export class OmniboxPopupSearchboxElement extends
         return this.getContextualChipElement()?.getA11yLabel() || '';
       case SelectionLineState.kFocusedButtonLensSearch:
         return this.showLensSearchIcon ? this.i18n('lensSearchHint') : '';
-      default:
+      case SelectionLineState.kNormal:
+      case SelectionLineState.kKeywordMode:
+      case SelectionLineState.kFocusedButtonAction:
+      case SelectionLineState.kFocusedButtonRemoveSuggestion:
+      case SelectionLineState.kFocusedButtonAim:
+      case SelectionLineState.kCtrlEnter:
+      case SelectionLineState.kFocusedButtonVoiceSearch:
+      case SelectionLineState.kFocusedButtonProfile:
         return super.getSelectionA11yLabel(match, selection);
+      default:
+        assertNotReachedCase(selection.state);
     }
   }
 
@@ -1568,6 +1592,15 @@ export class OmniboxPopupSearchboxElement extends
       }
     }
 
+    const defaultMatch = this.result?.matches[0];
+    // Guard against an empty `fillIntoEdit` clearing the input.
+    if (defaultMatch?.fillIntoEdit &&
+        this.getInputElement().shouldAcceptAdditionalText(e)) {
+      e.preventDefault();
+      this.acceptAdditionalText_(defaultMatch.fillIntoEdit);
+      return;
+    }
+
     // If the input is already selected, 'ArrowLeft', 'ArrowRight', 'Home',
     // 'End' should collapse the selection. If `Shift` is held, skip this
     // behavior and let Blink handle it.
@@ -1610,6 +1643,37 @@ export class OmniboxPopupSearchboxElement extends
     }
 
     await super.onInputWrapperKeydown(e);
+  }
+
+  /**
+   * Replaces the input text with `text` (the default match's `fillIntoEdit`
+   * when accepting its additional text) as user input, so that the user can
+   * edit it.
+   */
+  private acceptAdditionalText_(text: string) {
+    // Record the change as a single edit, which undo reverts to the typed text
+    // and caret. The model's selection isn't kept in sync with caret moves
+    // (see `onSelectionChanged_()`), so sync it first.
+    const input = this.getInputElement().inputElement;
+    this.syncTextfieldModelWithInput_(input.value);
+    this.textfieldModel_.selectRange(
+        {start: input.selectionStart ?? 0, end: input.selectionEnd ?? 0});
+    this.textfieldModel_.replaceAllText(text);
+    this.lastInputText_ = text;
+    this.lastInputSelection_ = this.textfieldModel_.selection;
+    this.updateEditHistoryState_();
+
+    this.userInputInProgress_ = true;
+    this.hasUserInput_ = !!text.trim();
+    this.getInputElement().setInput({text, inline: '', moveCursorToEnd: true});
+    this.updateAimButtonCollapse_();
+    // Like accepting inline autocompletion (see `onSelectionChanged_()`), this
+    // doesn't rerun autocomplete: the matches, and the default match's
+    // selection, stay as they are. Notify the browser so it can stop
+    // autocomplete and update its text, which it uses e.g. to restore the text
+    // on tab switches.
+    this.popupPageHandler_.onAcceptAdditionalText(
+        text, this.currentSequenceNum_);
   }
 
   protected onInputPaste_(e: ClipboardEvent) {
@@ -1895,12 +1959,19 @@ export class OmniboxPopupSearchboxElement extends
     // changes selection away from the default inline selection range, accept
     // the inline autocomplete as user input and commit the current edit.
     const lastInput = this.getInputElement().lastInput();
-    if (lastInput && lastInput.inline && !this.isUndoRedo_) {
+    if (lastInput.inline && !this.isUndoRedo_) {
       const fullText = lastInput.text + lastInput.inline;
       const isInlineSelection =
           start === lastInput.text.length && end === fullText.length;
       if (!isInlineSelection) {
-        this.getInputElement().setInput({text: fullText, inline: ''});
+        this.getInputElement().setInput({
+          text: fullText,
+          inline: '',
+          // Accepting the inline autocompletion doesn't change the default
+          // match, so keep showing its additional text. A second ArrowRight
+          // then accepts the URL it shows.
+          additionalText: this.getInputElement().additionalText(),
+        });
         this.getInputElement().setSelectionRange(start, end);
         this.lastInputText_ = fullText;
       }
@@ -1953,7 +2024,7 @@ export class OmniboxPopupSearchboxElement extends
     if (this.hasDirectUserDomInput_ && state.userInputInProgress &&
         !state.isTabSwitch) {
       const lastInput = this.getInputElement().lastInput();
-      const userTypedVal = this.lastInputText_ || lastInput?.text ||
+      const userTypedVal = this.lastInputText_ || lastInput.text ||
           this.getInputElement().getInputValue();
       if (userTypedVal) {
         if (!userTypedVal.startsWith(state.text)) {
@@ -2467,8 +2538,9 @@ export class OmniboxPopupSearchboxElement extends
       case PlaceholderType.kAskOrTypeUrl:
         return this.i18n('omniboxAskOrTypeUrlPlaceholder', searchEngineName);
       case PlaceholderType.kNone:
-      default:
         return '';
+      default:
+        assertNotReachedCase(placeholderType);
     }
   }
 
@@ -2586,7 +2658,7 @@ export class OmniboxPopupSearchboxElement extends
     }
 
     const lastInput = this.getInputElement().lastInput();
-    const hasInline = !!lastInput?.inline;
+    const hasInline = !!lastInput.inline;
     const oldText = this.lastInputText_;
     const oldSelection = hasInline ?
         {start: oldText.length, end: oldText.length} :

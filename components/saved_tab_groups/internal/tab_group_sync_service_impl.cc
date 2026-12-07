@@ -461,7 +461,7 @@ void TabGroupSyncServiceImpl::RemoveGroup(const base::Uuid& sync_id) {
 
 void TabGroupSyncServiceImpl::UpdateVisualData(
     const LocalTabGroupID local_group_id,
-    const tab_groups::TabGroupVisualData* visual_data) {
+    const tab_groups::TabGroupVisualData& visual_data) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   VLOG(2) << __func__;
   model_->UpdateVisualDataLocally(local_group_id, visual_data);
@@ -653,15 +653,20 @@ void TabGroupSyncServiceImpl::MoveTab(const LocalTabGroupID& group_id,
     return;
   }
 
-  auto* tab = group->GetTab(tab_id);
-  if (!tab) {
+  std::optional<int> curr_index = group->GetIndexOfTab(tab_id);
+  if (!curr_index.has_value()) {
     DVLOG(1) << __func__ << " Called for a tab that doesn't exist";
+    return;
+  }
+  if (curr_index.value() == new_group_index) {
     return;
   }
 
   UpdateAttributions(group_id);
-  model_->MoveTabInGroupTo(group->saved_guid(), tab->saved_tab_guid(),
-                           new_group_index);
+  model_->MoveTabInGroupTo(
+      group->saved_guid(),
+      group->saved_tabs()[curr_index.value()].saved_tab_guid(),
+      new_group_index);
   LogEvent(TabGroupEvent::kTabGroupTabsReordered, group_id, std::nullopt);
 }
 

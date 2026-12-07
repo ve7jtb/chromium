@@ -5,7 +5,10 @@
 package org.chromium.components.image_fetcher;
 
 import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
+import android.graphics.Rect;
 import android.media.ThumbnailUtils;
+import android.util.Size;
 
 import androidx.annotation.VisibleForTesting;
 
@@ -53,7 +56,7 @@ public abstract class ImageFetcher {
          * Creates image fetcher parameters. The image will not be resized.
          *
          * @see {@link #Params(String, String, NetworkTrafficAnnotationTag, int, int, boolean, int,
-         *     boolean)}.
+         *     boolean, boolean, boolean)}.
          */
         public static Params create(
                 final GURL url, String clientName, NetworkTrafficAnnotationTag trafficAnnotation) {
@@ -64,7 +67,7 @@ public abstract class ImageFetcher {
          * Creates image fetcher parameters. The image will not be resized.
          *
          * @see {@link #Params(String, String, NetworkTrafficAnnotationTag, int, int, boolean, int,
-         *     boolean)}.
+         *     boolean, boolean, boolean)}.
          */
         @Deprecated
         public static Params create(
@@ -79,7 +82,9 @@ public abstract class ImageFetcher {
                     /* height= */ 0,
                     /* shouldResize= */ false,
                     INVALID_EXPIRATION_INTERVAL,
-                    /* isTrustedSource= */ false);
+                    /* isTrustedSource= */ false,
+                    /* blockLocalRequests= */ false,
+                    /* boundDownloadSize= */ false);
         }
 
         /**
@@ -87,7 +92,7 @@ public abstract class ImageFetcher {
          * will not be resized.
          *
          * @see {@link #Params(String, String, NetworkTrafficAnnotationTag, int, int, boolean, int,
-         *     boolean)}.
+         *     boolean, boolean, boolean)}.
          */
         public static Params createFromTrustedSource(
                 final GURL url, String clientName, NetworkTrafficAnnotationTag trafficAnnotation) {
@@ -99,7 +104,7 @@ public abstract class ImageFetcher {
          * will not be resized.
          *
          * @see {@link #Params(String, String, NetworkTrafficAnnotationTag, int, int, boolean, int,
-         *     boolean)}.
+         *     boolean, boolean, boolean)}.
          */
         @Deprecated
         public static Params createFromTrustedSource(
@@ -114,14 +119,16 @@ public abstract class ImageFetcher {
                     /* height= */ 0,
                     /* shouldResize= */ false,
                     INVALID_EXPIRATION_INTERVAL,
-                    /* isTrustedSource= */ true);
+                    /* isTrustedSource= */ true,
+                    /* blockLocalRequests= */ false,
+                    /* boundDownloadSize= */ false);
         }
 
         /**
          * Creates image fetcher parameters with image size specified.
          *
          * @see {@link #Params(String, String, NetworkTrafficAnnotationTag, int, int, boolean, int,
-         *     boolean)}.
+         *     boolean, boolean, boolean)}.
          */
         public static Params create(
                 final GURL url,
@@ -148,14 +155,16 @@ public abstract class ImageFetcher {
                     height,
                     /* shouldResize= */ width > 0 && height > 0,
                     INVALID_EXPIRATION_INTERVAL,
-                    /* isTrustedSource= */ false);
+                    /* isTrustedSource= */ false,
+                    /* blockLocalRequests= */ false,
+                    /* boundDownloadSize= */ false);
         }
 
         /**
          * Creates image fetcher parameters with image size specified.
          *
          * @see {@link #Params(String, String, NetworkTrafficAnnotationTag, int, int, boolean, int,
-         *     boolean)}.
+         *     boolean, boolean, boolean)}.
          */
         @Deprecated
         public static Params create(
@@ -173,14 +182,16 @@ public abstract class ImageFetcher {
                     height,
                     shouldResize,
                     INVALID_EXPIRATION_INTERVAL,
-                    /* isTrustedSource= */ false);
+                    /* isTrustedSource= */ false,
+                    /* blockLocalRequests= */ false,
+                    /* boundDownloadSize= */ false);
         }
 
         /**
          * Creates image fetcher parameters with image size specified.
          *
          * @see {@link #Params(String, String, NetworkTrafficAnnotationTag, int, int, boolean, int,
-         *     boolean)}.
+         *     boolean, boolean, boolean)}.
          */
         public static Params createNoResizing(
                 final GURL url,
@@ -196,7 +207,9 @@ public abstract class ImageFetcher {
                     height,
                     /* shouldResize= */ false,
                     INVALID_EXPIRATION_INTERVAL,
-                    /* isTrustedSource= */ false);
+                    /* isTrustedSource= */ false,
+                    /* blockLocalRequests= */ false,
+                    /* boundDownloadSize= */ false);
         }
 
         /**
@@ -204,7 +217,7 @@ public abstract class ImageFetcher {
          * certain period of time.
          *
          * @see {@link #Params(String, String, NetworkTrafficAnnotationTag, int, int, boolean, int,
-         *     boolean)}.
+         *     boolean, boolean, boolean)}.
          */
         public static Params createWithExpirationInterval(
                 final GURL url,
@@ -224,7 +237,44 @@ public abstract class ImageFetcher {
                     height,
                     shouldResize,
                     expirationIntervalMinutes,
-                    /* isTrustedSource= */ false);
+                    /* isTrustedSource= */ false,
+                    /* blockLocalRequests= */ false,
+                    /* boundDownloadSize= */ false);
+        }
+
+        /**
+         * Returns a copy of these parameters that refuses private network and loopback addresses.
+         */
+        public Params withLocalRequestsBlocked() {
+            return new Params(
+                    url,
+                    clientName,
+                    trafficAnnotation,
+                    width,
+                    height,
+                    shouldResize,
+                    expirationIntervalMinutes,
+                    isTrustedSource,
+                    /* blockLocalRequests= */ true,
+                    boundDownloadSize);
+        }
+
+        /**
+         * Returns a copy of these parameters that bounds the download size to the native bounded
+         * download limit.
+         */
+        public Params withBoundedDownloadSize() {
+            return new Params(
+                    url,
+                    clientName,
+                    trafficAnnotation,
+                    width,
+                    height,
+                    shouldResize,
+                    expirationIntervalMinutes,
+                    isTrustedSource,
+                    blockLocalRequests,
+                    /* boundDownloadSize= */ true);
         }
 
         /**
@@ -243,6 +293,8 @@ public abstract class ImageFetcher {
          * @param expirationIntervalMinutes Specified in rare cases. The length of time in minutes
          *     to keep the cache file on disk. Any value <= 0 will be ignored.
          * @param isTrustedSource Whether the image is being loaded from a trusted source.
+         * @param blockLocalRequests Whether the network fetch refuses private and loopback IPs.
+         * @param boundDownloadSize Whether the download is capped to the native bounded size limit.
          */
         private Params(
                 String url,
@@ -252,7 +304,9 @@ public abstract class ImageFetcher {
                 int height,
                 boolean shouldResize,
                 int expirationIntervalMinutes,
-                boolean isTrustedSource) {
+                boolean isTrustedSource,
+                boolean blockLocalRequests,
+                boolean boundDownloadSize) {
             assert expirationIntervalMinutes >= INVALID_EXPIRATION_INTERVAL
                     : "Expiration interval should be non negative.";
 
@@ -264,6 +318,8 @@ public abstract class ImageFetcher {
             this.shouldResize = shouldResize;
             this.expirationIntervalMinutes = expirationIntervalMinutes;
             this.isTrustedSource = isTrustedSource;
+            this.blockLocalRequests = blockLocalRequests;
+            this.boundDownloadSize = boundDownloadSize;
         }
 
         /** Returns -1 for the legacy native annotation; annotation hashes are nonnegative. */
@@ -284,7 +340,9 @@ public abstract class ImageFetcher {
                     && height == otherParams.height
                     && shouldResize == otherParams.shouldResize
                     && expirationIntervalMinutes == otherParams.expirationIntervalMinutes
-                    && isTrustedSource == otherParams.isTrustedSource;
+                    && isTrustedSource == otherParams.isTrustedSource
+                    && blockLocalRequests == otherParams.blockLocalRequests
+                    && boundDownloadSize == otherParams.boundDownloadSize;
         }
 
         @Override
@@ -297,6 +355,8 @@ public abstract class ImageFetcher {
             result = 2 * result + (shouldResize ? 1 : 0);
             result = 31 * result + expirationIntervalMinutes;
             result = 2 * result + (isTrustedSource ? 1 : 0);
+            result = 2 * result + (blockLocalRequests ? 1 : 0);
+            result = 2 * result + (boundDownloadSize ? 1 : 0);
             return result;
         }
 
@@ -339,6 +399,12 @@ public abstract class ImageFetcher {
 
         /** Whether the image is being loaded from a trusted source. */
         public final boolean isTrustedSource;
+
+        /** Whether the network fetch refuses private network and loopback addresses. */
+        public final boolean blockLocalRequests;
+
+        /** Whether the download is capped to the native bounded size limit. */
+        public final boolean boundDownloadSize;
     }
 
     /** Base class that can be used for testing. */
@@ -396,6 +462,50 @@ public abstract class ImageFetcher {
     }
 
     /**
+     * Configures {@code decoder} to decode as a software bitmap and, when valid target dimensions
+     * are provided and both source dimensions differ from the target, scale and center-crop to
+     * {@code targetWidth} x {@code targetHeight}.
+     *
+     * @param decoder The {@link ImageDecoder} to configure.
+     * @param info Metadata about the encoded image being decoded.
+     * @param targetWidth The desired width in pixels, or {@code <= 0} to skip resizing.
+     * @param targetHeight The desired height in pixels, or {@code <= 0} to skip resizing.
+     */
+    static void configureDecoderForResize(
+            ImageDecoder decoder, ImageDecoder.ImageInfo info, int targetWidth, int targetHeight) {
+        // Force software-backed bitmaps; hardware bitmaps fail on software Canvas draws and pixel
+        // reads.
+        decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+        // Skip resizing if either target dimension is non-positive, for parity with resizeImage.
+        if (targetWidth <= 0 || targetHeight <= 0) return;
+        Size size = info.getSize();
+        int width = size.getWidth();
+        int height = size.getHeight();
+        if (width <= 0 || height <= 0) return;
+        // Skip scaling and cropping when either source dimension already matches, for parity with
+        // resizeImage.
+        if (width == targetWidth || height == targetHeight) return;
+        double scale = Math.max((double) targetWidth / width, (double) targetHeight / height);
+        long scaledWidth = Math.max((long) targetWidth, Math.round(scale * width));
+        long scaledHeight = Math.max((long) targetHeight, Math.round(scale * height));
+        // Skip scaling if the uncropped target would overflow int or exceed Android's 2 GiB
+        // allocation cap (8 bytes/pixel conservatively covers ARGB_8888 and RGBA_F16).
+        if (scaledWidth > Integer.MAX_VALUE
+                || scaledHeight > Integer.MAX_VALUE
+                || scaledWidth > Integer.MAX_VALUE / 8L / scaledHeight) {
+            return;
+        }
+        int targetScaledWidth = (int) scaledWidth;
+        int targetScaledHeight = (int) scaledHeight;
+        decoder.setTargetSize(targetScaledWidth, targetScaledHeight);
+        if (targetScaledWidth != targetWidth || targetScaledHeight != targetHeight) {
+            int left = (targetScaledWidth - targetWidth) / 2;
+            int top = (targetScaledHeight - targetHeight) / 2;
+            decoder.setCrop(new Rect(left, top, left + targetWidth, top + targetHeight));
+        }
+    }
+
+    /**
      * Report an event metric.
      *
      * @param clientName Name of the cached image fetcher client to report UMA metrics for.
@@ -409,9 +519,9 @@ public abstract class ImageFetcher {
      * Fetch the gif for the given url.
      *
      * @param params The parameters to specify image fetching details. If using CachedImageFetcher
-     *         to fetch images and gifs, use separate {@link Params#clientName} for them.
+     *     to fetch images and gifs, use separate {@link Params#clientName} for them.
      * @param callback The function which will be called when the image is ready; will be called
-     *         with null result if fetching fails.
+     *     with null result if fetching fails.
      */
     public abstract void fetchGif(
             ImageFetcher.Params params, Callback<ImageDataFetchResult> callback);

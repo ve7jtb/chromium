@@ -136,6 +136,7 @@
 #include "third_party/blink/renderer/core/layout/table/layout_table_section.h"
 #include "third_party/blink/renderer/core/layout/unpositioned_float.h"
 #include "third_party/blink/renderer/core/overscroll/overscroll_area_tracker.h"
+#include "third_party/blink/renderer/core/overscroll/overscroll_utils.h"
 #include "third_party/blink/renderer/core/page/autoscroll_controller.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/paint/clip_path_clipper.h"
@@ -146,6 +147,7 @@
 #include "third_party/blink/renderer/core/paint/paint_property_tree_builder.h"
 #include "third_party/blink/renderer/core/paint/timing/paint_timing_detector.h"
 #include "third_party/blink/renderer/core/scroll/scroll_into_view_util.h"
+#include "third_party/blink/renderer/core/style/animated_color.h"
 #include "third_party/blink/renderer/core/style/computed_style_base_constants.h"
 #include "third_party/blink/renderer/core/style/computed_style_constants.h"
 #include "third_party/blink/renderer/core/style/content_data.h"
@@ -414,7 +416,12 @@ struct SameSizeAsLayoutObject : public GarbageCollected<SameSizeAsLayoutObject>,
   Member<void*> members[6];
 };
 
+// TODO(layout-dev): Re-enable when we find a way of matching the structure size
+// across all platforms. This got disabled in crrev.com/c/8887050 (check
+// individual patch sets to see what *didn't* work).
+#if 0
 ASSERT_SIZE(LayoutObject, SameSizeAsLayoutObject);
+#endif
 
 LayoutObject* LayoutObject::CreateObject(Element* element,
                                          const ComputedStyle& style) {
@@ -1708,7 +1715,10 @@ void LayoutObject::MarkContainerChainForLayout(bool schedule_relayout) {
     }
 
     if (simplified_normal_flow_layout) {
-      if (object->NeedsSimplifiedLayout()) {
+      // Full child layout subsumes simplified layout; stopping here also avoids
+      // walking past subtree layout roots already marked with
+      // ChildNeedsFullLayout() during PerformLayout().
+      if (object->NeedsSimplifiedLayout() || object->ChildNeedsFullLayout()) {
         return;
       }
       object->SetNeedsSimplifiedLayout(true);
@@ -2603,7 +2613,7 @@ String LayoutObject::DecoratedName() const {
 
   // If we don't have a style yet our "attributes" are meaningless.
   if (!style_) {
-    return name.ToString();
+    return name.ReleaseString();
   }
 
   Vector<const char*> attributes;
@@ -2655,7 +2665,7 @@ String LayoutObject::DecoratedName() const {
     name.Append(")");
   }
 
-  return name.ToString();
+  return name.ReleaseString();
 }
 
 String LayoutObject::ToString() const {
@@ -2666,7 +2676,7 @@ String LayoutObject::ToString() const {
     builder.Append(' ');
     builder.Append(node->ToString());
   }
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 String LayoutObject::DebugName() const {
@@ -2678,7 +2688,7 @@ String LayoutObject::DebugName() const {
     name.Append(' ');
     name.Append(node->DebugName());
   }
-  return name.ToString();
+  return name.ReleaseString();
 }
 
 DOMNodeId LayoutObject::OwnerNodeId(bool is_internal_content) const {
@@ -3751,8 +3761,10 @@ void LayoutObject::StyleDidChange(
 
   if (diff.NeedsNormalPaintInvalidation() && old_style &&
       !InvisibleBeforeAndAfterStyleChange(*this, old_style, new_style)) {
-    if (ResolveColor(*old_style, GetCSSPropertyBackgroundColor()) !=
-            ResolveColor(new_style, GetCSSPropertyBackgroundColor()) ||
+    if (old_style->VisitedDependentAnimatedColor(
+            GetCSSPropertyBackgroundColor()) !=
+            new_style.VisitedDependentAnimatedColor(
+                GetCSSPropertyBackgroundColor()) ||
         old_style->BackgroundLayers() != new_style.BackgroundLayers()) {
       SetBackgroundNeedsFullPaintInvalidation();
     }
@@ -4505,31 +4517,21 @@ PhysicalOffset LayoutObject::OffsetFromOverscrollContainer(
     return PhysicalOffset();
   }
 
-  OverscrollAreaTracker* tracker =
-      To<Element>(container->GetNode())->GetOverscrollAreaTracker();
-  if (!tracker) {
-    return PhysicalOffset();
-  }
-  const VectorOf<Element>& overscroll_areas = tracker->DOMSortedElements();
   // If we have a non-overlay overscroll area, the content is shifted by the
   // scroll of all overscroll areas, and each individual overscroll area is
   // shifted by each one before it.
-  wtf_size_t affecting_overscroll_areas =
+  const Element* stop_before =
       IsOverscrollAreaParent()
-          ? overscroll_areas.Find(
-                &To<PseudoElement>(GetNode())->UltimateOriginatingElement())
-          : overscroll_areas.size();
-  CHECK_LE(affecting_overscroll_areas, overscroll_areas.size());
+          ? &To<PseudoElement>(GetNode())->UltimateOriginatingElement()
+          : nullptr;
 
   PhysicalOffset offset;
-  for (wtf_size_t i = 0; i < affecting_overscroll_areas; ++i) {
-    auto* area_parent =
-        overscroll_areas[i]->GetPseudoElement(kPseudoIdOverscrollAreaParent);
-    if (auto* area_parent_object =
-            area_parent ? area_parent->GetLayoutObject() : nullptr) {
-      offset += OffsetFromScrollableContainer(area_parent_object, mode);
-    }
-  }
+  OverscrollUtils::ForEachPushAreaParent(
+      *To<Element>(container->GetNode()),
+      [&](const LayoutBox& area_parent_box) {
+        offset += OffsetFromScrollableContainer(&area_parent_box, mode);
+      },
+      stop_before);
   return offset;
 }
 
@@ -4761,17 +4763,23 @@ void LayoutObject::SetNeedsPaintPropertyUpdate() {
                       kPseudoIdOverscrollAreaParent)) {
             if (auto* object = overscroll_area_parent->GetLayoutObject()) {
               object->needs_paint_property_update_ = true;
-              object->SetDescendantNeedsPaintPropertyUpdate();
+              if (LayoutObject* parent = object->Parent()) {
+                parent->SetDescendantNeedsPaintPropertyUpdate();
+              }
             }
           }
         }
 
         container->needs_paint_property_update_ = true;
-        // Note that we mark descendants needing property update starting from
-        // container, as opposed to container's parent, since we invalidated the
-        // direct children of the container
-        // (::-internal-overscroll-area-parent).
-        container->SetDescendantNeedsPaintPropertyUpdate();
+        // Mark container's descendants needing property update (for its
+        // ::-internal-overscroll-area-parent children), and start ancestor
+        // propagation at container's parent so it isn't stopped if container
+        // already preserved descendant_needs_paint_property_update_ across a
+        // display lock.
+        container->descendant_needs_paint_property_update_ = true;
+        if (LayoutObject* parent = container->Parent()) {
+          parent->SetDescendantNeedsPaintPropertyUpdate();
+        }
 
         // The ::-internal-overscroll-area-parent objects of the primary <body>
         // element may reparent the LayoutView's nodes instead (or may have just
@@ -5681,7 +5689,9 @@ void LayoutObject::ClearPaintInvalidationFlags() {
   subtree_should_do_full_paint_invalidation_ = false;
   may_need_paint_invalidation_animated_background_image_ = false;
   should_check_layout_for_paint_invalidation_ = false;
-  descendant_should_check_layout_for_paint_invalidation_ = false;
+  if (!ChildPrePaintBlockedByDisplayLock()) {
+    descendant_should_check_layout_for_paint_invalidation_ = false;
+  }
   should_invalidate_selection_ = false;
 }
 

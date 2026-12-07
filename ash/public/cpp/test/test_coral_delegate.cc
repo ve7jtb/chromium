@@ -4,6 +4,15 @@
 
 #include "ash/public/cpp/test/test_coral_delegate.h"
 
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "ash/public/cpp/scanner/scanner_delegate.h"
+#include "base/functional/callback.h"
+#include "base/i18n/language_tag.h"
+#include "chromeos/ash/services/coral/public/mojom/coral_service.mojom.h"
+
 namespace ash {
 
 TestCoralDelegate::TestCoralDelegate() = default;
@@ -28,8 +37,8 @@ bool TestCoralDelegate::GetGenAILocationAvailability() {
   return true;
 }
 
-std::string TestCoralDelegate::GetSystemLanguage() {
-  return "en";
+base::i18n::LanguageTag TestCoralDelegate::GetSystemLanguage() {
+  return base::i18n::GetKnownLanguageTag("en");
 }
 
 }  // namespace ash

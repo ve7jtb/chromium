@@ -17,6 +17,7 @@
 #import "components/enterprise/client_certificates/core/mock_private_key.h"
 #import "components/enterprise/client_certificates/ios/certificate_provisioning_service_ios.h"
 #import "components/enterprise/client_certificates/ios/client_identity_ios.h"
+#import "components/enterprise/client_certificates/ios/mock_certificate_provisioning_service_ios.h"
 #import "ios/chrome/browser/content_settings/model/host_content_settings_map_factory.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "net/cert/x509_certificate.h"
@@ -36,28 +37,6 @@ namespace {
 
 const char kRequestingUrl[] = "https://www.example.com";
 
-class MockCertificateProvisioningServiceIOS
-    : public CertificateProvisioningServiceIOS {
- public:
-  MockCertificateProvisioningServiceIOS() = default;
-  ~MockCertificateProvisioningServiceIOS() override = default;
-
-  MOCK_METHOD(void,
-              GetManagedIdentity,
-              (GetManagedIdentityCallback),
-              (override));
-  MOCK_METHOD(void,
-              DeleteManagedIdentities,
-              (base::OnceCallback<void(bool)>),
-              (override));
-  MOCK_METHOD(Status, GetCurrentStatus, (), (const, override));
-  MOCK_METHOD(void,
-              GetManagedIdentityIOS,
-              (GetManagedIdentityIOSCallback),
-              (override));
-  MOCK_METHOD(std::string, GetLoggingContext, (), (const, override));
-};
-
 }  // namespace
 
 class ClientCertificatesServiceIOSImplTest : public PlatformTest {
@@ -70,7 +49,8 @@ class ClientCertificatesServiceIOSImplTest : public PlatformTest {
     browser_provisioning_service_ =
         std::make_unique<StrictMock<MockCertificateProvisioningServiceIOS>>();
     service_ = ClientCertificatesServiceIOS::Create(
-        profile_.get(), profile_provisioning_service_.get(),
+        ios::HostContentSettingsMapFactory::GetForProfile(profile_.get()),
+        profile_provisioning_service_.get(),
         browser_provisioning_service_.get());
 
     client_1_ =

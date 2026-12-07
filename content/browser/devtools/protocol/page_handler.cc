@@ -111,28 +111,28 @@ using BitmapEncoder =
 
 std::optional<std::vector<uint8_t>> EncodeBitmapAsPngSlow(
     const SkBitmap& bitmap) {
-  TRACE_EVENT0("devtools", "EncodeBitmapAsPngSlow");
+  TRACE_EVENT("devtools", "EncodeBitmapAsPngSlow");
   return gfx::PNGCodec::EncodeBGRASkBitmap(bitmap,
                                            /*discard_transparency=*/false);
 }
 
 std::optional<std::vector<uint8_t>> EncodeBitmapAsPngFast(
     const SkBitmap& bitmap) {
-  TRACE_EVENT0("devtools", "EncodeBitmapAsPngFast");
+  TRACE_EVENT("devtools", "EncodeBitmapAsPngFast");
   return gfx::PNGCodec::FastEncodeBGRASkBitmap(bitmap,
                                                /*discard_transparency=*/false);
 }
 
 std::optional<std::vector<uint8_t>> EncodeBitmapAsJpeg(int quality,
                                                        const SkBitmap& bitmap) {
-  TRACE_EVENT0("devtools", "EncodeBitmapAsJpeg");
+  TRACE_EVENT("devtools", "EncodeBitmapAsJpeg");
   return gfx::JPEGCodec::Encode(bitmap, quality);
 }
 
 std::optional<std::vector<uint8_t>> EncodeBitmapAsWebp(int quality,
                                                        int method,
                                                        const SkBitmap& bitmap) {
-  TRACE_EVENT0("devtools", "EncodeBitmapAsWebp");
+  TRACE_EVENT("devtools", "EncodeBitmapAsWebp");
   return gfx::WebpCodec::Encode(bitmap, quality, method);
 }
 
@@ -427,18 +427,18 @@ void GotManifest(std::optional<std::string> manifest_id,
           base::UTF16ToUTF8(input_share_target.params.title.value()));
     }
     if (input_share_target.params.text) {
-      share_target.SetTitle(
+      share_target.SetText(
           base::UTF16ToUTF8(input_share_target.params.text.value()));
     }
     if (input_share_target.params.url) {
-      share_target.SetTitle(
+      share_target.SetUrl(
           base::UTF16ToUTF8(input_share_target.params.url.value()));
     }
     manifest.SetShareTarget(
         share_target
             .SetAction(input_share_target.action.possibly_invalid_spec())
             .SetMethod(base::ToString(input_share_target.method))
-            .SetEnctype(base::ToString(input_share_target.action))
+            .SetEnctype(base::ToString(input_share_target.enctype))
             .Build());
   }
   if (!input_manifest->related_applications().empty()) {
@@ -703,7 +703,7 @@ void PageHandler::DidCloseJavaScriptDialog(
 
 Response PageHandler::Enable(
     std::optional<bool> enable_file_chooser_opened_event) {
-  if (!enabled_ && !host_->GetParentOrOuterDocument() &&
+  if (!enabled_ && host_ && !host_->GetParentOrOuterDocument() &&
       host_->frame_tree_node() &&
       host_->frame_tree_node()->navigation_request()) {
     // If the Page domain was not enabled, the page is the top level frame, and
@@ -1156,6 +1156,18 @@ void PageHandler::Navigate(const std::string& url,
     return;
   }
 
+  // Frames of inactive pages, for example pages in the back-forward cache,
+  // are not part of any frame tree that a navigation controller can navigate.
+  // Prerendered pages have their own navigation controller.
+  RenderFrameHostImpl* target_frame_host =
+      frame_tree_node->current_frame_host();
+  if (!target_frame_host->IsActive() &&
+      target_frame_host->GetLifecycleState() !=
+          RenderFrameHost::LifecycleState::kPrerendering) {
+    callback->sendFailure(Response::ServerError(kErrorInactivePage));
+    return;
+  }
+
   network::mojom::ReferrerPolicy policy =
       network::mojom::ReferrerPolicy::kDefault;
   if (referrer_policy.has_value()) {
@@ -1165,6 +1177,16 @@ void PageHandler::Navigate(const std::string& url,
       return;
     }
     policy = parsed_policy.value();
+  }
+
+  // Main frames must commit with a main frame transition, otherwise the
+  // renderer and the browser reject the commit. Subframe navigations get their
+  // transition type from the renderer, so the requested type is irrelevant.
+  if (frame_tree_node->IsMainFrame() && !frame_tree_node->IsFencedFrameRoot() &&
+      !ui::PageTransitionIsMainFrame(type)) {
+    callback->sendFailure(Response::InvalidParams(
+        "Subframe transitionType cannot be used for a main frame"));
+    return;
   }
 
   NavigationController::LoadURLParams params(gurl);

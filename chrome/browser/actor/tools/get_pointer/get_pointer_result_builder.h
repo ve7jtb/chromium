@@ -5,31 +5,17 @@
 #ifndef CHROME_BROWSER_ACTOR_TOOLS_GET_POINTER_GET_POINTER_RESULT_BUILDER_H_
 #define CHROME_BROWSER_ACTOR_TOOLS_GET_POINTER_GET_POINTER_RESULT_BUILDER_H_
 
+#include <optional>
+#include <vector>
+
 #include "base/containers/span.h"
+#include "chrome/browser/actor/tools/get_pointer/get_pointer_tool_request.h"
+#include "chrome/browser/actor/tools/get_pointer/pointer_snapshot.h"
 #include "chrome/browser/actor/tools/tool_result.h"
-#include "ui/gfx/geometry/point_f.h"
 
 namespace actor {
 
 struct PointerContext;
-
-// A place the user pointed at.
-struct PointerLocation {
-  // Where it is, in the DIP space of the viewport.
-  gfx::PointF point;
-  // Whether the user pressed there.
-  bool is_press = false;
-  // Whether the pointer rested there. If not, it was only passing.
-  bool is_dwell = false;
-};
-
-// What BuildGetPointerResult() reports.
-struct GetPointerResultOptions {
-  // Whether the element at a point is reported with its identity.
-  bool include_node_identity = false;
-  // Whether the user's selection is reported if they are not pointing.
-  bool use_selection = false;
-};
 
 // Builds the result of a get_pointer call from `context`, what was captured of
 // the page: an image of the page around where the user pointed, with a
@@ -48,10 +34,13 @@ struct GetPointerResultOptions {
 //     // pointer rested there) or "moving" (it was only passing). "node" is
 //     // the element there as DescribeNodeAtPoint() describes it, and is
 //     // absent if there is none. It has the element's identity, which is the
-//     // pair of its DOM node id and document id ("dom_node_id" and
-//     // "document_id"), only if `options.include_node_identity`.
+//     // pair of its DOM node id and document id. The server replaces the pair
+//     // with the node id that the model knows the element by, or removes it
+//     // if there is none.
 //     "points": [{"index": 1, "x": 412, "y": 233, "kind": "dwell",
-//                 "node": {"type": "image", "label": "...", "bounds": {...}}}],
+//                 "node": {"dom_node_id": 57, "document_id": "...",
+//                          "type": "image", "label": "...",
+//                          "bounds": {...}}}],
 //     // The part of the viewport that the image shows.
 //     "crop_region": {"x": 162, "y": 83, "width": 500, "height": 300},
 //     "viewport": {"width": 1280, "height": 720}
@@ -83,6 +72,26 @@ struct GetPointerResultOptions {
 ToolResult BuildGetPointerResult(const PointerContext& context,
                                  base::span<const PointerLocation> locations,
                                  const GetPointerResultOptions& options);
+
+// Builds one `PointerSnapshot` per target in `targets` from `context`, decoding
+// and redacting cross-origin frames once for the whole batch. The targets are
+// separate requests that share one capture, so each gets its own result, at
+// its index in the returned vector. A target outside the viewport gets
+// nullopt, which does not fail the others. If the screenshot is unreadable,
+// all get nullopt. Safe to run on a worker thread.
+std::vector<std::optional<PointerSnapshot>> BuildPointerSnapshots(
+    const PointerContext& context,
+    std::vector<PointerSnapshotTarget> targets);
+
+// Builds a `GetPointerToolResult` from pre-captured word `snapshots`, in spoken
+// order. Each point has "index", "word", "x", "y", "kind": "word", and
+// optional "node", as in BuildGetPointerResult(). With a single snapshot, its
+// crop JPEG and "crop_region" are returned directly. With multiple snapshots,
+// they are stacked vertically into one JPEG with numbered word headers
+// ("1. this", "2. that") and "crop_region" is omitted. Safe to run on a worker
+// thread.
+ToolResult BuildGetPointerResultFromSnapshots(
+    base::span<const PointerSnapshot> snapshots);
 
 }  // namespace actor
 

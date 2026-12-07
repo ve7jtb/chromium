@@ -31,7 +31,6 @@
 #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
-#include "chrome/browser/ui/views/tabs/groups/tab_group_accessibility.h"
 #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
@@ -391,15 +390,17 @@ void TabGroupView::OnDataChanged() {
   }
   group_header_->OnDataChanged(tab_group_data);
 
+  const bool is_dragging =
+      collection_node_->GetController()->IsViewDragging(*this);
   std::optional<base::AutoReset<bool>> allow_animation;
-  if (has_collapse_state_changed && !was_focused_) {
+  if (has_collapse_state_changed && !was_focused_ && !is_dragging) {
     allow_animation.emplace(
         collection_node_->GetController()->ScopedAnimateLayout());
   }
 
   // If the tab group is not collapsed (or if we are not animating the collapse)
   // update child visibility immediately.
-  if (!tab_group_visual_data_.is_collapsed() ||
+  if (!tab_group_visual_data_.is_collapsed() || is_dragging ||
       !collection_node_->GetController()->ShouldAnimateLayout()) {
     UpdateChildVisibilityForCollapseState(
         tab_group_visual_data_.is_collapsed());

@@ -12,6 +12,8 @@ class Profile;
 
 namespace ttc {
 
+class SessionJournal;
+
 class SessionViewDelegate {
  public:
   virtual ~SessionViewDelegate() = default;
@@ -50,6 +52,13 @@ class SessionViewDelegate {
   // Prompts the user to save a snapshot of the session's in-memory debug trace
   // to disk. Only used for developer debugging.
   virtual void SaveDebugTrace() = 0;
+
+  // Resolves the pending HOTL confirmation asynchronously. Does nothing if no
+  // confirmation is pending.
+  virtual void AnswerHotlConfirmationAsync(bool approved) = 0;
+
+  // Returns the session journal.
+  virtual SessionJournal& GetJournal() = 0;
 };
 
 }  // namespace ttc

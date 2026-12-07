@@ -6,19 +6,16 @@
 
 #include "base/check.h"
 #include "base/check_is_test.h"
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/profiles/profile_colors_util.h"
-#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/view_ids.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button_state_manager.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
@@ -134,15 +131,9 @@ void AvatarToolbarButton::UpdateIcon() {
       theme->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone &&
       icon_type == AvatarIconType::kPlaceholder) {
     forced_colors_normal_icon_ = icon;
-    const SkColor hovered_color =
-        color_provider->GetColor(ui::kColorIconHovered);
     forced_colors_hovered_icon_ =
-        ui::ImageModel::FromImage(profiles::GetSizedAvatarIcon(
-            profiles::GetPlaceholderAvatarIconWithColors(
-                hovered_color, hovered_color, icon_size,
-                profiles::PlaceholderAvatarIconParams{.has_padding = false,
-                                                      .has_background = false}),
-            icon_size, icon_size, profiles::SHAPE_CIRCLE));
+        state_provider->GetForcedColorsHoveredPlaceholderIcon(icon_size,
+                                                              *color_provider);
     SetImageModel(ButtonState::STATE_HOVERED, forced_colors_hovered_icon_);
     SetImageModel(ButtonState::STATE_PRESSED, forced_colors_hovered_icon_);
 
@@ -415,6 +406,10 @@ bool AvatarToolbarButton::HasExplicitButtonState() const {
   return state_manager_.HasExplicitButtonState();
 }
 
+bool AvatarToolbarButton::HasActivePromo() const {
+  return state_manager_.HasActivePromo();
+}
+
 bool AvatarToolbarButton::IsReadyForIPH() const {
   return true;
 }
@@ -492,9 +487,6 @@ SkColor AvatarToolbarButton::GetForegroundColor(ButtonState state) const {
 bool AvatarToolbarButton::IsLabelPresentAndVisible() const {
   if (!label() || !label()->GetVisible() || label()->GetText().empty()) {
     return false;
-  }
-  if (!base::FeatureList::IsEnabled(features::kToolbarProfileChipResizing)) {
-    return true;
   }
   // If the chip is narrow enough that text doesn't fit, return false. The left
   // padding is wider than the right padding so the label will disappear when

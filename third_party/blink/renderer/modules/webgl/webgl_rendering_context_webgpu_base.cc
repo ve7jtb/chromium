@@ -18,15 +18,18 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_htmlcanvaselement_offscreencanvas.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_webgl_copy_element_image_config.h"
 #include "third_party/blink/renderer/bindings/modules/v8/webgl_any.h"
+#include "third_party/blink/renderer/core/event_type_names.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.h"
 #include "third_party/blink/renderer/core/probe/core_probes.h"
+#include "third_party/blink/renderer/core/typed_arrays/dom_typed_array.h"
 #include "third_party/blink/renderer/modules/webgl/webgl_active_info.h"
 #include "third_party/blink/renderer/modules/webgl/webgl_buffer.h"
 #include "third_party/blink/renderer/modules/webgl/webgl_context_attribute_helpers.h"
+#include "third_party/blink/renderer/modules/webgl/webgl_context_event.h"
 #include "third_party/blink/renderer/modules/webgl/webgl_debug_renderer_info.h"
 #include "third_party/blink/renderer/modules/webgl/webgl_framebuffer.h"
 #include "third_party/blink/renderer/modules/webgl/webgl_object.h"
@@ -122,6 +125,39 @@ const DawnProcTable* GetDawnProcs() {
 }
 
 #define EGLFN(driver, func) (driver.driver_egl.fn.func##Fn)
+
+// ANGLE validates whether a capability is valid for the current WebGL version
+// and enabled extensions. We still use an allowlist here because Blink enables
+// additional extensions internally and we don't want their capabilities (or
+// non-WebGL state such as DEBUG_OUTPUT) to be accessible from JS.
+bool IsWebGLCapability(GLenum cap) {
+  switch (cap) {
+    case GL_BLEND:
+    case GL_CULL_FACE:
+    case GL_DEPTH_TEST:
+    case GL_DITHER:
+    case GL_POLYGON_OFFSET_FILL:
+    case GL_SAMPLE_ALPHA_TO_COVERAGE:
+    case GL_SAMPLE_COVERAGE:
+    case GL_SCISSOR_TEST:
+    case GL_STENCIL_TEST:
+    case GL_RASTERIZER_DISCARD:
+    case GL_DEPTH_CLAMP_EXT:            // EXT_depth_clamp
+    case GL_POLYGON_OFFSET_LINE_ANGLE:  // WEBGL_polygon_mode
+    case GL_CLIP_DISTANCE0_ANGLE:       // WEBGL_clip_cull_distance
+    case GL_CLIP_DISTANCE1_ANGLE:
+    case GL_CLIP_DISTANCE2_ANGLE:
+    case GL_CLIP_DISTANCE3_ANGLE:
+    case GL_CLIP_DISTANCE4_ANGLE:
+    case GL_CLIP_DISTANCE5_ANGLE:
+    case GL_CLIP_DISTANCE6_ANGLE:
+    case GL_CLIP_DISTANCE7_ANGLE:
+      return true;
+
+    default:
+      return false;
+  }
+}
 
 const WebGLWebGPUDriver& GetDriverHelper(const WebGLWebGPUDriver& driver) {
   return driver;
@@ -329,6 +365,18 @@ std::string_view GetErrorString(GLenum error) {
     default:
       return "UNKNOWN";
   }
+}
+
+template <typename ArrayType, typename T, size_t N>
+ScriptValue ToUniformScriptValue(ScriptState* script_state,
+                                 const std::array<T, N>& values,
+                                 GLsizei length) {
+  if (length == 1) {
+    return WebGLAny(script_state, values[0]);
+  }
+  return WebGLAny(
+      script_state,
+      ArrayType::Create(base::span(values).first(static_cast<size_t>(length))));
 }
 
 // A partial implementation of GLES2Interface with only the calls used by WebGL
@@ -612,7 +660,9 @@ bool WebGLRenderingContextWebGPUBase::Initialize(
   proxy_instance_ = std::make_unique<ProxyDawnInstanceForANGLE>(
       instance_, dawn_control_client_);
 
-  InitializeContext();
+  if (!InitializeContext(error_msg)) {
+    return false;
+  }
 
   // We are required to present to the compositor on context creation.
   EnsureDefaultFramebuffer();
@@ -1144,6 +1194,10 @@ void WebGLRenderingContextWebGPUBase::detachShader(WebGLProgram* program,
 }
 
 void WebGLRenderingContextWebGPUBase::disable(GLenum cap) {
+  if (!IsWebGLCapability(cap)) {
+    InsertGLError(GL_INVALID_ENUM, "disable", "invalid capability");
+    return;
+  }
   GLFN(driver_, glDisable)(cap);
 }
 
@@ -1173,6 +1227,10 @@ void WebGLRenderingContextWebGPUBase::drawElements(GLenum mode,
 }
 
 void WebGLRenderingContextWebGPUBase::enable(GLenum cap) {
+  if (!IsWebGLCapability(cap)) {
+    InsertGLError(GL_INVALID_ENUM, "enable", "invalid capability");
+    return;
+  }
   GLFN(driver_, glEnable)(cap);
 }
 
@@ -1917,19 +1975,222 @@ WebGLRenderingContextWebGPUBase::getSupportedExtensions() {
   return {};
 }
 
-ScriptValue WebGLRenderingContextWebGPUBase::getTexParameter(ScriptState*,
-                                                             GLenum target,
-                                                             GLenum pname) {
-  NOTIMPLEMENTED();
-  return {};
+ScriptValue WebGLRenderingContextWebGPUBase::getTexParameter(
+    ScriptState* script_state,
+    GLenum target,
+    GLenum pname) {
+  if (IsLost()) {
+    return ScriptValue::CreateNull(script_state->GetIsolate());
+  }
+
+  // ANGLE validates target, texture binding, and pname for the current WebGL
+  // version and enabled extensions.
+  switch (pname) {
+    case GL_TEXTURE_MAG_FILTER:
+    case GL_TEXTURE_MIN_FILTER:
+    case GL_TEXTURE_WRAP_S:
+    case GL_TEXTURE_WRAP_T:
+    case GL_TEXTURE_WRAP_R:
+    case GL_TEXTURE_COMPARE_FUNC:
+    case GL_TEXTURE_COMPARE_MODE:
+    case GL_TEXTURE_IMMUTABLE_LEVELS:
+    case GL_DEPTH_STENCIL_TEXTURE_MODE: {
+      GLint value = 0;
+      RETURN_IF_GL_ERROR(GLFN(driver_, glGetTexParameterivRobustANGLE)(
+                             target, pname, 1, nullptr, &value),
+                         ScriptValue::CreateNull(script_state->GetIsolate()));
+      return WebGLAny(script_state, static_cast<GLenum>(value));
+    }
+    case GL_TEXTURE_BASE_LEVEL:
+    case GL_TEXTURE_MAX_LEVEL: {
+      GLint value = 0;
+      RETURN_IF_GL_ERROR(GLFN(driver_, glGetTexParameterivRobustANGLE)(
+                             target, pname, 1, nullptr, &value),
+                         ScriptValue::CreateNull(script_state->GetIsolate()));
+      return WebGLAny(script_state, value);
+    }
+    case GL_TEXTURE_IMMUTABLE_FORMAT: {
+      GLint value = 0;
+      RETURN_IF_GL_ERROR(GLFN(driver_, glGetTexParameterivRobustANGLE)(
+                             target, pname, 1, nullptr, &value),
+                         ScriptValue::CreateNull(script_state->GetIsolate()));
+      return WebGLAny(script_state, static_cast<bool>(value));
+    }
+    case GL_TEXTURE_MIN_LOD:
+    case GL_TEXTURE_MAX_LOD:
+    case GL_TEXTURE_MAX_ANISOTROPY_EXT: {
+      GLfloat value = 0.f;
+      RETURN_IF_GL_ERROR(GLFN(driver_, glGetTexParameterfvRobustANGLE)(
+                             target, pname, 1, nullptr, &value),
+                         ScriptValue::CreateNull(script_state->GetIsolate()));
+      return WebGLAny(script_state, value);
+    }
+    default:
+      InsertGLError(GL_INVALID_ENUM, "getTexParameter",
+                    "invalid parameter name");
+      return ScriptValue::CreateNull(script_state->GetIsolate());
+  }
 }
 
 ScriptValue WebGLRenderingContextWebGPUBase::getUniform(
-    ScriptState*,
-    WebGLProgram*,
-    const WebGLUniformLocation*) {
-  NOTIMPLEMENTED();
-  return {};
+    ScriptState* script_state,
+    WebGLProgram* program,
+    const WebGLUniformLocation* uniform_location) {
+  if (IsLost()) {
+    return ScriptValue::CreateNull(script_state->GetIsolate());
+  }
+  if (!ValidateProgramOrShader("getUniform", program)) {
+    return ScriptValue::CreateNull(script_state->GetIsolate());
+  }
+  // Program() is null if the program was relinked since the location was
+  // queried.
+  if (uniform_location->Program() != program) {
+    InsertGLError(GL_INVALID_OPERATION, "getUniform",
+                  "location is not from the given program");
+    return ScriptValue::CreateNull(script_state->GetIsolate());
+  }
+  const GLuint program_id = program->Object();
+  const GLint location = uniform_location->Location();
+
+  // GLES has no query for the type of the uniform at a location, so scan the
+  // active uniforms to find the one owning this location.
+  // TODO(crbug.com/413078308): Add an ANGLE extension (e.g. in WebGL
+  // compatibility mode) to query the uniform type for a program/location
+  // directly instead of scanning active uniforms.
+  GLint max_name_length = 0;
+  GLint active_uniforms = 0;
+  RETURN_IF_GL_ERROR(
+      GLFN(driver_, glGetProgramiv)(program_id, GL_ACTIVE_UNIFORM_MAX_LENGTH,
+                                    &max_name_length),
+      ScriptValue::CreateNull(script_state->GetIsolate()));
+  GLFN(driver_, glGetProgramiv)(program_id, GL_ACTIVE_UNIFORMS,
+                                &active_uniforms);
+  std::optional<GLenum> uniform_type;
+  Vector<char> name_buffer(base::checked_cast<wtf_size_t>(max_name_length));
+  for (GLint i = 0; i < active_uniforms && !uniform_type; ++i) {
+    GLsizei name_length = 0;
+    GLint size = 0;
+    GLenum type = 0;
+    GLFN(driver_, glGetActiveUniform)(program_id, i, max_name_length,
+                                      &name_length, &size, &type,
+                                      name_buffer.data());
+    String name =
+        String::FromUtf8(base::as_byte_span(name_buffer)
+                             .first(static_cast<size_t>(name_length)));
+    // Arrays are reported as "name[0]". Check every element.
+    if (size > 1 && name.ends_with("[0]")) {
+      name = name.substr(0, name.length() - 3);
+    }
+    for (GLint index = 0; index < size; ++index) {
+      String element_name =
+          (size > 1) ? StrCat({name, "[", String::Number(index), "]"}) : name;
+      if (GLFN(driver_, glGetUniformLocation)(
+              program_id, element_name.Utf8().c_str()) == location) {
+        uniform_type = type;
+        break;
+      }
+    }
+  }
+  if (!uniform_type) {
+    InsertGLError(GL_INVALID_VALUE, "getUniform", "invalid location");
+    return ScriptValue::CreateNull(script_state->GetIsolate());
+  }
+
+  auto get_float = [&](GLsizei length) {
+    std::array<GLfloat, 16> values = {};
+    DCHECK_LE(static_cast<size_t>(length), values.size());
+    RETURN_IF_GL_ERROR(
+        GLFN(driver_, glGetUniformfvRobustANGLE)(
+            program_id, location, static_cast<GLsizei>(sizeof(values)), nullptr,
+            values.data()),
+        ScriptValue::CreateNull(script_state->GetIsolate()));
+    return ToUniformScriptValue<DOMFloat32Array>(script_state, values, length);
+  };
+  auto get_int = [&](GLsizei length) {
+    std::array<GLint, 4> values = {};
+    DCHECK_LE(static_cast<size_t>(length), values.size());
+    RETURN_IF_GL_ERROR(
+        GLFN(driver_, glGetUniformivRobustANGLE)(
+            program_id, location, static_cast<GLsizei>(sizeof(values)), nullptr,
+            values.data()),
+        ScriptValue::CreateNull(script_state->GetIsolate()));
+    return ToUniformScriptValue<DOMInt32Array>(script_state, values, length);
+  };
+  auto get_uint = [&](GLsizei length) {
+    std::array<GLuint, 4> values = {};
+    DCHECK_LE(static_cast<size_t>(length), values.size());
+    RETURN_IF_GL_ERROR(
+        GLFN(driver_, glGetUniformuivRobustANGLE)(
+            program_id, location, static_cast<GLsizei>(sizeof(values)), nullptr,
+            values.data()),
+        ScriptValue::CreateNull(script_state->GetIsolate()));
+    return ToUniformScriptValue<DOMUint32Array>(script_state, values, length);
+  };
+  auto get_bool = [&](GLsizei length) {
+    std::array<GLint, 4> values = {};
+    DCHECK_LE(static_cast<size_t>(length), values.size());
+    RETURN_IF_GL_ERROR(
+        GLFN(driver_, glGetUniformivRobustANGLE)(
+            program_id, location, static_cast<GLsizei>(sizeof(values)), nullptr,
+            values.data()),
+        ScriptValue::CreateNull(script_state->GetIsolate()));
+    if (length == 1) {
+      return WebGLAny(script_state, static_cast<bool>(values[0]));
+    }
+    std::array<bool, 4> bool_values = {};
+    for (size_t i = 0; i < static_cast<size_t>(length); ++i) {
+      bool_values[i] = values[i] != 0;
+    }
+    return WebGLAny(
+        script_state,
+        base::span<const bool>(bool_values).first(static_cast<size_t>(length)));
+  };
+
+  // clang-format off
+  switch (*uniform_type) {
+    case GL_FLOAT:                          return get_float(1);
+    case GL_FLOAT_VEC2:                     return get_float(2);
+    case GL_FLOAT_VEC3:                     return get_float(3);
+    case GL_FLOAT_VEC4:                     return get_float(4);
+    case GL_FLOAT_MAT2:                     return get_float(4);
+    case GL_FLOAT_MAT2x3:                   return get_float(6);
+    case GL_FLOAT_MAT3x2:                   return get_float(6);
+    case GL_FLOAT_MAT2x4:                   return get_float(8);
+    case GL_FLOAT_MAT4x2:                   return get_float(8);
+    case GL_FLOAT_MAT3:                     return get_float(9);
+    case GL_FLOAT_MAT3x4:                   return get_float(12);
+    case GL_FLOAT_MAT4x3:                   return get_float(12);
+    case GL_FLOAT_MAT4:                     return get_float(16);
+    case GL_INT:                            return get_int(1);
+    case GL_INT_VEC2:                       return get_int(2);
+    case GL_INT_VEC3:                       return get_int(3);
+    case GL_INT_VEC4:                       return get_int(4);
+    case GL_UNSIGNED_INT:                   return get_uint(1);
+    case GL_UNSIGNED_INT_VEC2:              return get_uint(2);
+    case GL_UNSIGNED_INT_VEC3:              return get_uint(3);
+    case GL_UNSIGNED_INT_VEC4:              return get_uint(4);
+    case GL_BOOL:                           return get_bool(1);
+    case GL_BOOL_VEC2:                      return get_bool(2);
+    case GL_BOOL_VEC3:                      return get_bool(3);
+    case GL_BOOL_VEC4:                      return get_bool(4);
+    case GL_SAMPLER_2D:                     return get_int(1);
+    case GL_SAMPLER_CUBE:                   return get_int(1);
+    case GL_SAMPLER_3D:                     return get_int(1);
+    case GL_SAMPLER_2D_ARRAY:               return get_int(1);
+    case GL_SAMPLER_2D_SHADOW:              return get_int(1);
+    case GL_SAMPLER_CUBE_SHADOW:            return get_int(1);
+    case GL_SAMPLER_2D_ARRAY_SHADOW:        return get_int(1);
+    case GL_INT_SAMPLER_2D:                 return get_int(1);
+    case GL_INT_SAMPLER_CUBE:               return get_int(1);
+    case GL_INT_SAMPLER_3D:                 return get_int(1);
+    case GL_INT_SAMPLER_2D_ARRAY:           return get_int(1);
+    case GL_UNSIGNED_INT_SAMPLER_2D:        return get_int(1);
+    case GL_UNSIGNED_INT_SAMPLER_CUBE:      return get_int(1);
+    case GL_UNSIGNED_INT_SAMPLER_3D:        return get_int(1);
+    case GL_UNSIGNED_INT_SAMPLER_2D_ARRAY:  return get_int(1);
+    default:                                NOTREACHED();
+  }
+  // clang-format on
 }
 
 WebGLUniformLocation* WebGLRenderingContextWebGPUBase::getUniformLocation(
@@ -1972,8 +2233,11 @@ bool WebGLRenderingContextWebGPUBase::isBuffer(WebGLBuffer* buffer) {
 }
 
 bool WebGLRenderingContextWebGPUBase::isEnabled(GLenum cap) {
-  NOTIMPLEMENTED();
-  return false;
+  if (!IsWebGLCapability(cap)) {
+    InsertGLError(GL_INVALID_ENUM, "isEnabled", "invalid capability");
+    return false;
+  }
+  return GLFN(driver_, glIsEnabled)(cap) == GL_TRUE;
 }
 
 bool WebGLRenderingContextWebGPUBase::isFramebuffer(
@@ -4372,6 +4636,46 @@ bool WebGLRenderingContextWebGPUBase::isContextLost() const {
   return IsLost();
 }
 
+// TODO(crbug.com/413078308): Complete context-loss handling:
+// - WEBGL_lose_context: synthesize GL_INVALID_OPERATION on duplicate
+//   loseContext.
+// - Lose enabled extensions and clear cached compressed texture formats.
+// - Reject pending WebXR makeXRCompatible() promises.
+// - Track active/evicted contexts.
+// - Wire up Dawn device-lost callbacks.
+void WebGLRenderingContextWebGPUBase::LoseContext(LostContextMode mode) {
+  if (IsLost()) {
+    return;
+  }
+
+  Destroy();
+  // Per WebGL 1.0 section 5.14.3, getError() returns CONTEXT_LOST_WEBGL once
+  // after loss and NO_ERROR thereafter, overriding any pre-loss errors.
+  errors_.push_back(GC3D_CONTEXT_LOST_WEBGL);
+
+  if (mode == kRealLostContext && Host()) {
+    Host()->NotifyGpuContextLost();
+    PrintGLErrorToConsole(
+        "WebGL: CONTEXT_LOST_WEBGL: loseContext: context lost");
+  }
+
+  // Defer dispatching `webglcontextlost` to a task per WebGL 1.0
+  // section 5.15.2.
+  GetContextTaskRunner()->PostTask(
+      FROM_HERE,
+      blink::BindOnce(
+          [](WebGLRenderingContextWebGPUBase* self) {
+            if (!self || !self->Host()) {
+              return;
+            }
+            // TODO(crbug.com/413078308): Check event->defaultPrevented() and
+            // implement context restoration (`webglcontextrestored`).
+            self->Host()->HostDispatchEvent(WebGLContextEvent::Create(
+                event_type_names::kWebglcontextlost, ""));
+          },
+          WrapWeakPersistent(this)));
+}
+
 scoped_refptr<StaticBitmapImage> WebGLRenderingContextWebGPUBase::GetImage() {
   NOTIMPLEMENTED();
   return nullptr;
@@ -4423,7 +4727,12 @@ void WebGLRenderingContextWebGPUBase::Reshape(gfx::Size old_size,
 }
 
 void WebGLRenderingContextWebGPUBase::Stop() {
-  NOTIMPLEMENTED();
+  Destroy();
+}
+
+void WebGLRenderingContextWebGPUBase::Dispose() {
+  Destroy();
+  CanvasRenderingContext::Dispose();
 }
 
 void WebGLRenderingContextWebGPUBase::FinalizeFrame(FlushReason) {
@@ -4616,7 +4925,7 @@ void WebGLRenderingContextWebGPUBase::EnsureDefaultFramebuffer() {
 
 // Do the full initialization of EGL Display and EGL context from the WebGPU
 // device.
-void WebGLRenderingContextWebGPUBase::InitializeContext() {
+bool WebGLRenderingContextWebGPUBase::InitializeContext(String* error_msg) {
   // Use the static ANGLE bindings. Loading the GL driver dynamically is not
   // supported in the renderer process.
   GLGetProcAddressProc get_proc_address =
@@ -4652,8 +4961,11 @@ void WebGLRenderingContextWebGPUBase::InitializeContext() {
   CHECK(driver_.display != EGL_NO_DISPLAY);
 
   EGLint egl_version_major, egl_version_minor;
-  EGLFN(driver_, eglInitialize)(driver_.display, &egl_version_major,
-                                &egl_version_minor);
+  if (!EGLFN(driver_, eglInitialize)(driver_.display, &egl_version_major,
+                                     &egl_version_minor)) {
+    *error_msg = "Failed to initialize EGL display";
+    return false;
+  }
 
   // Setup the ANGLE platform for internal logging and trace events
   angle::InitializePlatform(driver_.display, get_proc_address);
@@ -4695,8 +5007,8 @@ void WebGLRenderingContextWebGPUBase::InitializeContext() {
       driver_.display, EGL_NO_CONFIG_KHR, nullptr, context_attribs.data());
   CHECK(driver_.context != EGL_NO_CONTEXT);
 
-  EGLFN(driver_, eglMakeCurrent)(driver_.display, EGL_NO_SURFACE,
-                                 EGL_NO_SURFACE, driver_.context);
+  CHECK(EGLFN(driver_, eglMakeCurrent)(driver_.display, EGL_NO_SURFACE,
+                                       EGL_NO_SURFACE, driver_.context));
 
   // With the context created, we can load the GL entry points
   driver_.driver_gl.InitializeStaticBindings(get_proc_address);
@@ -4765,6 +5077,7 @@ void WebGLRenderingContextWebGPUBase::InitializeContext() {
                             Host()->Size().height());
   GLFN(driver_, glScissor)(0, 0, Host()->Size().width(),
                            Host()->Size().height());
+  return true;
 }
 
 void WebGLRenderingContextWebGPUBase::UpdateDynamicBindings() {
@@ -4789,7 +5102,9 @@ void WebGLRenderingContextWebGPUBase::UpdateDynamicBindings() {
 void WebGLRenderingContextWebGPUBase::Destroy() {
   if (swap_buffers_) {
     swap_buffers_->Neuter();
+    swap_buffers_ = nullptr;
   }
+  current_swap_buffer_ = nullptr;
 
   if (driver_.context) {
     DCHECK(driver_.display != EGL_NO_DISPLAY);
@@ -4813,7 +5128,18 @@ void WebGLRenderingContextWebGPUBase::Destroy() {
     driver_.display = EGL_NO_DISPLAY;
   }
   driver_.driver_egl.ClearBindings();
+
+  if (device_) {
+    device_.Destroy();
+    device_ = nullptr;
+  }
   proxy_instance_ = nullptr;
+  instance_ = nullptr;
+  if (dawn_control_client_) {
+    dawn_control_client_->Destroy();
+    dawn_control_client_ = nullptr;
+  }
+  errors_.clear();
 }
 
 bool WebGLRenderingContextWebGPUBase::ValidateFitsNonNegInt32(
@@ -4984,15 +5310,22 @@ bool WebGLRenderingContextWebGPUBase::CheckAndClearErrorCallbackState() {
 }
 
 void WebGLRenderingContextWebGPUBase::FlushErrors() {
+  if (IsLost()) {
+    return;
+  }
+
   GLenum error = GLFN(driver_, glGetError)();
   while (error != GL_NO_ERROR) {
     if (!errors_.Contains(error)) {
       errors_.push_back(error);
     }
 
-    // Check for context loss on out-of-memory errors
-    if (error == GL_OUT_OF_MEMORY || error == GL_CONTEXT_LOST) {
-      // TODO(6596816): Handle context loss and OOM
+    if (error == GL_CONTEXT_LOST) {
+      LoseContext(kRealLostContext);
+      return;
+    }
+    if (error == GL_OUT_OF_MEMORY) {
+      // TODO(crbug.com/413078308): Handle OOM.
       break;
     }
 
@@ -5003,6 +5336,9 @@ void WebGLRenderingContextWebGPUBase::FlushErrors() {
 void WebGLRenderingContextWebGPUBase::InsertGLError(GLenum error,
                                                     const char* function_name,
                                                     const char* description) {
+  if (IsLost()) {
+    return;
+  }
   if (!errors_.Contains(error)) {
     errors_.push_back(error);
   }

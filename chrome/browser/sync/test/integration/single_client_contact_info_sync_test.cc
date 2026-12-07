@@ -121,8 +121,9 @@ class FakeServerSpecificsChecker
  public:
   using Matcher = testing::Matcher<std::vector<std::string>>;
 
-  explicit FakeServerSpecificsChecker(const Matcher& matcher)
-      : matcher_(matcher) {}
+  FakeServerSpecificsChecker(fake_server::FakeServer* fake_server,
+                             const Matcher& matcher)
+      : FakeServerMatchStatusChecker(fake_server), matcher_(matcher) {}
 
   // StatusChangeChecker implementation.
   bool IsExitConditionSatisfied(std::ostream* os) override {
@@ -220,6 +221,7 @@ IN_PROC_BROWSER_TEST_P(SingleClientContactInfoSyncTest, UploadProfile) {
   ASSERT_TRUE(SetupSyncAndHideAccountNameEmailProfile());
   GetPersonalDataManager()->address_data_manager().AddProfile(kProfile);
   EXPECT_TRUE(FakeServerSpecificsChecker(
+                  GetFakeServer(),
                   UnorderedElementsAre(
                       AsContactInfoSpecifics(kProfile).SerializeAsString()))
                   .Wait());
@@ -258,6 +260,7 @@ IN_PROC_BROWSER_TEST_P(SingleClientContactInfoSyncTest, FinalizeAfterImport) {
   GetPersonalDataManager()->address_data_manager().AddProfile(kDummyProfile);
   EXPECT_TRUE(
       FakeServerSpecificsChecker(
+          GetFakeServer(),
           UnorderedElementsAre(
               AsContactInfoSpecifics(unfinalized_profile).SerializeAsString(),
               AsContactInfoSpecifics(kDummyProfile).SerializeAsString()))
@@ -339,9 +342,9 @@ IN_PROC_BROWSER_TEST_P(SingleClientContactInfoPassphraseSyncTest,
   ASSERT_TRUE(
       GetSyncService(0)->GetActiveDataTypes().Has(syncer::CONTACT_INFO));
   GetSyncService(0)->GetUserSettings()->SetEncryptionPassphrase("123456");
-  ASSERT_TRUE(
-      ServerPassphraseTypeChecker(syncer::PassphraseType::kCustomPassphrase)
-          .Wait());
+  ASSERT_TRUE(ServerPassphraseTypeChecker(
+                  GetFakeServer(), syncer::PassphraseType::kCustomPassphrase)
+                  .Wait());
   EXPECT_TRUE(ContactInfoActiveChecker(
                   GetSyncService(0),
                   /*expect_active=*/EnabledForPassphraseUsersTestParam())
@@ -498,7 +501,9 @@ IN_PROC_BROWSER_TEST_P(SingleClientContactInfoSyncTest,
   autofill::AutofillProfile profile2 = BuildTestAccountProfile();
   GetPersonalDataManager()->address_data_manager().AddProfile(profile2);
 
-  ASSERT_TRUE(ServerCountMatchStatusChecker(syncer::CONTACT_INFO, 2).Wait());
+  ASSERT_TRUE(
+      ServerCountMatchStatusChecker(GetFakeServer(), syncer::CONTACT_INFO, 2)
+          .Wait());
   // Verifies that `profile` has preserved unknown_fields.
   EXPECT_THAT(fake_server_->GetSyncEntitiesByDataType(syncer::CONTACT_INFO),
               UnorderedElementsAre(
@@ -583,7 +588,9 @@ IN_PROC_BROWSER_TEST_P(SingleClientContactInfoSyncTest,
 
   GetSyncService(0)->TriggerLocalDataMigration({syncer::CONTACT_INFO});
 
-  EXPECT_TRUE(ServerCountMatchStatusChecker(syncer::CONTACT_INFO, 2).Wait());
+  EXPECT_TRUE(
+      ServerCountMatchStatusChecker(GetFakeServer(), syncer::CONTACT_INFO, 2)
+          .Wait());
   EXPECT_THAT(fake_server_->GetSyncEntitiesByDataType(syncer::CONTACT_INFO),
               UnorderedElementsAre(
                   HasContactInfoWithAddress(profile1.GetRawInfo(
@@ -636,7 +643,9 @@ IN_PROC_BROWSER_TEST_P(SingleClientContactInfoSyncTest,
   GetSyncService(0)->TriggerLocalDataMigrationForItems(
       {{syncer::CONTACT_INFO, {profile1.guid()}}});
 
-  EXPECT_TRUE(ServerCountMatchStatusChecker(syncer::CONTACT_INFO, 1).Wait());
+  EXPECT_TRUE(
+      ServerCountMatchStatusChecker(GetFakeServer(), syncer::CONTACT_INFO, 1)
+          .Wait());
   EXPECT_THAT(fake_server_->GetSyncEntitiesByDataType(syncer::CONTACT_INFO),
               ElementsAre(HasContactInfoWithAddress(profile1.GetRawInfo(
                   autofill::FieldType::ADDRESS_HOME_STREET_ADDRESS))));

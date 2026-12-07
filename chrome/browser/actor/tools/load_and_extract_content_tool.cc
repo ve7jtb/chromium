@@ -22,9 +22,8 @@
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/actor/actor_proto_conversion.h"
-#include "chrome/browser/actor/actor_surface.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_task.h"
+#include "chrome/browser/actor/tool_result_data.h"
 #include "chrome/browser/actor/tools/observation_delay_controller.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
 #include "chrome/browser/actor/tools/tool_result.h"
@@ -34,6 +33,8 @@
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_surface.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/aggregated_journal.h"
 #include "components/actor/core/journal_details_builder.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
@@ -409,7 +410,7 @@ void LoadAndExtractContentTool::Validate(
   }
 }
 
-void LoadAndExtractContentTool::Invoke(DeprecatedToolCallback callback) {
+void LoadAndExtractContentTool::Invoke(ToolResultCallback callback) {
   CHECK(!invoke_callback_);
   invoke_callback_ = std::move(callback);
 
@@ -421,7 +422,9 @@ void LoadAndExtractContentTool::Invoke(DeprecatedToolCallback callback) {
   if (!IsOk(*window_result)) {
     journal().Log(GURL::EmptyGURL(), task_id(),
                   "LoadAndExtractContentTool::WindowValidationFailed", {});
-    PostResponseTask(std::move(invoke_callback_), std::move(window_result));
+    PostResponseTask(
+        std::move(invoke_callback_),
+        ToolResult::FromDeprecatedActionResult(std::move(window_result)));
     return;
   }
 
@@ -644,7 +647,7 @@ void LoadAndExtractContentTool::OnAllUrlsCompleted() {
               .Add("action_result_code", static_cast<int>(action_result_code))
               .Build());
       PostResponseTask(std::move(invoke_callback_),
-                       MakeResult(action_result_code));
+                       ToolResult(ToolError(action_result_code)));
 
       return;
     }
@@ -656,7 +659,7 @@ void LoadAndExtractContentTool::OnAllUrlsCompleted() {
                          static_cast<int>(mojom::ActionResultCode::kOk))
                     .Build());
 
-  PostResponseTask(std::move(invoke_callback_), MakeOkResult());
+  PostResponseTask(std::move(invoke_callback_), ToolResult::Success());
 }
 
 void LoadAndExtractContentTool::UpdateTaskAfterInvoke(

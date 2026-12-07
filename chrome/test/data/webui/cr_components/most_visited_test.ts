@@ -12,6 +12,7 @@ import {browserProxyFactory, MostVisitedPageHandlerRemote} from 'chrome://resour
 import {MostVisitedWindowProxy} from 'chrome://resources/cr_components/most_visited/window_proxy.js';
 import type {CrButtonElement} from 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import type {CrDialogElement} from 'chrome://resources/cr_elements/cr_dialog/cr_dialog.js';
+import type {CrIconElement} from 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
 import type {CrInputElement} from 'chrome://resources/cr_elements/cr_input/cr_input.js';
 import type {CrTooltipElement} from 'chrome://resources/cr_elements/cr_tooltip/cr_tooltip.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
@@ -21,7 +22,7 @@ import {assertDeepEquals, assertEquals, assertFalse, assertNotEquals, assertTrue
 import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
 import {fakeMetricsPrivate} from 'chrome://webui-test/metrics_test_support.js';
 import {TestMock} from 'chrome://webui-test/test_mock.js';
-import {isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
+import {eventToPromise, isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 import {$$, assertStyle, keydown} from './most_visited_test_support.js';
 
@@ -1524,8 +1525,11 @@ suite('Modification', () => {
               mostVisited.$.dialog.querySelector<CrButtonElement>(
                   '.action-button')!;
           assertFalse(actionButton.disabled);
+          // The dialog's 'close' event is dispatched asynchronously and resets
+          // the dialog URL, so wait for it before reopening the dialog.
+          const dialogClosed = eventToPromise('close', mostVisited.$.dialog);
           actionButton.click();
-          await microtasksFinished();
+          await dialogClosed;
           assertFalse(mostVisited.$.dialog.open);
 
           // Open edit dialog for the custom link (index 1).
@@ -2235,8 +2239,15 @@ suite('EnterpriseShortcuts', () => {
         /*customLinksEnabled=*/ false, /*visible=*/ true,
         /*enterpriseShortcutsEnabled=*/ true);
     const tile = queryTiles()[0]!;
-    const managedIcon = tile.querySelector('.managed-tile-icon');
+    const managedIcon = tile.querySelector<HTMLElement>('.managed-tile-icon');
+    assertTrue(!!managedIcon);
     assertTrue(isVisible(managedIcon));
+    assertEquals('true', managedIcon.getAttribute('aria-hidden'));
+    const icon = managedIcon.querySelector<CrIconElement>('cr-icon');
+    assertTrue(!!icon);
+    assertEquals('cr20:domain', icon.icon);
+    assertEquals(-1, icon.tabIndex);
+    assertEquals(null, icon.shadowRoot.querySelector('[tabindex="0"]'));
   });
 
   test('edit dialog has readonly url', async () => {
@@ -2453,6 +2464,19 @@ suite('ShortcutsReorder', () => {
     assertTrue(
         tooltip.$.tooltip.hidden ||
         tooltip.$.tooltip.classList.contains('fade-out-animation'));
+  }
+
+  function assertTooltipAnchoredToTile(
+      tooltip: CrTooltipElement, tile: HTMLElement) {
+    assertEquals(tile, tooltip.target);
+    const tooltipRect = tooltip.$.tooltip.getBoundingClientRect();
+    const tileRect = tile.getBoundingClientRect();
+    // Allow 1px tolerance for subpixel/DPI layout rounding across platforms.
+    assertTrue(
+        Math.abs(
+            (tileRect.left + tileRect.width / 2) -
+            (tooltipRect.left + tooltipRect.width / 2)) <= 1);
+    assertTrue(Math.abs(tileRect.top - tooltipRect.bottom) <= 1);
   }
 
   [false, true].forEach(shortcutsReorderEnabled => {
@@ -2872,6 +2896,29 @@ suite('ShortcutsReorder', () => {
         assertTooltipHidden(tooltip);
         assertEquals('application', container.getAttribute('role'));
       });
+
+  test('repositions reorder tooltip on layout changes', async () => {
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    await setUpTest({shortcutsReorderEnabled: true});
+    await addTiles(8);
+    await wide();
+    const tile = queryTiles()[4]!;
+    const tooltip = $$<CrTooltipElement>(mostVisited, '#reorderTooltip');
+
+    // Enter reorder mode.
+    tile.querySelector<HTMLElement>('#actionMenuButton')!.click();
+    await microtasksFinished();
+    $$<HTMLElement>(mostVisited, '#actionMenuReorder').click();
+    await new Promise(requestAnimationFrame);
+    await microtasksFinished();
+    assertTooltipShown(tooltip);
+    assertTooltipAnchoredToTile(tooltip, tile);
+
+    // Switching to narrow layout moves the tile to a new position.
+    await narrow();
+    await microtasksFinished();
+    assertTooltipAnchoredToTile(tooltip, tile);
+  });
 });
 
 suite('ShortcutsAutoRemovalToast', () => {

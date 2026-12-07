@@ -104,6 +104,11 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    "smart_search_timeout",
                    base::Seconds(15));
 
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kProjectResumeCacheTtl,
+                   &browser::context_hub::mojom::kProjectResume,
+                   base::Hours(24));
+
 BASE_FEATURE_PARAM(bool,
                    kTopicsFishfoodFeedback,
                    &browser::context_hub::mojom::kTopics,
@@ -117,5 +122,11 @@ BASE_FEATURE_PARAM(
     "feedback_form_url",
     "https://docs.google.com/forms/d/e/"
     "1FAIpQLScveRiPPpd8I1qCa042yaHr8dj7AphFLtMlzh_WYjkDB1vjMQ/viewform");
+
+BASE_FEATURE_PARAM(bool,
+                   kRecordReplayUseDedicatedMes,
+                   &browser::context_hub::mojom::kRecordReplay,
+                   "use_dedicated_mes",
+                   false);
 
 }  // namespace context_hub::features

@@ -10,6 +10,7 @@
 #import <optional>
 
 #import "base/containers/enum_set.h"
+#import "base/ios/block_types.h"
 #import "base/memory/weak_ptr.h"
 #import "base/observer_list.h"
 #import "base/time/time.h"
@@ -116,16 +117,20 @@ class FullscreenBrowserAgent : public BrowserUserData<FullscreenBrowserAgent> {
   // `velocity` is the current velocity of the scroll gesture (in pt/s).
   void IncrementalScroll(CGFloat amount, CGFloat velocity, PassKey);
 
-  // Enters or exits fullscreen mode.
+  // Enters fullscreen mode. No-op if fullscreen is disabled.
   void EnterFullscreen(PassKey,
                        FullscreenModeTransitionTrigger trigger,
                        bool animated);
+
+  // Exits fullscreen mode. If `animate_alongside` is non-nil and a transition
+  // occurs, it is invoked synchronously after observers update state (inside
+  // the UIKit animation block when `animated` is true).
   void ExitFullscreen(PassKey,
                       FullscreenModeTransitionTrigger trigger,
-                      bool animated);
+                      bool animated,
+                      ProceduralBlock animate_alongside = nil);
 
-  // Increments the disabled counter. If the counter becomes 1, it exits
-  // fullscreen mode.
+  // Increments the disabled counter and exits fullscreen mode.
   void IncrementDisabledCounter(PassKey, bool animated);
 
   // Decrements the disabled counter.
@@ -140,8 +145,15 @@ class FullscreenBrowserAgent : public BrowserUserData<FullscreenBrowserAgent> {
   // Enables or disables forced fullscreen mode for `feature`.
   void ForceFullscreen(PassKey, bool enable, ForceFullscreenFeature feature);
 
-  // Exits forced fullscreen mode for all features immediately.
-  void ExitForceFullscreen(PassKey);
+  // Clears all forced fullscreen features and exits fullscreen mode immediately
+  // with `trigger`.
+  void ExitForceFullscreen(PassKey, FullscreenModeTransitionTrigger trigger);
+
+  // Clears forced fullscreen for `feature` without triggering an exit
+  // transition on its own, allowing a subsequent `ExitFullscreen()` call to
+  // record the caller's lifecycle trigger (e.g., navigation, tab switch, or
+  // app backgrounding).
+  void ClearForceFullscreen(PassKey, ForceFullscreenFeature feature);
 
   // Returns whether any feature is forcing fullscreen mode.
   bool IsForceFullscreen() const;
@@ -164,7 +176,15 @@ class FullscreenBrowserAgent : public BrowserUserData<FullscreenBrowserAgent> {
   // Updates the progress and broadcasts the change to observers.
   void UpdateProgressAndBroadcast(FullscreenTransition transition,
                                   FullscreenModeTransitionTrigger trigger,
-                                  bool animated);
+                                  bool animated,
+                                  ProceduralBlock animate_alongside = nil);
+
+  // Internal helper that records exit metrics/timing and broadcasts an exit
+  // transition regardless of whether forced fullscreen is active (used by
+  // disablers, which take precedence over forced fullscreen).
+  void ExitFullscreenInternal(FullscreenModeTransitionTrigger trigger,
+                              bool animated,
+                              ProceduralBlock animate_alongside = nil);
 
   // Queues a state update for all observers and drains the queue. Requests
   // made by observers while a broadcast is in flight are replayed once it

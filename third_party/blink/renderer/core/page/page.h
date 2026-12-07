@@ -31,7 +31,6 @@
 #include "base/types/pass_key.h"
 #include "net/cookies/site_for_cookies.h"
 #include "third_party/blink/public/common/fenced_frame/redacted_fenced_frame_config.h"
-#include "third_party/blink/public/common/fingerprinting_protection/noise_token.h"
 #include "third_party/blink/public/common/metrics/document_update_reason.h"
 #include "third_party/blink/public/common/page/color_provider_color_maps.h"
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
@@ -163,8 +162,10 @@ class CORE_EXPORT Page final : public GarbageCollected<Page>,
   HeapVector<Member<Page>> RelatedPages();
 
   // Should be called when |GetScrollbarTheme().UsesOverlayScrollbars()|
-  // changes.
+  // changes for all pages.
   static void UsesOverlayScrollbarsChanged();
+  // Same as above, but only for this page.
+  void InvalidateUsesOverlayScrollbars();
   // TODO(crbug.com/40280130): Remove once kThemeChangeOptimizationV2 launches.
   static void ForcedColorsChanged();
   static void PlatformColorsChanged();

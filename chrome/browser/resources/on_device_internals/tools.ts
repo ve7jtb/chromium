@@ -12,7 +12,7 @@ import '//resources/cr_elements/cr_textarea/cr_textarea.js';
 import '/strings.m.js';
 
 import type {CrInputElement} from '//resources/cr_elements/cr_input/cr_input.js';
-import {assert} from '//resources/js/assert.js';
+import {assert, assertNotReachedCase} from '//resources/js/assert.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import type {FilePath} from '//resources/mojo/mojo/public/mojom/base/file_path.mojom-webui.js';
@@ -62,8 +62,10 @@ function getPerformanceClassText(performanceClass: PerformanceClass): string {
       return 'GPU blocked';
     case PerformanceClass.kFailedToLoadLibrary:
       return 'Failed to load native library';
-    default:
+    case PerformanceClass.kError:
       return 'Error';
+    default:
+      assertNotReachedCase(performanceClass);
   }
 }
 
@@ -168,7 +170,8 @@ class OnDeviceInternalsToolsElement extends CrLitElement {
   private sessionTemperature_: number = 0;
   private sessionTopK_: number = 1;
 
-  override firstUpdated() {
+  override firstUpdated(changedProperties: PropertyValues<this>) {
+    super.firstUpdated(changedProperties);
     this.getPerformanceClass_();
     this.$.temperatureInput.inputElement.step = '0.1';
     this.$.imageInput.addEventListener(

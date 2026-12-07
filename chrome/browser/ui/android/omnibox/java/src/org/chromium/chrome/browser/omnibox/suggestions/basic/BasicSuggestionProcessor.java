@@ -38,7 +38,7 @@ import org.chromium.components.omnibox.OmniboxSuggestionType;
 import org.chromium.components.omnibox.SuggestTemplateInfoProto.SuggestTemplateInfo;
 import org.chromium.components.omnibox.SuggestTemplateInfoProtoIntDef.IconType;
 import org.chromium.components.omnibox.suggestions.OmniboxSuggestionUiType;
-import org.chromium.components.search_engines.StarterPackId;
+import org.chromium.components.search_engines.SearchEngineAssets;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.url.GURL;
 
@@ -150,6 +150,9 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
             case IconType.PROMPT_SUGGESTION:
                 return R.drawable.ic_prompt_suggestion_24dp;
 
+            case IconType.SCHEDULE_AUTO:
+                return R.drawable.ic_schedule_auto_24dp;
+
             default: // Icon type is specified, but not recognized
                 assert false : "Unrecognized IconType: " + iconType;
                 return 0;
@@ -185,16 +188,7 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
             icon = getDocumentIcon(suggestion.getDocumentType());
             allowTint = false;
         } else if (suggestion.getType() == OmniboxSuggestionType.STARTER_PACK) {
-            int starterPackId = suggestion.getStarterPackId();
-            if (starterPackId == StarterPackId.BOOKMARKS) {
-                icon = R.drawable.ic_star_24dp;
-            } else if (starterPackId == StarterPackId.HISTORY) {
-                icon = R.drawable.ic_history_24dp;
-            } else if (starterPackId == StarterPackId.TABS) {
-                icon = R.drawable.switch_to_tab;
-            } else if (starterPackId == StarterPackId.GEMINI) {
-                icon = R.drawable.ic_spark_24dp;
-            }
+            icon = SearchEngineAssets.getStarterPackDrawableRes(suggestion.getStarterPackId());
         } else if (suggestion.getTakeoverAction() != null) {
             var action = suggestion.getTakeoverAction();
             if (action.icon.chipIconRes != 0) {
@@ -238,7 +232,7 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
                 imageSupplier.getVectorIcon(
                         suggestion,
                         mBookmarkState.isBookmarked(suggestion.getUrl()),
-                        mUiContext.resourceProvider.getEdgeSizeDp(IconSize.MEDIUM));
+                        mUiContext.resourceProvider.getEdgeSize(IconSize.MEDIUM));
         return drawable == null ? null : OmniboxDrawableState.forVectorIcon(drawable);
     }
 
@@ -312,7 +306,11 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
             textLine2 = null;
         }
 
-        model.set(SuggestionViewProperties.IS_SEARCH_SUGGESTION, isSearchSuggestion);
+        model.set(
+                SuggestionViewProperties.TEXT_LINE_2_CONTENT_DISPLAY_TYPE,
+                (!isSearchSuggestion && !isDocumentSuggestion)
+                        ? SuggestionViewProperties.TextLine2ContentDisplayType.URL
+                        : SuggestionViewProperties.TextLine2ContentDisplayType.DESCRIPTION);
         model.set(SuggestionViewProperties.TEXT_LINE_1_WRAP, suggestion.shouldWrapPrimaryText());
         model.set(SuggestionViewProperties.TEXT_LINE_2_WRAP, suggestion.shouldWrapSecondaryText());
         model.set(SuggestionViewProperties.TEXT_LINE_1_TEXT, textLine1);

@@ -1,0 +1,36 @@
+upstream {
+  version: "android-17.0.0_r1"
+  artifacts {
+    git {
+      repository: "https://android.googlesource.com/platform/art"
+      commit: "b753cf97923c3695338d21466fa14c57b480a59a"
+    }
+  }
+}
+upstream {
+  version: "android-17.0.0_r2"
+  not_valid_until: "2026-12-16T23:57:19-08:00"
+  artifacts {
+    git {
+      repository: "https://android.googlesource.com/platform/art"
+      commit: "17abc0efe3aaf5bf18abc9de2c3c9d01f7af84d2"
+    }
+  }
+}
+stages {
+  input {
+    patch { copybara {} }
+  }
+  publish { git {} }
+}
+latest {
+  generic {
+    format: "android-${n0}.0.0_r${n1}"
+    regex_groups { key: "n0" value: "[0-9]+" }
+    regex_groups { key: "n1" value: "[0-9]+" }
+  }
+  git {
+    repository: "https://android.googlesource.com/platform/art"
+    tags {}
+  }
+}

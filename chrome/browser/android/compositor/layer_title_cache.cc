@@ -17,7 +17,6 @@
 #include "components/tab_groups/tab_group_id.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/resources/resource_manager.h"
-#include "ui/android/resources/resource_manager_impl.h"
 #include "ui/gfx/android/java_bitmap.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect_f.h"
@@ -92,18 +91,18 @@ void LayerTitleCache::UpdateLayer(int32_t tab_id,
   }
 }
 
-void LayerTitleCache::UpdateGroupLayer(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& jgroup_token,
-    int32_t title_resource_id,
-    int32_t avatar_resource_id,
-    int32_t avatar_padding,
-    bool is_incognito,
-    bool is_rtl) {
-  const tab_groups::TabGroupId& group_token =
-      tab_groups::TabGroupId::FromRawToken(
-          base::android::TokenAndroid::FromJavaToken(env, jgroup_token));
-  auto it = group_layer_cache_.find(group_token);
+void LayerTitleCache::UpdateGroupLayer(std::optional<base::Token> group_token,
+                                       int32_t title_resource_id,
+                                       int32_t avatar_resource_id,
+                                       int32_t avatar_padding,
+                                       bool is_incognito,
+                                       bool is_rtl) {
+  if (!group_token) {
+    return;
+  }
+  const tab_groups::TabGroupId& group_id =
+      tab_groups::TabGroupId::FromRawToken(*group_token);
+  auto it = group_layer_cache_.find(group_id);
   if (it != group_layer_cache_.end()) {
     DecorationIconTitle* title_layer = it->second.get();
     if (title_resource_id != ui::Resource::kInvalidResourceId) {
@@ -114,10 +113,21 @@ void LayerTitleCache::UpdateGroupLayer(
     }
   } else {
     group_layer_cache_.emplace(
-        group_token,
+        group_id,
         std::make_unique<DecorationIconTitle>(
             resource_manager_, title_resource_id, avatar_resource_id,
             fade_width_, kEmptyWidth, avatar_padding, is_incognito, is_rtl));
+  }
+}
+
+void LayerTitleCache::UpdateTitle(int32_t tab_id,
+                                  int32_t title_resource_id,
+                                  bool is_incognito,
+                                  bool is_rtl) {
+  DecorationTabTitle* title_layer = layer_cache_.Lookup(tab_id);
+  if (title_layer && title_resource_id != ui::Resource::kInvalidResourceId) {
+    title_layer->DecorationTitle::Update(title_resource_id, fade_width_,
+                                         is_incognito, is_rtl);
   }
 }
 
@@ -155,8 +165,7 @@ DecorationIconTitle* LayerTitleCache::GetGroupTitleLayer(
 
   JNIEnv* env = base::android::AttachCurrentThread();
   Java_LayerTitleCache_buildUpdatedGroupTitle(
-      env, weak_java_title_cache_.get(env),
-      base::android::TokenAndroid::Create(env, group_token.token()), incognito);
+      env, weak_java_title_cache_.get(env), group_token.token(), incognito);
 
   // Retry the find.
   it = group_layer_cache_.find(group_token);
@@ -182,9 +191,7 @@ static jni_zero::JniUniquePtr<LayerTitleCache> JNI_LayerTitleCache_Init(
     int32_t bubble_offset,
     int32_t bubble_inner_tint,
     int32_t bubble_outer_tint,
-    const JavaRef<jobject>& jresource_manager) {
-  ui::ResourceManager* resource_manager =
-      ui::ResourceManagerImpl::FromJavaObject(jresource_manager);
+    ui::ResourceManager* resource_manager) {
   return jni_zero::MakeUnique<LayerTitleCache>(
       env, obj, fade_width, icon_start_padding, icon_end_padding,
       spinner_resource_id, spinner_incognito_resource_id,

@@ -270,9 +270,6 @@ BASE_FEATURE(kPartitionConnectionsByNetworkIsolationKey,
 BASE_FEATURE(kSplitHostCacheByNetworkAnonymizationKey,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kSearchEnginePreconnectInterval,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 BASE_FEATURE(kSearchEnginePreconnect2, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE_PARAM(int,
@@ -616,6 +613,9 @@ BASE_FEATURE(kDeviceBoundSessionsDrainDeferredOnAllCanceled,
 BASE_FEATURE(kDeviceBoundSessionsConcurrentKeyRestore,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kDeviceBoundSessionsProactiveRefreshImprovements,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kSpdySessionForProxyAdditionalChecks,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -640,8 +640,6 @@ BASE_FEATURE(kDataUrlMimeTypeParameterPreservation,
 
 BASE_FEATURE(kNoVarySearchIgnoreUnrecognizedKeys,
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kEnforceOneRfc6962CtPolicy, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCRLSetCompactSerials, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -867,6 +865,9 @@ BASE_FEATURE_PARAM(double,
 
 BASE_FEATURE(kNetTaskScheduler, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kNetTaskSchedulerHostResolver, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kNetTaskSchedulerSimpleDiskCache,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kNetTaskSchedulerQuic, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE_PARAM(bool,
                    kNetTaskSchedulerHttpProxyConnectJob,
@@ -919,16 +920,16 @@ BASE_FEATURE_PARAM(bool,
                    "http_cache_transaction",
                    false);
 
-// Since we are seeing consistent wins on Android, enable by default. We are
-// reiterating the experiment on other platforms to gather more data so that we
-// can make a launch decision.
-#if BUILDFLAG(IS_ANDROID)
+// Enable by default with a 50ms additional delay on Desktop and Android based
+// on DelayMainJobFollowup experiment results. Keep disabled on iOS where it
+// has not been evaluated.
+#if !BUILDFLAG(IS_IOS)
 inline constexpr auto kDelayMainJob = base::FEATURE_ENABLED_BY_DEFAULT;
-inline constexpr auto kDefaultAdditionalDelay = base::Milliseconds(100);
-#else   // !BUILDFLAG(IS_ANDROID)
+inline constexpr auto kDefaultAdditionalDelay = base::Milliseconds(50);
+#else   // BUILDFLAG(IS_IOS)
 inline constexpr auto kDelayMainJob = base::FEATURE_DISABLED_BY_DEFAULT;
 inline constexpr auto kDefaultAdditionalDelay = base::Milliseconds(0);
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // !BUILDFLAG(IS_IOS)
 BASE_FEATURE(kAdditionalDelayMainJob, kDelayMainJob);
 BASE_FEATURE_PARAM(base::TimeDelta,
                    kAdditionalDelay,
@@ -990,6 +991,9 @@ BASE_FEATURE(kQuicUseReadMultiple,
              base::FEATURE_DISABLED_BY_DEFAULT
 #endif
 );
+
+BASE_FEATURE(kQuicSetPriorityToInternalStream,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kConfigureQuicHints, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE_PARAM(std::string,
@@ -1253,6 +1257,10 @@ BASE_FEATURE(kClearBrokenAlternativeServicesOnDefaultNetworkChange,
 
 BASE_FEATURE(kRustBrotliInNet, base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kRustZlibInNet, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kRustZlibInWebSockets, base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kRestrictProxyPorts, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kRejectHttp09FromHttpProxy, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1273,5 +1281,16 @@ BASE_FEATURE(kQuicDefaultPragueCubic, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kBlockCredentialsInPacFileFetcher,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kRejectNonLeafEcdsaP256ForKnownRoots,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kWebSocketExtensionParserInRust,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCookieIgnoreMaxAgeWithLeadingPlus,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kTLSKeyExchangeECCPreferP384, base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace net::features

@@ -48,18 +48,17 @@ import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.layouts.LayoutTestUtils;
-import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.omnibox.status.StatusCoordinator;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
 import org.chromium.chrome.browser.preferences.Pref;
-import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.FreshCtaTransitTestRule;
+import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
 import org.chromium.chrome.test.transit.omnibox.OmniboxFacility;
 import org.chromium.chrome.test.transit.page.PageLoadStartedCondition;
 import org.chromium.chrome.test.transit.page.WebPageStation;
@@ -188,10 +187,10 @@ public class OmniboxTest {
     @Feature({"Omnibox"})
     public void testTabSelectsFirstSuggestionUpdatesUrlBarText() {
         mActivityTestRule.startOnBlankPage();
+        Profile profile = mActivityTestRule.getProfile(false);
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    UserPrefs.get(ProfileManager.getLastUsedRegularProfile())
-                            .setBoolean(Pref.SHOW_AI_MODE_OMNIBOX_BUTTON, false);
+                    UserPrefs.get(profile).setBoolean(Pref.SHOW_AI_MODE_OMNIBOX_BUTTON, false);
                 });
         OmniboxTestUtils omnibox = new OmniboxTestUtils(mActivityTestRule.getActivity());
         omnibox.requestFocus();
@@ -432,11 +431,10 @@ public class OmniboxTest {
     }
 
     private void setNonDefaultSearchEngine() {
+        Profile profile = mActivityTestRule.getProfile(false);
         TemplateUrlService templateUrlService =
                 ThreadUtils.runOnUiThreadBlocking(
-                        () ->
-                                TemplateUrlServiceFactory.getForProfile(
-                                        ProfileManager.getLastUsedRegularProfile()));
+                        () -> TemplateUrlServiceFactory.getForProfile(profile));
         ThreadUtils.runOnUiThreadBlocking(() -> templateUrlService.load());
         CriteriaHelper.pollUiThread(() -> templateUrlService.isLoaded());
 
@@ -462,10 +460,10 @@ public class OmniboxTest {
     }
 
     private void restoreDefaultSearchEngine() {
+        Profile profile = mActivityTestRule.getProfile(false);
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
-                        TemplateUrlServiceFactory.getForProfile(
-                                        ProfileManager.getLastUsedRegularProfile())
+                        TemplateUrlServiceFactory.getForProfile(profile)
                                 .setSearchEngine(mDefaultSearchEngineKeyword));
     }
 
@@ -498,22 +496,21 @@ public class OmniboxTest {
     @MediumTest
     @Feature({"Omnibox"})
     public void testPersistedEditingState() {
-        mActivityTestRule.startOnBlankPage();
+        WebPageStation page = mActivityTestRule.startOnBlankPage();
         OmniboxTestUtils omnibox = new OmniboxTestUtils(mActivityTestRule.getActivity());
 
         // 1. In Tab 1, focus omnibox and type first text without committing.
-        Tab tab1 = getActivityTab();
+        Tab tab1 = page.getTab();
         omnibox.requestFocus();
         omnibox.typeText("first query", false);
         omnibox.checkText("first query");
 
         // 2. Open another tab using Ctrl+T keyboard shortcut. Wait for it to become the active tab
         // and for the browsing layout to settle, so that Tab 1 has handed over its editing state.
-        omnibox.sendShortcut(KeyEvent.KEYCODE_T, KeyEvent.META_CTRL_ON);
-        CriteriaHelper.pollUiThread(
-                () -> mActivityTestRule.getActivity().getActivityTab() != tab1,
-                "The new tab never became the active tab.");
-        Tab tab2 = getActivityTab();
+        RegularNewTabPageStation ntp =
+                page.runTo(() -> omnibox.sendShortcut(KeyEvent.KEYCODE_T, KeyEvent.META_CTRL_ON))
+                        .reach(RegularNewTabPageStation.openedInNewTabFrom(page));
+        Tab tab2 = ntp.getTab();
         waitForTabSelectedAndRestored(tab2);
 
         // 3. In Tab 2, focus omnibox and type second text without committing.
@@ -522,26 +519,35 @@ public class OmniboxTest {
         omnibox.checkText("second query");
 
         // 4. Send Ctrl+PageUp to switch back to Tab 1.
-        omnibox.sendShortcut(KeyEvent.KEYCODE_PAGE_UP, KeyEvent.META_CTRL_ON);
+        page =
+                ntp.runTo(
+                                () ->
+                                        omnibox.sendShortcut(
+                                                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.META_CTRL_ON))
+                        .reach(
+                                ntp.tabSelectedWithOmniboxFocused(
+                                        WebPageStation.newBuilder()
+                                                .withFacility(
+                                                        new OmniboxFacility(
+                                                                /* fakeSuggestions= */ null))));
         waitForTabSelectedAndRestored(tab1);
         omnibox.checkText("first query");
 
         // 5. Send Ctrl+PageDown to switch back to Tab 2.
-        omnibox.sendShortcut(KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.META_CTRL_ON);
+        ntp =
+                page.runTo(
+                                () ->
+                                        omnibox.sendShortcut(
+                                                KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.META_CTRL_ON))
+                        .reach(
+                                page.tabSelectedWithOmniboxFocused(
+                                        RegularNewTabPageStation.newOmniboxFocusedBuilder()));
         waitForTabSelectedAndRestored(tab2);
         omnibox.checkText("second query");
     }
 
-    private Tab getActivityTab() {
-        return ThreadUtils.runOnUiThreadBlocking(
-                () -> mActivityTestRule.getActivity().getActivityTab());
-    }
-
     private void waitForTabSelectedAndRestored(Tab expected) {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
-        // Not waitForBrowsingLayout(): the restored Omnibox is focused, which hides toolbar
-        // buttons that CtaPageStation expects.
-        LayoutTestUtils.waitForLayout(cta.getLayoutManager(), LayoutType.BROWSING);
         CriteriaHelper.pollUiThread(
                 () -> {
                     Criteria.checkThat(

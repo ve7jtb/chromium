@@ -21,6 +21,7 @@
 #include "base/memory/safe_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
+#include "base/timer/timer.h"
 #include "base/types/id_type.h"
 #include "base/types/optional_ref.h"
 #include "base/types/pass_key.h"
@@ -66,6 +67,7 @@ class ScopedUmaHistogramTimer;
 namespace content {
 class NavigationHandle;
 class RenderFrameHost;
+class WeakDocumentPtr;
 class WebContents;
 }  // namespace content
 
@@ -151,9 +153,9 @@ class ExecutionEngine : public ToolDelegate,
     kAllowBySafetyChecksDisabled = 9,
     // Blocked because the destination was an error document.
     kBlockByTabErrorDocument = 10,
-    // Blocked by SafeBrowsing tab observer.
-    kBlockByTabSafeBrowsingObserver = 11,
-    kMaxValue = kBlockByTabSafeBrowsingObserver,
+    // Deprecated: Blocked by SafeBrowsing tab observer.
+    kDeprecatedBlockByTabSafeBrowsingObserver = 11,
+    kMaxValue = kDeprecatedBlockByTabSafeBrowsingObserver,
   };
   // LINT.ThenChange(//tools/metrics/histograms/metadata/actor/enums.xml:GatingDecision)
 
@@ -272,7 +274,9 @@ class ExecutionEngine : public ToolDelegate,
       GmailOtpOptInCallback callback) override;
   void RequestToShowGmailOtpConfirmationDialog(
       const std::string& verification_code,
+      const std::string& sender_address,
       GmailOtpConfirmationCallback callback) override;
+  bool CanInterruptForFocus() const override;
   void InterruptFromTool() override;
   void InterruptFromTool(bool retain_user_control) override;
   void UninterruptFromTool() override;
@@ -295,9 +299,6 @@ class ExecutionEngine : public ToolDelegate,
 
   void AddWritableMainframeOrigins(
       const absl::flat_hash_set<url::Origin>& added_writable_mainframe_origins);
-
-  void SetActorLoginService(
-      std::unique_ptr<actor_login::ActorLoginService> actor_login_service);
 
   // Callback invoked when ConfirmCrossOriginNavigation, which spawns an IPC to
   // the web client, receives its response.
@@ -415,6 +416,9 @@ class ExecutionEngine : public ToolDelegate,
       std::vector<InterceptedJavaScriptDialog> javascript_dialogs);
   void FinishedUiPostInvoke(ToolResultWithLatencyInfo execute_result,
                             mojom::ActionResultPtr ui_result);
+  // Reports the completed request and starts the next one after the
+  // `kActorBundleInterActionDelay` between bundled requests.
+  void FinishedInterActionDelay(ToolResultWithLatencyInfo execute_result);
 
   ExecutionEngineDispatcher& CurrentDispatcher();
   const ExecutionEngineDispatcher& CurrentDispatcher() const;
@@ -424,11 +428,11 @@ class ExecutionEngine : public ToolDelegate,
   // Starts the next ToolRequest by calling SafetyChecksForExecutingTool(). Must
   // only be called if there is a next ToolRequest.
   void StartExecutingNewRequest();
-  // Records Action.ResultCode.AfterSkippedWait for the in-progress ToolRequest
+  // Records the per-action result metrics for the in-progress ToolRequest:
+  // Action.ResultCode.PerAction always, and Action.ResultCode.AfterSkippedWait
   // if it started while a skipped stabilization wait was pending. Called
   // wherever a ToolRequest's result is reported to the dispatcher.
-  void MaybeRecordActionResultCodeAfterSkippedWait(
-      const ToolResult& tool_result);
+  void RecordToolRequestResultMetrics(const ToolResult& tool_result);
   void ReportResultAndStartNext(
       ToolResult tool_result,
       std::vector<InterceptedJavaScriptDialog> javascript_dialogs = {});
@@ -463,13 +467,21 @@ class ExecutionEngine : public ToolDelegate,
   std::vector<InterceptedJavaScriptDialog> TakeInterceptedJavaScriptDialogs(
       const ToolRequest& request);
 
-  // Returns the shared PageStabilityConfig to defer observation for the
-  // currently executing ToolRequest when `kActorStabilizeOncePerBundle` is
-  // enabled and the next queued ToolRequest can reuse the same observation
-  // delayer; returns `std::nullopt` if the current ToolRequest must wait
+  // Returns the deferred observation config and bundle-continuation callback
+  // for the currently executing ToolRequest when `kActorStabilizeOncePerBundle`
+  // is enabled, it can start or extend a bundle and another ToolRequest is
+  // queued; returns `std::nullopt` if the current ToolRequest must wait
   // immediately.
-  std::optional<ObservationDelayController::PageStabilityConfig>
-  GetDeferredObservationConfig() const;
+  std::optional<ToolController::DeferredObservation> GetDeferredObservation()
+      const;
+  // Returns why the next queued tool request can't continue the observation
+  // bundle for the given actor surface and target document, or `std::nullopt`
+  // if it can. Returns `invoke_boundary_reason`, the reason found when the tool
+  // was invoked, if set.
+  std::optional<ActorBundleBoundaryReason> GetNextRequestBundleBoundaryReason(
+      ActorSurfaceHandle actor_surface,
+      content::WeakDocumentPtr target_document,
+      std::optional<ActorBundleBoundaryReason> invoke_boundary_reason) const;
 
   void LogNavigationGating(const url::Origin& source,
                            base::optional_ref<const url::Origin> initiator,
@@ -597,6 +609,10 @@ class ExecutionEngine : public ToolDelegate,
   // the bundle was still pending when the in-progress ToolRequest started.
   bool tool_request_started_after_skipped_wait_ = false;
 
+  // Number of ToolRequests in the current `Act()` call, including enqueued
+  // follow-ups.
+  size_t act_action_count_ = 0;
+
   // Manages the registration lifetime of this engine's OriginGatingChecker with
   // the OriginGatingService. Automatically unregisters the checker upon
   // destruction.
@@ -621,6 +637,10 @@ class ExecutionEngine : public ToolDelegate,
   // If a tool finishes while the task is in a waiting state, the finish
   // callback and processing is deferred until the task is resumed.
   base::OnceClosure deferred_finish_tool_invoke_;
+
+  // Delays starting the next request in a bundle by
+  // `kActorBundleInterActionDelay`.
+  base::OneShotTimer inter_action_delay_timer_;
 
   // Run right after the current tool is invoked.
   base::OnceClosure tool_invoke_callback_for_testing_;

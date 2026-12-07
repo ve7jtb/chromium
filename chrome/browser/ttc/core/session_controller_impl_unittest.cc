@@ -17,16 +17,20 @@
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/to_string.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
+#include "base/test/bind.h"
 #include "base/test/power_monitor_test.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "build/build_config.h"
+#include "chrome/browser/actor/actor_flow_delegate.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
@@ -37,7 +41,10 @@
 #include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ttc/core/output_volume_monitor.h"
 #include "chrome/browser/ttc/core/pointer_tracker.h"
+#include "chrome/browser/ttc/core/speech/fake_speech_source.h"
+#include "chrome/browser/ttc/core/speech/speech_source.h"
 #include "chrome/browser/ttc/core/states.h"
+#include "components/actor/core/actor_features.h"
 #if BUILDFLAG(ENABLE_TTC_WEBUI)
 #include "chrome/browser/ttc/core/eval_harness.mojom.h"
 #include "chrome/browser/ttc/core/ttc_eval_harness.h"
@@ -49,17 +56,21 @@
 #include "chrome/browser/ttc/debug/ttc_debug_session.h"
 #include "chrome/browser/ttc/debug/ttc_debug_tools_service.h"
 #endif  // BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
+#include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
+#include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/critical_actions/core/browser/critical_action_service.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/ttc/app/public/conversation.h"
 #include "components/ttc/app/public/debug_sink.h"
+#include "components/ttc/app/public/tool_types.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/point_f.h"
+#include "ui/gfx/geometry/rect.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/jni_android.h"
@@ -69,7 +80,6 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "base/test/run_until.h"
-#include "chrome/test/base/testing_browser_process.h"
 #include "components/account_id/account_id_literal.h"
 #include "components/session_manager/core/session_manager.h"
 #include "components/session_manager/test/user_session_test_environment.h"
@@ -87,7 +97,7 @@ class MockSessionControllerObserver : public SessionController::Observer {
   MOCK_METHOD(void, OnError, (ErrorCode), (override));
   MOCK_METHOD(void,
               OnToolExecutionCompleted,
-              (const std::string&, const base::DictValue&, bool),
+              (const std::string&, const base::DictValue&, const ToolResponse&),
               (override));
   MOCK_METHOD(void, OnInputTranscription, (const std::string&), (override));
   MOCK_METHOD(void, OnOutputTranscription, (const std::string&), (override));
@@ -109,6 +119,12 @@ class MockSessionControllerObserver : public SessionController::Observer {
               (base::span<const gfx::Point>),
               (override));
 };
+
+auto IsToolError(actor::mojom::ActionResultCode code) {
+  return testing::Truly([code](const ToolResponse& response) {
+    return !response.Ok() && response.error().code == code;
+  });
+}
 
 class TtcSessionControllerImplTest : public testing::Test {
  public:
@@ -200,7 +216,9 @@ TEST_F(TtcSessionControllerImplTest,
   controller.OnOutputTranscription("world");
 
   EXPECT_CALL(observer,
-              OnToolExecutionCompleted("unknown_tool", testing::_, false))
+              OnToolExecutionCompleted(
+                  "unknown_tool", testing::_,
+                  IsToolError(actor::mojom::ActionResultCode::kToolUnknown)))
       .Times(1);
   EXPECT_CALL(observer, OnError(ErrorCode::kInternalBackendError)).Times(1);
   EXPECT_CALL(observer, OnSessionLifecycleChanged(SessionLifecycle::kFinished))
@@ -552,7 +570,10 @@ TEST_F(TtcSessionControllerImplTest, TtcEvalHarnessStartSessionAndExecuteTurn) {
   service_->session_controller()->OnInputTranscription("voice");
   service_->session_controller()->OnOutputTranscription("model ");
   service_->session_controller()->OnOutputTranscription("voice");
-  harness.OnToolExecutionCompleted("navigate", base::DictValue(), true);
+  harness.OnToolExecutionCompleted("navigate", base::DictValue(),
+                                   ToolResponse::Success());
+  harness.OnToolExecutionCompleted("click", base::DictValue(),
+                                   ToolResponse::Error("failed"));
   service_->session_controller()->OnModelTurnComplete();
 
   mojom::TurnResultPtr result = turn_future.Take();
@@ -560,8 +581,12 @@ TEST_F(TtcSessionControllerImplTest, TtcEvalHarnessStartSessionAndExecuteTurn) {
   EXPECT_EQ(result->error_code, 0);
   EXPECT_EQ(result->input_transcription, "user voice");
   EXPECT_EQ(result->transcription, "model voice");
-  ASSERT_EQ(result->tool_calls.size(), 1u);
+  ASSERT_EQ(result->tool_calls.size(), 2u);
   EXPECT_EQ(result->tool_calls[0]->name, "navigate");
+  EXPECT_EQ(result->tool_calls[0]->arguments.GetDict().FindBool("error"),
+            std::nullopt);
+  EXPECT_EQ(result->tool_calls[1]->name, "click");
+  EXPECT_EQ(result->tool_calls[1]->arguments.GetDict().FindBool("error"), true);
 
   mock_conversation_ = nullptr;
   harness.EndSession();
@@ -708,6 +733,43 @@ TEST_F(TtcSessionControllerImplTest, UserTurnStartFollowsTheUsersTurns) {
   EXPECT_EQ(controller.user_turn_start(), base::TimeTicks::Now());
 }
 
+// The server ends the user's turn at a pause in their speech. Speech that
+// resumes after a pause, or that interrupts the model, belongs to the same
+// request, so the turn start stays put until the model has finished a turn.
+TEST_F(TtcSessionControllerImplTest, UserTurnStartSpansPausesAndInterruptions) {
+  SessionControllerImpl controller(*service_);
+  task_environment_.FastForwardBy(base::Seconds(5));
+  controller.OnSpeakerChanged(Speaker::kUser);
+  const base::TimeTicks request_start = base::TimeTicks::Now();
+
+  // The user pauses, then goes on.
+  task_environment_.FastForwardBy(base::Seconds(2));
+  controller.OnSpeakerChanged(Speaker::kIdle);
+  task_environment_.FastForwardBy(base::Seconds(1));
+  controller.OnSpeakerChanged(Speaker::kUser);
+  EXPECT_EQ(controller.user_turn_start(), request_start);
+
+  // The user pauses again, the model starts to reply, and the user goes on,
+  // which interrupts the model.
+  task_environment_.FastForwardBy(base::Seconds(2));
+  controller.OnSpeakerChanged(Speaker::kIdle);
+  controller.OnSpeakerChanged(Speaker::kModel);
+  task_environment_.FastForwardBy(base::Seconds(1));
+  controller.OnSpeakerChanged(Speaker::kUser);
+  EXPECT_EQ(controller.user_turn_start(), request_start);
+
+  // The model replies in full. What the user says next is a new request.
+  task_environment_.FastForwardBy(base::Seconds(2));
+  controller.OnSpeakerChanged(Speaker::kIdle);
+  controller.OnSpeakerChanged(Speaker::kModel);
+  task_environment_.FastForwardBy(base::Seconds(3));
+  controller.OnSpeakerChanged(Speaker::kIdle);
+  task_environment_.FastForwardBy(base::Seconds(1));
+  controller.OnSpeakerChanged(Speaker::kUser);
+  EXPECT_GT(controller.user_turn_start(), request_start);
+  EXPECT_EQ(controller.user_turn_start(), base::TimeTicks::Now());
+}
+
 // The tracker exists only with the feature, and takes its thresholds from the
 // feature's params.
 TEST_F(TtcSessionControllerImplTest, PointerTrackerFollowsFeatureAndParams) {
@@ -721,7 +783,7 @@ TEST_F(TtcSessionControllerImplTest, PointerTrackerFollowsFeatureAndParams) {
        {std::pair("2", 2u), std::pair("-1", 1u)}) {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitAndEnableFeatureWithParameters(
-        kTtcGetPointer, {{"max_results", max_results}});
+        actor::kActorGetPointerTool, {{"max_results", max_results}});
     SessionControllerImpl controller(*service_);
     ASSERT_TRUE(controller.pointer_tracker());
     const base::TimeTicks now = base::TimeTicks::Now();
@@ -821,6 +883,7 @@ TEST_F(TtcSessionControllerImplTest,
   EXPECT_EQ(first_task->source_info().type,
             actor::TaskSourceInfo::Client::kTtc);
   EXPECT_EQ(first_task->source_info().id, std::nullopt);
+  EXPECT_FALSE(first_task->ui_options().show_browser_ui);
 
   // Empty session ID is ignored.
   EXPECT_CALL(*mock_critical_action_service,
@@ -856,11 +919,13 @@ TEST_F(TtcSessionControllerImplTest,
   EXPECT_EQ(second_task->source_info().type,
             actor::TaskSourceInfo::Client::kTtc);
   EXPECT_EQ(second_task->source_info().id, "server-session-456");
+  EXPECT_FALSE(second_task->ui_options().show_browser_ui);
 }
+
 #if BUILDFLAG(IS_ANDROID)
 // Creates Android browser windows that register with GlobalBrowserCollection
-// the way ChromeAndroidTaskTracker does in production, and destroys them all on
-// destruction. Windows are identified by the Android task id they live in.
+// the way ChromeAndroidTaskTracker does in production, and destroys them all
+// on destruction. Windows are identified by the Android task id they live in.
 class ScopedAndroidBrowserWindows {
  public:
   ScopedAndroidBrowserWindows() = default;
@@ -920,8 +985,8 @@ constexpr OutputVolumeState kAudible{.muted = false, .level = 0.5f};
 class TtcSessionControllerImplSpeakerVolumeTest
     : public TtcSessionControllerImplTest {
  public:
-  // Stands in for the platform's monitor. Registers itself with the test while
-  // it lives, so the test can change the volume.
+  // Stands in for the platform's monitor. Registers itself with the test
+  // while it lives, so the test can change the volume.
   class FakeOutputVolumeMonitor : public OutputVolumeMonitor {
    public:
     FakeOutputVolumeMonitor(TtcSessionControllerImplSpeakerVolumeTest& test,
@@ -1067,6 +1132,86 @@ TEST_F(TtcSessionControllerImplSpeakerVolumeTest,
               testing::Contains(testing::Pair("warning", "low")));
 
   controller.RemoveObserver(&observer);
+}
+
+TEST_F(TtcSessionControllerImplTest,
+       SpeechCaptureCreatesCacheAndStartsSpeechMonitor) {
+  base::ScopedClosureRunner restore_locale(base::BindOnce(
+      [](std::string locale) {
+        TestingBrowserProcess::GetGlobal()->SetApplicationLocale(locale);
+      },
+      TestingBrowserProcess::GetGlobal()->GetApplicationLocale()));
+  TestingBrowserProcess::GetGlobal()->SetApplicationLocale("en-US");
+
+  auto make_factory = [](raw_ptr<FakeSpeechSource>* out_source) {
+    return base::BindLambdaForTesting(
+        [out_source]() -> std::unique_ptr<SpeechSource> {
+          auto fake = std::make_unique<FakeSpeechSource>();
+          *out_source = fake.get();
+          return fake;
+        });
+  };
+
+  // Feature disabled: does not create cache or start speech monitoring.
+  {
+    SessionControllerImpl controller(*service_);
+    EXPECT_FALSE(controller.pointer_snapshot_cache());
+    raw_ptr<FakeSpeechSource> source = nullptr;
+    controller.SetSpeechSourceFactoryForTesting(make_factory(&source));
+    controller.SetSessionLifecycle(SessionLifecycle::kLive);
+    EXPECT_FALSE(source);
+  }
+
+  // Feature enabled with speech_capture left at its default (false): does not
+  // create cache or start speech monitoring.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(actor::kActorGetPointerTool);
+    SessionControllerImpl controller(*service_);
+    EXPECT_FALSE(controller.pointer_snapshot_cache());
+    raw_ptr<FakeSpeechSource> source = nullptr;
+    controller.SetSpeechSourceFactoryForTesting(make_factory(&source));
+    controller.SetSessionLifecycle(SessionLifecycle::kLive);
+    EXPECT_FALSE(source);
+  }
+
+  // Feature enabled with speech_capture=true: creates cache, starts on kLive,
+  // and stops on kFinished.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        actor::kActorGetPointerTool, {{"speech_capture", "true"}});
+    SessionControllerImpl controller(*service_);
+    EXPECT_TRUE(controller.pointer_snapshot_cache());
+    raw_ptr<FakeSpeechSource> source = nullptr;
+    controller.SetSpeechSourceFactoryForTesting(make_factory(&source));
+    controller.SetSessionLifecycle(SessionLifecycle::kLive);
+    ASSERT_TRUE(source);
+    EXPECT_TRUE(source->is_started());
+    EXPECT_EQ(source->locale(), "en-US");
+
+    controller.SetSessionLifecycle(SessionLifecycle::kFinished);
+    EXPECT_FALSE(source->is_started());
+    source = nullptr;
+  }
+
+  // A factory that makes no source: nothing listens to the microphone, and the
+  // platform's source is not used in its place.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        actor::kActorGetPointerTool, {{"speech_capture", "true"}});
+    SessionControllerImpl controller(*service_);
+    EXPECT_CALL(*mock_conversation_, SetAudioCaptureTap).Times(0);
+    int factory_calls = 0;
+    controller.SetSpeechSourceFactoryForTesting(base::BindLambdaForTesting(
+        [&factory_calls]() -> std::unique_ptr<SpeechSource> {
+          ++factory_calls;
+          return nullptr;
+        }));
+    controller.SetSessionLifecycle(SessionLifecycle::kLive);
+    EXPECT_EQ(factory_calls, 1);
+  }
 }
 
 }  // namespace ttc

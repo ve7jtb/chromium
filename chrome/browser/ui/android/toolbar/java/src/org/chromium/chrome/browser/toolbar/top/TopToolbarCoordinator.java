@@ -161,6 +161,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
     private final SettableNonNullObservableSupplier<Boolean> mNtpLoadingSupplier;
     private final BrowserControlsVisibilityManager mBrowserControls;
     private final TopControlsStacker mTopControlsStacker;
+    private final NonNullObservableSupplier<@ControlsPosition Integer> mToolbarPositionSupplier;
 
     private MonotonicObservableSupplier<Integer> mTabCountSupplier;
 
@@ -236,6 +237,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
      *     behavior of the home button.
      * @param topControlsStacker The TopControlsStacker for child objects to check state from.
      * @param browserControlsVisibilityManager BrowserControlsStateProvider instance.
+     * @param toolbarPositionSupplier Supplier of the current {@link ControlsPosition}.
      * @param incognitoWindowCountSupplier Supplier for the count of incognito windows.
      * @param profileSupplier Supplier for the current {@link Profile}.
      * @param omniboxStubSupplier Supplier for the {@link OmniboxStub}.
@@ -249,7 +251,8 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
      * @param onSigninTapped Runnable to be called when the signin button is tapped.
      * @param downloadButtonStateSupplier Supplies the state the download toolbar button should
      *     display.
-     * @param onDownloadButtonClicked Runnable to be called when the download button is tapped.
+     * @param onDownloadButtonClicked Callback invoked when the download button is clicked; receives
+     *     whether the click came from a touchscreen.
      * @param suppressTabStripAtStart if {@code true}, suppress tab strip when Chrome starts.
      * @param omniboxResourceProvider The {@link OmniboxResourceProvider} for Omnibox resources.
      */
@@ -289,6 +292,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
             HomeButtonCoordinator homeButtonCoordinator,
             TopControlsStacker topControlsStacker,
             BrowserControlsVisibilityManager browserControlsVisibilityManager,
+            NonNullObservableSupplier<@ControlsPosition Integer> toolbarPositionSupplier,
             Supplier<Integer> incognitoWindowCountSupplier,
             MonotonicObservableSupplier<Profile> profileSupplier,
             OneshotSupplier<OmniboxStub> omniboxStubSupplier,
@@ -301,7 +305,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
             SnackbarManager snackbarManager,
             Runnable onSigninTapped,
             NonNullObservableSupplier<DownloadToolbarButtonState> downloadButtonStateSupplier,
-            Runnable onDownloadButtonClicked,
+            Callback<Boolean> onDownloadButtonClicked,
             boolean suppressTabStripAtStart,
             OmniboxResourceProvider omniboxResourceProvider) {
         mSuppressTabStripAtStart = suppressTabStripAtStart;
@@ -368,6 +372,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
         mIndexOfLocationBarInToolbar = mToolbarLayout.indexOfChild(mLocationBarView);
         mBrowserControls = browserControlsVisibilityManager;
         mTopControlsStacker = topControlsStacker;
+        mToolbarPositionSupplier = toolbarPositionSupplier;
 
         ImageButton reloadButton = mControlContainer.findViewById(R.id.refresh_button);
         if (reloadButton != null) {
@@ -573,7 +578,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
 
             // mOverlayCoordinator needs to receive the latest yOffset and offset tags to position
             // the scene layer. It's better to request another update to avoid stale values.
-            if (mBrowserControls.getControlsPosition() == ControlsPosition.TOP) {
+            if (mToolbarPositionSupplier.get() == ControlsPosition.TOP) {
                 mTopControlsStacker.requestLayerUpdatePost(false);
             }
         }
@@ -1105,8 +1110,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
 
     @Override
     public void onCaptureSizeUpdated() {
-        if (mBrowserControls.getControlsPosition() != ControlsPosition.TOP
-                || mOverlayCoordinator == null) {
+        if (mToolbarPositionSupplier.get() != ControlsPosition.TOP || mOverlayCoordinator == null) {
             return;
         }
 
@@ -1149,7 +1153,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
 
     @Override
     public int getTopControlVisibility() {
-        if (mBrowserControls.getControlsPosition() != ControlsPosition.TOP) {
+        if (mToolbarPositionSupplier.get() != ControlsPosition.TOP) {
             return TopControlVisibility.HIDDEN;
         }
         return TopControlVisibility.VISIBLE;
@@ -1157,7 +1161,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
 
     @Override
     public void onTopControlLayerHeightChanged(int topControlsHeight, int topControlsMinHeight) {
-        if (mBrowserControls.getControlsPosition() != ControlsPosition.TOP) {
+        if (mToolbarPositionSupplier.get() != ControlsPosition.TOP) {
             return;
         }
 
@@ -1167,8 +1171,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
 
     @Override
     public void updateOffsetTag(@Nullable BrowserControlsOffsetTagsInfo offsetTagsInfo) {
-        if (mBrowserControls.getControlsPosition() != ControlsPosition.TOP
-                || mOverlayCoordinator == null) {
+        if (mToolbarPositionSupplier.get() != ControlsPosition.TOP || mOverlayCoordinator == null) {
             return;
         }
 
@@ -1177,7 +1180,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
 
     @Override
     public void onBrowserControlsOffsetUpdate(int layerYOffset, boolean reachRestingPosition) {
-        if (mBrowserControls.getControlsPosition() != ControlsPosition.TOP) {
+        if (mToolbarPositionSupplier.get() != ControlsPosition.TOP) {
             return;
         }
 
@@ -1199,8 +1202,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
 
     @Override
     public void prepForHeightAdjustmentAnimation(int latestYOffset) {
-        if (mBrowserControls.getControlsPosition() != ControlsPosition.TOP
-                || mOverlayCoordinator == null) {
+        if (mToolbarPositionSupplier.get() != ControlsPosition.TOP || mOverlayCoordinator == null) {
             return;
         }
 

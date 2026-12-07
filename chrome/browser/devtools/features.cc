@@ -239,6 +239,11 @@ BASE_FEATURE(kDevToolsGeminiRebranding, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kDevToolsAiOriginTrialsApis, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kDevToolsUseGcaApi, base::FEATURE_DISABLED_BY_DEFAULT);
+// Routes GCA API requests to the staging endpoint instead of production for
+// pre-release testing when kDevToolsUseGcaApi is enabled. Applies only on
+// non-Beta/Stable channels (UNKNOWN, CANARY, DEV).
+const base::FeatureParam<bool> kDevToolsUseGcaApiStaging{
+    &kDevToolsUseGcaApi, "use_staging", /*default_value=*/false};
 
 // Whether the Plus Button is shown in main DevTools panel/drawer tabbed
 // locations, replacing the "More tools" overflow menu.
@@ -258,9 +263,6 @@ BASE_FEATURE(kDevToolsAriaLiveRecording, base::FEATURE_DISABLED_BY_DEFAULT);
 // Whether mobile safe area emulation is enabled in DevTools.
 BASE_FEATURE(kDevToolsMobileSafeAreaEmulation,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Whether DevTools availability checking is performed at the target level.
-BASE_FEATURE(kDevToolsTargetLevelEvaluation, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Whether backend linking for network requests is enabled.
 BASE_FEATURE(kDevToolsNetworkBackendLinking, base::FEATURE_DISABLED_BY_DEFAULT);

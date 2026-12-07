@@ -14,6 +14,7 @@ import 'chrome://resources/cr_elements/cr_progress/cr_progress.js';
 // <if expr="not is_android">
 import {ColorChangeUpdater} from '//resources/cr_components/color_change_listener/colors_css_updater.js';
 // </if>
+import {assertNotReachedCase} from '//resources/js/assert.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {getRequiredElement} from 'chrome://resources/js/util.js';
 
@@ -26,7 +27,8 @@ type ProviderChangePanelType =
     ErrorPanelType.kPendingProviderChangeGeicToOtherGeic|
     ErrorPanelType.kProviderSwitchNoticeGeminiToGeic|
     ErrorPanelType.kProviderSwitchNoticeGeicToGemini|
-    ErrorPanelType.kProviderSwitchNoticeGeicToOtherGeic;
+    ErrorPanelType.kProviderSwitchNoticeGeicToOtherGeic|
+    ErrorPanelType.kPendingProviderChangeGeminiToGeicPriorUser;
 
 interface ProviderChangePanel {
   header: string;
@@ -44,6 +46,16 @@ const PROVIDER_CHANGE_PANELS:
         body: ['relaunchRequiredGeminiToGeicNotice'],
         showContinueButton: false,
       },
+      // The provider switch notice's copy, followed by a relaunch prompt.
+      [ErrorPanelType.kPendingProviderChangeGeminiToGeicPriorUser]: {
+        header: 'providerSwitchNoticeGeminiToGeicHeader',
+        body: [
+          'providerSwitchNoticeGeminiToGeic1',
+          'providerSwitchNoticeGeminiToGeic2',
+          'relaunchRequiredGeminiToGeicPriorUserNotice',
+        ],
+        showContinueButton: false,
+      },
       [ErrorPanelType.kPendingProviderChangeGeicToGemini]: {
         header: 'relaunchRequiredGeicToGeminiNoticeHeader',
         body: [
@@ -55,17 +67,26 @@ const PROVIDER_CHANGE_PANELS:
       },
       [ErrorPanelType.kPendingProviderChangeGeicToOtherGeic]: {
         header: 'relaunchRequiredGeicToOtherGeicNoticeHeader',
-        body: ['relaunchRequiredGeicToOtherGeicNotice'],
+        body: [
+          'relaunchRequiredGeicToOtherGeicNotice',
+          'relaunchRequiredGeicToOtherGeicNotice2',
+        ],
         showContinueButton: false,
       },
       [ErrorPanelType.kProviderSwitchNoticeGeminiToGeic]: {
         header: 'providerSwitchNoticeGeminiToGeicHeader',
-        body: ['providerSwitchNoticeGeminiToGeic'],
+        body: [
+          'providerSwitchNoticeGeminiToGeic1',
+          'providerSwitchNoticeGeminiToGeic2',
+        ],
         showContinueButton: true,
       },
       [ErrorPanelType.kProviderSwitchNoticeGeicToGemini]: {
         header: 'providerSwitchNoticeGeicToGeminiHeader',
-        body: ['providerSwitchNoticeGeicToGemini'],
+        body: [
+          'providerSwitchNoticeGeicToGemini1',
+          'providerSwitchNoticeGeicToGemini2',
+        ],
         showContinueButton: true,
       },
       [ErrorPanelType.kProviderSwitchNoticeGeicToOtherGeic]: {
@@ -221,6 +242,7 @@ export class GlicOverlayElement extends HTMLElement {
         this.showPanel($.locationMismatchPanel);
         break;
       case ErrorPanelType.kPendingProviderChangeGeminiToGeic:
+      case ErrorPanelType.kPendingProviderChangeGeminiToGeicPriorUser:
       case ErrorPanelType.kPendingProviderChangeGeicToGemini:
       case ErrorPanelType.kPendingProviderChangeGeicToOtherGeic:
       case ErrorPanelType.kProviderSwitchNoticeGeminiToGeic:
@@ -228,12 +250,8 @@ export class GlicOverlayElement extends HTMLElement {
       case ErrorPanelType.kProviderSwitchNoticeGeicToOtherGeic:
         this.showProviderChangePanel(errorType);
         break;
-      default: {
-        const _exhaustiveCheck: never = errorType;
-        console.error(`Unhandled error panel type: ${_exhaustiveCheck}`);
-        this.showPanel($.errorPanel);
-        break;
-      }
+      default:
+        assertNotReachedCase(errorType);
     }
   }
 

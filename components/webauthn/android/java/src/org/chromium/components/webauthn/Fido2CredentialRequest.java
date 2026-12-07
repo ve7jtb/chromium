@@ -4,6 +4,7 @@
 
 package org.chromium.components.webauthn;
 
+import static org.chromium.blink.mojom.AuthenticatorConstants.MAX_LARGE_BLOB_WRITE_SIZE;
 import static org.chromium.build.NullUtil.assertNonNull;
 import static org.chromium.build.NullUtil.assumeNonNull;
 import static org.chromium.components.webauthn.WebauthnFeatures.WEBAUTHN_ANDROID_DISALLOW_INCOGNITO_CONDITIONAL_CREATE;
@@ -507,6 +508,17 @@ public class Fido2CredentialRequest implements WebauthnBrowserBridge.Provider {
             return;
         }
 
+        if (is(mAuthenticationContextProvider.getWebContents(), WebauthnMode.APP)) {
+            // In app mode, Credential Manager returns passwords saved for the embedding app rather
+            // than for the calling origin, so they must not be exposed to arbitrary web content.
+            logError(TAG, "Password-only immediate mediation requests are not allowed in app mode");
+            returnErrorAndResetCallback(
+                    AuthenticatorStatus.NOT_ALLOWED_ERROR,
+                    /* response= */ null,
+                    /* credentialRequestResult= */ null);
+            return;
+        }
+
         final String originString = convertOriginToString(origin);
         if (!isChrome(mAuthenticationContextProvider.getWebContents())) {
             if (CredManSupportProvider.getCredManSupportForWebView() == CredManSupport.DISABLED) {
@@ -597,6 +609,16 @@ public class Fido2CredentialRequest implements WebauthnBrowserBridge.Provider {
             return;
         }
 
+        if (publicKeyOptions.extensions.largeBlobWrite != null
+                && publicKeyOptions.extensions.largeBlobWrite.length > MAX_LARGE_BLOB_WRITE_SIZE) {
+            log(TAG, "largeBlobWrite exceeds maximum size");
+            returnErrorAndResetCallback(
+                    AuthenticatorStatus.NOT_ALLOWED_ERROR,
+                    GetAssertionOutcome.OTHER_FAILURE,
+                    /* credentialRequestResult= */ null);
+            return;
+        }
+
         if (options.mediation == Mediation.IMMEDIATE) {
             WebContents webContents = mAuthenticationContextProvider.getWebContents();
             if (publicKeyOptions.allowCredentials != null
@@ -616,6 +638,15 @@ public class Fido2CredentialRequest implements WebauthnBrowserBridge.Provider {
                 log(
                         TAG,
                         "Immediate Get request in an iframe cannot access passwords. Only passkeys"
+                                + " will be available.");
+                options.password = false;
+            }
+            if (options.password && is(webContents, WebauthnMode.APP)) {
+                // In app mode, Credential Manager returns passwords saved for the embedding app
+                // rather than for the calling origin, so only passkeys are made available.
+                log(
+                        TAG,
+                        "Immediate Get request in app mode cannot access passwords. Only passkeys"
                                 + " will be available.");
                 options.password = false;
             }

@@ -3,7 +3,9 @@
 // found in the LICENSE file.
 
 #include "content/browser/smart_card/mock_smart_card_context_factory.h"
+
 #include "base/test/gmock_callback_support.h"
+#include "mojo/public/cpp/bindings/remote.h"
 
 using base::test::RunOnceCallback;
 using device::mojom::SmartCardCreateContextResult;
@@ -38,30 +40,31 @@ MockSmartCardContextFactory::GetRemote() {
   return pending_remote;
 }
 
+void MockSmartCardContextFactory::ExpectConnectSharedT1(
+    const std::string& reader,
+    mojo::Receiver<device::mojom::SmartCardConnection>& connection_receiver) {
+  EXPECT_CALL(*this, Connect(reader, SmartCardShareMode::kShared, _, _))
+      .WillOnce([&connection_receiver](
+                    const std::string&, device::mojom::SmartCardShareMode,
+                    device::mojom::SmartCardProtocolsPtr preferred_protocols,
+                    SmartCardContext::ConnectCallback callback) {
+        EXPECT_FALSE(preferred_protocols->t0);
+        EXPECT_TRUE(preferred_protocols->t1);
+        EXPECT_FALSE(preferred_protocols->raw);
+
+        auto success = device::mojom::SmartCardConnectSuccess::New(
+            connection_receiver.BindNewPipeAndPassRemote(),
+            SmartCardProtocol::kT1);
+
+        std::move(callback).Run(
+            device::mojom::SmartCardConnectResult::NewSuccess(
+                std::move(success)));
+      });
+}
+
 void MockSmartCardContextFactory::ExpectConnectFakeReaderSharedT1(
     mojo::Receiver<device::mojom::SmartCardConnection>& connection_receiver) {
-  EXPECT_CALL(*this,
-              Connect("Fake reader", SmartCardShareMode::kShared, _, _, _))
-      .WillOnce(
-          [&connection_receiver](
-              const std::string& reader,
-              device::mojom::SmartCardShareMode share_mode,
-              device::mojom::SmartCardProtocolsPtr preferred_protocols,
-              mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher>
-                  connection_watcher,
-              SmartCardContext::ConnectCallback callback) {
-            EXPECT_FALSE(preferred_protocols->t0);
-            EXPECT_TRUE(preferred_protocols->t1);
-            EXPECT_FALSE(preferred_protocols->raw);
-
-            auto success = device::mojom::SmartCardConnectSuccess::New(
-                connection_receiver.BindNewPipeAndPassRemote(),
-                SmartCardProtocol::kT1);
-
-            std::move(callback).Run(
-                device::mojom::SmartCardConnectResult::NewSuccess(
-                    std::move(success)));
-          });
+  ExpectConnectSharedT1("Fake reader", connection_receiver);
 }
 
 void MockSmartCardContextFactory::ExpectListReaders(
@@ -84,6 +87,28 @@ void MockSmartCardContextFactory::ExpectCreateContextError(
   EXPECT_CALL(*this, CreateContext(_))
       .WillOnce(RunOnceCallback<0>(
           device::mojom::SmartCardCreateContextResult::NewError(error)));
+}
+
+void MockSmartCardContextFactory::ExpectRelease(
+    device::mojom::SmartCardResultPtr result) {
+  EXPECT_CALL(*this, Release(_))
+      .WillOnce([this, result = std::move(result)](
+                    mojo::PendingRemote<
+                        device::mojom::SmartCardContextReleaseObserver>
+                        observer) mutable {
+        context_receivers_.Remove(context_receivers_.current_receiver());
+        mojo::Remote<device::mojom::SmartCardContextReleaseObserver>
+            observer_remote(std::move(observer));
+        observer_remote->DidRelease(std::move(result));
+      });
+}
+
+void MockSmartCardContextFactory::ExpectReleaseAndSaveObserver(
+    base::test::TestFuture<
+        mojo::PendingRemote<device::mojom::SmartCardContextReleaseObserver>>&
+        observer_future) {
+  EXPECT_CALL(*this, Release(_))
+      .WillOnce(base::test::InvokeFuture(observer_future));
 }
 
 void MockSmartCardContextFactory::ClearContextReceivers() {

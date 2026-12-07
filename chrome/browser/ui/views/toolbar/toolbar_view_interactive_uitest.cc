@@ -65,6 +65,7 @@
 #include "ui/base/test/ui_controls.h"
 #include "ui/base/ui_base_switches.h"
 #include "ui/base/ui_base_types.h"
+#include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/test/widget_activation_waiter.h"
@@ -448,7 +449,7 @@ IN_PROC_BROWSER_TEST_P(ToolbarViewTest, BackButtonDistanceFromEdge) {
     //   phases when adjacent container boundaries override edge spacing.
     // - `0`: Touch UI mode on Ash (where TOOLBAR_INTERIOR_MARGIN is 0) or
     //   when running under maximized window Fitts' law target stretching
-    //   where outer margins collapse directly into inner wrapper padding.
+    //   where outer margins collapse into the button's leading margin.
     RunTestSequence(
         std::move(restore_if_maximized), WaitForToolbarLoaded(),
         CheckJsResultAt(

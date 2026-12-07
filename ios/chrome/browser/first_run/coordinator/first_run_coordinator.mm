@@ -7,12 +7,10 @@
 #import <UIKit/UIKit.h>
 
 #import "base/apple/foundation_util.h"
-#import "base/feature_list.h"
 #import "base/functional/bind.h"
 #import "base/metrics/histogram_functions.h"
 #import "base/notreached.h"
 #import "base/task/sequenced_task_runner.h"
-#import "base/values.h"
 #import "components/feature_engagement/public/event_constants.h"
 #import "components/feature_engagement/public/tracker.h"
 #import "components/metrics/metrics_service.h"
@@ -29,8 +27,10 @@
 #import "ios/chrome/browser/first_run/best_features/coordinator/best_features_screen_coordinator.h"
 #import "ios/chrome/browser/first_run/default_browser/coordinator/default_browser_screen_coordinator.h"
 #import "ios/chrome/browser/first_run/interactive_lens/coordinator/interactive_lens_promo_coordinator.h"
+#import "ios/chrome/browser/first_run/live_activity/coordinator/first_run_live_activity_helper.h"
+#import "ios/chrome/browser/first_run/live_activity/model/first_run_live_activity_service_factory.h"
+#import "ios/chrome/browser/first_run/live_activity/public/features.h"
 #import "ios/chrome/browser/first_run/model/first_run_metrics.h"
-#import "ios/chrome/browser/first_run/public/features.h"
 #import "ios/chrome/browser/first_run/public/first_run_screen_delegate.h"
 #import "ios/chrome/browser/first_run/public/first_run_util.h"
 #import "ios/chrome/browser/screen/ui_bundled/screen_provider.h"
@@ -38,11 +38,8 @@
 #import "ios/chrome/browser/search_engine_choice/coordinator/search_engine_choice_coordinator.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
-#import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
-#import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
-#import "ios/chrome/browser/shared/public/commands/new_tab_page_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
+#import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/public/provider/chrome/browser/signin/choice_api.h"
 
 namespace first_run {
@@ -86,6 +83,8 @@ class FirstRunCoordinatorMetricsHelper final {
   BOOL _navigationControllerPresented;
   // Completion block called when the First Run UI finishes dismissing.
   ProceduralBlock _completion;
+  // Helper coordinating the First Run Experience Onboarding Live Activity.
+  FirstRunLiveActivityHelper* _liveActivityHelper;
 }
 
 - (instancetype)initWithBaseViewController:(UIViewController*)viewController
@@ -108,9 +107,30 @@ class FirstRunCoordinatorMetricsHelper final {
 - (void)dealloc {
   CHECK(!_navigationController, base::NotFatalUntil::M155);
   CHECK(!_childCoordinator, base::NotFatalUntil::M155);
+  CHECK(!_liveActivityHelper);
 }
 
 - (void)start {
+  // Start `_liveActivityHelper` before querying `self.screenProvider` or
+  // calling `-presentScreen:`: it may advance `self.screenProvider` via
+  // `-setNextScreenType:` to resume an active Live Activity step, and
+  // `-presentScreen:` may synchronously stop and deallocate `self`.
+  if (IsFreLiveActivityEnabled()) {
+    ProfileIOS* profile = self.profile;
+    FirstRunLiveActivityService* liveActivityService =
+        FirstRunLiveActivityServiceFactory::GetForProfile(profile);
+    signin::IdentityManager* identityManager =
+        IdentityManagerFactory::GetForProfile(profile);
+    PrefService* localState = GetApplicationContext()->GetLocalState();
+    if (liveActivityService && identityManager && localState) {
+      _liveActivityHelper = [[FirstRunLiveActivityHelper alloc]
+          initWithLiveActivityService:liveActivityService
+                       screenProvider:self.screenProvider
+                      identityManager:identityManager
+                           localState:localState];
+      [_liveActivityHelper start];
+    }
+  }
   // `-presentScreen:` may finish First Run synchronously if all screens skip
   // presentation, causing `delegate` to stop and deallocate `self`.
   __weak __typeof(self) weakSelf = self;
@@ -170,9 +190,6 @@ class FirstRunCoordinatorMetricsHelper final {
     }
 
     WriteFirstRunSentinel();
-    // `-didFinishFirstRun` stops and deallocates `self`, so any post-First Run
-    // IPH fallback must run beforehand.
-    [self presentPostFirstRunIPHIfNeeded];
     [self.delegate didFinishFirstRun];
     return;
   }
@@ -277,45 +294,10 @@ class FirstRunCoordinatorMetricsHelper final {
                                       completion:completion];
 }
 
-// Presents the post-First Run IPH if the profile agent killswitch is disabled.
-- (void)presentPostFirstRunIPHIfNeeded {
-  if (first_run::IsPostFREIphInProfileAgentEnabled()) {
-    return;
-  }
-  if (self.browser == nullptr) {
-    // Speculative fix for some of the crashes in crbug.com/474279386. There
-    // is most likely an underlying issue somewhere in the cleanup logic,
-    // but null checking here should at least prevent some crashes.
-    return;
-  }
-  if (self.profile && self.profile->GetPrefs() &&
-      self.profile->GetPrefs()->GetBoolean(
-          prefs::kAppStoreGeminiPromoTriggered)) {
-    // If first run started due to app store external action, do not show
-    // any follow up IPH.
-    return;
-  }
-  PrefService* localState = GetApplicationContext()->GetLocalState();
-  if (localState &&
-      !localState->GetList(prefs::kFirstRunDeferredScreens).empty() &&
-      first_run::IsFREAblationEnabled() &&
-      first_run::GetFREAblationVariationType() ==
-          first_run::FREAblationVariationType::kSkipAllExceptSignInAndChoice) {
-    return;
-  }
-  if (IsBestOfAppLensAnimatedPromoEnabled()) {
-    // Present the Lens entrypoint IPH.
-    [HandlerForProtocol(self.browser->GetCommandDispatcher(),
-                        NewTabPageCommands) presentLensIconBubble];
-  } else {
-    // Present feed swipe IPH.
-    [HandlerForProtocol(self.browser->GetCommandDispatcher(),
-                        NewTabPageCommands) presentFeedSwipeFirstRunBubble];
-  }
-}
-
 // Stops the coordinator and optionally executes `_completion` after dismissal.
 - (void)stopWithExecuteCompletion:(BOOL)executeCompletion {
+  [_liveActivityHelper disconnect];
+  _liveActivityHelper = nil;
   if (self.childCoordinator) {
     // If the child coordinator is not nil, then the FRE is stopped because
     // Chrome is being shutdown.

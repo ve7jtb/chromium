@@ -15,9 +15,9 @@
 #include "chrome/browser/ash/file_manager/volume_manager.h"
 #include "chrome/browser/ash/file_system_provider/fake_extension_provider.h"
 #include "chrome/browser/ash/file_system_provider/service.h"
-#include "chrome/browser/chromeos/policy/dlp/dlp_rules_manager.h"
-#include "chrome/browser/chromeos/policy/dlp/dlp_rules_manager_factory.h"
-#include "chrome/browser/chromeos/policy/dlp/test/mock_dlp_rules_manager.h"
+#include "chrome/browser/ash/policy/dlp/dlp_rules_manager.h"
+#include "chrome/browser/ash/policy/dlp/dlp_rules_manager_factory.h"
+#include "chrome/browser/ash/policy/dlp/test/mock_dlp_rules_manager.h"
 #include "chrome/browser/enterprise/data_controls/dlp_reporting_manager.h"
 #include "chrome/browser/enterprise/data_controls/dlp_reporting_manager_test_helper.h"
 #include "chrome/browser/extensions/api/file_system/file_entry_picker.h"
@@ -288,8 +288,7 @@ IN_PROC_BROWSER_TEST_F(DlpFilesControllerAshBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(DlpFilesControllerAshBrowserTest,
                        FilesUploadCallerPassed) {
-  ui::FakeSelectFileDialog::Factory* select_file_dialog_factory =
-      ui::FakeSelectFileDialog::RegisterFactory();
+  ui::FakeSelectFileDialog::ScopedFactory select_file_dialog_factory;
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kExampleUrl)));
 
@@ -318,21 +317,21 @@ IN_PROC_BROWSER_TEST_F(DlpFilesControllerAshBrowserTest,
       &files, run_loop_listener.QuitClosure());
   {
     base::RunLoop run_loop;
-    select_file_dialog_factory->SetOpenCallback(run_loop.QuitClosure());
+    select_file_dialog_factory.SetOpenCallback(run_loop.QuitClosure());
     file_select_helper->RunFileChooser(render_frame_host, std::move(listener),
                                        params.Clone());
     run_loop.Run();
   }
 
-  const GURL* caller = select_file_dialog_factory->GetLastDialog()->caller();
+  const GURL* caller = select_file_dialog_factory.GetLastDialog()->caller();
   ASSERT_TRUE(caller);
   EXPECT_EQ(*caller, GURL(kExampleUrl));
+  select_file_dialog_factory.GetLastDialog()->CallFileSelectionCanceled();
 }
 
 IN_PROC_BROWSER_TEST_F(DlpFilesControllerAshBrowserTest,
                        FileEntryPicker_CallerPassed) {
-  ui::FakeSelectFileDialog::Factory* select_file_dialog_factory =
-      ui::FakeSelectFileDialog::RegisterFactory();
+  ui::FakeSelectFileDialog::ScopedFactory select_file_dialog_factory;
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kExampleUrl)));
 
@@ -341,7 +340,7 @@ IN_PROC_BROWSER_TEST_F(DlpFilesControllerAshBrowserTest,
 
   {
     base::RunLoop run_loop;
-    select_file_dialog_factory->SetOpenCallback(run_loop.QuitClosure());
+    select_file_dialog_factory.SetOpenCallback(run_loop.QuitClosure());
     new extensions::FileEntryPicker(
         /*web_contents=*/web_contents, /*suggested_name=*/base::FilePath(),
         /*file_type_info*/ ui::SelectFileDialog::FileTypeInfo(),
@@ -351,9 +350,10 @@ IN_PROC_BROWSER_TEST_F(DlpFilesControllerAshBrowserTest,
     run_loop.Run();
   }
 
-  const GURL* caller = select_file_dialog_factory->GetLastDialog()->caller();
+  const GURL* caller = select_file_dialog_factory.GetLastDialog()->caller();
   ASSERT_TRUE(caller);
   EXPECT_EQ(*caller, GURL(kExampleUrl));
+  select_file_dialog_factory.GetLastDialog()->CallFileSelectionCanceled();
 }
 
 }  // namespace policy

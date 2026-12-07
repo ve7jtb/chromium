@@ -11,6 +11,7 @@
 #include "base/check_deref.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory_coordinator/scoped_memory_pressure_level_override.h"
 #include "base/path_service.h"
@@ -116,7 +117,6 @@
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "base/functional/callback_helpers.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
@@ -135,17 +135,22 @@
 #include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_url_info.h"
 #include "chrome/browser/web_applications/isolated_web_apps/test/isolated_web_app_builder.h"
 #include "chrome/test/base/mixin_based_in_process_browser_test.h"
+#include "chrome/test/base/profile_destruction_waiter.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/guest_view/browser/guest_view_base.h"
 #include "components/guest_view/browser/guest_view_manager_delegate.h"
 #include "components/guest_view/browser/test_guest_view_manager.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
+#include "components/media_router/browser/media_router_dialog_controller.h"
+#include "components/media_router/browser/presentation/controller_presentation_service_delegate_impl.h"
 #include "components/permissions/permission_request_manager.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/devtools_manager_delegate.h"
+#include "content/public/browser/presentation_request.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/test_utils.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
@@ -219,6 +224,29 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, CreateDeleteContext) {
     params.Set("browserContextId", context_id);
     SendCommandSync("Target.disposeBrowserContext", std::move(params));
   }
+}
+
+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
+                       SetWindowBoundsRejectsInvalidWindowState) {
+  AttachToBrowserTarget();
+  const base::DictValue* window_result = SendCommandSync(
+      "Browser.getWindowForTarget",
+      base::DictValue().Set(
+          "targetId",
+          content::DevToolsAgentHost::GetOrCreateFor(web_contents())->GetId()));
+  ASSERT_TRUE(window_result);
+  const std::optional<int> window_id = window_result->FindInt("windowId");
+  ASSERT_TRUE(window_id.has_value());
+
+  EXPECT_FALSE(SendCommandSync(
+      "Browser.setWindowBounds",
+      base::DictValue()
+          .Set("windowId", *window_id)
+          .Set("bounds",
+               base::DictValue().Set("windowState", "invalid-window-state"))));
+  ASSERT_TRUE(error());
+  EXPECT_THAT(error()->FindInt("code"),
+              testing::Optional(-32602));  // INVALID_PARAMS
 }
 
 IN_PROC_BROWSER_TEST_F(
@@ -991,11 +1019,9 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
       base::DictValue().Set("browserContextId", isolated_context_id)));
 }
 
-// TODO(https://crbug.com/580985658): Re-enable after fixing OwningTestTabModel
-// outliving the disposed OTR Profile.
 IN_PROC_BROWSER_TEST_F(
     DevToolsProtocolTest,
-    DISABLED_DisposeBrowserContextClosesFrozenTabsAcrossTabModelRemoval) {
+    DisposeBrowserContextClosesFrozenTabsAcrossTabModelRemoval) {
   AttachToBrowserTarget();
 
   const base::DictValue* result =
@@ -1040,14 +1066,34 @@ IN_PROC_BROWSER_TEST_F(
   };
   const size_t model_count = count_models();
 
-  OwningTestTabModel later_model_a(context_profile);
-  OwningTestTabModel later_model_b(context_profile);
+  Profile* regular_profile =
+      chrome_test_utils::GetProfile(this)->GetOriginalProfile();
+  ASSERT_TRUE(regular_profile);
+  Profile* shared_otr_profile = regular_profile->GetOffTheRecordProfile(
+      Profile::OTRProfileID::CreateUniqueForTesting(),
+      /*create_if_needed=*/true);
+  ASSERT_TRUE(shared_otr_profile);
+  base::ScopedClosureRunner destroy_shared_otr(base::BindOnce(
+      &Profile::DestroyOffTheRecordProfile, base::Unretained(regular_profile),
+      base::Unretained(shared_otr_profile)));
 
-  ASSERT_TRUE(later_model_a.AddEmptyTab(0, /*select=*/true));
-  TabAndroid* frozen_tab_a = later_model_a.AddEmptyTab(1, /*select=*/false);
+  OwningTestTabModel later_model_a(shared_otr_profile);
+  OwningTestTabModel later_model_b(shared_otr_profile);
+
+  auto add_context_tab = [context_profile](OwningTestTabModel& model,
+                                           size_t index, bool select) {
+    return model.AddTabFromWebContents(
+        content::WebContents::Create(
+            content::WebContents::CreateParams(context_profile)),
+        index, select);
+  };
+  ASSERT_TRUE(add_context_tab(later_model_a, 0, /*select=*/true));
+  TabAndroid* frozen_tab_a =
+      add_context_tab(later_model_a, 1, /*select=*/false);
   ASSERT_TRUE(frozen_tab_a);
-  ASSERT_TRUE(later_model_b.AddEmptyTab(0, /*select=*/true));
-  TabAndroid* frozen_tab_b = later_model_b.AddEmptyTab(1, /*select=*/false);
+  ASSERT_TRUE(add_context_tab(later_model_b, 0, /*select=*/true));
+  TabAndroid* frozen_tab_b =
+      add_context_tab(later_model_b, 1, /*select=*/false);
   ASSERT_TRUE(frozen_tab_b);
 
   ASSERT_EQ(context_profile, frozen_tab_a->profile());
@@ -1155,6 +1201,65 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, CreateListDisposeBrowserContext) {
 }
 
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if !BUILDFLAG(IS_ANDROID)
+// The Storage domain of a page target that has been disconnected from its
+// WebContents must not retain or touch the storage partition of its former
+// browser context when that context goes away.
+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
+                       StorageTrackingOnDisconnectedTargetAfterContextDispose) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("/title1.html");
+  content::TestDevToolsProtocolClient browser_client;
+  browser_client.AttachToBrowserTarget();
+
+  const base::DictValue* result =
+      browser_client.SendCommandSync("Target.createBrowserContext");
+  ASSERT_TRUE(result);
+  const std::string context_id(*result->FindStr("browserContextId"));
+  result = browser_client.SendCommandSync(
+      "Target.createTarget", base::DictValue()
+                                 .Set("url", url.spec())
+                                 .Set("browserContextId", context_id));
+  ASSERT_TRUE(result);
+  scoped_refptr<content::DevToolsAgentHost> page_host =
+      content::DevToolsAgentHost::GetForId(
+          std::string(*result->FindStr("targetId")));
+  ASSERT_TRUE(page_host);
+  content::WebContents* page_contents = page_host->GetWebContents();
+  ASSERT_TRUE(page_contents);
+  ASSERT_TRUE(content::WaitForLoadStop(page_contents));
+
+  // Use an untrusted client, which still gets the Storage domain, but not the
+  // Chrome-specific domains that keep pointers to profile keyed services.
+  SetIsTrusted(false);
+  AttachToWebContents(page_contents);
+  const std::string origin = url::Origin::Create(url).Serialize();
+  ASSERT_TRUE(SendCommandSync("Storage.trackIndexedDBForOrigin",
+                              base::DictValue().Set("origin", origin)));
+  ASSERT_TRUE(SendCommandSync("Storage.trackCacheStorageForOrigin",
+                              base::DictValue().Set("origin", origin)));
+  ASSERT_TRUE(SendCommandSync(
+      "Storage.overrideQuotaForOrigin",
+      base::DictValue().Set("origin", origin).Set("quotaSize", 1024)));
+
+  page_host->DisconnectWebContents();
+  ProfileDestructionWaiter profile_destruction_waiter(
+      Profile::FromBrowserContext(page_contents->GetBrowserContext()));
+  ASSERT_TRUE(browser_client.SendCommandSync(
+      "Target.disposeBrowserContext",
+      base::DictValue().Set("browserContextId", context_id)));
+  profile_destruction_waiter.Wait();
+  // Let the storage backends of the destroyed storage partition shut down and
+  // disconnect their observers.
+  content::RunAllTasksUntilIdle();
+
+  EXPECT_FALSE(SendCommandSync("Storage.trackIndexedDBForOrigin",
+                               base::DictValue().Set("origin", origin)));
+  browser_client.DetachProtocolClient();
+}
+
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
                        NoInputEventsSentToBrowserWhenDisallowed) {
@@ -1970,6 +2075,33 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
     SendCommandSync("Emulation.setAutomationOverride", std::move(params));
   }
   EXPECT_EQ(manager->infobars().size(), 1u);
+}
+
+// Tests that Cast.disable unregisters the sink override installed by
+// Cast.setSinkToUse, so that later presentation requests fall back to the
+// regular Media Router dialog instead of reaching the disabled handler.
+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, CastDisableClearsSinkToUse) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(content::NavigateToURL(
+      web_contents(), embedded_test_server()->GetURL("/title1.html")));
+  Attach();
+  ASSERT_TRUE(SendCommandSync("Cast.enable"));
+  ASSERT_TRUE(SendCommandSync("Cast.setSinkToUse",
+                              base::DictValue().Set("sinkName", "sink")));
+  ASSERT_TRUE(SendCommandSync("Cast.disable"));
+
+  // Before the fix, this ran the callback installed by Cast.setSinkToUse on a
+  // disabled CastHandler and crashed.
+  content::RenderFrameHost* main_frame = web_contents()->GetPrimaryMainFrame();
+  content::PresentationRequest request(main_frame->GetGlobalId(),
+                                       {GURL("https://example.com/")},
+                                       main_frame->GetLastCommittedOrigin());
+  media_router::ControllerPresentationServiceDelegateImpl::
+      GetOrCreateForWebContents(web_contents())
+          ->StartPresentation(request, base::DoNothing(), base::DoNothing());
+  media_router::MediaRouterDialogController::GetOrCreateForWebContents(
+      web_contents())
+      ->HideMediaRouterDialog();
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 

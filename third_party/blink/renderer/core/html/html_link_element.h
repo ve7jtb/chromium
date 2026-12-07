@@ -25,6 +25,7 @@
 #define THIRD_PARTY_BLINK_RENDERER_CORE_HTML_HTML_LINK_ELEMENT_H_
 
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "base/task/single_thread_task_runner.h"
@@ -53,6 +54,7 @@ class TaskAttributionInfo;
 class KURL;
 class LinkLoader;
 class LinkModuleImport;
+class MediaQuerySet;
 struct LinkLoadParameters;
 
 class CORE_EXPORT HTMLLinkElement final : public HTMLElement,
@@ -102,10 +104,11 @@ class CORE_EXPORT HTMLLinkElement final : public HTMLElement,
   bool IsModuleStyleSheetLink() const;
   // True when a LinkModuleImport resource is currently backing this link.
   bool HasStyleModuleResource() const;
+  const MediaQuerySet* ModuleStyleSheetMediaQueries() const;
 
   DOMTokenList* sizes() const;
 
-  void ScheduleEvent();
+  void ScheduleEvent(std::optional<bool> loaded = std::nullopt);
 
   // From LinkLoaderClient
   bool ShouldLoadLink() override;
@@ -142,6 +145,8 @@ class CORE_EXPORT HTMLLinkElement final : public HTMLElement,
   // Always call this asynchronously because this can cause synchronous
   // Document load event and JavaScript execution.
   void DispatchPendingEvent(std::unique_ptr<IncrementLoadEventDelayCount>,
+                            std::optional<bool> loaded,
+                            LinkResource* event_source,
                             scheduler::TaskAttributionInfo*);
 
   // From Node and subclassses

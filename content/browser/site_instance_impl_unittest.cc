@@ -2319,7 +2319,7 @@ TEST_F(SiteInstanceTest, ErrorPage) {
   const GURL non_error_page_url("http://foo.com");
   const GURL error_page_url(kUnreachableWebDataURL);
 
-  // Verify that error SiteInfos are marked by is_error_page() set to true and
+  // Verify that error SiteInfos return true from IsErrorPage() and
   // are not cross origin isolated.
   const auto error_site_info = SiteInfo::CreateForErrorPage(
       CreateStoragePartitionConfigForTesting(),
@@ -2327,7 +2327,7 @@ TEST_F(SiteInstanceTest, ErrorPage) {
       WebExposedIsolationInfo::CreateNonIsolated(),
       WebExposedIsolationLevel::kNotIsolated,
       /*cross_origin_isolation_key=*/std::nullopt, context()->UniqueToken());
-  EXPECT_TRUE(error_site_info.is_error_page());
+  EXPECT_TRUE(error_site_info.IsErrorPage());
   EXPECT_FALSE(error_site_info.web_exposed_isolation_info().is_isolated());
   EXPECT_FALSE(error_site_info.IsGuest());
 
@@ -2457,12 +2457,9 @@ TEST_F(SiteInstanceTest, SiteInfoDetermineProcessLock_OriginAgentCluster) {
       OriginAgentClusterIsolationState::CreateForOriginAgentCluster(
           /*had_oac_request=*/true,
           /*requires_origin_keyed_process=*/false);
+  auto site_instance = SiteInstanceImpl::Create(context());
   SiteInfo site_info_for_a_foo = SiteInfo::Create(
-      IsolationContext(
-          BrowsingInstanceId::FromUnsafeValue(42), context(),
-          /*is_guest=*/false, /*is_fenced=*/false,
-          OriginAgentClusterIsolationState::CreateForDefaultIsolation(
-              context())),
+      site_instance->GetIsolationContext(),
       UrlInfo(UrlInfoInit(a_foo_url).WithOACHeaderRequest(oac_header_request)));
   EXPECT_TRUE(
       SiteIsolationPolicy::IsProcessIsolationForOriginAgentClusterEnabled());
@@ -2558,13 +2555,6 @@ class JitPolicyScopeTest : public SiteInstanceTest {
     return GURL(base::StrCat({"https://", kJitBlockedHost, "/"}));
   }
 
-  IsolationContext CreateIsolationContext() {
-    return IsolationContext(
-        BrowsingInstanceId::FromUnsafeValue(42), context(),
-        /*is_guest=*/false, /*is_fenced=*/false,
-        OriginAgentClusterIsolationState::CreateForDefaultIsolation(context()));
-  }
-
   JitPolicyScopeContentBrowserClient jit_policy_client_;
 
  private:
@@ -2599,8 +2589,9 @@ TEST_F(JitPolicyScopeTest, PolicyScopeUrlFollowsOriginAgentClusterHeader) {
                  << static_cast<int>(test_case.oac_header_state));
 
     jit_policy_client_.last_jit_url_ = GURL("https://unset.test/");
+    auto site_instance = SiteInstanceImpl::Create(context());
     SiteInfo site_info =
-        SiteInfo::Create(CreateIsolationContext(),
+        SiteInfo::Create(site_instance->GetIsolationContext(),
                          CreateUrlInfoWithOacHeader(
                              jit_blocked_url(), test_case.oac_header_state));
 
@@ -2619,16 +2610,7 @@ TEST_F(JitPolicyScopeTest, PolicyScopeUrlFollowsOriginAgentClusterHeader) {
 // ChromeContentBrowserClient::WillComputeSiteForNavigation()), the JITless
 // policy applies no matter what the Origin-Agent-Cluster header says, including
 // an explicit opt-out.
-// TODO(crbug.com/585637934): Fails on Android when run in a batch after
-// other tests; passes when retried alone.
-#if BUILDFLAG(IS_ANDROID)
-#define MAYBE_JitlessExceptionAppliesRegardlessOfOacHeader \
-  DISABLED_JitlessExceptionAppliesRegardlessOfOacHeader
-#else
-#define MAYBE_JitlessExceptionAppliesRegardlessOfOacHeader \
-  JitlessExceptionAppliesRegardlessOfOacHeader
-#endif
-TEST_F(JitPolicyScopeTest, MAYBE_JitlessExceptionAppliesRegardlessOfOacHeader) {
+TEST_F(JitPolicyScopeTest, JitlessExceptionAppliesRegardlessOfOacHeader) {
   // Mirror what the embedder does for a site with a JITless exception.
   ChildProcessSecurityPolicyImpl::GetInstance()->AddFutureIsolatedOrigins(
       {url::Origin::Create(jit_blocked_url())},
@@ -2641,8 +2623,9 @@ TEST_F(JitPolicyScopeTest, MAYBE_JitlessExceptionAppliesRegardlessOfOacHeader) {
                  << "OacHeaderState: " << static_cast<int>(oac_header_state));
 
     jit_policy_client_.last_jit_url_ = GURL("https://unset.test/");
+    auto site_instance = SiteInstanceImpl::Create(context());
     SiteInfo site_info = SiteInfo::Create(
-        CreateIsolationContext(),
+        site_instance->GetIsolationContext(),
         CreateUrlInfoWithOacHeader(jit_blocked_url(), oac_header_state));
 
     EXPECT_EQ(jit_blocked_url(), jit_policy_client_.last_jit_url_);
@@ -3078,6 +3061,20 @@ TEST_F(SiteInstanceShardTest, ComputeShard) {
             GetShard(GURL("https://a.b.isolated2.com/")));
   EXPECT_EQ(SiteShard::kDefault, GetShard(GURL("https://notisolated.com/")));
 
+  // A trailing dot doesn't move a site out of its shard.
+  EXPECT_EQ(SiteShard::kEmbedderSites,
+            GetShard(GURL("https://isolated.com./")));
+  EXPECT_EQ(SiteShard::kEmbedderSites,
+            GetShard(GURL("http://foo.isolated.com.:8080/bar")));
+  EXPECT_EQ(SiteShard::kEmbedderSites,
+            GetShard(GURL("blob:https://isolated.com./1234")));
+  EXPECT_EQ(SiteShard::kEmbedderSites,
+            GetShard(UrlInfo(UrlInfoInit(GURL("data:text/html,foo"))
+                                 .WithOrigin(url::Origin::Create(
+                                                 GURL("https://isolated.com."))
+                                                 .DeriveNewOpaqueOrigin()))));
+  EXPECT_EQ(SiteShard::kDefault, GetShard(GURL("https://unisolated.com./")));
+
   // Blob URLs use the shard of the origin that created them.
   EXPECT_EQ(SiteShard::kEmbedderSites,
             GetShard(GURL("blob:https://isolated.com/1234")));
@@ -3196,6 +3193,7 @@ TEST_F(SiteInstanceShardTest, NoShardsConfigured) {
   BrowserContextImpl* other_context_impl =
       BrowserContextImpl::From(&other_context);
   EXPECT_FALSE(other_context_impl->HasShards());
+  EXPECT_EQ(1u, other_context_impl->GetShardCount());
   EXPECT_EQ(SiteShard::kDefault,
             other_context_impl->GetShardForSite(
                 net::SchemefulSite(GURL("https://isolated.com"))));
@@ -3210,6 +3208,8 @@ TEST_F(SiteInstanceShardTest, NoShardsConfigured) {
 
   // Shards are per BrowserContext, so context() is unaffected.
   EXPECT_TRUE(BrowserContextImpl::From(context())->HasShards());
+  EXPECT_EQ(kSiteShardCount,
+            BrowserContextImpl::From(context())->GetShardCount());
   EXPECT_EQ(SiteShard::kEmbedderSites, GetShard(GURL("https://isolated.com/")));
 }
 

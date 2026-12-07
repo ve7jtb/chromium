@@ -35,6 +35,7 @@ source_set("password_change") {
   public_deps = [ ":features" ]
 
   deps = [
+    "//base",
     "//chrome/browser:browser_process",
     "//chrome/browser/optimization_guide",
     "//chrome/browser/page_content_annotations:extraction_service",
@@ -102,6 +103,7 @@ source_set("unit_tests") {
     "//components/metrics:test_support",
     "//components/optimization_guide/core",
     "//components/optimization_guide/core:test_support",
+    "//components/optimization_guide/proto:optimization_guide_proto",
     "//components/password_manager/content/browser",
     "//components/password_manager/core/browser",
     "//components/password_manager/core/browser:test_support",

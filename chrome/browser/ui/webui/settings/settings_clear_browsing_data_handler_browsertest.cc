@@ -13,19 +13,14 @@
 #include "base/memory/raw_ptr.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
-#include "base/test/scoped_feature_list.h"
 #include "base/values.h"
 #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
 #include "chrome/browser/browsing_data/chrome_browsing_data_remover_constants.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/toasts/toast_controller.h"
-#include "chrome/browser/ui/toasts/toast_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/search_test_utils.h"
 #include "components/browsing_data/core/browsing_data_utils.h"
@@ -101,10 +96,7 @@ class TestingClearBrowsingDataHandler
 
 class ClearBrowsingDataHandlerBrowserTest : public InProcessBrowserTest {
  public:
-  ClearBrowsingDataHandlerBrowserTest() {
-    feature_list_.InitWithFeatures({toast_features::kClearBrowsingDataToast},
-                                   {});
-  }
+  ClearBrowsingDataHandlerBrowserTest() = default;
 
   void SetUpOnMainThread() override {
     InProcessBrowserTest::SetUpOnMainThread();
@@ -183,7 +175,6 @@ class ClearBrowsingDataHandlerBrowserTest : public InProcessBrowserTest {
 
  protected:
   content::TestWebUI test_web_ui_;
-  base::test::ScopedFeatureList feature_list_;
   std::unique_ptr<TestingClearBrowsingDataHandler> handler_;
   raw_ptr<TemplateURLService> template_url_service_ = nullptr;
 
@@ -209,19 +200,6 @@ IN_PROC_BROWSER_TEST_F(ClearBrowsingDataHandlerBrowserTest,
   histogram_tester.ExpectBucketCount(
       "Privacy.DeleteBrowsingData.Action",
       browsing_data::DeleteBrowsingDataAction::kClearBrowsingDataDialog, 1);
-}
-
-IN_PROC_BROWSER_TEST_F(ClearBrowsingDataHandlerBrowserTest,
-                       ClearBrowsingData_ShowsToast) {
-  EXPECT_FALSE(ToastController::From(browser())->IsShowingToast());
-
-  base::ListValue args;
-  args.Append("fooCallback");
-  args.Append(base::ListValue());
-  args.Append(1);
-  test_web_ui_.HandleReceivedMessage("clearBrowsingData", args);
-
-  EXPECT_TRUE(ToastController::From(browser())->IsShowingToast());
 }
 
 IN_PROC_BROWSER_TEST_F(ClearBrowsingDataHandlerBrowserTest,
@@ -318,6 +296,26 @@ IN_PROC_BROWSER_TEST_F(ClearBrowsingDataHandlerBrowserTest,
                                      base::ListValue());
 
   EXPECT_TRUE(dismiss_event_fired);
+}
+
+IN_PROC_BROWSER_TEST_F(ClearBrowsingDataHandlerBrowserTest,
+                       HandleInitialize_FiresShowDialogEvent) {
+  ui::ElementContext context = BrowserElements::From(browser())->GetContext();
+  int show_event_count = 0;
+  auto subscription =
+      ui::ElementTracker::GetElementTracker()->AddCustomEventCallback(
+          browsing_data_important_sites_util::
+              kShowClearBrowsingDataDialogEventId,
+          kBrowserViewElementId, context,
+          base::BindRepeating(
+              [](int* count, ui::TrackedElement*) { ++(*count); },
+              &show_event_count));
+
+  base::ListValue args;
+  args.Append("fooCallback");
+  test_web_ui_.HandleReceivedMessage("initializeClearBrowsingData", args);
+
+  EXPECT_EQ(show_event_count, 1);
 }
 
 }  // namespace settings

@@ -248,7 +248,6 @@ target(link_target_type, "renderer") {
     "//content/child",
     "//content/common",
     "//content/common:buildflags",
-    "//content/common:main_frame_counter",
     "//content/common/memory_coordinator/mojom",
     "//content/gpu:gpu_sources",
     "//content/public/child:child_sources",
@@ -337,8 +336,6 @@ target(link_target_type, "renderer") {
     sources += [
       "accessibility/annotations/ax_canvas_annotator.cc",
       "accessibility/annotations/ax_canvas_annotator.h",
-      "accessibility/annotations/ax_main_node_annotator.cc",
-      "accessibility/annotations/ax_main_node_annotator.h",
     ]
 
     deps += [ "//services/screen_ai/public/mojom" ]

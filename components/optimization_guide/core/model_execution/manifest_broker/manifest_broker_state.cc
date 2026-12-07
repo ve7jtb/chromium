@@ -12,6 +12,8 @@
 #include "base/barrier_closure.h"
 #include "base/containers/extend.h"
 #include "base/files/file_util.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
@@ -68,9 +70,12 @@ ManifestBrokerState::ManifestBrokerState(
       usage_tracker_(&local_state),
       model_broker_impl_(
           usage_tracker_,
-          base::BindRepeating(&ManifestBrokerState::EnsureInitialization,
-                              base::Unretained(this)),
+          base::BindRepeating(
+              &ManifestBrokerState::EnsureConsumerInitialization,
+              base::Unretained(this)),
           base::BindRepeating(&ManifestBrokerState::AddDownloadProgressObserver,
+                              base::Unretained(this)),
+          base::BindRepeating(&ManifestBrokerState::EnsureDiskSpaceEvaluated,
                               base::Unretained(this))),
       performance_classifier_(&local_state, service_client_.GetSafeRef()),
       manifest_monitor_(local_state, performance_classifier_, *delegate_),
@@ -136,6 +141,16 @@ std::unique_ptr<OnDeviceSession> ManifestBrokerState::StartSession(
 
   // Return if we cannot do anything more for right now.
   if (reason != OnDeviceModelEligibilityReason::kSuccess) {
+    // Trigger initialization while still uninitialized (`kUnknown`), or
+    // re-evaluate disk space on transient failures (`kTransientError`) where
+    // `RaisePriority()` above is a no-op if priority was already high. Avoid
+    // periodic disk-space checks for permanent or in-progress reasons.
+    auto unavailable_reason = AvailabilityFromEligibilityReason(reason);
+    if (unavailable_reason == mojom::ModelUnavailableReason::kUnknown ||
+        unavailable_reason == mojom::ModelUnavailableReason::kTransientError) {
+      EnsureInitialization(BrokerInit::TaskCallback());
+      EnsureDiskSpaceEvaluated(base::DoNothing());
+    }
     VLOG(1) << "Failed to create Session:" << reason;
     return nullptr;
   }
@@ -192,14 +207,28 @@ void ManifestBrokerState::GetOnDeviceModelEligibilityAsync(
     std::move(callback).Run(OnDeviceModelEligibilityReason::kFeatureNotEnabled);
     return;
   }
-  EnsureInitialization(
+  auto on_init =
       base::BindOnce(&ManifestBrokerState::FinishGetOnDeviceModelEligibility,
                      weak_ptr_factory_.GetWeakPtr(), feature, capabilities,
-                     std::move(callback)));
+                     std::move(callback));
+  if (!broker_init_.is_complete() || !asset_manager_ ||
+      GetOnDeviceModelEligibility(feature) ==
+          OnDeviceModelEligibilityReason::kSuccess) {
+    EnsureConsumerInitialization(std::move(on_init));
+    return;
+  }
+  PromoteInitialization();
+  EnsureDiskSpaceEvaluated(base::BindOnce(
+      [](base::WeakPtr<ManifestBrokerState> self,
+         BrokerInit::TaskCallback callback) {
+        if (self) {
+          self->broker_init_.QueueConsumerTask(std::move(callback));
+        }
+      },
+      weak_ptr_factory_.GetWeakPtr(), std::move(on_init)));
 }
 
-void ManifestBrokerState::EnsureInitialization(
-    BrokerInit::TaskCallback callback) {
+void ManifestBrokerState::PromoteInitialization() {
   // Hurry initialization disk checks, manifest loading, and performance class.
   if (!manifest_initialization_complete_) {
     delegate_->SetDiskSpaceCheckPriority(
@@ -208,7 +237,30 @@ void ManifestBrokerState::EnsureInitialization(
   }
   performance_classifier_.EnsurePerformanceClassAvailable(base::DoNothing());
   manifest_monitor_.RaiseLoadPriority();
-  broker_init_.QueueTask(std::move(callback));
+}
+
+void ManifestBrokerState::EnsureInitialization(
+    BrokerInit::TaskCallback callback) {
+  PromoteInitialization();
+  if (callback) {
+    broker_init_.QueueTask(std::move(callback));
+  }
+}
+
+void ManifestBrokerState::EnsureDiskSpaceEvaluated(base::OnceClosure callback) {
+  if (asset_manager_) {
+    asset_manager_->EnsureDiskSpaceEvaluated(std::move(callback));
+    return;
+  }
+  if (callback) {
+    std::move(callback).Run();
+  }
+}
+
+void ManifestBrokerState::EnsureConsumerInitialization(
+    BrokerInit::TaskCallback callback) {
+  PromoteInitialization();
+  broker_init_.QueueConsumerTask(std::move(callback));
 }
 
 void ManifestBrokerState::OnManifestUpdated() {

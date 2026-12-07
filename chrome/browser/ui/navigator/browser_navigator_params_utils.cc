@@ -5,6 +5,8 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params_utils.h"
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/renderer_host/chrome_navigation_ui_data.h"
@@ -49,6 +51,8 @@ content::NavigationController::LoadURLParams LoadURLParamsFromNavigateParams(
   load_url_params.redirect_chain = params->redirect_chain;
   load_url_params.transition_type = params->transition;
   load_url_params.extra_headers = params->extra_headers;
+  load_url_params.remove_extra_headers_on_cross_origin_redirect =
+      params->remove_extra_headers_on_cross_origin_redirect;
   load_url_params.should_replace_current_entry =
       params->should_replace_current_entry;
   load_url_params.is_renderer_initiated = params->is_renderer_initiated;
@@ -71,33 +75,62 @@ content::NavigationController::LoadURLParams LoadURLParamsFromNavigateParams(
   return load_url_params;
 }
 
+namespace {
+
+// Constructs the upfront `ChromeNavigationUIData` for a main-frame navigation,
+// starting from a copy of the unbound `params.navigation_ui_data` (if any)
+// and overlaying the legacy standalone `NavigateParams` flags with OR-only
+// semantics.
+//
+// TODO(https://crbug.com/517725655): Migrate callers of
+// `is_using_https_as_default_scheme`, `url_typed_with_http_scheme`, and
+// `navigation_initiated_from_sync` onto `NavigateParams::navigation_ui_data`
+// and remove the duplicate standalone fields from `NavigateParams`.
+std::unique_ptr<ChromeNavigationUIData> CreateMainFrameNavigationUIData(
+    const NavigateParams& params) {
+  auto navigation_ui_data = ChromeNavigationUIData::CloneUnboundOrNew(
+      params.navigation_ui_data.get());
+  if (params.is_using_https_as_default_scheme) {
+    navigation_ui_data->set_is_using_https_as_default_scheme(true);
+  }
+
+  const bool force_no_https_upgrade =
+      params.url_typed_with_http_scheme ||
+      params.captive_portal_window_type !=
+          captive_portal::CaptivePortalWindowType::kNone;
+  if (force_no_https_upgrade) {
+    navigation_ui_data->set_force_no_https_upgrade(true);
+  }
+
+#if !BUILDFLAG(IS_ANDROID)
+  // This field is not available on Android.
+  if (params.navigation_initiated_from_sync) {
+    navigation_ui_data->set_navigation_initiated_from_sync(true);
+  }
+#endif
+
+  return navigation_ui_data;
+}
+
+}  // namespace
+
 content::NavigationController::LoadURLParams LoadURLParamsFromNavigateParams(
     content::WebContents* target_contents,
     NavigateParams* params) {
   auto load_url_params = LoadURLParamsFromNavigateParams(params);
-
-  // |frame_tree_node_id| is invalid for main frame navigations.
-  if (params->frame_tree_node_id.is_null() && target_contents) {
-    bool force_no_https_upgrade =
-        params->url_typed_with_http_scheme ||
-        params->captive_portal_window_type !=
-            captive_portal::CaptivePortalWindowType::kNone;
-    std::unique_ptr<ChromeNavigationUIData> navigation_ui_data =
-        ChromeNavigationUIData::CreateForMainFrameNavigation(
-            target_contents, params->is_using_https_as_default_scheme,
-            force_no_https_upgrade);
-#if !BUILDFLAG(IS_ANDROID)
-    // This field is not available on Android.
-    navigation_ui_data->set_navigation_initiated_from_sync(
-        params->navigation_initiated_from_sync);
-#endif
-    load_url_params.navigation_ui_data = std::move(navigation_ui_data);
+  if (target_contents) {
+    if (params->TargetsPrimaryMainFrameOf(*target_contents)) {
+      load_url_params.navigation_ui_data =
+          CreateMainFrameNavigationUIData(*params);
+    }
 
 #if BUILDFLAG(IS_ANDROID)
-    TabAndroid* tab_android = TabAndroid::FromWebContents(target_contents);
-    if (tab_android) {
-      load_url_params.override_user_agent =
-          tab_android->CalculateUserAgentOverrideOption(params->url);
+    if (params->frame_tree_node_id.is_null()) {
+      TabAndroid* tab_android = TabAndroid::FromWebContents(target_contents);
+      if (tab_android) {
+        load_url_params.override_user_agent =
+            tab_android->CalculateUserAgentOverrideOption(params->url);
+      }
     }
 #endif
   }

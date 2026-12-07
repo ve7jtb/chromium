@@ -8,14 +8,11 @@
 #import "base/ios/ios_util.h"
 #import "base/test/ios/wait_util.h"
 #import "base/test/metrics/histogram_tester.h"
-#import "base/test/scoped_feature_list.h"
-#import "components/sync_preferences/testing_pref_service_syncable.h"
 #import "components/test/ios/test_utils.h"
 #import "ios/chrome/browser/mini_map/coordinator/mini_map_mediator.h"
 #import "ios/chrome/browser/mini_map/coordinator/mini_map_mediator_delegate.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
-#import "ios/chrome/browser/shared/model/prefs/browser_prefs.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
@@ -76,7 +73,6 @@ class MiniMapCoordinatorTest : public PlatformTest {
     builder.AddTestingFactory(
         ios::TemplateURLServiceFactory::GetInstance(),
         ios::TemplateURLServiceFactory::GetDefaultFactory());
-    builder.SetPrefService(CreatePrefService());
     profile_ = std::move(builder).Build();
     browser_ = std::make_unique<TestBrowser>(profile_.get());
     mock_scene_handler_ = OCMStrictProtocolMock(@protocol(SceneCommands));
@@ -127,14 +123,6 @@ class MiniMapCoordinatorTest : public PlatformTest {
     [coordinator_ start];
   }
 
-  std::unique_ptr<sync_preferences::PrefServiceSyncable> CreatePrefService() {
-    auto prefs =
-        std::make_unique<sync_preferences::TestingPrefServiceSyncable>();
-    user_prefs::PrefRegistrySyncable* registry = prefs->registry();
-    RegisterProfilePrefs(registry);
-    return prefs;
-  }
-
  protected:
   web::WebTaskEnvironment environment_;
   std::unique_ptr<TestProfileIOS> profile_;
@@ -172,7 +160,7 @@ TEST_F(MiniMapCoordinatorTest, TestIPH) {
                                                 actionHandler:[OCMArg any]]);
 
   OCMExpect([mini_map_controller
-      presentMapsWithPresentingViewController:[OCMArg any]]);
+      presentMapsNativePreviewWithPresentingViewController:[OCMArg any]]);
 
   SetupCoordinator(YES, MiniMapMode::kMap);
   environment_.RunUntilIdle();
@@ -198,7 +186,7 @@ TEST_F(MiniMapCoordinatorTest, TestIPHSecondLaunch) {
                                      trailingButtonAction:[OCMArg any]]);
 
   OCMExpect([mini_map_controller
-      presentMapsWithPresentingViewController:[OCMArg any]]);
+      presentMapsNativePreviewWithPresentingViewController:[OCMArg any]]);
   SetupCoordinator(YES, MiniMapMode::kMap);
   EXPECT_OCMOCK_VERIFY(mini_map_controller);
 }
@@ -225,7 +213,7 @@ TEST_F(MiniMapCoordinatorTest, TestDismissMap) {
                                      trailingButtonAction:[OCMArg any]]);
 
   OCMExpect([mini_map_controller
-      presentMapsWithPresentingViewController:[OCMArg any]]);
+      presentMapsNativePreviewWithPresentingViewController:[OCMArg any]]);
   SetupCoordinator(NO, MiniMapMode::kMap);
 
   OCMExpect([mock_mini_map_command_handler_ hideMiniMap]);
@@ -259,7 +247,7 @@ TEST_F(MiniMapCoordinatorTest, TestLinkDismissMap) {
                                      trailingButtonAction:[OCMArg any]]);
 
   OCMExpect([mini_map_controller
-      presentMapsWithPresentingViewController:[OCMArg any]]);
+      presentMapsNativePreviewWithPresentingViewController:[OCMArg any]]);
   SetupCoordinator(NO, MiniMapMode::kMap);
 
   OCMExpect([mock_mini_map_command_handler_ hideMiniMap]);
@@ -292,7 +280,7 @@ TEST_F(MiniMapCoordinatorTest, TestOpenURL) {
                                      trailingButtonAction:[OCMArg any]]);
 
   OCMExpect([mini_map_controller
-      presentMapsWithPresentingViewController:[OCMArg any]]);
+      presentMapsNativePreviewWithPresentingViewController:[OCMArg any]]);
   SetupCoordinator(NO, MiniMapMode::kMap);
   OCMExpect([mock_mini_map_command_handler_ hideMiniMap]);
   OCMExpect([mock_scene_handler_ openURLInNewTab:[OCMArg any]]);
@@ -326,7 +314,7 @@ TEST_F(MiniMapCoordinatorTest, TestOpenQuery) {
                                      trailingButtonAction:[OCMArg any]]);
 
   OCMExpect([mini_map_controller
-      presentMapsWithPresentingViewController:[OCMArg any]]);
+      presentMapsNativePreviewWithPresentingViewController:[OCMArg any]]);
   SetupCoordinator(NO, MiniMapMode::kMap);
   OCMExpect([mock_mini_map_command_handler_ hideMiniMap]);
   OCMExpect([mock_scene_handler_ openURLInNewTab:[OCMArg any]]);
@@ -364,7 +352,7 @@ TEST_F(MiniMapCoordinatorTest, TestFooterButtons) {
           trailingButtonAction:AssignValueToVariable(right_button_block)]);
 
   OCMExpect([mini_map_controller
-      presentMapsWithPresentingViewController:[OCMArg any]]);
+      presentMapsNativePreviewWithPresentingViewController:[OCMArg any]]);
   SetupCoordinator(NO, MiniMapMode::kMap);
 
   OCMExpect([mock_snackbar_command_handler_
@@ -408,7 +396,7 @@ TEST_F(MiniMapCoordinatorTest, TestPresentNativePreview) {
                             text:nil
                              URL:url
                          withIPH:NO
-                            mode:MiniMapMode::kMapNativePreviewURL];
+                            mode:MiniMapMode::kMap];
   OCMExpect([mini_map_controller configureURL:url]);
   OCMExpect([mini_map_controller configureIncognito:NO]);
   OCMExpect([mini_map_controller configureCompletion:[OCMArg any]]);
@@ -455,7 +443,7 @@ TEST_F(MiniMapCoordinatorTest, TestPresentNativePreviewIncognito) {
                             text:nil
                              URL:url
                          withIPH:NO
-                            mode:MiniMapMode::kMapNativePreviewURL];
+                            mode:MiniMapMode::kMap];
   OCMExpect([mini_map_controller configureURL:url]);
   OCMExpect([mini_map_controller configureIncognito:YES]);
   OCMExpect([mini_map_controller configureCompletion:[OCMArg any]]);
@@ -492,7 +480,7 @@ TEST_F(MiniMapCoordinatorTest, TestNativePreviewFooterButtons) {
                             text:nil
                              URL:url
                          withIPH:NO
-                            mode:MiniMapMode::kMapNativePreviewURL];
+                            mode:MiniMapMode::kMap];
 
   OCMExpect([mini_map_controller configureURL:url]);
   OCMExpect([mini_map_controller configureIncognito:NO]);
@@ -578,7 +566,7 @@ TEST_F(MiniMapCoordinatorTest, TestNativePreviewFailureFallbackToURL) {
                             text:nil
                              URL:url
                          withIPH:NO
-                            mode:MiniMapMode::kMapNativePreviewURL];
+                            mode:MiniMapMode::kMap];
   OCMExpect([mini_map_controller configureURL:url]);
   OCMExpect([mini_map_controller configureIncognito:NO]);
   OCMExpect([mini_map_controller configureCompletion:[OCMArg any]]);

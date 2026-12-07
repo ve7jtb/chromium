@@ -24,10 +24,10 @@
 #include "chrome/browser/actor/actor_keyed_service_factory.h"
 #include "chrome/browser/actor/actor_metrics.h"
 #include "chrome/browser/actor/actor_proto_conversion.h"
-#include "chrome/browser/actor/actor_surface.h"
 #include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/actor/actor_tab_data.h"
 #include "chrome/browser/actor/actor_task.h"
+#include "components/actor/core/actor_surface.h"
 #include "components/sessions/core/session_id.h"
 #include "ui/base/page_transition_types.h"
 #if BUILDFLAG(IS_ANDROID)
@@ -40,6 +40,9 @@
 #include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/actor/headless_web_contents_manager.h"
 #include "chrome/browser/actor/tab_observation_strategy.h"
+#include "chrome/browser/actor/task_ui/actor_task_ui_model.h"
+#include "chrome/browser/actor/task_ui/actor_task_ui_model_impl.h"
+#include "chrome/browser/actor/task_ui/buildflags.h"
 #include "chrome/browser/actor/tools/tool_request.h"
 #include "chrome/browser/actor/tools/tool_result.h"
 #include "chrome/browser/actor/transport/chrome_actuation_transport_handler_factory.h"
@@ -188,6 +191,7 @@ ActorSurfaceHandle ScopedHeadlessActorSurface::ReleaseOwnership(
 
 ActorKeyedService::ActorKeyedService(Profile* profile) : profile_(profile) {
   actor_ui_state_manager_ = std::make_unique<ui::ActorUiStateManager>(*this);
+  actor_task_ui_model_ = std::make_unique<ActorTaskUiModelImpl>(*this);
   headless_web_contents_manager_ =
       std::make_unique<HeadlessWebContentsManager>(profile_);
   surface_registry_ = std::make_unique<ActorSurfaceRegistry>(
@@ -441,6 +445,7 @@ void ActorKeyedService::Shutdown() {
     }
     actuation_transport_handler_factory_.reset();
   }
+  actor_task_ui_model_.reset();
   surface_registry_.reset();
   headless_web_contents_manager_.reset();
   trace_file_serializer_.reset();
@@ -744,6 +749,15 @@ TaskId ActorKeyedService::CreateTaskForTesting(
   return CreateTaskImpl(std::move(ui_event_dispatcher), source_info,
                         policy_checker, actor_ui_state_manager_.get(),
                         std::move(options));
+}
+
+TaskId ActorKeyedService::CreateTaskWithOptionsForTesting(
+    const TaskSourceInfo& source_info,
+    const EnterprisePolicyChecker* policy_checker,
+    ActorTaskOptions options) {
+  return CreateTaskWithOptions(source_info, policy_checker,
+                               actor_ui_state_manager_.get(),
+                               std::move(options));
 }
 
 TaskId ActorKeyedService::CreateTaskImpl(
@@ -1174,6 +1188,18 @@ ui::ActorUiStateManager* ActorKeyedService::GetActorUiStateManager(
     base::PassKey<ui::ActorUiStateManager>) {
   return actor_ui_state_manager_.get();
 }
+
+ActorTaskUiModel* ActorKeyedService::GetActorTaskUiModel() {
+  return actor_task_ui_model_.get();
+}
+
+#if BUILDFLAG(ENABLE_ACTOR_TASK_UI_FAKE_SCENARIO)
+void ActorKeyedService::SetActorTaskUiModel(
+    base::PassKey<ActorKeyedServiceFactory>,
+    std::unique_ptr<ActorTaskUiModel> model) {
+  actor_task_ui_model_ = std::move(model);
+}
+#endif
 
 bool ActorKeyedService::IsActiveOnTab(const tabs::TabInterface& tab) const {
   ActorSurfaceHandle actor_surface_handle =

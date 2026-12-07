@@ -30,8 +30,11 @@
 
 #include "third_party/blink/renderer/core/workers/dedicated_worker_global_scope.h"
 
+#include <limits>
 #include <memory>
+#include <ranges>
 
+#include "base/check.h"
 #include "base/check_is_test.h"
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
@@ -49,6 +52,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_post_message_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.h"
 #include "third_party/blink/renderer/core/event_target_names.h"
+#include "third_party/blink/renderer/core/events/error_event.h"
 #include "third_party/blink/renderer/core/execution_context/agent.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/execution_context/security_context_init.h"
@@ -66,7 +70,6 @@
 #include "third_party/blink/renderer/core/workers/worker_classic_script_loader.h"
 #include "third_party/blink/renderer/core/workers/worker_clients.h"
 #include "third_party/blink/renderer/core/workers/worker_module_tree_client.h"
-#include "third_party/blink/renderer/platform/back_forward_cache_buffer_limit_tracker.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
@@ -74,6 +77,7 @@
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/runtime_feature_state/runtime_feature_state_override_context.h"
 #include "third_party/blink/renderer/platform/weborigin/security_policy.h"
+#include "third_party/blink/renderer/platform/wtf/wtf_size_t.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 
 namespace blink {
@@ -131,6 +135,8 @@ DedicatedWorkerGlobalScope::ParseCreationParams(
       creation_params->direct_sockets_force_enabled_in_parent;
   parsed_creation_params.creator_document_policy =
       std::move(creation_params->creator_document_policy);
+  parsed_creation_params.worker_permissions_policy_header =
+      std::move(creation_params->worker_permissions_policy_header);
   parsed_creation_params.dedicated_worker_script_initiator_url =
       std::move(creation_params->dedicated_worker_script_initiator_url);
 
@@ -212,6 +218,13 @@ DedicatedWorkerGlobalScope::DedicatedWorkerGlobalScope(
 
   dedicated_worker_host_.Bind(std::move(dedicated_worker_host),
                               GetTaskRunner(TaskType::kInternalDefault));
+  if (RuntimeEnabledFeatures::PermissionsPolicyForDedicatedWorkersEnabled() &&
+      dedicated_worker_host_.is_bound()) {
+    dedicated_worker_host_->SetPermissionsPolicyHeader(
+        Vector<network::ParsedPermissionsPolicyDeclaration>(
+            std::views::as_rvalue(
+                parsed_creation_params.worker_permissions_policy_header)));
+  }
   back_forward_cache_controller_host_.Bind(
       std::move(back_forward_cache_controller_host),
       GetTaskRunner(TaskType::kInternalDefault));
@@ -220,10 +233,6 @@ DedicatedWorkerGlobalScope::DedicatedWorkerGlobalScope(
 DedicatedWorkerGlobalScope::~DedicatedWorkerGlobalScope() = default;
 
 void DedicatedWorkerGlobalScope::Dispose() {
-  BackForwardCacheBufferLimitTracker::Get()
-      .DidRemoveFrameOrWorkerFromBackForwardCache(
-          total_bytes_buffered_while_in_back_forward_cache_);
-  total_bytes_buffered_while_in_back_forward_cache_ = 0;
   WorkerGlobalScope::Dispose();
 }
 
@@ -290,21 +299,24 @@ void DedicatedWorkerGlobalScope::Initialize(
   // then set worker global scope's cross-origin isolated capability to false."
   if (response_url.ProtocolIsData()) {
     cross_origin_isolated_capability_ = false;
+  }
 
+  // Clear isolated-context capabilities and DirectSockets access whenever the
+  // worker is loaded from a data: URL (even if DataUrlWorkerOpaqueOrigin or
+  // DataUrlInWebWorkerOpaqueOriginEnabled is disabled) or has an opaque origin
+  // (e.g., CSP-sandboxed or nested opaque-origin workers).
+  const bool is_opaque_origin = GetSecurityOrigin()->IsOpaque();
+  if (response_url.ProtocolIsData() || is_opaque_origin) {
     // TODO(mkwst): This needs a spec.
     is_isolated_context_ = false;
-
     GetRuntimeFeatureStateOverrideContext()->SetDirectSocketsForceDisabled();
   }
 
-  // Clear inherited Storage Access API status and isolated-context capabilities
-  // when the worker has an opaque origin (e.g. from CSP `sandbox` without
-  // `allow-same-origin`).
-  if (base::FeatureList::IsEnabled(features::kCSPSandboxedWorkerOpaqueOrigin) &&
-      GetSecurityOrigin()->IsOpaque()) {
+  // Clear inherited Storage Access API status when the worker has an opaque
+  // origin (e.g. from CSP `sandbox` without `allow-same-origin`).
+  if (is_opaque_origin &&
+      base::FeatureList::IsEnabled(features::kCSPSandboxedWorkerOpaqueOrigin)) {
     storage_access_api_status_ = net::StorageAccessApiStatus::kNone;
-    is_isolated_context_ = false;
-    GetRuntimeFeatureStateOverrideContext()->SetDirectSocketsForceDisabled();
   }
 
   // This should be called after OriginTrialContext::AddTokens() to install
@@ -472,6 +484,50 @@ void DedicatedWorkerGlobalScope::cancelAnimationFrame(int id) {
   animation_frame_provider_->CancelCallback(id);
 }
 
+uint64_t DedicatedWorkerGlobalScope::NextPendingErrorEventId() {
+  // HashTraits<uint64_t> reserves 0 (empty) and UINT64_MAX (deleted).
+  // Keep generated IDs strictly within [1, UINT64_MAX - 1] and skip any
+  // ID still present in `pending_error_events_`.
+  constexpr uint64_t kMaxValidId = std::numeric_limits<uint64_t>::max() - 1;
+  static_assert(std::numeric_limits<wtf_size_t>::max() < kMaxValidId);
+  do {
+    last_pending_error_event_id_ = last_pending_error_event_id_ >= kMaxValidId
+                                       ? 1
+                                       : last_pending_error_event_id_ + 1;
+  } while (pending_error_events_.Contains(last_pending_error_event_id_));
+  CHECK(PendingErrorEventMap::IsValidKey(last_pending_error_event_id_));
+  return last_pending_error_event_id_;
+}
+
+void DedicatedWorkerGlobalScope::ExceptionThrown(
+    ErrorEvent* event,
+    SanitizeScriptErrors sanitize_script_errors) {
+  DCHECK(IsContextThread());
+  const uint64_t next_id = NextPendingErrorEventId();
+  const auto result = pending_error_events_.insert(next_id, event);
+  CHECK(result.is_new_entry);
+  WorkerObjectProxy().ReportExceptionToWorkerObject(event->MessageForConsole(),
+                                                    event->Location(), next_id,
+                                                    sanitize_script_errors);
+}
+
+void DedicatedWorkerGlobalScope::ExceptionUnhandled(uint64_t exception_id) {
+  DCHECK(IsContextThread());
+  CHECK(PendingErrorEventMap::IsValidKey(exception_id));
+  ErrorEvent* event = pending_error_events_.Take(exception_id);
+  CHECK(event);
+  if (WorkerThreadDebugger* debugger =
+          WorkerThreadDebugger::From(GetThread()->GetIsolate())) {
+    debugger->ExceptionThrown(GetThread(), event);
+  }
+}
+
+void DedicatedWorkerGlobalScope::ExceptionHandled(uint64_t exception_id) {
+  DCHECK(IsContextThread());
+  CHECK(PendingErrorEventMap::IsValidKey(exception_id));
+  pending_error_events_.erase(exception_id);
+}
+
 DedicatedWorkerObjectProxy& DedicatedWorkerGlobalScope::WorkerObjectProxy()
     const {
   return static_cast<DedicatedWorkerThread*>(GetThread())->WorkerObjectProxy();
@@ -495,6 +551,7 @@ void DedicatedWorkerGlobalScope::Trace(Visitor* visitor) const {
   visitor->Trace(dedicated_worker_host_);
   visitor->Trace(back_forward_cache_controller_host_);
   visitor->Trace(animation_frame_provider_);
+  visitor->Trace(pending_error_events_);
   WorkerGlobalScope::Trace(visitor);
 }
 
@@ -524,26 +581,6 @@ void DedicatedWorkerGlobalScope::EvictFromBackForwardCache(
   CHECK(!source_location);
   back_forward_cache_controller_host_->EvictFromBackForwardCache(
       /*reason=*/std::move(reason), /*source=*/nullptr);
-}
-
-void DedicatedWorkerGlobalScope::DidBufferLoadWhileInBackForwardCache(
-    bool update_process_wide_count,
-    size_t num_bytes) {
-  total_bytes_buffered_while_in_back_forward_cache_ += num_bytes;
-  if (update_process_wide_count) {
-    BackForwardCacheBufferLimitTracker::Get().DidBufferBytes(num_bytes);
-  }
-}
-
-void DedicatedWorkerGlobalScope::SetIsInBackForwardCache(
-    bool is_in_back_forward_cache) {
-  WorkerGlobalScope::SetIsInBackForwardCache(is_in_back_forward_cache);
-  if (!is_in_back_forward_cache) {
-    BackForwardCacheBufferLimitTracker::Get()
-        .DidRemoveFrameOrWorkerFromBackForwardCache(
-            total_bytes_buffered_while_in_back_forward_cache_);
-    total_bytes_buffered_while_in_back_forward_cache_ = 0;
-  }
 }
 
 net::StorageAccessApiStatus

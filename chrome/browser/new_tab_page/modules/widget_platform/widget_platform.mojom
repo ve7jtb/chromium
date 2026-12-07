@@ -1,0 +1,76 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module ntp.widget_platform.mojom;
+
+// Desired grid span for a widget (`col_span` x `row_span` grid units).
+struct WidgetSize {
+  uint8 col_span;
+  uint8 row_span;
+};
+
+// Single entry in a preset's ordered 2D widget layout.
+struct WidgetLayoutItem {
+  string module_id;
+  WidgetSize size;
+  bool enabled;
+};
+
+// Snapshot of the user's NTP widget platform state pushed to WebUI.
+struct WidgetPlatformState {
+  // Active preset ID, or null if no active preset is stored.
+  string? active_preset_id;
+  // Built-in preset IDs available for selection.
+  array<string> presets;
+  // Ordered layout for the active preset; empty if `active_preset_id` is null.
+  array<WidgetLayoutItem> layout;
+  // Whether the active preset is an onboarding preview the user has not kept.
+  // Layout edits are ignored while true.
+  bool previewing;
+};
+
+// Used by WebUI pages to create a `PageHandler`.
+interface PageHandlerFactory {
+  CreatePageHandler(pending_remote<Page> page,
+                    pending_receiver<PageHandler> handler);
+};
+
+// Browser-side handler for NTP and Customize Chrome widget platform requests.
+interface PageHandler {
+  // Initializes missing built-in presets, starts previewing `classic` if no
+  // preset is active, and triggers `Page.SetWidgetPlatformState()`. Ends the
+  // preview if the onboarding impression count is already at the cap.
+  UpdateWidgetPlatformState();
+
+  // Counts one onboarding impression; called when the onboarding banner is
+  // shown. Ignored unless previewing with the count below the cap.
+  RecordOnboardingImpression();
+
+  // Resizes `module_id` in place inside the active preset.
+  SetWidgetSize(string module_id, WidgetSize new_size);
+
+  // Moves `module_id` immediately before `insert_before_module_id` inside the
+  // active preset (or appends to the end when null).
+  SetWidgetPosition(string module_id, string? insert_before_module_id);
+
+  // Switches the active preset (persists `active_preset_id` and `previewing`).
+  // `previewing` is true only when trying a preset from onboarding.
+  SetActiveWidgetPreset(string preset_id, bool previewing);
+
+  // Sets whether Focus Mode is enabled on the NTP.
+  SetFocusModeEnabled(bool enabled);
+  // Triggers a call to `Page.SetFocusModeEnabled()`.
+  UpdateFocusModeEnabled();
+};
+
+// WebUI-side interface pushed from the browser.
+interface Page {
+  // Pushed on `UpdateWidgetPlatformState()` and whenever
+  // `ntp.widget_platform_presets` changes so all open NTP tabs and side panels
+  // stay in sync.
+  SetWidgetPlatformState(WidgetPlatformState state);
+  // Pushed on `UpdateFocusModeEnabled()` and whenever
+  // `ntp.focus_mode_enabled` changes so all open NTP tabs stay in sync.
+  SetFocusModeEnabled(bool enabled);
+};

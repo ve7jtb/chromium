@@ -4,9 +4,11 @@
 
 #include "gpu/command_buffer/service/shared_image/gl_texture_holder.h"
 
+#include <algorithm>
 #include <optional>
 
 #include "base/bits.h"
+#include "base/containers/span.h"
 #include "base/memory/raw_ptr.h"
 #include "build/build_config.h"
 #include "gpu/command_buffer/service/gl_utils.h"
@@ -16,6 +18,7 @@
 #include "gpu/command_buffer/service/skia_utils.h"
 #include "third_party/skia/include/gpu/ganesh/GrContextThreadSafeProxy.h"
 #include "third_party/skia/include/private/chromium/GrPromiseImageTexture.h"
+#include "ui/gfx/skia_span_util.h"
 #include "ui/gl/gl_context.h"
 #include "ui/gl/gl_implementation.h"
 #include "ui/gl/gl_version_info.h"
@@ -63,15 +66,19 @@ constexpr int ComputeBestAlignment(size_t bytes_per_pixel, size_t stride) {
 
 }  // anonymous namespace
 
-GLTextureHolder::GLTextureHolder(viz::SharedImageFormat format,
-                                 int plane_index,
-                                 const gfx::Size& size,
-                                 bool is_passthrough,
-                                 gl::ProgressReporter* progress_reporter)
+GLTextureHolder::GLTextureHolder(
+    viz::SharedImageFormat format,
+    int plane_index,
+    const gfx::Size& size,
+    bool is_passthrough,
+    gl::ProgressReporter* progress_reporter,
+    bool check_graphics_reset_status_after_readback)
     : format_(format),
       size_(size),
       plane_index_(plane_index),
       is_passthrough_(is_passthrough),
+      check_graphics_reset_status_after_readback_(
+          check_graphics_reset_status_after_readback),
       progress_reporter_(progress_reporter) {
   CHECK(format_.IsValidPlaneIndex(plane_index_));
 }
@@ -108,11 +115,7 @@ void GLTextureHolder::Initialize(
   context_ = gl::GLContext::GetCurrent();
   CHECK(context_);
 
-  format_desc_.target = GL_TEXTURE_2D;
-  format_desc_.data_format = format_info.gl_format;
-  format_desc_.data_type = format_info.gl_type;
-  format_desc_.image_internal_format = format_info.image_internal_format;
-  format_desc_.storage_internal_format = format_info.storage_internal_format;
+  format_desc_ = format_info.desc;
 
   MakeTextureAndSetParameters(format_desc_.target, framebuffer_attachment_angle,
                               is_passthrough_ ? &passthrough_texture_ : nullptr,
@@ -153,7 +156,7 @@ void GLTextureHolder::Initialize(
 #endif
       gl::ScopedProgressReporter scoped_progress_reporter(progress_reporter_);
       api->glTexStorage2DEXTFn(format_desc_.target, /*levels=*/1,
-                               format_info.adjusted_storage_internal_format,
+                               format_desc_.storage_internal_format,
                                plane_size.width(), plane_size.height());
     }
 
@@ -163,7 +166,7 @@ void GLTextureHolder::Initialize(
       gl::ScopedProgressReporter scoped_progress_reporter(progress_reporter_);
       api->glTexSubImage2DFn(format_desc_.target, /*level=*/0, /*xoffset=*/0,
                              /*yoffset=*/0, plane_size.width(),
-                             plane_size.height(), format_info.adjusted_format,
+                             plane_size.height(), format_desc_.data_format,
                              format_desc_.data_type, pixel_data.data());
     }
   } else if (format_info.is_compressed) {
@@ -177,10 +180,10 @@ void GLTextureHolder::Initialize(
     ScopedUnpackState scoped_unpack_state(!pixel_data.empty());
     gl::ScopedProgressReporter scoped_progress_reporter(progress_reporter_);
     const void* data = pixel_data.empty() ? nullptr : pixel_data.data();
-    api->glTexImage2DFn(
-        format_desc_.target, /*level=*/0, format_desc_.image_internal_format,
-        plane_size.width(), plane_size.height(), /*border=*/0,
-        format_info.adjusted_format, format_desc_.data_type, data);
+    api->glTexImage2DFn(format_desc_.target, /*level=*/0,
+                        format_desc_.image_internal_format, plane_size.width(),
+                        plane_size.height(), /*border=*/0,
+                        format_desc_.data_format, format_desc_.data_type, data);
   }
 
   if (!is_passthrough_) {
@@ -205,8 +208,6 @@ void GLTextureHolder::Initialize(
     } else {
       LOG(ERROR) << "GLTextureHolder: native storage allocation failed";
     }
-    // Must be set after initial pixel upload.
-    texture_->SetCompatibilitySwizzle(format_info.swizzle);
   }
 
   // If the extension does not exist, do not pass debug label to avoid crashes.
@@ -466,6 +467,19 @@ bool GLTextureHolder::ReadbackToMemory(const SkPixmap& pixmap) {
                         gl_format, gl_type, pixels);
   }
 
+  // A device reset that occurs while the readback executes can complete it
+  // without error while the destination was never written on certain GPUs. If
+  // this happens, scrub the destination and refuse to deliver the result.
+  // CheckStickyGraphicsResetStatus() marks the context lost when it returns a
+  // non-GL_NO_ERROR status.
+  if (check_graphics_reset_status_after_readback_ &&
+      context_->CheckStickyGraphicsResetStatus() != GL_NO_ERROR) {
+    SetContextLost();
+    DCHECK(pixmap.writable_addr());
+    std::ranges::fill(gfx::SkPixmapToWritableSpan(pixmap), 0);
+    return false;
+  }
+
   if (!unpack_buffer.empty()) {
     DCHECK_GT(dst_stride, expected_stride);
     UnpackPixelDataWithStride(plane_size, unpack_buffer, expected_stride,
@@ -484,10 +498,10 @@ sk_sp<GrPromiseImageTexture> GLTextureHolder::GetPromiseImage(
     SharedContextState* context_state) {
   const gfx::Size plane_size = format_.GetPlaneSize(plane_index_, size_);
   GrBackendTexture backend_texture;
-  GetGrBackendTexture(
-      context_state->feature_info(), format_desc_.target, plane_size,
-      GetServiceId(), format_desc_.storage_internal_format,
-      context_state->gr_context()->threadSafeProxy(), &backend_texture);
+  GetGrBackendTexture(format_desc_.target, plane_size, GetServiceId(),
+                      format_desc_.storage_internal_format,
+                      context_state->gr_context()->threadSafeProxy(),
+                      &backend_texture);
   return GrPromiseImageTexture::Make(backend_texture);
 }
 

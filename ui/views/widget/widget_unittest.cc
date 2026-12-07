@@ -16,6 +16,7 @@
 #include "base/i18n/test/scoped_rtl_for_testing.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
@@ -74,6 +75,7 @@
 #include "ui/views/test/views_test_utils.h"
 #include "ui/views/test/widget_activation_waiter.h"
 #include "ui/views/test/widget_test.h"
+#include "ui/views/view_hierarchy_changed_details.h"
 #include "ui/views/view_test_api.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/views_features.h"
@@ -3736,6 +3738,107 @@ TEST_F(WidgetTest, LockPaintAsActive_BecomesActive) {
   EXPECT_TRUE(widget->ShouldPaintAsActive());
 }
 
+TEST_F(WidgetTest, IsTreeActive) {
+  WidgetAutoclosePtr parent(CreateTopLevelPlatformWidget());
+  parent->ShowInactive();
+  internal::NativeWidgetDelegate* parent_delegate = parent.get();
+  parent_delegate->OnNativeWidgetActivationChanged(/*active=*/false);
+  Widget* child = CreateChildPlatformWidget(parent->GetNativeView());
+  child->ShowInactive();
+  internal::NativeWidgetDelegate* child_delegate = child;
+
+  int parent_changes = 0;
+  int child_changes = 0;
+  auto parent_sub = parent->RegisterTreeActiveChangedCallback(
+      base::BindLambdaForTesting([&]() { ++parent_changes; }));
+  auto child_sub = child->RegisterTreeActiveChangedCallback(
+      base::BindLambdaForTesting([&]() { ++child_changes; }));
+
+  // A paint-as-active lock does not make the tree active.
+  auto lock = parent->LockPaintAsActive();
+  EXPECT_TRUE(parent->ShouldPaintAsActive());
+  EXPECT_FALSE(parent->IsTreeActive());
+  lock.reset();
+  EXPECT_EQ(0, parent_changes);
+
+  // An active child makes its parent tree-active.
+  child_delegate->OnNativeWidgetActivationChanged(/*active=*/true);
+  EXPECT_TRUE(parent->IsTreeActive());
+  EXPECT_EQ(1, parent_changes);
+  child_delegate->OnNativeWidgetActivationChanged(/*active=*/false);
+  EXPECT_FALSE(parent->IsTreeActive());
+  EXPECT_EQ(2, parent_changes);
+
+  // Children follow the parent's activation.
+  child_changes = 0;
+  parent_delegate->OnNativeWidgetActivationChanged(/*active=*/true);
+  EXPECT_TRUE(child->IsTreeActive());
+  EXPECT_EQ(1, child_changes);
+  parent_delegate->OnNativeWidgetActivationChanged(/*active=*/false);
+  EXPECT_FALSE(child->IsTreeActive());
+  EXPECT_EQ(2, child_changes);
+}
+
+TEST_F(WidgetTest, IsTreeActive_GrandchildAndReparent) {
+  WidgetAutoclosePtr parent(CreateTopLevelPlatformWidget());
+  internal::NativeWidgetDelegate* parent_delegate = parent.get();
+  parent_delegate->OnNativeWidgetActivationChanged(/*active=*/true);
+  Widget* child = CreateChildPlatformWidget(parent->GetNativeView());
+  Widget* grandchild = CreateChildPlatformWidget(child->GetNativeView());
+  internal::NativeWidgetDelegate* grandchild_delegate = grandchild;
+
+  // An active grandchild keeps the tree active after the parent deactivates.
+  grandchild_delegate->OnNativeWidgetActivationChanged(/*active=*/true);
+  parent_delegate->OnNativeWidgetActivationChanged(/*active=*/false);
+  EXPECT_TRUE(parent->IsTreeActive());
+  EXPECT_TRUE(child->IsTreeActive());
+  int child_changes = 0;
+  auto child_sub = child->RegisterTreeActiveChangedCallback(
+      base::BindLambdaForTesting([&]() { ++child_changes; }));
+  grandchild_delegate->OnNativeWidgetActivationChanged(/*active=*/false);
+  EXPECT_FALSE(parent->IsTreeActive());
+  EXPECT_FALSE(child->IsTreeActive());
+  EXPECT_EQ(1, child_changes);
+
+  // Reparenting an inactive child to an active parent notifies the change.
+  WidgetAutoclosePtr other(CreateTopLevelPlatformWidget());
+  internal::NativeWidgetDelegate* other_delegate = other.get();
+  other_delegate->OnNativeWidgetActivationChanged(/*active=*/true);
+  child_changes = 0;
+  Widget::ReparentNativeView(child->GetNativeView(), other->GetNativeView());
+  EXPECT_TRUE(child->IsTreeActive());
+  EXPECT_EQ(1, child_changes);
+}
+
+TEST_F(WidgetTest, IsTreeActive_CloseActiveChild) {
+  WidgetAutoclosePtr parent(CreateTopLevelPlatformWidget());
+  Widget* child = CreateChildPlatformWidget(parent->GetNativeView());
+  internal::NativeWidgetDelegate* child_delegate = child;
+
+  EXPECT_FALSE(parent->IsTreeActive());
+  child_delegate->OnNativeWidgetActivationChanged(/*active=*/true);
+  EXPECT_TRUE(parent->IsTreeActive());
+
+  base::RunLoop run_loop;
+  int parent_changes = 0;
+  auto parent_sub = parent->RegisterTreeActiveChangedCallback(
+      base::BindLambdaForTesting([&]() {
+        ++parent_changes;
+        run_loop.Quit();
+      }));
+
+  // Closing an active child keeps the parent tree-active until the child's
+  // native widget is destroyed.
+  child->Close();
+  child_delegate->OnNativeWidgetActivationChanged(/*active=*/false);
+  EXPECT_TRUE(parent->IsTreeActive());
+  EXPECT_EQ(0, parent_changes);
+
+  run_loop.Run();
+  EXPECT_FALSE(parent->IsTreeActive());
+  EXPECT_EQ(1, parent_changes);
+}
+
 class PaintAsActiveCallbackCounter {
  public:
   explicit PaintAsActiveCallbackCounter(Widget* widget) {
@@ -4508,10 +4611,7 @@ TEST_F(DesktopWidgetTest, ValidDuringOnNativeWidgetDestroyingFromClose) {
   widget->Close();
   EXPECT_EQ(gfx::Rect(), observer.bounds());
   base::RunLoop().RunUntilIdle();
-// Broken on Linux. See http://crbug.com/515379.
-#if !BUILDFLAG(IS_LINUX)
   EXPECT_EQ(screen_rect, observer.bounds());
-#endif
 }
 
 // Tests that we do not crash when a Widget is destroyed by going out of
@@ -7670,14 +7770,21 @@ TEST_F(WidgetTest, ScheduledThemeChangeCancelledOnNativeWidgetDestruction) {
 }
 
 TEST_F(WidgetTest, NonClientViewOverlayViewOwnership) {
+  class OverlayWidgetDelegate : public WidgetDelegate {
+   public:
+    explicit OverlayWidgetDelegate(ViewTracker& tracker) : tracker_(tracker) {}
+    std::unique_ptr<View> CreateOverlayView() override {
+      auto view = std::make_unique<View>();
+      tracker_->SetView(view.get());
+      return view;
+    }
+
+   private:
+    const raw_ref<ViewTracker> tracker_;
+  };
+
   ViewTracker initial_tracker;
-  auto delegate = std::make_unique<WidgetDelegate>();
-  delegate->SetOverlayViewFactory(
-      base::BindLambdaForTesting([&initial_tracker]() {
-        auto view = std::make_unique<View>();
-        initial_tracker.SetView(view.get());
-        return view;
-      }));
+  auto delegate = std::make_unique<OverlayWidgetDelegate>(initial_tracker);
 
   auto widget = std::make_unique<Widget>();
   Widget::InitParams params = CreateParams(

@@ -54,6 +54,7 @@ BASE_DECLARE_FEATURE(kWebViewPurgeMemoryInBackground);
 extern const base::FeatureParam<base::TimeDelta>
     kWebViewPurgeMemoryInBackgroundDelay;
 BASE_DECLARE_FEATURE(kWebViewGateTextSizeAdjustOnTextAutosizing);
+BASE_DECLARE_FEATURE(kWebViewGrantContentSchemeOnDemand);
 BASE_DECLARE_FEATURE(kWebViewHttpCacheQuotaApi);
 extern const base::FeatureParam<bool> kWebViewHttpCacheQuotaApiAllowShrinking;
 extern const base::FeatureParam<bool>
@@ -85,11 +86,13 @@ BASE_DECLARE_FEATURE(kWebViewNonBlockingCookieStoreHandoff);
 BASE_DECLARE_FEATURE(kWebViewNonembeddedLowEntropySourceKillSwitch);
 BASE_DECLARE_FEATURE(kWebViewOptInToGmsBindServiceOptimization);
 BASE_DECLARE_FEATURE(kWebViewPersistHttpServerProperties);
+BASE_DECLARE_FEATURE(kWebViewPersistTransportSecurity);
 BASE_DECLARE_FEATURE(kWebViewPrefetchAheadOfPrerender);
 BASE_DECLARE_FEATURE(kWebViewPrefetchNativeLibrary);
 BASE_DECLARE_FEATURE(kWebViewPrefetchOffTheMainThread);
 BASE_DECLARE_FEATURE(kWebViewPrefetchPruneStaleWrappers);
 BASE_DECLARE_FEATURE(kWebViewPreloadServingMetrics);
+BASE_DECLARE_FEATURE(kWebViewPreserveBackForwardCacheOnDetach);
 BASE_DECLARE_FEATURE(kWebViewPreserveGoogleAccountMirroring);
 enum class AwPrewarmDictionaryCleanupMode {
   kEventsOnly = 0,
@@ -113,7 +116,9 @@ BASE_DECLARE_FEATURE(kWebViewReduceUAAndroidVersionDeviceModel);
 BASE_DECLARE_FEATURE(kWebViewRelaxDataDirLocking);
 BASE_DECLARE_FEATURE(kWebViewRemoveInstantAppSupport);
 BASE_DECLARE_FEATURE(kWebViewRenderDocument);
+BASE_DECLARE_FEATURE(kWebViewRendererProcessLimitPerShard);
 BASE_DECLARE_FEATURE(kWebViewRestrictClipboardPaste);
+BASE_DECLARE_FEATURE(kWebViewRestrictContentUrlSubresources);
 BASE_DECLARE_FEATURE(kWebViewSaveStateIncludeHeaders);
 BASE_DECLARE_FEATURE(kWebViewSetDownloadFaviconsEnabled);
 BASE_DECLARE_FEATURE(kWebViewSingleSharedContextState);
@@ -121,11 +126,11 @@ BASE_DECLARE_FEATURE(kWebViewSkipInterceptsForPrefetch);
 BASE_DECLARE_FEATURE(kWebViewStaticMethodsNotTriggerStartup);
 BASE_DECLARE_FEATURE(kWebViewSubFrameCreatedDoNotUpdateClientMap);
 BASE_DECLARE_FEATURE(kWebViewSurfaceControlPresentationTimestamps);
+BASE_DECLARE_FEATURE(kWebViewSynchronouslyDeleteRejectedPopups);
 BASE_DECLARE_FEATURE(kWebViewTestFeature);
 BASE_DECLARE_FEATURE(kWebViewTestNonembeddedLowEntropySource);
 BASE_DECLARE_FEATURE(kWebViewUnreducedProductVersion);
 BASE_DECLARE_FEATURE(kWebViewUpdateDisplayObserverOnDisplayChanges);
-BASE_DECLARE_FEATURE(kWebViewUseMetricsUploadServiceOnlySdkRuntime);
 BASE_DECLARE_FEATURE(kWebViewUseWVLESForLayeredStudy);
 BASE_DECLARE_FEATURE(kWebViewVizDirectCompositorThreadIpcFrameSinkManager);
 BASE_DECLARE_FEATURE(kWebViewWarmupNetworkService);

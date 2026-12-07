@@ -89,6 +89,7 @@
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 #include "extensions/browser/view_type_utils.h"
+#include "extensions/common/mojom/view_type.mojom-shared.h"
 #endif
 
 #if BUILDFLAG(IS_WIN)
@@ -111,6 +112,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/mac_window_util.h"
+#include "chrome/browser/ui/webui/cr_components/searchbox/cached_screen_session_store.h"
 #endif
 
 namespace omnibox_everywhere {
@@ -539,6 +541,11 @@ void OmniboxEverywhereUIManager::EnsureContentsWrapperInitialized(
     views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
         web_contents(), SK_ColorTRANSPARENT);
     OmniboxPopupWebContentsHelper::CreateForWebContents(web_contents());
+#if BUILDFLAG(IS_MAC)
+    // Caches the sessions of the screens that the user picks in the native
+    // screen capture picker, which is only used on macOS.
+    CachedScreenSessionStore::CreateForWebContents(web_contents());
+#endif
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
     // Set ViewType::kComponent so `ChromeSpeechRecognitionManagerDelegate`
     // allows speech recognition in `CheckRenderFrameType()`.
@@ -745,6 +752,19 @@ void OmniboxEverywhereUIManager::OnEphemeralModelPrefChanged() {
   if (!widget_) {
     return;
   }
+  // Defer tearing down the WebContents until the current call stack unwinds so
+  // any WebUI Mojo handler mutating prefs is not destroyed mid-call.
+  ephemeral_model_rebuild_task_.Reset(base::BindOnce(
+      &OmniboxEverywhereUIManager::RebuildWidgetForEphemeralModelPrefChange,
+      weak_factory_.GetWeakPtr()));
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, ephemeral_model_rebuild_task_.callback());
+}
+
+void OmniboxEverywhereUIManager::RebuildWidgetForEphemeralModelPrefChange() {
+  if (!widget_) {
+    return;
+  }
   bool was_visible = IsVisible() || widget_->IsMinimized();
   Profile* profile = profile_;
   DestroyWidgetAndWebContents();
@@ -918,6 +938,7 @@ void OmniboxEverywhereUIManager::Minimize() {
 #endif  // BUILDFLAG(IS_WIN)
 
 void OmniboxEverywhereUIManager::DestroyWidgetAndWebContents() {
+  ephemeral_model_rebuild_task_.Cancel();
   capture_release_timer_.Stop();
   CancelPendingDeactivation();
   if (disclosure_dialog_widget_) {
@@ -1479,38 +1500,41 @@ void OmniboxEverywhereUIManager::ShowRegionSelectOverlay(
       widget_ ? widget_->GetNativeWindow() : gfx::NativeWindow();
   region_select_overlay_ = OmniboxEverywhereRegionSelectOverlay::Create(
       screenshot, source,
-      base::BindOnce(&OmniboxEverywhereUIManager::OnRegionSelectOverlayClosed,
-                     weak_factory_.GetWeakPtr(), std::move(callback)),
+      base::BindOnce(
+          &OmniboxEverywhereUIManager::OnRegionSelectOverlayClosed<SkBitmap>,
+          weak_factory_.GetWeakPtr(), std::move(callback)),
       context);
   UpdateModalInteractionState();
 }
 
 void OmniboxEverywhereUIManager::ShowRegionSelectOverlayForDisplays(
-    RegionSelectDisplaysParams params,
-    RegionSelectedCallback callback) {
+    const RegionSelectDisplaysParams& params,
+    RegionSelectDisplaysCallback callback) {
   CHECK(callback);
   region_select_overlay_.reset();
   gfx::NativeWindow context =
       widget_ ? widget_->GetNativeWindow() : gfx::NativeWindow();
   region_select_overlay_ =
       OmniboxEverywhereRegionSelectOverlay::CreateForDisplays(
-          params.screenshots,
+          params,
           base::BindOnce(
-              &OmniboxEverywhereUIManager::OnRegionSelectOverlayClosed,
+              &OmniboxEverywhereUIManager::OnRegionSelectOverlayClosed<
+                  RegionSelectDisplaysResult>,
               weak_factory_.GetWeakPtr(), std::move(callback)),
           context);
   UpdateModalInteractionState();
 }
 
+template <typename Result>
 void OmniboxEverywhereUIManager::OnRegionSelectOverlayClosed(
-    RegionSelectedCallback callback,
-    const SkBitmap& result_bitmap) {
+    base::OnceCallback<void(const Result&)> callback,
+    const Result& result) {
   if (region_select_overlay_) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(
         FROM_HERE, std::move(region_select_overlay_));
   }
   UpdateModalInteractionState();
-  std::move(callback).Run(result_bitmap);
+  std::move(callback).Run(result);
 }
 
 void OmniboxEverywhereUIManager::SetModalOpen(Modal modal, bool open) {

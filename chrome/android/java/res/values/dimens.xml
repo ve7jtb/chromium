@@ -103,6 +103,7 @@ found in the LICENSE file.
          folio tab title y-offset = 2 + (38 - 32)/2 - 2 = 3dp -->
     <dimen name="tab_strip_button_y_offset">3dp</dimen>
     <dimen name="tab_strip_button_bg_size">32dp</dimen>
+    <dimen name="tab_search_button_bg_width_tablet">40dp</dimen>
     <item name="tab_strip_button_bg_hover_alpha" format="float" type="dimen">0.08</item>
     <item name="tab_strip_button_bg_peripheral_pressed_alpha" format="float" type="dimen">0.12</item>
     <item name="tab_strip_button_bg_pressed_alpha" format="float" type="dimen">0.2</item>
@@ -214,11 +215,6 @@ found in the LICENSE file.
     <dimen name="improved_bookmark_favicon_text_size">18dp</dimen>
 
     <!-- Bookmarks Desktop Layout dimensions -->
-    <dimen name="bookmark_desktop_navigation_pane_width">280dp</dimen>
-    <dimen name="bookmark_desktop_navigation_header_top_margin">24dp</dimen>
-    <dimen name="bookmark_desktop_navigation_header_start_margin">16dp</dimen>
-    <dimen name="bookmark_desktop_navigation_header_end_margin">16dp</dimen>
-    <dimen name="bookmark_desktop_navigation_header_bottom_margin">36dp</dimen>
     <dimen name="bookmark_desktop_content_padding">24dp</dimen>
 
      <!-- Improved bookmark row properties. -->
@@ -237,8 +233,11 @@ found in the LICENSE file.
     <dimen name="bookmark_folder_picker_button_container_bottom_padding">16dp</dimen>
     <dimen name="bookmark_folder_picker_button_horizontal_spacing">8dp</dimen>
     <dimen name="desktop_bookmark_dialog_container_margin">12dp</dimen>
+    <dimen name="desktop_bookmark_dialog_header_button_margin">-12dp</dimen>
     <dimen name="desktop_bookmark_dialog_padding">20dp</dimen>
     <dimen name="desktop_bookmark_dialog_text_input_margin_top">24dp</dimen>
+    <dimen name="desktop_bookmark_dialog_title_header_margin">4dp</dimen>
+    <dimen name="desktop_bookmark_dialog_title_min_height">28dp</dimen>
     <dimen name="improved_bookmark_row_horizontal_margin">10dp</dimen>
     <dimen name="improved_bookmark_row_horizontal_padding">6dp</dimen>
     <dimen name="improved_bookmark_row_padding_desktop">12dp</dimen>
@@ -371,9 +370,9 @@ found in the LICENSE file.
     <dimen name="navigation_bubble_text_bottom_padding">5dp</dimen>
     <dimen name="navigation_bubble_text_start_padding">2dp</dimen>
     <dimen name="navigation_bubble_text_end_padding">8dp</dimen>
-    <dimen name="navigation_sheet_content_top_padding">18dp</dimen>
+    <dimen name="navigation_sheet_content_top_padding">8dp</dimen>
     <dimen name="navigation_sheet_content_bottom_padding">4dp</dimen>
-    <dimen name="navigation_sheet_peek_height">120dp</dimen>
+    <dimen name="navigation_sheet_peek_height">110dp</dimen>
 
     <!-- RadioButtonWithDescriptionLayout dimensions -->
     <dimen name="radio_button_accessory_view_padding_start">60dp</dimen>
@@ -476,7 +475,6 @@ found in the LICENSE file.
     <dimen name="autofill_bottom_sheet_button_spinner_size">24dp</dimen>
     <dimen name="autofill_bottom_sheet_chip_top_margin">22dp</dimen>
     <dimen name="autofill_bottom_sheet_confirm_button_top_margin">22dp</dimen>
-    <dimen name="autofill_bottom_sheet_drag_handlebar_spacing_top">8dp</dimen>
     <dimen name="autofill_bottom_sheet_padding_horizontal">24dp</dimen>
     <dimen name="autofill_bottom_sheet_spacing_extra_small">8dp</dimen>
     <dimen name="autofill_bottom_sheet_spacing_medium">16dp</dimen>
@@ -499,14 +497,6 @@ found in the LICENSE file.
     <dimen name="link_hover_status_bar_max_width">300dp</dimen>
     <dimen name="link_hover_status_bar_margin">16dp</dimen>
     <dimen name="link_hover_status_bar_mouse_padding">20dp</dimen>
-
-    <!--  Reader mode prefs dimensions. -->
-    <dimen name="reader_mode_prefs_font_style_button_separator_padding">16dp</dimen>
-    <dimen name="reader_mode_prefs_font_style_button_size">72dp</dimen>
-    <dimen name="reader_mode_prefs_font_style_signifier_text_size">24dp</dimen>
-    <dimen name="reader_mode_prefs_font_style_name_text_size">10dp</dimen>
-    <dimen name="reader_mode_theme_button_unselected_stroke_width">1dp</dimen>
-    <dimen name="reader_mode_theme_button_selected_stroke_width">2dp</dimen>
 
     <!-- Tab Strip Reorder dimensions -->
     <dimen name="tab_strip_dragged_tab_shadow_thickness">8dp</dimen>

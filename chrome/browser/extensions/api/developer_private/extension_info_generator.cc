@@ -35,6 +35,7 @@
 #include "chrome/common/extensions/manifest_handlers/app_launch_info.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/prefs/pref_service.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "content/public/browser/render_frame_host.h"
 #include "extensions/browser/blocklist_extension_prefs.h"
@@ -739,7 +740,8 @@ void ExtensionInfoGenerator::FillExtensionInfo(const Extension& extension,
   info.incognito_access.is_active =
       util::IsIncognitoEnabled(&extension, browser_context_);
   info.isolated_mode_access_controlled_by_policy =
-      management_policy->MustRemainIsolatedModeEnabled(&extension);
+      management_policy->MustRemainIsolatedModeEnabled(&extension) ||
+      management_policy->MustRemainIsolatedModeDisabled(&extension);
 #if BUILDFLAG(IS_CHROMEOS)
   // TODO(crbug.com/573504328): Add isolated mode support.
   info.incognito_access_pending_change =

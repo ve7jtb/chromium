@@ -145,7 +145,8 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
                         mStatusView,
                         fuseboxStateSupplier,
                         mMediator.getStatusIconTypeSupplier(),
-                        isFuseboxGuidedTourModeActiveSupplier);
+                        isFuseboxGuidedTourModeActiveSupplier,
+                        locationBarDataProvider::isOffTheRecord);
 
         Resources res = mStatusView.getResources();
         int statusIconWidth = resourceProvider.getStatusIconSize();
@@ -185,11 +186,13 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
      * @param sessionState The state of the current input session.
      */
     public void beginInput(FuseboxSessionState sessionState) {
+        mFuseboxPlusButtonIphController.beginInput(sessionState);
         mMediator.beginInput(sessionState);
     }
 
     /** Signals that the Omnibox input session has ended. */
     public void endInput() {
+        mFuseboxPlusButtonIphController.endInput();
         mMediator.endInput();
     }
 

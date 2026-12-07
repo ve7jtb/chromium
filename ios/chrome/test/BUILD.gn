@@ -271,6 +271,7 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/authentication/ui_bundled/identity_chooser:unit_tests",
     "//ios/chrome/browser/authentication/ui_bundled/signin:unit_tests",
     "//ios/chrome/browser/authentication/ui_bundled/signin/consistency_promo_signin/consistency_default_account:unit_tests",
+    "//ios/chrome/browser/authentication/ui_bundled/signin/logging:unit_tests",
     "//ios/chrome/browser/authentication/ui_bundled/signout_action_sheet:unit_tests",
     "//ios/chrome/browser/authentication/ui_bundled/views:unit_tests",
     "//ios/chrome/browser/autocomplete/model:unit_tests",
@@ -367,7 +368,8 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/default_browser/model:unit_tests",
     "//ios/chrome/browser/default_browser/promo/contextual/test:unit_tests",
     "//ios/chrome/browser/default_browser/promo/generic/test:unit_tests",
-    "//ios/chrome/browser/default_browser/promo/non_modal/coordinator:unit_tests",
+    "//ios/chrome/browser/default_browser/promo/non_modal/model:unit_tests",
+    "//ios/chrome/browser/default_browser/promo/non_modal/test:unit_tests",
     "//ios/chrome/browser/default_browser/promo/tailored/test:unit_tests",
     "//ios/chrome/browser/default_browser/promo/test:unit_tests",
     "//ios/chrome/browser/device_orientation/ui_bundled:unit_tests",
@@ -381,6 +383,7 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/download/model/auto_deletion:unit_tests",
     "//ios/chrome/browser/download/model/background_service:unit_tests",
     "//ios/chrome/browser/download/ui/download_list:unit_tests",
+    "//ios/chrome/browser/drag_and_drop/model:unit_tests",
     "//ios/chrome/browser/drive/model:unit_tests",
     "//ios/chrome/browser/drive_file_picker/coordinator:unit_tests",
     "//ios/chrome/browser/enterprise/client_certificates:unit_tests",
@@ -400,14 +403,17 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/favicon/model:unit_tests",
     "//ios/chrome/browser/feature_engagement/model:unit_tests",
     "//ios/chrome/browser/file_upload_panel/coordinator:unit_tests",
+    "//ios/chrome/browser/file_upload_panel/ui:unit_tests",
     "//ios/chrome/browser/find_in_page/model:unit_tests",
     "//ios/chrome/browser/first_run/best_features/coordinator:unit_tests",
     "//ios/chrome/browser/first_run/coordinator:unit_tests",
     "//ios/chrome/browser/first_run/default_browser/coordinator:unit_tests",
     "//ios/chrome/browser/first_run/default_browser/ui:unit_tests",
     "//ios/chrome/browser/first_run/guided_tour/coordinator:unit_tests",
+    "//ios/chrome/browser/first_run/live_activity/coordinator:unit_tests",
     "//ios/chrome/browser/first_run/live_activity/model:unit_tests",
     "//ios/chrome/browser/first_run/live_activity/public:unit_tests",
+    "//ios/chrome/browser/first_run/model:unit_tests",
     "//ios/chrome/browser/first_run/tos/coordinator:unit_tests",
     "//ios/chrome/browser/flags:unit_tests",
     "//ios/chrome/browser/fullscreen/coordinator:unit_tests",
@@ -543,6 +549,8 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/passwords/model:unit_tests",
     "//ios/chrome/browser/passwords/model/metrics:unit_tests",
     "//ios/chrome/browser/passwords/model/remote_actor:unit_tests",
+    "//ios/chrome/browser/passwords/password_breach/coordinator:unit_tests",
+    "//ios/chrome/browser/passwords/password_breach/ui:unit_tests",
     "//ios/chrome/browser/passwords/password_exporter/coordinator:unit_tests",
     "//ios/chrome/browser/payments/model:unit_tests",
     "//ios/chrome/browser/permissions/model:unit_tests",
@@ -598,6 +606,7 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/save_to_photos/ui_bundled:unit_tests",
     "//ios/chrome/browser/saved_tab_groups/coordinator:unit_tests",
     "//ios/chrome/browser/saved_tab_groups/model:unit_tests",
+    "//ios/chrome/browser/saved_tab_groups/ui:unit_tests",
     "//ios/chrome/browser/scene/coordinator:unit_tests",
     "//ios/chrome/browser/scene/ui:unit_tests",
     "//ios/chrome/browser/screen/ui_bundled:unit_tests",
@@ -624,6 +633,7 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/settings/manage_sync/coordinator:unit_tests",
     "//ios/chrome/browser/settings/model/sync/utils:unit_tests",
     "//ios/chrome/browser/settings/password/model:unit_tests",
+    "//ios/chrome/browser/settings/password/reauthentication/coordinator:unit_tests",
     "//ios/chrome/browser/settings/personalize_google_services/ui:unit_tests",
     "//ios/chrome/browser/settings/site_settings/coordinator:unit_tests",
     "//ios/chrome/browser/settings/site_settings/ui:unit_tests",
@@ -651,7 +661,6 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/settings/ui_bundled/password/password_settings:unit_tests",
     "//ios/chrome/browser/settings/ui_bundled/password/password_sharing:unit_tests",
     "//ios/chrome/browser/settings/ui_bundled/password/passwords_in_other_apps:unit_tests",
-    "//ios/chrome/browser/settings/ui_bundled/password/reauthentication:unit_tests",
     "//ios/chrome/browser/settings/ui_bundled/privacy:unit_tests",
     "//ios/chrome/browser/settings/ui_bundled/privacy/incognito:unit_tests",
     "//ios/chrome/browser/settings/ui_bundled/privacy/lockdown_mode:unit_tests",
@@ -661,7 +670,6 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/share_kit/model:unit_tests",
     "//ios/chrome/browser/shared/coordinator/alert:unit_tests",
     "//ios/chrome/browser/shared/coordinator/chrome_coordinator:unit_tests",
-    "//ios/chrome/browser/shared/coordinator/default_browser_promo:unit_tests",
     "//ios/chrome/browser/shared/coordinator/layout_guide:unit_tests",
     "//ios/chrome/browser/shared/coordinator/scene:unit_tests",
     "//ios/chrome/browser/shared/model/browser:unit_tests",
@@ -712,6 +720,7 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/tab_switcher/tab_grid/base_grid/suggested_actions:unit_tests",
     "//ios/chrome/browser/tab_switcher/tab_strip/coordinator:unit_tests",
     "//ios/chrome/browser/tab_switcher/tab_strip/ui:unit_tests",
+    "//ios/chrome/browser/tab_switcher/tab_strip/ui/context_menu:unit_tests",
     "//ios/chrome/browser/tab_switcher/ui_bundled:unit_tests",
     "//ios/chrome/browser/tab_switcher/ui_bundled/tab_grid:unit_tests",
     "//ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/grid:unit_tests",
@@ -732,6 +741,8 @@ test("ios_chrome_unittests") {
     "//ios/chrome/browser/toolbar/legacy/ui_bundled:unit_tests",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled/buttons:unit_tests",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled/fullscreen:unit_tests",
+    "//ios/chrome/browser/toolbar/tab_group/coordinator:unit_tests",
+    "//ios/chrome/browser/toolbar/tab_group/ui:unit_tests",
     "//ios/chrome/browser/toolbar/ui:unit_tests",
     "//ios/chrome/browser/toolbar/ui/buttons:unit_tests",
     "//ios/chrome/browser/tracing:unit_tests",
@@ -786,6 +797,7 @@ test("ios_chrome_unittests") {
     "//ios/chrome/test/providers/signin:trusted_vault_provider",
     "//ios/testing:http_server_bundle_data",
     "//ios/testing/earl_grey:unit_tests",
+    "//ios/testing/earl_grey_mcp:unit_tests",
   ]
 
   if (target_environment != "catalyst") {
@@ -809,6 +821,10 @@ test("ios_chrome_unittests") {
 
   if (ios_enable_credential_provider_extension) {
     deps += [ "//ios/chrome/browser/credential_provider/model:unit_tests" ]
+  }
+
+  if (ios_enable_share_extension) {
+    deps += [ "//ios/chrome/share_extension:unit_tests" ]
   }
 
   assert_no_deps = ios_assert_no_deps

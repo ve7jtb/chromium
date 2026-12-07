@@ -181,7 +181,6 @@ source_set("unit_tests") {
     "//chrome/browser/ash/printing:unit_tests",
     "//chrome/browser/ash/printing/enterprise:unit_tests",
     "//chrome/browser/ash/printing/history:unit_tests",
-    "//chrome/browser/ash/printing/oauth2:unit_tests",
     "//chrome/browser/ash/printing/print_management:unit_tests",
     "//chrome/browser/ash/release_notes:unit_tests",
     "//chrome/browser/ash/remote_apps:unit_tests",
@@ -351,6 +350,7 @@ if (is_chromeos_device) {
       "//chrome/browser/ash/file_manager:interactive_ui_tests",
       "//chrome/browser/ash/growth:interactive_ui_tests",
       "//chrome/browser/ash/os_feedback:interactive_ui_tests",
+      "//chrome/browser/ash/policy/dlp:interactive_ui_tests",
       "//chrome/browser/ash/printing/print_management:interactive_ui_tests",
     ]
   }

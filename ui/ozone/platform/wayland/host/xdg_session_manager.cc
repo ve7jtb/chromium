@@ -4,6 +4,7 @@
 
 #include "ui/ozone/platform/wayland/host/xdg_session_manager.h"
 
+#include <xdg-session-management-v1-client-protocol.h>
 #include <xx-session-management-v1-client-protocol.h>
 
 #include <algorithm>
@@ -38,49 +39,57 @@ void XdgSessionManager::Instantiate(WaylandConnection* connection,
                                     uint32_t name,
                                     const std::string& interface,
                                     uint32_t version) {
-  CHECK_EQ(interface, kInterfaceName) << "Expected \"" << kInterfaceName
-                                      << "\" but got \"" << interface << "\"";
+  const bool is_xdg = interface == kInterfaceName;
+  CHECK(is_xdg || interface == kInterfaceNameXx)
+      << "Unexpected interface \"" << interface << "\"";
 
-  if (connection->session_manager_) {
+  // Prefer the stable protocol when both globals are advertised. Sessions are
+  // only requested after the globals are bound, so replacing the experimental
+  // manager is safe while it has no sessions.
+  if (auto& existing = connection->session_manager_;
+      existing &&
+      (!is_xdg || existing->manager_ || !existing->sessions_.empty())) {
     return;
   }
 
-  auto instance = wl::Bind<::xx_session_manager_v1>(
-      registry, name, std::min(version, kMaxVersion));
-  if (!instance) {
-    LOG(ERROR) << "Failed to bind " << kInterfaceName;
+  const uint32_t bind_version = std::min(version, kMaxVersion);
+  if (is_xdg) {
+    if (auto instance =
+            wl::Bind<::xdg_session_manager_v1>(registry, name, bind_version)) {
+      connection->session_manager_ =
+          std::make_unique<XdgSessionManager>(std::move(instance), connection);
+      return;
+    }
+  } else if (auto instance = wl::Bind<::xx_session_manager_v1>(registry, name,
+                                                               bind_version)) {
+    connection->session_manager_ =
+        std::make_unique<XdgSessionManager>(std::move(instance), connection);
     return;
   }
-
-  connection->session_manager_ =
-      std::make_unique<XdgSessionManager>(std::move(instance), connection);
+  LOG(ERROR) << "Failed to bind " << interface;
 }
 
 // XdgSessionManager:
 
-XdgSessionManager::XdgSessionManager(wl::Object<xx_session_manager_v1> manager,
+XdgSessionManager::XdgSessionManager(wl::Object<xdg_session_manager_v1> manager,
                                      WaylandConnection* connection)
     : connection_(connection), manager_(std::move(manager)) {}
+
+XdgSessionManager::XdgSessionManager(wl::Object<xx_session_manager_v1> manager,
+                                     WaylandConnection* connection)
+    : connection_(connection), xx_manager_(std::move(manager)) {}
 
 XdgSessionManager::~XdgSessionManager() = default;
 
 std::optional<std::string> XdgSessionManager::CreateSession() {
-  auto session = std::make_unique<XdgSession>(
-      xx_session_manager_v1_get_session(
-          manager_.get(), XX_SESSION_MANAGER_V1_REASON_LAUNCH, nullptr),
-      this);
+  auto session = GetSessionObject({}, /*recover=*/false);
   EnsureReady(*session);
-
-  if (!session) {
-    PLOG(ERROR) << "Failed to create a XDG Session";
+  if (session->state() != XdgSession::State::kCreated) {
     return std::nullopt;
   }
-  EnsureReady(*session);
-  auto result = session->state() == XdgSession::State::kCreated
-                    ? std::optional<std::string>(session->id())
-                    : std::nullopt;
+  auto id = session->id();
   sessions_.push_back(std::move(session));
-  return result;
+  return id;
 }
 
 std::optional<std::string> XdgSessionManager::RestoreSession(
@@ -91,25 +100,36 @@ std::optional<std::string> XdgSessionManager::RestoreSession(
     return existing_session->id();
   }
 
-  const uint32_t wl_reason =
-      reason == PlatformSessionManager::RestoreReason::kPostCrash
-          ? XX_SESSION_MANAGER_V1_REASON_RECOVER
-          : XX_SESSION_MANAGER_V1_REASON_LAUNCH;
-  auto session = std::make_unique<XdgSession>(
-      xx_session_manager_v1_get_session(manager_.get(), wl_reason,
-                                        session_id.c_str()),
-      this, session_id);
+  auto session = GetSessionObject(
+      session_id, reason == PlatformSessionManager::RestoreReason::kPostCrash);
   EnsureReady(*session);
 
-  // If, for some reason, the provided compositor fails to retrieve the session
-  // data corresponding to `session_id`, it will treat `session_id` as null
-  // and will tentatively create a new session, thus the condition below.
-  auto result = (session->state() == XdgSession::State::kRestored ||
-                 session->state() == XdgSession::State::kCreated)
-                    ? std::optional<std::string>(session->id())
-                    : std::nullopt;
-  sessions_.push_back(std::move(session));
-  return result;
+  // If the compositor did not have `session_id`, it created a fresh empty
+  // session instead; use it directly.
+  if (session->state() == XdgSession::State::kCreated) {
+    auto id = session->id();
+    sessions_.push_back(std::move(session));
+    return id;
+  }
+  if (session->state() != XdgSession::State::kRestored) {
+    return std::nullopt;
+  }
+
+  // Create a fresh empty session for adding windows in this browser launch,
+  // while keeping the restored session for restore_toplevel requests. This
+  // avoids name_in_use protocol errors if Local State rolled back and
+  // SessionIdGenerator reuses a window ID already persisted in the old session.
+  auto fresh_session = GetSessionObject({}, /*recover=*/false);
+  EnsureReady(*fresh_session);
+  if (fresh_session->state() != XdgSession::State::kCreated) {
+    return std::nullopt;
+  }
+  if (session->state() == XdgSession::State::kRestored) {
+    fresh_session->SetRestoreSession(std::move(session));
+  }
+  auto id = fresh_session->id();
+  sessions_.push_back(std::move(fresh_session));
+  return id;
 }
 
 void XdgSessionManager::RemoveWindow(const std::string& session_id,
@@ -122,14 +142,47 @@ void XdgSessionManager::RemoveWindow(const std::string& session_id,
 }
 
 XdgSession* XdgSessionManager::GetSession(const std::string& session_id) const {
-  auto it = std::ranges::find(sessions_, session_id, &XdgSession::id);
+  auto it = std::ranges::find_if(
+      sessions_, [&session_id](const std::unique_ptr<XdgSession>& session) {
+        return session->id() == session_id ||
+               (session->restore_session() &&
+                session->restore_session()->id() == session_id);
+      });
   return it != sessions_.end() ? it->get() : nullptr;
 }
 
 void XdgSessionManager::DestroySession(XdgSession* session) {
+  for (auto& existing : sessions_) {
+    if (existing->restore_session() == session) {
+      existing->ClearRestoreSession();
+      return;
+    }
+  }
   auto [begin, end] = std::ranges::remove(sessions_, session,
                                           &std::unique_ptr<XdgSession>::get);
   sessions_.erase(begin, end);
+}
+
+std::unique_ptr<XdgSession> XdgSessionManager::GetSessionObject(
+    const std::string& session_id,
+    bool recover) {
+  const char* id = session_id.empty() ? nullptr : session_id.c_str();
+  if (manager_) {
+    return std::make_unique<XdgSession>(
+        xdg_session_manager_v1_get_session(
+            manager_.get(),
+            recover ? XDG_SESSION_MANAGER_V1_REASON_RECOVER
+                    : XDG_SESSION_MANAGER_V1_REASON_LAUNCH,
+            id),
+        this, session_id);
+  }
+  return std::make_unique<XdgSession>(
+      xx_session_manager_v1_get_session(
+          xx_manager_.get(),
+          recover ? XX_SESSION_MANAGER_V1_REASON_RECOVER
+                  : XX_SESSION_MANAGER_V1_REASON_LAUNCH,
+          id),
+      this, session_id);
 }
 
 void XdgSessionManager::EnsureReady(const XdgSession& session) {

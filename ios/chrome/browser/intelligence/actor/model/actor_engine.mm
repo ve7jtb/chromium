@@ -12,16 +12,21 @@
 #import "base/check_deref.h"
 #import "base/check_op.h"
 #import "base/functional/bind.h"
+#import "base/location.h"
 #import "base/strings/stringprintf.h"
+#import "base/task/sequenced_task_runner.h"
 #import "base/types/pass_key.h"
 #import "components/actor/core/safety_list_manager.h"
 #import "components/actor/public/mojom/actor_types.mojom.h"
+#import "components/optimization_guide/core/filters/optimization_hints_component_update_listener.h"
 #import "components/origin_gating/core/decision_source.h"
 #import "components/origin_gating/core/gateable_event.h"
 #import "components/origin_gating/core/origin_gating_checker.h"
 #import "components/origin_gating/core/origin_gating_configuration.h"
 #import "components/origin_gating/core/origin_gating_registration.h"
 #import "components/origin_gating/core/origin_gating_service.h"
+#import "components/prefs/pref_service.h"
+#import "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_task.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_task_form_filling_handler.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_factory.h"
@@ -41,6 +46,29 @@
 namespace actor {
 
 namespace {
+
+constexpr origin_gating::GateableEventSet kRequestsAndPageActions = {
+    origin_gating::GateableEvent::kNavigationRequest,
+    origin_gating::GateableEvent::kPageAction};
+
+// Returns whether the Optimization Hints component has finished loading.
+bool IsOptimizationHintsComponentLoaded() {
+  return optimization_guide::OptimizationHintsComponentUpdateListener::
+      GetInstance()
+          ->hints_component_info()
+          .has_value();
+}
+
+// Blocks the event if Safe Browsing is disabled in `prefs`.
+origin_gating::Decision BlockIfSafeBrowsingDisabled(
+    const PrefService* prefs,
+    origin_gating::GatingDecisionContext* context,
+    const origin_gating::GateableEvent& event) {
+  CHECK(prefs);
+  return safe_browsing::IsSafeBrowsingEnabled(*prefs)
+             ? origin_gating::Decision::kNoDecision
+             : origin_gating::Decision::kBlocked;
+}
 
 // Evaluates the destination against the Actor Safety List component data.
 void EvaluateSafetyListPredicate(
@@ -202,6 +230,8 @@ ActorEngine::ActorEngine(ExecutionUpdatesDelegate* execution_updates_delegate,
       // strictly outlives `origin_gating_delegate_`.
       origin_gating_delegate_(
           owner_task_->policy_checker(),
+          owner_task_->profile_context_resolver().GetOptimizationGuideDecider(),
+          base::BindRepeating(&IsOptimizationHintsComponentLoaded),
           base::BindRepeating(&ActorTask::ConfirmNavigationToOrigin,
                               base::Unretained(owner_task_)),
           base::BindRepeating(&ActorTask::RequestUserConfirmationForNavigation,
@@ -218,7 +248,9 @@ ActorEngine::ActorEngine(ExecutionUpdatesDelegate* execution_updates_delegate,
       owner_task_->profile_context_resolver().GetOriginGatingService();
   CHECK(origin_gating_service);
   origin_gating_registration_ = origin_gating_service->CreateAndRegisterChecker(
-      origin_gating_delegate_.GetWeakPtr(), CreateOriginGatingConfig());
+      origin_gating_delegate_.GetWeakPtr(),
+      CreateOriginGatingConfig(
+          owner_task_->profile_context_resolver().GetPrefs()));
   CHECK(origin_gating_registration_);
 }
 
@@ -282,6 +314,20 @@ void ActorEngine::PauseOngoingActions() {
 void ActorEngine::DidUninterruptTask() {
   tool_controller_->Resume();
   if (deferred_finish_tool_invoke_) {
+    // Post asynchronously rather than running inline so earlier queued tasks on
+    // this sequence (such as delivering a navigation policy decision to WebKit)
+    // execute before advancing to the next action.
+    // `FlushDeferredFinishToolInvoke` re-checks that `owner_task_` is in
+    // `kActing` in case another confirmation begins first.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ActorEngine::FlushDeferredFinishToolInvoke,
+                                  weak_ptr_factory_.GetWeakPtr()));
+  }
+}
+
+void ActorEngine::FlushDeferredFinishToolInvoke() {
+  if (deferred_finish_tool_invoke_ &&
+      owner_task_->GetState() == ActorTaskState::kActing) {
     std::move(deferred_finish_tool_invoke_).Run();
   }
 }
@@ -354,11 +400,40 @@ origin_gating::OriginGatingChecker* ActorEngine::GetOriginGatingChecker() {
 #pragma mark - Private
 
 // static
-origin_gating::OriginGatingConfiguration
-ActorEngine::CreateOriginGatingConfig() {
+origin_gating::OriginGatingConfiguration ActorEngine::CreateOriginGatingConfig(
+    const PrefService* prefs) {
+  CHECK(prefs);
   return origin_gating::OriginGatingConfiguration(
       /*predicates=*/
       {
+          origin_gating::PredicateConfiguration(
+              /*predicate=*/origin_gating::DecisionSource::kAllowHttpLocalhost,
+              /*applicable_events=*/
+              {origin_gating::GateableEvent::kNavigationRequest}),
+          origin_gating::PredicateConfiguration(
+              /*predicate=*/origin_gating::DecisionSource::kAllowAboutBlank,
+              kRequestsAndPageActions),
+          origin_gating::PredicateConfiguration(
+              /*predicate=*/origin_gating::DecisionSource::kRequireHttpsOrHttp,
+              /*applicable_events=*/
+              {origin_gating::GateableEvent::kNavigationRequest}),
+          origin_gating::PredicateConfiguration(
+              /*predicate=*/origin_gating::DecisionSource::
+                  kRequireHttpsOrLocalhost,
+              /*applicable_events=*/
+              {origin_gating::GateableEvent::kPageAction}),
+          origin_gating::PredicateConfiguration(
+              /*predicate=*/origin_gating::DecisionSource::
+                  kForbidNonLocalhostIpAddress,
+              kRequestsAndPageActions),
+          origin_gating::PredicateConfiguration(
+              /*predicate=*/origin_gating::CustomPredicate(
+                  // `prefs` is owned by `ProfileIOS` and outlives the
+                  // checker, which is unregistered in `~ActorEngine()`.
+                  base::BindRepeating(&BlockIfSafeBrowsingDisabled,
+                                      base::Unretained(prefs)),
+                  ActorCustomPredicate::kSafeBrowsing),
+              kRequestsAndPageActions),
           origin_gating::PredicateConfiguration(
               /*predicate=*/origin_gating::DecisionSource::kEnterprisePolicy,
               /*events=*/

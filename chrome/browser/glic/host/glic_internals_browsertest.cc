@@ -2,15 +2,17 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <string_view>
 #include <utility>
+#include <vector>
 
+#include "base/containers/enum_set.h"
 #include "base/run_loop.h"
+#include "base/strings/strcat.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_surface.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/glic/gemini_enterprise/geic_pref_names.h"
@@ -18,13 +20,14 @@
 #include "chrome/browser/glic/host/glic_internals.mojom.h"
 #include "chrome/browser/glic/host/glic_internals_page_handler.h"
 #include "chrome/browser/glic/host/glic_internals_ui.h"
-#include "chrome/browser/glic/host/glic_ui.h"
 #include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_feature.h"
 #include "chrome/browser/glic/public/glic_fre_store.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
+#include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/glic/service/glic_instance_impl.h"
 #include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "chrome/browser/glic/test_support/scoped_geic_test_features.h"
@@ -32,6 +35,8 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/chrome_test_utils.h"
 #include "chrome/test/base/platform_browser_test.h"
+#include "components/actor/core/actor_surface.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
@@ -80,6 +85,31 @@ void RevokeGlicConsentFromInternals(content::WebContents* contents,
   run_loop.Run();
 }
 
+// Loads the Debug Controls tab of chrome://glic/internals in `contents`, and
+// waits until the page has received and rendered its data.
+[[nodiscard]] bool LoadInternalsDebugTab(content::WebContents* contents) {
+  // Whether chrome://glic/internals has received and rendered its data.
+  static constexpr char kInternalsDataLoaded[] = R"js(
+    !!document.querySelector('glic-internals-app')
+        ?.shadowRoot?.getElementById('general.status')
+  )js";
+  return chrome_test_utils::NavigateToURL(
+             contents, GURL("chrome://glic/internals#debug")) &&
+         base::test::RunUntil([contents] {
+           return content::EvalJs(contents, kInternalsDataLoaded).ExtractBool();
+         });
+}
+
+// Evaluates `expression` in chrome://glic/internals, with `root` bound to the
+// internals app's shadow root.
+content::EvalJsResult EvalInInternalsApp(content::WebContents* contents,
+                                         std::string_view expression) {
+  return content::EvalJs(
+      contents, base::StrCat({"(root => ", expression,
+                              ")(document.querySelector('glic-internals-app')"
+                              ".shadowRoot)"}));
+}
+
 // Returns the data that chrome://glic/internals' page handler reports for the
 // profile of `contents`.
 mojom::InternalsDataPayloadPtr GetInternalsData(
@@ -90,6 +120,27 @@ mojom::InternalsDataPayloadPtr GetInternalsData(
   base::test::TestFuture<mojom::InternalsDataPayloadPtr> future;
   remote->GetInternalsDataPayload(future.GetCallback());
   return future.Take();
+}
+
+// Returns `option` of the options that Trigger Invoke would send, as a string.
+content::EvalJsResult GetInvokeOption(content::WebContents* contents,
+                                      std::string_view option) {
+  return EvalInInternalsApp(
+      contents, content::JsReplace(
+                    "String(root.host.buildInvokeOptions_()[$1])", option));
+}
+
+// Returns the features that the provider spec of `profile` supports, as the
+// page handler should report them.
+std::vector<mojom::GlicFeature> GetExpectedSupportedFeatures(Profile* profile) {
+  const GlicProviderSpec& spec = GetGlicProviderSpec(profile);
+  std::vector<mojom::GlicFeature> features;
+  for (GlicFeature feature : base::EnumSet<GlicFeature>::All()) {
+    if (spec.SupportsFeature(feature)) {
+      features.push_back(feature);
+    }
+  }
+  return features;
 }
 
 }  // namespace
@@ -166,6 +217,8 @@ IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest, ReportsGeminiProvider) {
 
   EXPECT_EQ(data->provider, mojom::GlicProviderType::kGemini);
   EXPECT_TRUE(data->enablement->gemini_account_eligibility_checked);
+  EXPECT_EQ(data->supported_features,
+            GetExpectedSupportedFeatures(chrome_test_utils::GetProfile(this)));
 }
 
 IN_PROC_BROWSER_TEST_F(GlicInternalsGeicBrowserTest, ReportsGeicProvider) {
@@ -181,12 +234,72 @@ IN_PROC_BROWSER_TEST_F(GlicInternalsGeicBrowserTest, ReportsGeicProvider) {
             mojom::ActuationEligibility::kProviderUnsupported);
   EXPECT_EQ(data->enablement->glic_api_actuation_eligibility,
             mojom::ActuationEligibility::kProviderUnsupported);
+  EXPECT_EQ(data->supported_features, GetExpectedSupportedFeatures(profile));
 
   // `fre_is_consented` reads the GEiC FRE.
   EXPECT_FALSE(data->enablement->fre_is_consented);
   GetGlicProviderSpec(profile).GetFreStore().SetStatus(
       profile, prefs::FreStatus::kCompleted);
   EXPECT_TRUE(GetInternalsData(contents)->enablement->fre_is_consented);
+}
+
+// Consumer Gemini invokes auto submit by default.
+IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest, InvokeAutoSubmitsByDefault) {
+  content::WebContents* contents =
+      chrome_test_utils::GetActiveWebContents(this);
+  ASSERT_TRUE(LoadInternalsDebugTab(contents));
+
+  EXPECT_EQ("true", GetInvokeOption(contents, "autoSubmit"));
+  EXPECT_EQ("true", GetInvokeOption(contents, "showPanel"));
+}
+
+// Gemini Enterprise disables the client invoke controls, so invokes don't auto
+// submit or send a payload, even though the controls' state says otherwise.
+IN_PROC_BROWSER_TEST_F(GlicInternalsGeicBrowserTest,
+                       InvokeSendsNoClientInvokeOptions) {
+  content::WebContents* contents =
+      chrome_test_utils::GetActiveWebContents(this);
+  ASSERT_TRUE(LoadInternalsDebugTab(contents));
+  ASSERT_EQ(true, EvalInInternalsApp(contents, "root.host.invokeAutoSubmit_"));
+  ASSERT_TRUE(EvalInInternalsApp(
+                  contents, content::JsReplace(
+                                "root.host.invokeInvocationSource_ = $1",
+                                static_cast<int>(
+                                    mojom::InvocationSource::kUniversalCart)))
+                  .is_ok());
+
+  EXPECT_EQ("false", GetInvokeOption(contents, "autoSubmit"));
+  EXPECT_EQ("null", GetInvokeOption(contents, "showPanel"));
+  EXPECT_EQ("null", GetInvokeOption(contents, "payload"));
+}
+
+// Disables experimental triggering screenshots to verify the debug control is
+// ignored when the feature is unsupported.
+class GlicInternalsNoScreenshotBrowserTest : public GlicInternalsBrowserTest {
+ public:
+  GlicInternalsNoScreenshotBrowserTest() {
+    screenshot_feature_list_.InitAndDisableFeature(
+        features::kGlicExperimentalTriggeringScreenshot);
+  }
+
+ private:
+  base::test::ScopedFeatureList screenshot_feature_list_;
+};
+
+// Without experimental triggering screenshots, Test Take Screenshot is
+// disabled, so invokes don't take a screenshot even if its state is on.
+IN_PROC_BROWSER_TEST_F(GlicInternalsNoScreenshotBrowserTest,
+                       InvokeIgnoresDisabledTakeScreenshot) {
+  ASSERT_FALSE(
+      GetGlicProviderSpec(chrome_test_utils::GetProfile(this))
+          .SupportsFeature(GlicFeature::kExperimentalTriggeringScreenshot));
+  content::WebContents* contents =
+      chrome_test_utils::GetActiveWebContents(this);
+  ASSERT_TRUE(LoadInternalsDebugTab(contents));
+  ASSERT_EQ(true, EvalInInternalsApp(contents,
+                                     "root.host.invokeTakeScreenshot_ = true"));
+
+  EXPECT_EQ("false", GetInvokeOption(contents, "takeScreenshot"));
 }
 
 IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest,
@@ -198,7 +311,6 @@ IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest,
       contents, GURL("chrome://glic/internals")));
   ASSERT_TRUE(contents->GetWebUI());
   EXPECT_TRUE(contents->GetWebUI()->GetController()->GetAs<GlicInternalsUI>());
-  EXPECT_FALSE(contents->GetWebUI()->GetController()->GetAs<GlicUI>());
 
   EXPECT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
 }
@@ -212,7 +324,6 @@ IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest,
       contents, GURL("chrome://glic/internals/")));
   ASSERT_TRUE(contents->GetWebUI());
   EXPECT_TRUE(contents->GetWebUI()->GetController()->GetAs<GlicInternalsUI>());
-  EXPECT_FALSE(contents->GetWebUI()->GetController()->GetAs<GlicUI>());
 
   EXPECT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
 }
@@ -788,9 +899,7 @@ IN_PROC_BROWSER_TEST_F(GlicInternalsInvokeBrowserTest,
   content::WebContents* contents =
       chrome_test_utils::GetActiveWebContents(this);
   ASSERT_TRUE(contents);
-  ASSERT_TRUE(chrome_test_utils::NavigateToURL(
-      contents, GURL("chrome://glic/internals")));
-  ASSERT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
+  ASSERT_TRUE(LoadInternalsDebugTab(contents));
 
   constexpr char kTriggerHeadlessInvoke[] = R"js(
     (async () => {
@@ -799,9 +908,6 @@ IN_PROC_BROWSER_TEST_F(GlicInternalsInvokeBrowserTest,
         return 'app-missing';
       }
 
-      // Switch to the Debug Controls tab and wait for rendering.
-      app.selectedTabIndex_ = 1;
-      await app.updateComplete;
       const select =
           app.shadowRoot.querySelector('#invokeActuationTargetSelect');
       if (!select) {

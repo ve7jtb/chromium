@@ -11,6 +11,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/check.h"
 #include "base/check_op.h"
 #include "base/functional/callback.h"
 #include "base/json/json_string_value_serializer.h"
@@ -24,6 +25,7 @@
 #include "base/pickle.h"
 #include "base/process/process_handle.h"
 #include "base/rand_util.h"
+#include "base/strings/string_view_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/synchronization/lock.h"
 #include "base/trace_event/histogram_scope.h"  // no-presubmit-check
@@ -47,6 +49,45 @@ std::string HistogramTypeToString(HistogramType type) {
       return "DUMMY_HISTOGRAM";
   }
   NOTREACHED();
+}
+
+// static
+HistogramBase::NameStorage HistogramBase::NameStorage::CopyFrom(
+    std::string_view name) {
+  CHECK(!name.empty());
+  CHECK_LE(name.size(), kMaxNameLength);
+  auto buf = base::HeapArray<char>::Uninit(name.size() + 1);
+  buf.copy_prefix_from(name);
+  buf[name.size()] = '\0';
+  return NameStorage(std::move(buf));
+}
+
+HistogramBase::NameStorage::NameStorage(NameStorage&& other)
+    : owned_(std::move(other.owned_)), view_(std::exchange(other.view_, {})) {}
+
+HistogramBase::NameStorage::~NameStorage() = default;
+
+// static
+HistogramBase::NameStorage HistogramBase::NameStorage::BorrowDurable(
+    std::string_view name) {
+  CHECK(!name.empty());
+  CHECK_LE(name.size(), kMaxNameLength);
+  return NameStorage(name);
+}
+
+HistogramBase::NameStorage::NameStorage(std::string_view borrowed)
+    : view_(borrowed) {}
+
+HistogramBase::NameStorage::NameStorage(base::HeapArray<char> owned)
+    : owned_(std::move(owned)),
+      view_(base::as_string_view(owned_.first(owned_.size() - 1))) {}
+
+bool HistogramBase::NameStorage::ReleaseOwnership() {
+  if (owned_.empty()) {
+    return false;
+  }
+  CHECK_EQ(std::move(owned_).leak().data(), view_.data());
+  return true;
 }
 
 HistogramBase::CountAndBucketData::CountAndBucketData(Count32 count,
@@ -104,15 +145,21 @@ HistogramBase* HistogramBase::DeserializeInfo(
   return result;
 }
 
-HistogramBase::HistogramBase(DurableStringView name)
-    : histogram_name_(name->data()),
-      histogram_name_length_(base::saturated_cast<uint16_t>(name->length())),
-      flags_(kNoFlags) {
-  DCHECK(!name->empty());
-  DCHECK_LT(name->length(), static_cast<size_t>(UINT16_MAX));
+HistogramBase::HistogramBase(NameStorage name)
+    : histogram_name_(name.view_.data()),
+      histogram_name_length_(base::saturated_cast<uint16_t>(name.view_.size())),
+      flags_(kNoFlags),
+      owns_histogram_name_(name.ReleaseOwnership()) {
+  CHECK(histogram_name_);
+  DCHECK(!name.view_.empty());
+  DCHECK_LE(name.view_.size(), kMaxNameLength);
 }
 
-HistogramBase::~HistogramBase() = default;
+HistogramBase::~HistogramBase() {
+  if (owns_histogram_name_) {
+    base::HeapArray<char>::DeleteLeakedData(const_cast<char*>(histogram_name_));
+  }
+}
 
 void HistogramBase::CheckName(std::string_view name) const {
   DCHECK_EQ(histogram_name(), name)
@@ -227,13 +274,14 @@ HistogramBase::CountAndBucketData HistogramBase::GetCountAndBucketData() const {
 
 void HistogramBase::WriteAscii(std::string* output) const {
   base::DictValue graph_dict = ToGraphDict();
-  output->append(*graph_dict.FindString("header"));
+  output->append(*graph_dict.FindStr("header"));
   output->append("\n");
-  output->append(*graph_dict.FindString("body"));
+  output->append(*graph_dict.FindStr("body"));
 }
 
 // static
-DurableStringView HistogramBase::GetPermanentName(std::string_view name) {
+HistogramBase::NameStorage HistogramBase::GetPermanentName(
+    std::string_view name) {
   // A set of histogram names that provides the "permanent" lifetime required by
   // histogram objects for those strings that are not already code constants or
   // held in persistent memory. The container used for `permanent_names` MUST
@@ -247,7 +295,7 @@ DurableStringView HistogramBase::GetPermanentName(std::string_view name) {
   if (it == permanent_names->end() || *it != name) {
     it = permanent_names->emplace_hint(it, name);
   }
-  return DurableStringView(*it);
+  return NameStorage::BorrowDurable(*it);
 }
 
 // static
@@ -255,11 +303,18 @@ std::string_view HistogramBase::MapHistogramName(
     std::string_view histogram_name,
     int* flags,
     const NameMapper& mapper) {
-  std::string_view name_to_use =
-      mapper ? mapper.Run(histogram_name, *flags) : histogram_name;
+  const int original_flags = *flags;
   // The exemption only matters to `mapper`; clear it so histograms in this
   // process never carry it.
   *flags &= ~kExemptFromNameMappingFlag;
+  if (histogram_name.empty() || histogram_name.size() > kMaxNameLength) {
+    return {};
+  }
+  std::string_view name_to_use =
+      mapper ? mapper.Run(histogram_name, original_flags) : histogram_name;
+  if (name_to_use.size() > kMaxNameLength) {
+    return {};
+  }
   return name_to_use;
 }
 

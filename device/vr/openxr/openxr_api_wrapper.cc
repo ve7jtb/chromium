@@ -1332,6 +1332,8 @@ XrResult OpenXrApiWrapper::LocateViews(XrReferenceSpaceType space_type,
     case XR_REFERENCE_SPACE_TYPE_MAX_ENUM:
     case XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR_EXT:
     case XR_REFERENCE_SPACE_TYPE_LOCALIZATION_MAP_ML:
+    case XR_REFERENCE_SPACE_TYPE_UNBOUNDED_ANDROID:
+    case XR_REFERENCE_SPACE_TYPE_STATIONARY_EXT:
       NOTREACHED();
   }
 
@@ -1485,6 +1487,8 @@ float OpenXrApiWrapper::RecommendedViewportScale() const {
 mojom::VRPosePtr OpenXrApiWrapper::GetViewerPose() const {
   TRACE_EVENT0("xr", "GetViewerPose");
   XrSpaceLocation local_from_viewer = {XR_TYPE_SPACE_LOCATION};
+  XrSpaceVelocity viewer_velocity = {XR_TYPE_SPACE_VELOCITY};
+  local_from_viewer.next = &viewer_velocity;
   if (XR_FAILED(xrLocateSpace(view_space_, local_space_,
                               frame_state_.predictedDisplayTime,
                               &local_from_viewer))) {
@@ -1523,6 +1527,8 @@ mojom::VRPosePtr OpenXrApiWrapper::GetViewerPose() const {
                                         local_from_viewer.pose.orientation.z,
                                         local_from_viewer.pose.orientation.w);
   }
+
+  pose->velocity = ToMojomVelocity(viewer_velocity);
 
   if (can_send_position) {
     pose->position = gfx::Point3F(local_from_viewer.pose.position.x,

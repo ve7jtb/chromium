@@ -22,7 +22,6 @@
 #include "chrome/browser/ttc/core/session_journal_impl.h"
 #include "components/actor/core/journal_details_builder.h"
 #include "components/optimization_guide/content/browser/page_context_eligibility.h"
-#include "components/page_content_annotations/core/page_content_annotations_features.h"
 #include "components/page_content_annotations/core/page_content_extraction_types.h"
 #include "components/pdf/common/constants.h"
 #include "components/ttc/app/public/page_context_types.h"
@@ -49,19 +48,6 @@ PageContextResult BuildPageContextResult(
         PageContextError::Restricted(PageRestrictionReason::kSafetyPolicy));
   }
   return PageContext(std::move(page_content));
-}
-
-blink::mojom::AIPageContentOptionsPtr CreateActionableOptions() {
-  auto options = optimization_guide::ActionableAIPageContentOptions(
-      page_content_annotations::features::
-          IsAnnotatedPageContentOnCriticalPath());
-  if (page_content_annotations::features::
-          ShouldAnnotatedPageContentExcludeAdRelated()) {
-    options->non_salient_content_config =
-        blink::mojom::NonSalientContentConfig::New();
-    options->non_salient_content_config->exclude_ad_related = true;
-  }
-  return options;
 }
 
 bool IsPdf(const content::Page& page) {
@@ -122,7 +108,7 @@ void TtcPageContextMonitor::RefreshPageContext() {
   const GURL& url = page.GetMainDocument().GetLastCommittedURL();
   if (kTtcPageContentMode.Get() == TtcPageContentMode::kActionable) {
     optimization_guide::GetAIPageContent(
-        web_contents(), CreateActionableOptions(),
+        web_contents(), CreateActionablePageContentOptions(),
         base::BindOnce(
             &TtcPageContextMonitor::OnActionablePageContentFetched,
             fetch_weak_ptr_factory_.GetWeakPtr(),
@@ -237,6 +223,11 @@ void TtcPageContextMonitor::OnPageContentExtracted(
 
 void TtcPageContextMonitor::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
+  // Normal termination (e.g. fast shutdown while closing a tab or browser
+  // window) is not a renderer crash. Tab teardown clears page context instead.
+  if (!web_contents()->IsCrashed()) {
+    return;
+  }
   // The page's content is gone, and PCES won't report anything for the page
   // until it's reloaded. Report it as restricted rather than checking whether
   // its URL is supported: the crashed main document no longer has one.

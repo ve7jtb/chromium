@@ -33,8 +33,11 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include <optional>
+
 #include "base/apple/bridging.h"
 #include "base/apple/scoped_cftyperef.h"
+#include "third_party/blink/public/web/web_plugin.h"
 #include "third_party/blink/renderer/core/css/properties/longhands.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/element.h"
@@ -48,6 +51,7 @@
 #include "third_party/blink/renderer/core/editing/selection_template.h"
 #include "third_party/blink/renderer/core/editing/visible_selection.h"
 #include "third_party/blink/renderer/core/editing/visible_units.h"
+#include "third_party/blink/renderer/core/exported/web_plugin_container_impl.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/frame/visual_viewport.h"
@@ -60,6 +64,8 @@
 #include "third_party/blink/renderer/platform/fonts/font.h"
 #include "third_party/blink/renderer/platform/mac/color_mac.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+#include "ui/gfx/geometry/point_conversions.h"
+#include "ui/gfx/geometry/point_f.h"
 
 namespace blink {
 
@@ -71,9 +77,6 @@ NSAttributedString* AttributedSubstringFromRange(LocalFrame* frame,
                                                  const EphemeralRange& range) {
   NSMutableAttributedString* string = [[NSMutableAttributedString alloc] init];
   NSMutableDictionary* attrs = [NSMutableDictionary dictionary];
-  size_t length = range.EndPosition().ComputeOffsetInContainerNode() -
-                  range.StartPosition().ComputeOffsetInContainerNode();
-
   wtf_size_t position = 0;
 
   // TODO(editing-dev): The use of updateStyleAndLayout
@@ -81,8 +84,8 @@ NSAttributedString* AttributedSubstringFromRange(LocalFrame* frame,
   range.StartPosition().GetDocument()->UpdateStyleAndLayout(
       DocumentUpdateReason::kEditing);
 
-  for (TextIterator it(range.StartPosition(), range.EndPosition());
-       !it.AtEnd() && [string length] < length; it.Advance()) {
+  for (TextIterator it(range.StartPosition(), range.EndPosition()); !it.AtEnd();
+       it.Advance()) {
     wtf_size_t num_characters = it.length();
     if (!num_characters) {
       continue;
@@ -181,6 +184,54 @@ gfx::Point GetBaselinePoint(LocalFrameView* frame_view,
   return string_point;
 }
 
+// Plugins have no DOM text. If the plugin can tell which word it shows at
+// `point_in_viewport`, returns that word and sets `baseline_point`.
+NSAttributedString* AttributedWordAtPointInPlugin(
+    WebFrameWidgetImpl* frame_widget,
+    LocalFrame* frame,
+    WebPluginContainerImpl& plugin_container,
+    const gfx::Point& point_in_viewport,
+    gfx::Point& baseline_point) {
+  WebPlugin* plugin = plugin_container.Plugin();
+  if (!plugin) {
+    return nil;
+  }
+
+  LocalFrameView* root_view = frame_widget->LocalRootImpl()->GetFrameView();
+  const gfx::Point point_in_plugin = plugin_container.RootFrameToLocalPoint(
+      root_view->ViewportToFrame(point_in_viewport));
+  const std::optional<WebPlugin::WordAtPosition> word =
+      plugin->GetWordAtPosition(gfx::PointF(point_in_plugin));
+  if (!word || word->text.IsEmpty()) {
+    return nil;
+  }
+
+  // Convert the font size to what it is on screen, like
+  // AttributedSubstringFromRange() does.
+  const float page_scale_factor = frame->GetPage()->PageScaleFactor();
+  const float device_scale_factor =
+      frame->GetWidgetForLocalRoot()->DIPsToBlinkSpace(1.0f);
+  const CGFloat font_size =
+      word->font_size * page_scale_factor / device_scale_factor;
+
+  NSFont* font = nil;
+  if (!word->font_name.IsEmpty()) {
+    NSString* font_name = String(word->font_name);
+    font = [NSFont fontWithName:font_name size:font_size];
+  }
+  if (!font) {
+    font = [NSFont systemFontOfSize:font_size];
+  }
+
+  baseline_point =
+      root_view->FrameToViewport(plugin_container.LocalToRootFramePoint(
+          gfx::ToRoundedPoint(word->baseline_origin)));
+  NSString* text = String(word->text);
+  return
+      [[NSAttributedString alloc] initWithString:text
+                                      attributes:@{NSFontAttributeName : font}];
+}
+
 }  // namespace
 
 base::apple::ScopedCFTypeRef<CFAttributedStringRef>
@@ -193,17 +244,29 @@ SubstringUtil::AttributedWordAtPoint(WebFrameWidgetImpl* frame_widget,
     return base::apple::ScopedCFTypeRef<CFAttributedStringRef>();
   }
   LocalFrame* frame = result.InnerNode()->GetDocument().GetFrame();
+  if (WebPluginContainerImpl* plugin_container =
+          result.InnerNode()->GetWebPluginContainer()) {
+    return base::apple::ScopedCFTypeRef<CFAttributedStringRef>(
+        base::apple::NSToCFOwnershipCast(AttributedWordAtPointInPlugin(
+            frame_widget, frame, *plugin_container, point, baseline_point)));
+  }
   EphemeralRange range =
       frame->GetEditor().RangeForPoint(result.RoundedPointInInnerNodeFrame());
   if (range.IsNull()) {
     return base::apple::ScopedCFTypeRef<CFAttributedStringRef>();
   }
 
-  // Expand to word under point.
+  // Expand to the word under the point. Like a double click, this expands a
+  // caret, here the one in front of the character at the point. Expanding the
+  // character's range instead would also take in what follows a word's last
+  // character: a space, punctuation, or the paragraph break.
   const SelectionInDomTree selection = ExpandWithGranularity(
-      SelectionInDomTree::Builder().SetBaseAndExtent(range).Build(),
+      SelectionInDomTree::Builder().Collapse(range.StartPosition()).Build(),
       TextGranularity::kWord);
   const EphemeralRange word_range = NormalizeRange(selection);
+  if (word_range.IsNull()) {
+    return base::apple::ScopedCFTypeRef<CFAttributedStringRef>();
+  }
 
   // Convert to CFAttributedStringRef.
   NSAttributedString* string = AttributedSubstringFromRange(frame, word_range);
@@ -217,7 +280,7 @@ SubstringUtil::AttributedSubstringInRange(LocalFrame* frame,
                                           wtf_size_t location,
                                           wtf_size_t length,
                                           gfx::Point& baseline_point) {
-  frame->View()->UpdateStyleAndLayout();
+  frame->GetDocument()->UpdateStyleAndLayout(DocumentUpdateReason::kEditing);
 
   ContainerNode* container_node = nullptr;
   if (RuntimeEnabledFeatures::HandleShadowDOMInSubstringUtilEnabled()) {

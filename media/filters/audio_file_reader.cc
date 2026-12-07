@@ -27,9 +27,13 @@
 #include "media/base/media_switches.h"
 #include "media/ffmpeg/ffmpeg_common.h"
 #include "media/ffmpeg/scoped_av_packet.h"
-#include "media/filters/ffmpeg_audio_decoder.h"
 #include "media/filters/opus_audio_decoder.h"
 #include "media/formats/mpeg/mpeg1_audio_stream_parser.h"
+#include "media/media_buildflags.h"
+
+#if BUILDFLAG(ENABLE_FFMPEG_AUDIO_DECODERS)
+#include "media/filters/ffmpeg_audio_decoder.h"
+#endif
 
 #if BUILDFLAG(ENABLE_SYMPHONIA)
 #include "media/filters/symphonia_audio_decoder.h"
@@ -89,10 +93,17 @@ bool AudioFileReader::OpenDecoder() {
         nullptr, OpusAudioDecoder::ExecutionMode::kSynchronous);
   }
 
-  // By default, use the FFmpegAudioDecoder.
+  // FFmpegAudioDecoder handles the remaining codecs (AAC).
+#if BUILDFLAG(ENABLE_FFMPEG_AUDIO_DECODERS)
   if (!decoder_) {
     decoder_ = std::make_unique<FFmpegAudioDecoder>(
         nullptr, &media_log_, FFmpegAudioDecoder::ExecutionMode::kSynchronous);
+  }
+#endif
+
+  if (!decoder_) {
+    DLOG(WARNING) << "No audio decoder for codec " << config.codec();
+    return false;
   }
 
   // When demuxing opus from an Ogg container, ffmpeg somehow ends up generating
@@ -435,8 +446,17 @@ bool AudioFileReader::DecodePacket(const ScopedAVPacket& packet) {
   }
   buffer->set_timestamp(stream_timestamp);
 
-  buffer->set_duration(
-      ConvertStreamTimestamp(stream()->time_base, packet->duration));
+  // Malformed files can make FFmpeg report packet durations that overflow to
+  // kInfiniteDuration (or are negative). Treat those as zero, which is how
+  // FFmpeg reports an unknown packet duration. Using zero instead of
+  // kNoTimestamp keeps `last_packet_duration_` usable as the first packet
+  // sentinel below and keeps AudioDiscardHelper's frame math non-negative.
+  base::TimeDelta duration =
+      ConvertStreamTimestamp(stream()->time_base, packet->duration);
+  if (duration.is_negative() || duration == kInfiniteDuration) {
+    duration = base::TimeDelta();
+  }
+  buffer->set_duration(duration);
 
   auto discard_padding = GetDiscardPaddingFromAVPacket(
       packet.get(), config_->samples_per_second());

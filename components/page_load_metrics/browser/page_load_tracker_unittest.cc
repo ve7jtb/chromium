@@ -6,8 +6,15 @@
 
 #include "base/containers/flat_map.h"
 #include "base/memory/raw_ptr.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/time/time.h"
 #include "components/page_load_metrics/browser/observers/page_load_metrics_observer_content_test_harness.h"
+#include "components/page_load_metrics/browser/observers/page_load_metrics_observer_tester.h"
+#include "components/page_load_metrics/browser/page_load_metrics_observer_delegate.h"
+#include "components/page_load_metrics/browser/page_load_metrics_update_dispatcher.h"
+#include "components/page_load_metrics/common/page_load_metrics.mojom.h"
+#include "components/page_load_metrics/common/page_load_timing.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/navigation_simulator.h"
 #include "content/public/test/prerender_test_util.h"
@@ -23,6 +30,7 @@ namespace {
 const char kTestUrl[] = "https://a.test/";
 
 struct PageLoadMetricsObserverEvents final {
+  PrerenderingState state_at_registration = PrerenderingState::kNoPrerendering;
   size_t ready_to_commit_next_navigation_count = 0;
   bool was_started = false;
   bool was_prerender_started = false;
@@ -53,11 +61,6 @@ class TestPageLoadMetricsObserver final : public PageLoadMetricsObserver {
     EXPECT_FALSE(events_->was_started);
     events_->was_started = true;
     return CONTINUE_OBSERVING;
-  }
-  ObservePolicy OnFencedFramesStart(
-      content::NavigationHandle* navigation_handle,
-      const GURL& currently_committed_url) override {
-    return STOP_OBSERVING;
   }
   ObservePolicy OnPrerenderStart(content::NavigationHandle* navigation_handle,
                                  const GURL& currently_committed_url) override {
@@ -118,6 +121,7 @@ class PageLoadTrackerTest : public PageLoadMetricsObserverContentTestHarness {
     if (tracker->GetUrl() != target_url_)
       return;
 
+    events_.state_at_registration = tracker->GetPrerenderingState();
     EXPECT_FALSE(is_observer_passed_);
     tracker->AddObserver(
         std::unique_ptr<PageLoadMetricsObserverInterface>(observer_));
@@ -303,6 +307,8 @@ TEST_F(PageLoadTrackerTest, PrerenderPageType) {
       ->AddPrerenderAndCommitNavigation(GURL(kPrerenderingUrl));
 
   // Check observer behaviors.
+  EXPECT_EQ(PrerenderingState::kInPrerendering,
+            GetEvents().state_at_registration);
   EXPECT_FALSE(GetEvents().was_started);
   EXPECT_TRUE(GetEvents().was_prerender_started);
   EXPECT_TRUE(GetEvents().was_committed);
@@ -358,6 +364,15 @@ TEST_F(PageLoadTrackerTest, ResumeOnPrerenderActivation) {
       ->ActivatePrerenderedPage(GURL(kPrerenderingUrl));
 
   EXPECT_TRUE(GetEvents().was_prerendered_page_activated);
+
+  base::HistogramTester histograms;
+  mojom::PageLoadTimingPtr timing = CreatePageLoadTiming();
+  timing->navigation_start = base::Time::Now();
+  timing->activation_start = base::Milliseconds(10);
+  tester()->SimulateTimingUpdate(*timing);
+  histograms.ExpectUniqueSample(
+      "PageLoad.Internal.PageLoadTimingStatus.OnPrerenderPage", internal::VALID,
+      1);
 }
 
 // Regression test: activating a prerendered page in a non-visible tab should

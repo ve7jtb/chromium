@@ -9,9 +9,6 @@ import static org.chromium.build.NullUtil.assertNonNull;
 import android.accounts.AccountManager;
 import android.app.Activity;
 import android.content.Intent;
-import android.net.Uri;
-
-import androidx.browser.customtabs.CustomTabsIntent;
 
 import org.chromium.base.Callback;
 import org.chromium.base.CallbackController;
@@ -46,7 +43,6 @@ import org.chromium.components.signin.AccountsChangeObserver;
 import org.chromium.components.signin.SigninFeatureMap;
 import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.base.AccountInfo;
-import org.chromium.components.signin.base.CoreAccountInfo;
 import org.chromium.components.signin.identitymanager.IdentityManager;
 import org.chromium.components.signin.identitymanager.PrimaryAccountChangeEvent;
 import org.chromium.components.signin.metrics.AccountConsistencyPromoAction;
@@ -78,9 +74,9 @@ public class AccountPickerBottomSheetMediator
          * Sets up the management notice hosted by the {@link ViewState#CONFIRM_MANAGEMENT} screen
          * for the given account.
          *
-         * @param account The account being signed in.
+         * @param accountId The id of the account being signed in.
          */
-        void setUpManagementNoticeForAccount(CoreAccountInfo account);
+        void setUpManagementNoticeForAccount(CoreAccountId accountId);
     }
 
     private final WindowAndroid mWindowAndroid;
@@ -482,13 +478,7 @@ public class AccountPickerBottomSheetMediator
     /** Implements {@link EnterpriseSignalsDisclaimerCoordinator.Delegate}. */
     @Override
     public void showInfoPage(String url) {
-        assert url.startsWith("https://") : "URL must start with https://";
-        // Open the page in a Chrome custom tab on top of the sign-in UI, so that the user can
-        // return to the management notice after reading it.
-        CustomTabsIntent customTabsIntent =
-                new CustomTabsIntent.Builder().setShowTitle(true).build();
-        customTabsIntent.intent.setPackage(mActivity.getPackageName());
-        customTabsIntent.launchUrl(mActivity, Uri.parse(url));
+        SigninUtils.showInfoPage(mActivity, url);
     }
 
     /** Implements {@link EnterpriseSignalsDisclaimerCoordinator.Delegate}. */
@@ -839,7 +829,7 @@ public class AccountPickerBottomSheetMediator
 
     private void shownConfirmManagementSheet() {
         if (ChromeFeatureList.isEnabled(ChromeFeatureList.ANDROID_NEW_MANAGEMENT_NOTICE)) {
-            mDelegate.setUpManagementNoticeForAccount(assertNonNull(mSelectedAccount));
+            mDelegate.setUpManagementNoticeForAccount(assertNonNull(mSelectedAccount).getId());
         }
         mModel.set(AccountPickerBottomSheetProperties.VIEW_STATE, ViewState.CONFIRM_MANAGEMENT);
         if (mIsSeamlessSignin && mRequestDisplayBottomSheet != null) {

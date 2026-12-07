@@ -53,11 +53,13 @@ base::DictValue NewTabPageExtensionConfigProvider::GetLoadTimeData(
   dict.Set("oneGoogleBarEnabled", false);
   dict.Set("shortcutsEnabled", false);
   dict.Set("modulesEnabled", false);
+  dict.Set("focusModeEnabled", false);
   dict.Set("microsoftModuleEnabled", false);
   dict.Set("enableThreadsRail", false);
   dict.Set("browserPromosEnabled", false);
   dict.Set("showCustomizeButton", false);
   dict.Set("wallpaperSearchButtonEnabled", false);
+  dict.Set("widgetPlatformEnabled", false);
   dict.Set("backgroundColor", "var(--color-new-tab-page-background)");
   dict.Set("backgroundImageUrl", "");
 

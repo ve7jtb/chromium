@@ -33,6 +33,7 @@
 #import "components/autofill/core/common/autofill_debug_features.h"
 #import "components/autofill/core/common/field_data_manager.h"
 #import "components/autofill/core/common/mojom/autofill_types.mojom-shared.h"
+#import "components/autofill/core/common/password_form_fill_data.h"
 #import "components/autofill/core/common/unique_ids.h"
 #import "components/autofill/ios/browser/autofill_client_ios.h"
 #import "components/autofill/ios/browser/autofill_driver_ios_bridge.h"
@@ -62,7 +63,6 @@ namespace {
 // called for every browser form before it enters AutofillManager so that
 // AutofillManager can distinguish newer and older forms.
 //
-// TODO(crbug.com/40144964): Use this in all renderer -> browser communications.
 // TODO(crbug.com/40144964): Remove once FormData objects aren't stored
 // globally anymore.
 
@@ -88,6 +88,21 @@ auto& WithNewVersion(const std::optional<FormData>& browser_form) {
     WithNewVersion(*browser_form);
   }
   return browser_form;
+}
+
+std::vector<FormData> WithNewVersion(std::vector<FormData> browser_forms) {
+  for (FormData& form : browser_forms) {
+    WithNewVersion(form);
+  }
+  return browser_forms;
+}
+
+std::optional<PasswordSuggestionRequest> WithNewVersion(
+    std::optional<PasswordSuggestionRequest> password_request) {
+  if (password_request) {
+    WithNewVersion(password_request->form_data);
+  }
+  return password_request;
 }
 
 template <typename... Args>
@@ -116,6 +131,42 @@ base::TimeDelta GetFilteredDocumentFormScanPeriod() {
 
 bool UseXhrFix() {
   return base::FeatureList::IsEnabled(kAutofillFixXhrForXframe);
+}
+
+// Returns a copy of `form` with cached password field types restored (for
+// programmatic submissions), or `std::nullopt` if no update is needed.
+std::optional<FormData> GetFormWithCachedPasswordFieldTypes(
+    const FormData& form,
+    const AutofillManager& manager) {
+  const FormStructure* cached_form =
+      manager.FindCachedFormById(form.global_id());
+  if (!cached_form ||
+      !std::ranges::any_of(cached_form->fields(),
+                           &AutofillField::IsPasswordInputElement)) {
+    return std::nullopt;
+  }
+  std::optional<FormData> updated_form;
+  std::vector<FormFieldData> fields;
+  for (size_t i = 0; i < form.fields().size(); ++i) {
+    const FormFieldData& field = form.fields()[i];
+    if (!field.IsTextInputElement() || field.IsPasswordInputElement()) {
+      continue;
+    }
+    const AutofillField* cached_field =
+        cached_form->GetFieldById(field.global_id());
+    if (!cached_field || !cached_field->IsPasswordInputElement()) {
+      continue;
+    }
+    if (!updated_form) {
+      updated_form = form;
+      fields = updated_form->ExtractFields();
+    }
+    fields[i].set_form_control_type(FormControlType::kInputPassword);
+  }
+  if (updated_form) {
+    updated_form->set_fields(std::move(fields));
+  }
+  return updated_form;
 }
 
 }  // namespace
@@ -542,8 +593,8 @@ void AutofillDriverIOS::AskForValuesToFill(
          AutofillSuggestionTriggerSource trigger_source,
          std::optional<PasswordSuggestionRequest> password_request) {
         driver.GetAutofillManager().OnAskForValuesToFill(
-            form, field_id, bounding_box, trigger_source,
-            std::move(password_request),
+            WithNewVersion(form), field_id, bounding_box, trigger_source,
+            WithNewVersion(std::move(password_request)),
             /*pass_key=*/{});
       };
   // The caret position is currently not extracted on iOS.
@@ -562,7 +613,8 @@ void AutofillDriverIOS::DidAutofillForm(const FormData& form) {
     if (!UseXhrFix()) {
       cast(&driver)->UpdateLastInteractedForm(/*form_data=*/form);
     }
-    driver.GetAutofillManager().OnDidAutofillForm(form, /*pass_key=*/{});
+    driver.GetAutofillManager().OnDidAutofillForm(WithNewVersion(form),
+                                                  /*pass_key=*/{});
   };
   router_->DidAutofillForm(callback, *this, form);
 }
@@ -570,12 +622,12 @@ void AutofillDriverIOS::DidAutofillForm(const FormData& form) {
 void AutofillDriverIOS::FormsSeen(
     std::vector<FormData> updated_forms,
     const std::vector<FormGlobalId>& removed_forms) {
-  auto callback = [](AutofillDriver& driver,
-                     std::vector<FormData> updated_forms,
-                     std::vector<FormGlobalId> removed_forms) {
-    driver.GetAutofillManager().OnFormsSeen(std::move(updated_forms),
-                                            std::move(removed_forms),
-                                            /*pass_key=*/{});
+  static constexpr auto callback = [](AutofillDriver& driver,
+                                      std::vector<FormData> updated_forms,
+                                      std::vector<FormGlobalId> removed_forms) {
+    driver.GetAutofillManager().OnFormsSeen(
+        WithNewVersion(std::move(updated_forms)), std::move(removed_forms),
+        /*pass_key=*/{});
   };
 
   // Any RemoteFrameTokens encountered for the first time should be posted to
@@ -583,15 +635,40 @@ void AutofillDriverIOS::FormsSeen(
   // of the child frame.
   for (const FormData& form : updated_forms) {
     for (const FrameTokenWithPredecessor& child_frame : form.child_frames()) {
+      auto* registrar = ChildFrameRegistrar::GetOrCreateForWebState(web_state_);
+      if (!registrar) {
+        continue;
+      }
       // This std::get is safe because on iOS, FormData::child_frames is
       // only ever populated with RemoteFrameTokens. std::get will fail a
       // CHECK if this assumption is ever wrong.
       auto token = std::get<RemoteFrameToken>(child_frame.token);
-      auto* registrar = ChildFrameRegistrar::GetOrCreateForWebState(web_state_);
-      if (registrar && known_child_frames_.insert(token).second) {
+      if (!known_child_frames_.insert(token).second) {
+        continue;
+      }
+      if (std::optional<LocalFrameToken> local_token =
+              registrar->LookupChildFrame(token)) {
+        // The child frame is already registered, so
+        // AutofillDriverRouter::FormsSeen() can flatten the subframe's forms
+        // into `form`.
+        SetSelfAsParent(*local_token);
+      } else {
+        // Wait for the child frame to register so that Resolve() maps the
+        // RemoteFrameToken to a LocalFrameToken, and then fire another
+        // AutofillDriverRouter::FormsSeen() event so that it can flatten the
+        // subframe's forms into `form`.
         registrar->DeclareNewRemoteToken(
-            token, base::BindOnce(&AutofillDriverIOS::SetSelfAsParent,
-                                  weak_ptr_factory_.GetWeakPtr(), form));
+            token, base::BindOnce(
+                       [](base::WeakPtr<AutofillDriverIOS> driver,
+                          FormData form, LocalFrameToken local_token) {
+                         if (!driver || driver->unregistered_) {
+                           return;
+                         }
+                         driver->SetSelfAsParent(local_token);
+                         driver->router_->FormsSeen(callback, *driver, {form},
+                                                    {});
+                       },
+                       weak_ptr_factory_.GetWeakPtr(), form));
       }
     }
   }
@@ -607,8 +684,12 @@ void AutofillDriverIOS::FormSubmitted(
     CHECK(webstate_ptr);
     base::UmaHistogramEnumeration(kAutofillSubmissionDetectionSourceHistogram,
                                   submission_source);
-    driver.GetAutofillManager().OnFormSubmitted(form, submission_source,
-                                                /*pass_key=*/{});
+    AutofillManager& manager = driver.GetAutofillManager();
+    std::optional<FormData> updated_form =
+        GetFormWithCachedPasswordFieldTypes(form, manager);
+    manager.OnFormSubmitted(WithNewVersion(updated_form ? *updated_form : form),
+                            submission_source,
+                            /*pass_key=*/{});
     if (UseXhrFix()) {
       // Clear the last interacted form on the child frames to not trigger
       // XHR again in case there were some interactions with forms in these
@@ -638,7 +719,7 @@ void AutofillDriverIOS::CaretMovedInFormField(const FormData& form,
                      const FieldGlobalId& field_id,
                      const gfx::Rect& caret_bounds) {
     driver.GetAutofillManager().OnCaretMovedInFormField(
-        form, field_id, caret_bounds, /*pass_key=*/{});
+        WithNewVersion(form), field_id, caret_bounds, /*pass_key=*/{});
   };
   router_->CaretMovedInFormField(callback, *this, form, field_id, caret_bounds);
 }
@@ -654,9 +735,9 @@ void AutofillDriverIOS::TextFieldValueChanged(const FormData& form,
         /*formless_field=*/form.renderer_id() ? FieldRendererId()
                                               : field_id.renderer_id);
   }
-  auto callback = [&](AutofillDriver& driver, const FormData& form,
-                      const FieldGlobalId& field_global_id,
-                      base::TimeTicks timestamp) {
+  auto callback = [](AutofillDriver& driver, const FormData& form,
+                     const FieldGlobalId& field_global_id,
+                     base::TimeTicks timestamp) {
     if (!UseXhrFix()) {
       cast(&driver)->UpdateLastInteractedForm(
           /*form_data=*/form,
@@ -664,7 +745,7 @@ void AutofillDriverIOS::TextFieldValueChanged(const FormData& form,
                                                 : field_global_id.renderer_id);
     }
     driver.GetAutofillManager().OnTextFieldValueChanged(
-        form, field_id, timestamp, /*pass_key=*/{});
+        WithNewVersion(form), field_global_id, timestamp, /*pass_key=*/{});
   };
 
   router_->TextFieldValueChanged(callback, *this, form, field_id, timestamp);
@@ -681,8 +762,7 @@ void AutofillDriverIOS::SetParent(base::WeakPtr<AutofillDriverIOS> parent) {
   parent_ = std::move(parent);
 }
 
-void AutofillDriverIOS::SetSelfAsParent(const FormData& form,
-                                        LocalFrameToken token) {
+void AutofillDriverIOS::SetSelfAsParent(LocalFrameToken token) {
   if (unregistered_) {
     return;
   }
@@ -692,17 +772,6 @@ void AutofillDriverIOS::SetSelfAsParent(const FormData& form,
   if (child_driver) {
     child_driver->SetParent(weak_ptr_factory_.GetWeakPtr());
   }
-  // Redeclare the forms as seen to take into account the new parent to
-  // establish the relation between the child frames and their host form in the
-  // forms tree.
-  auto callback = [](AutofillDriver& driver,
-                     std::vector<FormData> updated_forms,
-                     std::vector<FormGlobalId> removed_forms) {
-    driver.GetAutofillManager().OnFormsSeen(std::move(updated_forms),
-                                            std::move(removed_forms),
-                                            /*pass_key=*/{});
-  };
-  router_->FormsSeen(callback, *this, {form}, {});
 }
 
 void AutofillDriverIOS::UpdateLastInteractedForm(
@@ -763,7 +832,7 @@ void AutofillDriverIOS::FormsRemoved(
   if (submission_detected) {
     UpdateLastInteractedFormFromFieldDataManager();
 
-    FormSubmitted(last_interacted_form_->form_data,
+    FormSubmitted(WithNewVersion(last_interacted_form_->form_data),
                   mojom::SubmissionSource::XHR_SUCCEEDED);
   }
 

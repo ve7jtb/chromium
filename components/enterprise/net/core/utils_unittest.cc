@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/containers/flat_map.h"
 #include "base/json/json_reader.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -40,6 +41,7 @@ namespace {
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Pair;
+using ::testing::UnorderedElementsAre;
 
 // Constants for test values.
 constexpr char kTestPvdId[] = "api.example.com";
@@ -803,12 +805,12 @@ TEST(ProvisioningDomainConfigToDictTest, SerializesConfigToDict) {
   policy.extra_headers = {ProxyExtraHeader("x-custom-key", "custom-value")};
 
   base::DictValue dict = ProvisioningDomainConfigToDict(policy);
-  EXPECT_EQ("example.pvd.com", *dict.FindString("pvd_id"));
+  EXPECT_EQ("example.pvd.com", dict.FindStr("pvd_id"));
   ASSERT_NE(nullptr, dict.FindDict("auth_config"));
   EXPECT_EQ("profile_bearer_token",
-            *dict.FindDict("auth_config")->FindString("type"));
+            dict.FindDict("auth_config")->FindStr("type"));
   EXPECT_EQ("cloud_secure_gateway",
-            *dict.FindDict("auth_config")->FindString("scope"));
+            dict.FindDict("auth_config")->FindStr("scope"));
   ASSERT_NE(nullptr, dict.FindList("extra_headers"));
   EXPECT_EQ(1u, dict.FindList("extra_headers")->size());
 }
@@ -833,8 +835,8 @@ TEST(ProvisioningDomainProxyConfigToDictTest, ParseAndSerializeRoundtrip) {
   ASSERT_TRUE(config.has_value());
 
   base::DictValue dict = ProvisioningDomainProxyConfigToDict(*config);
-  EXPECT_EQ("api.example.com", *dict.FindString("identifier"));
-  EXPECT_EQ("RefreshNeeded", *dict.FindString("state"));
+  EXPECT_EQ("api.example.com", dict.FindStr("identifier"));
+  EXPECT_EQ("RefreshNeeded", dict.FindStr("state"));
 
   const base::ListValue* proxies = dict.FindList("proxies");
   ASSERT_NE(nullptr, proxies);
@@ -843,32 +845,31 @@ TEST(ProvisioningDomainProxyConfigToDictTest, ParseAndSerializeRoundtrip) {
   // Verify detailed values of proxy endpoint "test-proxy-1".
   const base::DictValue* proxy1_dict = nullptr;
   for (const auto& entry : *proxies) {
-    if (entry.is_dict() && entry.GetDict().FindString("identifier") &&
-        *entry.GetDict().FindString("identifier") == kTestProxyIdentity1) {
+    if (entry.is_dict() && entry.GetDict().FindStr("identifier") &&
+        *entry.GetDict().FindStr("identifier") == kTestProxyIdentity1) {
       proxy1_dict = &entry.GetDict();
       break;
     }
   }
   ASSERT_NE(nullptr, proxy1_dict);
-  EXPECT_EQ(kTestProxyIdentity1, *proxy1_dict->FindString("identifier"));
-  EXPECT_EQ("https-connect", *proxy1_dict->FindString("protocol"));
-  EXPECT_EQ("https://proxy1.example.com:443",
-            *proxy1_dict->FindString("proxy"));
+  EXPECT_EQ(kTestProxyIdentity1, proxy1_dict->FindStr("identifier"));
+  EXPECT_EQ("https-connect", proxy1_dict->FindStr("protocol"));
+  EXPECT_EQ("https://proxy1.example.com:443", proxy1_dict->FindStr("proxy"));
 
   const base::DictValue* chrome_dict = proxy1_dict->FindDict("google_chrome");
   ASSERT_NE(nullptr, chrome_dict);
 
   const base::DictValue* auth_dict = chrome_dict->FindDict("auth");
   ASSERT_NE(nullptr, auth_dict);
-  EXPECT_EQ("profile_bearer_token", *auth_dict->FindString("type"));
-  EXPECT_EQ("cloud_secure_gateway", *auth_dict->FindString("scope"));
+  EXPECT_EQ("profile_bearer_token", auth_dict->FindStr("type"));
+  EXPECT_EQ("cloud_secure_gateway", auth_dict->FindStr("scope"));
 
   const base::ListValue* headers = chrome_dict->FindList("extra_headers");
   ASSERT_NE(nullptr, headers);
   EXPECT_EQ(2u, headers->size());
-  EXPECT_EQ("x-chrome-custom", *(*headers)[0].GetDict().FindString("key"));
-  EXPECT_EQ("custom-value", *(*headers)[0].GetDict().FindString("value"));
-  EXPECT_EQ("constant", *(*headers)[0].GetDict().FindString("type"));
+  EXPECT_EQ("x-chrome-custom", (*headers)[0].GetDict().FindStr("key"));
+  EXPECT_EQ("custom-value", (*headers)[0].GetDict().FindStr("value"));
+  EXPECT_EQ("constant", (*headers)[0].GetDict().FindStr("type"));
 
   // Verify detailed values of proxy-match routing rules.
   const base::ListValue* rules = dict.FindList("proxy-match");
@@ -879,13 +880,13 @@ TEST(ProvisioningDomainProxyConfigToDictTest, ParseAndSerializeRoundtrip) {
   const base::ListValue* rule0_proxies = rule0.FindList("proxies");
   ASSERT_NE(nullptr, rule0_proxies);
   EXPECT_EQ(1u, rule0_proxies->size());
-  EXPECT_EQ(kTestProxyIdentity1, (*rule0_proxies)[0].GetString());
+  EXPECT_EQ(kTestProxyIdentity1, (*rule0_proxies)[0].GetStr());
 
   const base::ListValue* rule0_matchers = rule0.FindList("domains");
   ASSERT_NE(nullptr, rule0_matchers);
   std::vector<std::string> rule0_matcher_strings;
   for (const auto& matcher : *rule0_matchers) {
-    rule0_matcher_strings.push_back(matcher.GetString());
+    rule0_matcher_strings.emplace_back(matcher.GetStr());
   }
 #if BUILDFLAG(IS_IOS)
   // Stripping the port also preserves the subnet matcher: `10.0.0.0/8:443` is
@@ -980,6 +981,69 @@ TEST(ProvisioningDomainProxyConfigToDictTest,
       GURL(base::StrCat({"https://", kTestDomain, "/"}))));
   EXPECT_FALSE(roundtrip->routing_rules[0].destination_matchers.Matches(
       GURL("https://unmatched.example.com/")));
+}
+
+TEST(ProvisioningDomainProxyConfigToDictTest,
+     PreservesHttpAndSocks5ProtocolsAcrossRoundtrip) {
+  constexpr char kMultiProtocolJson[] = R"({
+    "identifier": "api.example.com",
+    "proxies": [
+      {
+        "protocol": "http-connect",
+        "proxy": "http-proxy.example.com:8080",
+        "identifier": "http-proxy"
+      },
+      {
+        "protocol": "socks5",
+        "proxy": "socks-proxy.example.com:1080",
+        "identifier": "socks-proxy"
+      },
+      {
+        "protocol": "https-connect",
+        "proxy": "https-proxy.example.com:443",
+        "identifier": "https-proxy"
+      }
+    ],
+    "proxy-match": [
+      {
+        "domains": ["corp.example.com"],
+        "proxies": ["http-proxy", "socks-proxy", "https-proxy"]
+      }
+    ]
+  })";
+
+  std::optional<ProvisioningDomainProxyConfig> config =
+      ParseProvisioningDomainConfig(kMultiProtocolJson);
+  ASSERT_TRUE(config.has_value());
+
+  base::DictValue dict = ProvisioningDomainProxyConfigToDict(*config);
+  const base::ListValue* serialized_proxies = dict.FindList("proxies");
+  ASSERT_NE(nullptr, serialized_proxies);
+  base::flat_map<std::string, std::string> serialized_protocols;
+  for (const base::Value& entry : *serialized_proxies) {
+    ASSERT_TRUE(entry.is_dict());
+    std::optional<std::string_view> id = entry.GetDict().FindStr("identifier");
+    std::optional<std::string_view> protocol =
+        entry.GetDict().FindStr("protocol");
+    ASSERT_TRUE(id.has_value());
+    ASSERT_TRUE(protocol.has_value());
+    serialized_protocols[std::string(*id)] = std::string(*protocol);
+  }
+  EXPECT_THAT(serialized_protocols,
+              UnorderedElementsAre(Pair("http-proxy", "http-connect"),
+                                   Pair("socks-proxy", "socks5"),
+                                   Pair("https-proxy", "https-connect")));
+
+  std::optional<ProvisioningDomainProxyConfig> roundtrip =
+      ParseProvisioningDomainConfig(dict);
+  ASSERT_TRUE(roundtrip.has_value());
+  ASSERT_EQ(3u, roundtrip->proxy_endpoints.size());
+  EXPECT_EQ(MakeHttpProxyChain("http-proxy.example.com:8080"),
+            roundtrip->proxy_endpoints["http-proxy"].proxy_chain);
+  EXPECT_EQ(MakeSocks5ProxyChain("socks-proxy.example.com:1080"),
+            roundtrip->proxy_endpoints["socks-proxy"].proxy_chain);
+  EXPECT_EQ(MakeHttpsProxyChain("https-proxy.example.com:443"),
+            roundtrip->proxy_endpoints["https-proxy"].proxy_chain);
 }
 
 TEST(ParseRoutingRuleTest, WildcardApexDomainExpansion) {
@@ -1119,6 +1183,102 @@ TEST(ParseRoutingRuleTest, RejectsInvalidDestinationMatchers) {
       copied_rule.destination_matchers.Matches(GURL("http://intranet/")));
   EXPECT_TRUE(copied_rule.destination_matchers.Matches(
       GURL("https://corp.example.com/")));
+}
+
+TEST(ParseRoutingRuleTest, RejectsRulesWithNoValidPositiveMatchers) {
+  const char* const kInvalidRuleJsons[] = {
+      R"({"domains": [""], "proxies": ["proxy1"]})",
+      R"({"domains": ["<-loopback>"], "proxies": ["proxy1"]})",
+      R"({"domains": ["[2001:db8:: ]/32"], "proxies": ["proxy1"]})",
+      R"({"domains": [123], "proxies": ["proxy1"]})",
+      R"({"domains": "corp.example.com", "proxies": ["proxy1"]})",
+      R"({"subnets": ["not-a-cidr"], "proxies": ["proxy1"]})",
+      R"({"subnets": ["10.0.0.0/99"], "proxies": ["proxy1"]})",
+      R"({"subnets": ["[2001:db8:: ]/32"], "proxies": ["proxy1"]})",
+      R"({"subnets": [123], "proxies": ["proxy1"]})",
+      R"({"subnets": "10.0.0.0/8", "proxies": ["proxy1"]})",
+      R"({"ports": ["8000-8005"], "proxies": ["proxy1"]})",
+      (R"({"domains": ["corp.example.com"], "ports": ["invalid"], )"
+       R"("proxies": ["proxy1"]})"),
+      R"({"ports": 443, "proxies": ["proxy1"]})",
+#if !BUILDFLAG(IS_IOS)
+      // `net::ParseCIDRBlock()` does not accept `:port` suffixes, so a
+      // subnet-only rule with ports produces zero valid matchers on non-iOS
+      // platforms and must be dropped rather than disconnecting the Mojo pipe.
+      R"({"subnets": ["10.0.0.0/8"], "ports": [443], "proxies": ["proxy1"]})",
+#endif
+  };
+
+  for (const char* rule_json : kInvalidRuleJsons) {
+    SCOPED_TRACE(rule_json);
+    std::optional<base::DictValue> dict =
+        base::JSONReader::ReadDict(rule_json, base::JSON_PARSE_RFC);
+    ASSERT_TRUE(dict.has_value());
+    EXPECT_FALSE(ParseRoutingRule(*dict).has_value());
+  }
+
+  // Defense-in-depth: `ToDynamicRoutingConfig()` also omits programmatically
+  // constructed rules with empty or `<-loopback>`-only matchers or empty
+  // `proxy_list`.
+  ProvisioningDomainProxyConfig manual_config;
+  manual_config.proxy_endpoints.insert(
+      {"proxy1", ProvisioningDomainProxyConfig::ProxyEndpoint(
+                     MakeHttpsProxyChain(kTestProxyHost1))});
+  manual_config.routing_rules.push_back(
+      MakeRoutingRule({"proxy1"}, net::ProxyHostMatchingRules()));
+  net::ProxyHostMatchingRules subtract_only;
+  subtract_only.AddRulesToSubtractImplicit();
+  manual_config.routing_rules.push_back(
+      MakeRoutingRule({"proxy1"}, std::move(subtract_only)));
+  net::ProxyHostMatchingRules valid_matchers;
+  valid_matchers.AddRuleFromString("corp.example.com");
+  valid_matchers.AddRulesToSubtractImplicit();
+  manual_config.routing_rules.push_back(
+      MakeRoutingRule({"missing-proxy"}, std::move(valid_matchers)));
+
+  EXPECT_TRUE(manual_config.ToDynamicRoutingConfig().routing_rules.empty());
+}
+
+TEST(ParseRoutingRuleTest, NormalizesBareIpv6LiteralsAndBracketedCidrs) {
+  constexpr char kIpv6RuleJson[] = R"({
+    "domains": ["2001:db8::1"],
+    "subnets": ["[2001:DB8:ABCD::]/48"],
+    "proxies": ["proxy1"]
+  })";
+  std::optional<base::DictValue> dict =
+      base::JSONReader::ReadDict(kIpv6RuleJson, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(dict.has_value());
+
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> rule =
+      ParseRoutingRule(*dict);
+  ASSERT_TRUE(rule.has_value());
+  EXPECT_THAT(
+      MatcherStrings(rule->destination_matchers),
+      ElementsAre("[2001:db8::1]", "2001:db8:abcd::/48", "<-loopback>"));
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("https://[2001:db8::1]/")));
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("https://[2001:db8:abcd::42]/")));
+  EXPECT_FALSE(
+      rule->destination_matchers.Matches(GURL("https://[2001:db8::2]/")));
+
+#if !BUILDFLAG(IS_IOS)
+  constexpr char kIpv6WithPortJson[] = R"({
+    "domains": ["2001:db8::1"],
+    "ports": [8443],
+    "proxies": ["proxy1"]
+  })";
+  std::optional<base::DictValue> port_dict =
+      base::JSONReader::ReadDict(kIpv6WithPortJson, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(port_dict.has_value());
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> port_rule =
+      ParseRoutingRule(*port_dict);
+  ASSERT_TRUE(port_rule.has_value());
+  EXPECT_TRUE(port_rule->destination_matchers.Matches(
+      GURL("https://[2001:db8::1]:8443/")));
+  EXPECT_FALSE(port_rule->destination_matchers.Matches(
+      GURL("https://[2001:db8::1]:443/")));
+#endif
 }
 
 #if BUILDFLAG(IS_IOS)

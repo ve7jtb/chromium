@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <optional>
-#include <string>
 #include <string_view>
 #include <utility>
 
@@ -17,18 +16,37 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/notreached.h"
+#include "base/types/expected_macros.h"
 #include "base/values.h"
 #include "components/autofill/core/browser/autofill_type.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_type.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/common/autofill_features.h"
+#include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/autofill/core/common/autofill_prefs.h"
+#include "components/content_settings/core/common/content_settings_pattern.h"
 #include "components/prefs/pref_service.h"
 #include "url/gurl.h"
 
 namespace autofill {
 
 namespace {
+
+// Offers and loyalty cards used to be controlled by the payments pref. Keep
+// them blocked when an admin disables the deprecated AutofillCreditCardEnabled
+// policy, so that they are not turned back on for managed users. The one-time
+// pref migration intentionally skips policy-managed values, since an admin's
+// choice should not be saved as the user's synced pref, so this check is what
+// keeps them blocked. Identity docs and travel do the same for
+// AutofillAddressEnabled.
+bool IsBlockedByLegacyCreditCardPolicy(
+    const PrefService& prefs,
+    AutofillClient::AutofillPolicyDataCategory category) {
+  return category ==
+             AutofillClient::AutofillPolicyDataCategory::kDealsAndRewards &&
+         prefs.IsManagedPreference(prefs::kAutofillCreditCardEnabled) &&
+         !prefs.GetBoolean(prefs::kAutofillCreditCardEnabled);
+}
 
 bool IsCategoryGloballyBlocked(
     const PrefService& prefs,
@@ -77,6 +95,14 @@ bool IsCategoryGloballyBlocked(
         return true;
       }
       break;
+    case AutofillClient::AutofillPolicyDataCategory::kDealsAndRewards:
+      if (IsBlockedByLegacyCreditCardPolicy(prefs, category)) {
+        return true;
+      }
+      if (!prefs.GetBoolean(prefs::kAutofillOffersAndLoyaltyCardsEnabled)) {
+        return true;
+      }
+      break;
   }
   return false;
 }
@@ -95,6 +121,8 @@ constexpr auto kCategoryByName =
          AutofillClient::AutofillPolicyDataCategory::kTravel},
         {prefs::kAutofillBlockedTypesShoppingValue,
          AutofillClient::AutofillPolicyDataCategory::kShopping},
+        {prefs::kAutofillBlockedTypesDealsAndRewardsValue,
+         AutofillClient::AutofillPolicyDataCategory::kDealsAndRewards},
     });
 // LINT.ThenChange(//components/autofill/core/browser/foundations/autofill_client.h:AutofillPolicyDataCategory,//components/autofill/core/browser/permissions/autofill_policy_service_unittest.cc:AutofillPolicyDataCategory,//chrome/browser/resources/settings/autofill_page/policy_utils.ts:AutofillPolicyDataCategory)
 
@@ -116,17 +144,17 @@ std::optional<ParsedPolicyEntry> ParsePolicyEntry(const base::Value& entry) {
   }
 
   const base::DictValue& entry_dict = entry.GetDict();
-  const std::string* pattern_str =
-      entry_dict.FindString(prefs::kAutofillBlockedTypesUrlPatternKey);
+  ASSIGN_OR_RETURN(
+      std::string_view pattern_str,
+      entry_dict.FindStr(prefs::kAutofillBlockedTypesUrlPatternKey));
   const base::ListValue* blocked_types =
       entry_dict.FindList(prefs::kAutofillBlockedTypesBlockedTypesKey);
-
-  if (!pattern_str || !blocked_types) {
+  if (!blocked_types) {
     return std::nullopt;
   }
 
   ContentSettingsPattern pattern =
-      ContentSettingsPattern::FromString(*pattern_str);
+      ContentSettingsPattern::FromString(pattern_str);
   if (!pattern.IsValid()) {
     return std::nullopt;
   }
@@ -136,7 +164,7 @@ std::optional<ParsedPolicyEntry> ParsePolicyEntry(const base::Value& entry) {
     if (!blocked_type.is_string()) {
       continue;
     }
-    const std::string_view type_str = blocked_type.GetString();
+    const std::string_view type_str = blocked_type.GetStr();
     if (type_str == prefs::kAutofillBlockedTypesAllValue) {
       categories.insert_all(
           DenseSet<AutofillClient::AutofillPolicyDataCategory>::all());
@@ -225,6 +253,13 @@ bool AutofillPolicyService::IsAutofillTypeDisabledByEnterprisePolicy(
     const PrefService& prefs,
     const GURL& url,
     AutofillClient::AutofillPolicyDataCategory category) {
+  // Unlike the AutofillSettings policy below, the legacy policy applies
+  // regardless of `kAutofillEnableAutofillSettingsEnterprisePolicy`, like in
+  // `IsCategoryGloballyBlocked()`.
+  if (IsBlockedByLegacyCreditCardPolicy(prefs, category)) {
+    return true;
+  }
+
   if (!base::FeatureList::IsEnabled(
           features::kAutofillEnableAutofillSettingsEnterprisePolicy)) {
     return false;
@@ -287,7 +322,29 @@ AutofillPolicyService::GetAutofillPolicyDataCategoriesForType(
     }
   }
 
+  // `FieldTypeGroup::kLoyaltyCard` covers `LOYALTY_MEMBERSHIP_ID`,
+  // `LOYALTY_MEMBERSHIP_PROGRAM` and `LOYALTY_MEMBERSHIP_PROVIDER`.
+  // `EMAIL_OR_LOYALTY_MEMBERSHIP_ID` is in `FieldTypeGroup::kEmail`, so it is
+  // listed separately.
+  if (base::FeatureList::IsEnabled(
+          features::kAutofillEnableOffersAndLoyaltyCardsSettings) &&
+      (type.GetGroups().contains(FieldTypeGroup::kLoyaltyCard) ||
+       type.GetTypes().contains_any(
+           {MERCHANT_PROMO_CODE, EMAIL_OR_LOYALTY_MEMBERSHIP_ID}))) {
+    categories.insert(
+        AutofillClient::AutofillPolicyDataCategory::kDealsAndRewards);
+  }
+
   return categories;
+}
+
+// static
+AutofillClient::AutofillPolicyDataCategory
+AutofillPolicyService::GetOffersAndLoyaltyCardsPolicyDataCategory() {
+  return base::FeatureList::IsEnabled(
+             features::kAutofillEnableOffersAndLoyaltyCardsSettings)
+             ? AutofillClient::AutofillPolicyDataCategory::kDealsAndRewards
+             : AutofillClient::AutofillPolicyDataCategory::kPayments;
 }
 
 void AutofillPolicyService::OnAutofillPolicyChanged() {

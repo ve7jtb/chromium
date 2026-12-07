@@ -39,7 +39,7 @@ AccountConsistencyModeManagerFactory::~AccountConsistencyModeManagerFactory() =
 std::unique_ptr<KeyedService>
 AccountConsistencyModeManagerFactory::BuildServiceInstanceForBrowserContext(
     content::BrowserContext* context) const {
-  CHECK(!context->IsOffTheRecord(), base::NotFatalUntil::M162);
+  CHECK(!context->IsOffTheRecord(), base::NotFatalUntil::M165);
   Profile* profile = Profile::FromBrowserContext(context);
 
   return std::make_unique<AccountConsistencyModeManager>(profile);

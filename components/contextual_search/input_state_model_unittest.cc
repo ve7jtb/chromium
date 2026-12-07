@@ -2217,6 +2217,33 @@ TEST_F(InputStateModelTest, SetIdentityStateUpdatesAllowedInputTypes) {
       testing::Not(testing::Contains(omnibox::InputType::INPUT_TYPE_DRIVE)));
 }
 
+TEST_F(InputStateModelTest, SetDrivePickerAvailableUpdatesAllowedInputTypes) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({omnibox::kComposeboxDriveContextMenuOption},
+                                {});
+
+  omnibox::SearchboxConfig config;
+  config.add_input_type_configs()->set_input_type(
+      omnibox::InputType::INPUT_TYPE_DRIVE);
+
+  auto model = std::make_unique<InputStateModel>(
+      session_handle_, config, GURL("https://www.google.com"),
+      /*is_off_the_record=*/false, /*is_signed_in=*/true,
+      /*browser_identity_matches_aim_identity=*/true);
+
+  EXPECT_THAT(model->GetInputState().allowed_input_types,
+              testing::Contains(omnibox::InputType::INPUT_TYPE_DRIVE));
+
+  model->SetDrivePickerAvailable(false);
+  EXPECT_THAT(
+      model->GetInputState().allowed_input_types,
+      testing::Not(testing::Contains(omnibox::InputType::INPUT_TYPE_DRIVE)));
+
+  model->SetDrivePickerAvailable(true);
+  EXPECT_THAT(model->GetInputState().allowed_input_types,
+              testing::Contains(omnibox::InputType::INPUT_TYPE_DRIVE));
+}
+
 TEST_F(InputStateModelTest, UpdatesSessionHandleCurrentUrl) {
   omnibox::SearchboxConfig config;
   GURL initial_url("https://www.google.com/search?q=initial&authuser=1");
@@ -2407,26 +2434,54 @@ TEST_F(InputStateModelDynamicAimTest, ImageGenWithImageStaysOnSrp) {
   EXPECT_EQ(ActiveModel(), omnibox::ModelMode::MODEL_MODE_GEMINI_REGULAR);
 }
 
-TEST_F(InputStateModelDynamicAimTest, ServerSrpInputModeUsedWhenEnabled) {
+// Tests that attachments the SRP input mode allows can go to SRP even while
+// the composition is in AI Mode.
+TEST_F(InputStateModelDynamicAimTest, CanAttachmentsGoToSrpIgnoresAiMode) {
+  input_state_model_->EnableDynamicAimFulfillment();
+  SetInputs(/*images=*/1);
+
+  input_state_model_->SetActiveModel(
+      omnibox::ModelMode::MODEL_MODE_GEMINI_REGULAR);
+
+  EXPECT_TRUE(WillFulfillInAim());
+  EXPECT_TRUE(input_state_model_->CanAttachmentsGoToSrp());
+}
+
+// Tests that attachments the SRP input mode doesn't allow can't go to SRP.
+TEST_F(InputStateModelDynamicAimTest, CanAttachmentsGoToSrpFollowsInputMode) {
   input_state_model_->EnableDynamicAimFulfillment();
 
-  // With use_server_input_rules disabled (default), server mode is ignored.
-  input_state_model_->SetServerSrpInputMode(SrpInputMode::kMultiImage);
-  EXPECT_EQ(input_state_model_->server_srp_input_mode(),
-            SrpInputMode::kMultiImage);
-  // Default Finch mode is single_image, so 2 images go to AIM.
+  SetInputs(/*images=*/2);
+  EXPECT_FALSE(input_state_model_->CanAttachmentsGoToSrp());
+
+  SetInputs(/*images=*/0, /*tabs=*/1);
+  EXPECT_FALSE(input_state_model_->CanAttachmentsGoToSrp());
+}
+
+// Tests that attachments can't go to SRP without dynamic AIM fulfillment, even
+// those the SRP input mode allows.
+TEST_F(InputStateModelDynamicAimTest,
+       CanAttachmentsGoToSrpFalseWithoutDynamicAimFulfillment) {
+  SetInputs(/*images=*/1);
+
+  EXPECT_FALSE(input_state_model_->CanAttachmentsGoToSrp());
+}
+
+TEST_F(InputStateModelDynamicAimTest, ServerSrpInputModeUsedByDefault) {
+  input_state_model_->EnableDynamicAimFulfillment();
+
+  // When server mode is unset, falls back to the hardcoded default
+  // (single_image), so 2 images go to AIM.
   SetInputs(/*images=*/2);
   EXPECT_TRUE(WillFulfillInAim());
 
-  // Enable use_server_input_rules:
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeatureWithParameters(
-      omnibox::kDynamicAimFulfillment, {{"use_server_input_rules", "true"}});
-
-  // Clear model back to SRP mode with 2 images:
+  // With use_server_input_rules enabled by default, server mode kMultiImage
+  // is used and keeps 2 images on SRP once AI Mode is cleared.
+  input_state_model_->SetServerSrpInputMode(SrpInputMode::kMultiImage);
+  EXPECT_EQ(input_state_model_->server_srp_input_mode(),
+            SrpInputMode::kMultiImage);
   input_state_model_->SetActiveModel(
       omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
-  // Server mode is kMultiImage, so 2 images stay on SRP!
   EXPECT_FALSE(WillFulfillInAim());
   EXPECT_EQ(ActiveModel(), omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
 
@@ -2434,11 +2489,31 @@ TEST_F(InputStateModelDynamicAimTest, ServerSrpInputModeUsedWhenEnabled) {
   input_state_model_->SetServerSrpInputMode(SrpInputMode::kSingleImage);
   EXPECT_TRUE(WillFulfillInAim());
 
-  // If server mode is cleared (std::nullopt), falls back to Finch mode
-  // (single_image).
+  // If server mode is cleared (std::nullopt), falls back to Finch/hardcoded
+  // mode (single_image).
+  input_state_model_->SetServerSrpInputMode(std::nullopt);
   input_state_model_->SetActiveModel(
       omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
-  input_state_model_->SetServerSrpInputMode(std::nullopt);
+  EXPECT_TRUE(WillFulfillInAim());
+
+  // If server mode is unset while Finch srp_input_mode is set, falls back to
+  // the Finch srp_input_mode param.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        omnibox::kDynamicAimFulfillment, {{"srp_input_mode", "multi_image"}});
+    input_state_model_->SetActiveModel(
+        omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+    EXPECT_FALSE(WillFulfillInAim());
+  }
+
+  // When use_server_input_rules is explicitly disabled, server mode is ignored.
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      omnibox::kDynamicAimFulfillment, {{"use_server_input_rules", "false"}});
+  input_state_model_->SetServerSrpInputMode(SrpInputMode::kMultiImage);
+  input_state_model_->SetActiveModel(
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
   EXPECT_TRUE(WillFulfillInAim());
 }
 

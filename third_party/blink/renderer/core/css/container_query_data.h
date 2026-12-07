@@ -34,7 +34,13 @@ class ContainerQueryData final : public GarbageCollected<ContainerQueryData>,
     child_change_ = child_change;
   }
 
+  void NotifyReattachLayoutTreeWasBlocked() {
+    CHECK(child_change_.has_value());
+    child_change_ = child_change_->ForceReattachLayoutTree();
+  }
+
   bool SkippedStyleRecalc() const { return child_change_.has_value(); }
+  void ClearSkippedStyleRecalc() { child_change_.reset(); }
 
   ContainerQueryEvaluator* GetContainerQueryEvaluator() const {
     return container_query_evaluator_.Get();

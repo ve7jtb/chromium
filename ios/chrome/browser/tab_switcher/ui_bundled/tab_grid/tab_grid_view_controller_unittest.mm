@@ -7,6 +7,7 @@
 #import "base/test/metrics/user_action_tester.h"
 #import "base/test/scoped_feature_list.h"
 #import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
+#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/layout_state_test_passkey_factory.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/tab_grid_state.h"
@@ -20,16 +21,22 @@
 #import "ios/chrome/browser/snapshots/model/snapshot_tab_helper.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/grid/grid_container_view_controller.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/grid/incognito/incognito_grid_view_controller.h"
+#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/pinned_tabs/pinned_tabs_constants.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/pinned_tabs/pinned_tabs_view_controller.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_grid_mutator.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/tab_grid_bottom_toolbar.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/tab_grid_new_tab_button.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/tab_grid_top_toolbar.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
+#import "ios/chrome/test/scoped_key_window.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
+
+@interface TabGridViewController (Testing)
+- (void)handleTraitChanges;
+@end
 
 namespace {
 
@@ -144,6 +151,18 @@ TEST_F(TabGridViewControllerTest, TestTargetForAction) {
   id unhandledTarget = [view_controller_ targetForAction:@selector(copy:)
                                               withSender:nil];
   EXPECT_EQ(unhandledTarget, nil);
+
+  tab_grid_state_.tabGridVisible = NO;
+  EXPECT_EQ([view_controller_ targetForAction:@selector(keyCommand_find)
+                                   withSender:nil],
+            nil);
+  EXPECT_EQ([view_controller_ targetForAction:@selector(keyCommand_closeAll)
+                                   withSender:nil],
+            nil);
+  EXPECT_EQ(
+      [view_controller_ targetForAction:@selector(keyCommand_openNewRegularTab)
+                             withSender:nil],
+      nil);
 }
 
 // Checks whether TabGridViewController can perform the actions to open tabs.
@@ -319,6 +338,7 @@ TEST_F(TabGridViewControllerTest, InsetsAccountForAppBarInLandscape) {
     [inv setReturnValue:&current_app_bar_position];
   });
   view_controller_.layoutState = mock_layout_state;
+  EXPECT_GE(incognito_grid.contentInsets.right, AppBarHeightLandscape());
 
   // Simulate App Bar position change to kRight.
   current_app_bar_position = AppBarPosition::kRight;
@@ -367,6 +387,131 @@ TEST_F(TabGridViewControllerTest, InsetsAccountForAppBarInPortrait) {
             AppBarHeightPortrait() + bottom_toolbar_height);
 }
 
+// Tests that the bottom toolbar, pinned tabs, and grid insets account for the
+// bottom App Bar without adding a tracking layout guide, including when
+// `layoutState` is assigned before `viewDidLoad` and when assistant/floaty
+// state or App Bar position changes.
+TEST_F(TabGridViewControllerTest, BottomToolbarClearsAppBarWithoutLayoutGuide) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kChromeNextIa, kAssistantContainer, kIOSGeminiBottomSheetMigration},
+      {kFiveButtonAppBarLayout});
+  InitializeViewController(TabGridPageConfiguration::kAllPagesEnabled);
+
+  // Assign and mutate `layoutState` before loading the view (matching
+  // `TabGridCoordinator -start`) to verify pre-viewDidLoad observers don't
+  // crash and initial constraints pick up the current App Bar position.
+  SceneLayoutState* layout_state = [[SceneLayoutState alloc] init];
+  view_controller_.layoutState = layout_state;
+  [layout_state setAppBarPosition:AppBarPosition::kBottom
+                          passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                      CreateSceneKey()];
+  EXPECT_FALSE(view_controller_.isViewLoaded);
+
+  UIView* root_view = view_controller_.view;
+  IncognitoGridViewController* incognito_grid =
+      [[IncognitoGridViewController alloc] init];
+  view_controller_.incognitoTabsViewController = incognito_grid;
+  for (UILayoutGuide* guide in root_view.layoutGuides) {
+    EXPECT_FALSE([guide isKindOfClass:[FrameLayoutGuide class]]);
+  }
+
+  auto find_bottom_constraint = ^NSLayoutConstraint*(UIView* item) {
+    for (NSLayoutConstraint* constraint in root_view.constraints) {
+      if (constraint.firstItem == item &&
+          constraint.firstAttribute == NSLayoutAttributeBottom &&
+          constraint.active) {
+        return constraint;
+      }
+    }
+    return nil;
+  };
+
+  NSLayoutConstraint* bottom_constraint =
+      find_bottom_constraint(view_controller_.bottomToolbar);
+  ASSERT_NE(nil, bottom_constraint);
+  EXPECT_EQ(root_view, bottom_constraint.secondItem);
+
+  const CGFloat full_height = CurrentAppBarHeightPortrait(
+      /*gemini_floaty_invoked=*/NO, /*app_bar_locked_in_fullscreen=*/NO);
+  const CGFloat compact_height = CurrentAppBarHeightPortrait(
+      /*gemini_floaty_invoked=*/NO, /*app_bar_locked_in_fullscreen=*/YES);
+  const CGFloat floaty_height = CurrentAppBarHeightPortrait(
+      /*gemini_floaty_invoked=*/YES, /*app_bar_locked_in_fullscreen=*/NO);
+  ASSERT_NE(full_height, compact_height);
+  ASSERT_NE(full_height, floaty_height);
+  EXPECT_EQ(-full_height, bottom_constraint.constant);
+
+  // Assistant container invocation shrinks the portrait App Bar height and
+  // updates grid bottom insets accordingly.
+  [layout_state
+      setAssistantContainerInvoked:YES
+                           passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                       CreateAssistantKey()];
+  EXPECT_EQ(-compact_height, bottom_constraint.constant);
+  EXPECT_EQ(compact_height, incognito_grid.contentInsets.bottom);
+
+  [layout_state
+      setAssistantContainerInvoked:NO
+                           passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                       CreateAssistantKey()];
+  EXPECT_EQ(-full_height, bottom_constraint.constant);
+  EXPECT_EQ(full_height, incognito_grid.contentInsets.bottom);
+
+  // Gemini floaty invocation also shrinks the portrait App Bar height and
+  // updates grid bottom insets accordingly.
+  [layout_state
+      setGeminiFloatyInvoked:YES
+                     passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                 CreateAssistantKey()];
+  EXPECT_EQ(-floaty_height, bottom_constraint.constant);
+  EXPECT_EQ(floaty_height, incognito_grid.contentInsets.bottom);
+
+  [layout_state
+      setGeminiFloatyInvoked:NO
+                     passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                 CreateAssistantKey()];
+  EXPECT_EQ(-full_height, bottom_constraint.constant);
+  EXPECT_EQ(full_height, incognito_grid.contentInsets.bottom);
+
+  const BOOL pinned_tabs_enabled = IsPinnedTabsEnabled();
+  UIView* pinned_view = pinned_tabs_enabled
+                            ? view_controller_.pinnedTabsViewController.view
+                            : nil;
+  if (pinned_tabs_enabled) {
+    view_controller_.bottomToolbar.hidden = YES;
+    [root_view setNeedsLayout];
+    [root_view layoutIfNeeded];
+
+    NSLayoutConstraint* pinned_constraint = find_bottom_constraint(pinned_view);
+    ASSERT_NE(nil, pinned_constraint);
+    EXPECT_EQ(root_view, pinned_constraint.secondItem);
+    EXPECT_EQ(-(kPinnedViewBottomPadding + full_height),
+              pinned_constraint.constant);
+  }
+
+  [layout_state setAppBarPosition:AppBarPosition::kLeft
+                          passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                      CreateSceneKey()];
+  EXPECT_EQ(0, bottom_constraint.constant);
+
+  if (pinned_tabs_enabled) {
+    NSLayoutConstraint* pinned_constraint = find_bottom_constraint(pinned_view);
+    ASSERT_NE(nil, pinned_constraint);
+    EXPECT_EQ(root_view.safeAreaLayoutGuide, pinned_constraint.secondItem);
+    EXPECT_EQ(-kPinnedViewBottomPadding, pinned_constraint.constant);
+
+    // Showing the bottom toolbar re-anchors pinned tabs to the toolbar top.
+    view_controller_.bottomToolbar.hidden = NO;
+    [root_view setNeedsLayout];
+    [root_view layoutIfNeeded];
+    pinned_constraint = find_bottom_constraint(pinned_view);
+    ASSERT_NE(nil, pinned_constraint);
+    EXPECT_EQ(view_controller_.bottomToolbar, pinned_constraint.secondItem);
+    EXPECT_EQ(-kPinnedViewBottomPadding, pinned_constraint.constant);
+  }
+}
+
 // Tests that `accessibilityElements` is reset to nil when inactive tabs are
 // visible so VoiceOver can navigate the inactive tabs view.
 TEST_F(TabGridViewControllerTest, AccessibilityElementsWithInactiveTabs) {
@@ -379,6 +524,80 @@ TEST_F(TabGridViewControllerTest, AccessibilityElementsWithInactiveTabs) {
 
   tab_grid_state_.inactiveTabsVisible = NO;
   EXPECT_NE(view_controller_.view.accessibilityElements, nil);
+}
+
+// Tests that Incognito tab creation and closing shortcuts are blocked while the
+// Incognito grid requires authentication, while regular tab shortcuts remain
+// available.
+TEST_F(TabGridViewControllerTest,
+       CantPerformIncognitoShortcutsWhenAuthenticationRequired) {
+  IncognitoGridViewController* incognito_grid =
+      [[IncognitoGridViewController alloc] init];
+  id mock_incognito_grid = OCMPartialMock(incognito_grid);
+  OCMStub([mock_incognito_grid isGridEmpty]).andReturn(NO);
+  incognito_grid.contentNeedsAuthentication = YES;
+  view_controller_.incognitoTabsViewController = incognito_grid;
+
+  [view_controller_ setActivePageFromPage:TabGridPageIncognitoTabs
+                                 behavior:TabGridScrollBehaviorNone];
+  [view_controller_ setCurrentPageAndPageControl:TabGridPageIncognitoTabs
+                                        animated:NO];
+  EXPECT_FALSE(CanPerform(@"keyCommand_openNewTab"));
+  EXPECT_FALSE(CanPerform(@"keyCommand_openNewIncognitoTab"));
+  EXPECT_FALSE(CanPerform(@"keyCommand_closeTab"));
+  EXPECT_TRUE(CanPerform(@"keyCommand_openNewRegularTab"));
+
+  // Switching to the Regular panel while the Incognito tab remains active must
+  // still block Incognito tab creation and closing the locked Incognito tab.
+  [view_controller_ setCurrentPageAndPageControl:TabGridPageRegularTabs
+                                        animated:NO];
+  EXPECT_FALSE(CanPerform(@"keyCommand_openNewIncognitoTab"));
+  EXPECT_FALSE(CanPerform(@"keyCommand_closeTab"));
+  EXPECT_TRUE(CanPerform(@"keyCommand_openNewTab"));
+  EXPECT_TRUE(CanPerform(@"keyCommand_openNewRegularTab"));
+
+  // Unlocking Incognito re-enables the Incognito shortcuts.
+  incognito_grid.contentNeedsAuthentication = NO;
+  [view_controller_ setCurrentPageAndPageControl:TabGridPageIncognitoTabs
+                                        animated:NO];
+  EXPECT_TRUE(CanPerform(@"keyCommand_openNewTab"));
+  EXPECT_TRUE(CanPerform(@"keyCommand_openNewIncognitoTab"));
+  EXPECT_TRUE(CanPerform(@"keyCommand_closeTab"));
+
+  [mock_incognito_grid stopMocking];
+}
+
+// Tests that `handleTraitChanges` only runs on size-class changes and ignores
+// unrelated trait changes such as `UITraitUserInterfaceStyle`.
+TEST_F(TabGridViewControllerTest, OnlySizeClassChangesTriggerTraitUpdates) {
+  ScopedKeyWindow scoped_key_window;
+  UIWindow* window = scoped_key_window.Get();
+  window.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassCompact;
+  window.traitOverrides.verticalSizeClass = UIUserInterfaceSizeClassRegular;
+  window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+  window.rootViewController = view_controller_;
+  [window layoutIfNeeded];
+  [window updateTraitsIfNeeded];
+  [view_controller_.view updateTraitsIfNeeded];
+
+  id mock_vc = OCMPartialMock(view_controller_);
+  __block int trait_change_count = 0;
+  OCMStub([mock_vc handleTraitChanges]).andDo(^(NSInvocation*) {
+    ++trait_change_count;
+  });
+
+  window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+  [window updateTraitsIfNeeded];
+  [view_controller_.view updateTraitsIfNeeded];
+  EXPECT_EQ(0, trait_change_count);
+
+  window.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassRegular;
+  [window updateTraitsIfNeeded];
+  [view_controller_.view updateTraitsIfNeeded];
+  EXPECT_EQ(1, trait_change_count);
+
+  [mock_vc stopMocking];
+  window.rootViewController = nil;
 }
 
 }  // namespace

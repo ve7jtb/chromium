@@ -113,6 +113,7 @@ chromium-metrics-reviews@google.com.
   <variant name="SwitchTab" summary="Switch Tab"/>
   <variant name="TranslatePage" summary="Translate Page"/>
   <variant name="Type" summary="Type"/>
+  <variant name="UndoCloseTab" summary="Undo Close Tab"/>
   <variant name="Wait" summary="Wait"/>
 </variants>
 
@@ -314,14 +315,54 @@ chromium-metrics-reviews@google.com.
   <token key="UiEvent" variants="UiEvent"/>
 </histogram>
 
+<histogram name="Actor.ExecutionEngine.Act.ActionCount" units="actions"
+    expires_after="2027-05-01">
+  <owner>ndestin@google.com</owner>
+  <owner>weiguo@google.com</owner>
+  <owner>yuhengh@google.com</owner>
+  <owner>chrome-synapse-team@google.com</owner>
+  <summary>
+    Number of actions in an ExecutionEngine::Act() sequence, including any
+    enqueued follow-up actions. This is the planned sequence length, so it
+    includes actions that never ran because the sequence ended early. One Act()
+    sequence can contain several page-action bundles as well as non-page
+    actions. Recorded once when Act() completes, regardless of whether
+    ActorStabilizeOncePerBundle is enabled.
+  </summary>
+</histogram>
+
+<histogram name="Actor.ExecutionEngine.Act.TotalStabilizationWait" units="ms"
+    expires_after="2027-06-01">
+  <owner>ndestin@google.com</owner>
+  <owner>weiguo@google.com</owner>
+  <owner>yuhengh@google.com</owner>
+  <owner>chrome-synapse-team@google.com</owner>
+  <summary>
+    Total time spent waiting for the page to stabilize
+    (ObservationDelayController waits) during one ExecutionEngine::Act() turn, a
+    set of actions. Includes per-action waits and the single combined wait of
+    each page-action bundle (ActorStabilizeOncePerBundle). A wait restarted
+    after a navigation counts as one continuous wait; a wait cut short by cancel
+    or pause counts up to the cancel. Recorded once when Act() completes, in
+    both experiment arms; turns with no waits record 0.
+  </summary>
+</histogram>
+
 <histogram name="Actor.ExecutionEngine.Action.ResultCode"
     enum="ActionResultCode" expires_after="2027-04-18">
   <owner>kmg@google.com</owner>
   <owner>boujane@google.com</owner>
   <owner>koilos@google.com</owner>
   <summary>
-    Recorded just before ActionResultCallback within ExecutionEngine. Reports
-    the result codes of completed actions.
+    Reports the result code of an ExecutionEngine::Act() turn (a set of actions
+    sent in one Act() call). Recorded once per turn that starts executing, in
+    ExecutionEngine::CompleteActCall() just before the ActCallback runs. Turns
+    that Act() rejects up front (e.g. while another turn is executing or the
+    task is no longer acting) are not recorded. Records kOk if every action
+    succeeded, otherwise the code of the result that ended the turn. If the task
+    is cancelled or paused while the turn's final page-stabilization wait
+    settles, the cancel or pause code is recorded. For one sample per action,
+    see Actor.ExecutionEngine.Action.ResultCode.PerAction.
   </summary>
 </histogram>
 
@@ -334,17 +375,72 @@ chromium-metrics-reviews@google.com.
   <summary>
     Reports the ActionResultCode of each action in ExecutionEngine that started
     while a preceding bundled action's full page-stabilization wait was still
-    deferred. Only recorded when ActorStabilizeOncePerBundle is enabled. Unlike
-    Actor.ExecutionEngine.Action.ResultCode (which records once per Act()
-    sequence in CompleteActions()), this histogram records once per eligible
-    action when it completes or fails, so the two counts cannot be directly
-    divided as a subset. Includes failures before tool invocation as well as
-    cancellation and pause codes (for example kTaskPaused).
+    deferred. Only recorded when ActorStabilizeOncePerBundle is enabled. This is
+    a per-action subset of Actor.ExecutionEngine.Action.ResultCode.PerAction
+    (not of the per-turn Actor.ExecutionEngine.Action.ResultCode). Includes
+    failures before tool invocation as well as cancellation and pause codes (for
+    example kTaskPaused).
+  </summary>
+</histogram>
+
+<histogram name="Actor.ExecutionEngine.Action.ResultCode.PerAction"
+    enum="ActionResultCode" expires_after="2027-06-01">
+  <owner>ndestin@google.com</owner>
+  <owner>weiguo@google.com</owner>
+  <owner>yuhengh@google.com</owner>
+  <owner>chrome-synapse-team@google.com</owner>
+  <summary>
+    Reports the ActionResultCode of each action (ToolRequest) executed by
+    ExecutionEngine, recorded once per action when its result is reported: after
+    it completes, fails (including failures before tool invocation), or is
+    cancelled or paused while in progress. Actions that never start because an
+    earlier action in the turn failed are not recorded. Unlike the per-turn
+    Actor.ExecutionEngine.Action.ResultCode, a turn with several actions records
+    several samples. Counts ToolRequests rather than model actions: a
+    ToolRequest that runs a composite tool records no sample itself, while each
+    of its inner ToolRequest steps (including validation or recovery steps)
+    records one, and each follow-up ToolRequest records its own sample.
+  </summary>
+</histogram>
+
+<histogram name="Actor.ExecutionEngine.Bundle.BoundaryReason"
+    enum="ActorBundleBoundaryReason" expires_after="2027-05-01">
+  <owner>ndestin@google.com</owner>
+  <owner>weiguo@google.com</owner>
+  <owner>yuhengh@google.com</owner>
+  <owner>chrome-synapse-team@google.com</owner>
+  <summary>
+    Records why a page-action bundle ended before the end of an
+    ExecutionEngine::Act() call, when ActorStabilizeOncePerBundle is enabled. A
+    single page action that could start a bundle counts as a 1-action bundle.
+    Recorded at most once per bundle: when such a page action succeeds but the
+    next action can't continue the bundle, whether or not a page-stabilization
+    wait then runs; or as EarlyTermination when an action that started while an
+    earlier action's wait was deferred fails or is cancelled, unless that action
+    already recorded a reason. If several reasons apply, navigation
+    (CrossDocumentNavigation, SameDocumentNavigation) wins, then FollowupAction,
+    NonPageTool, SkipObservationDelay and TabOrFrameChange, in that order. Not
+    recorded after the last action of the call.
+  </summary>
+</histogram>
+
+<histogram name="Actor.ExecutionEngine.Bundle.SkippedWaits" units="waits"
+    expires_after="2027-05-01">
+  <owner>ndestin@google.com</owner>
+  <owner>weiguo@google.com</owner>
+  <owner>yuhengh@google.com</owner>
+  <owner>chrome-synapse-team@google.com</owner>
+  <summary>
+    Number of full page-stabilization waits avoided by coalescing consecutive
+    same-document page actions during an ExecutionEngine::Act() sequence. Only
+    recorded when ActorStabilizeOncePerBundle is enabled. Recorded once when
+    Act() completes, summed across all bundles in the sequence (0 when no waits
+    were coalesced).
   </summary>
 </histogram>
 
 <histogram name="Actor.ForegroundService.Duration" units="ms"
-    expires_after="2027-03-31">
+    expires_after="2027-05-30">
   <owner>bbetini@google.com</owner>
   <owner>ritkagup@google.com</owner>
   <summary>
@@ -356,7 +452,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.ForegroundService.Lifecycle"
-    enum="ActorForegroundServiceLifecycle" expires_after="2027-03-31">
+    enum="ActorForegroundServiceLifecycle" expires_after="2027-05-30">
   <owner>bbetini@google.com</owner>
   <owner>ritkagup@google.com</owner>
   <summary>
@@ -367,7 +463,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.ForegroundService.StopReason"
-    enum="ActorForegroundServiceStopReason" expires_after="2027-03-31">
+    enum="ActorForegroundServiceStopReason" expires_after="2027-05-30">
   <owner>bbetini@google.com</owner>
   <owner>ritkagup@google.com</owner>
   <summary>
@@ -382,7 +478,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Login.AccountAutoSelected" enum="Boolean"
-    expires_after="2027-02-25">
+    expires_after="2027-05-30">
   <owner>ioanap@google.com</owner>
   <owner>otara@google.com</owner>
   <owner>web-identity-eng@google.com</owner>
@@ -643,6 +739,21 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Actor.Notification.PermissionRequestCount.Startup"
+    units="attempts" expires_after="2027-11-24">
+  <owner>bbetini@google.com</owner>
+  <owner>ritikagup@google.com</owner>
+  <summary>
+    Recorded once per Chrome startup when a non-OTR Glic-enabled profile is
+    added and Actor.Notification.PermissionState.Startup is OS_DISABLED.
+    Captures how many times Chrome has previously asked the user for
+    notification permission (the Android permission prompt and/or Chrome's
+    rationale dialog), as tracked by Chrome across sessions. Sessions where Glic
+    eligibility resolves asynchronously after profile load are not recorded.
+    Note that this metric is only recorded on Android T+ (API 33+).
+  </summary>
+</histogram>
+
 <histogram name="Actor.Notification.PermissionState"
     enum="ActorNotificationPermissionState" expires_after="2027-09-30">
   <owner>bbetini@google.com</owner>
@@ -652,6 +763,19 @@ chromium-metrics-reviews@google.com.
     permission state for Actor notifications (enabled, channel disabled in app
     settings, or disabled at the OS level). Note that this metric is only
     recorded on Android.
+  </summary>
+</histogram>
+
+<histogram name="Actor.Notification.PermissionState.Startup"
+    enum="ActorNotificationPermissionState" expires_after="2027-11-24">
+  <owner>bbetini@google.com</owner>
+  <owner>ritikagup@google.com</owner>
+  <summary>
+    Recorded once per Chrome startup when a non-OTR Glic-enabled profile is
+    added. Captures the notification permission state for Actor notifications
+    (enabled, channel disabled in app settings, or disabled at the OS level).
+    Sessions where Glic eligibility resolves asynchronously after profile load
+    are not recorded. Note that this metric is only recorded on Android.
   </summary>
 </histogram>
 
@@ -929,6 +1053,22 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Actor.RendererPageStability.ExitedStartDelayOnFirstPaint"
+    enum="Boolean" expires_after="2027-11-01">
+  <owner>ndestin@google.com</owner>
+  <owner>weiguo@google.com</owner>
+  <owner>yuhengh@google.com</owner>
+  <owner>chrome-synapse-team@google.com</owner>
+  <summary>
+    Records whether a positive monitoring start delay (kMonitorStartDelay)
+    exited early on the first interaction contentful paint (true) or waited out
+    the full configured start delay (false). Recorded when transitioning out of
+    kMonitorStartDelay to kWaitForNavigation. Not recorded when no positive
+    start delay was configured, or when the stability check was aborted during
+    the start delay (e.g., due to timeout, navigation, or Mojo disconnect).
+  </summary>
+</histogram>
+
 <histogram name="Actor.RendererPageStability.Outcome"
     enum="PageStabilityOutcome" expires_after="2027-04-18">
   <owner>linnan@google.com</owner>
@@ -968,7 +1108,11 @@ chromium-metrics-reviews@google.com.
     overall stability check completes due to this condition or another. This
     provides an unbiased measurement for analyzing paint stability performance.
     Not recorded when the stability check is aborted because the render frame
-    was destroyed or timeout.
+    was destroyed or timeout. Note: when comparing configurations that shift
+    when kStartMonitoring or the initial paint timeout begins (e.g.
+    PageStabilityExitStartDelayOnFirstPaint or
+    PaintStabilityDeferInitialPaintTimeout), prefer TotalTimeToPaintStability
+    for apples-to-apples comparisons.
   </summary>
 </histogram>
 
@@ -982,6 +1126,22 @@ chromium-metrics-reviews@google.com.
     the stability check completes (due to paint or network/main thread idle).
     Not recorded for timeouts or aborted checks (e.g., Mojo disconnection or the
     render frame destroyed). It excludes any initial, tool-specific delay.
+  </summary>
+</histogram>
+
+<histogram name="Actor.RendererPageStability.TotalTimeToPaintStability"
+    units="ms" expires_after="2027-11-01">
+  <owner>ndestin@google.com</owner>
+  <owner>weiguo@google.com</owner>
+  <owner>yuhengh@google.com</owner>
+  <owner>chrome-synapse-team@google.com</owner>
+  <summary>
+    The total time from when NotifyWhenStable() is called until paint stability
+    is reached (including any initial monitoring start delay). Recorded
+    regardless of whether the overall stability check completes due to paint
+    stability or another condition. Not recorded when the stability check is
+    aborted because the render frame was destroyed or timed out before paint
+    stability was reached.
   </summary>
 </histogram>
 
@@ -1280,7 +1440,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Task.StoppedReason" enum="StoppedReasonEnum"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>dtapuska@google.com</owner>
   <owner>bokan@google.com</owner>
   <owner>chrome-synapse-team@google.com</owner>
@@ -1358,6 +1518,27 @@ chromium-metrics-reviews@google.com.
   <token key="ToolRequest" variants="ToolRequest"/>
 </histogram>
 
+<histogram name="Actor.Tools.GetPointer.CaptureLatency" units="ms"
+    expires_after="2027-02-13">
+  <owner>jamescook@chromium.org</owner>
+  <owner>src/chrome/browser/ttc/OWNERS</owner>
+  <summary>
+    How long it took to capture the page's screenshot and content for a call of
+    the get_pointer tool. Recorded when the capture succeeds.
+  </summary>
+</histogram>
+
+<histogram name="Actor.Tools.GetPointer.ImageBytes" units="bytes"
+    expires_after="2027-02-13">
+  <owner>jamescook@chromium.org</owner>
+  <owner>src/chrome/browser/ttc/OWNERS</owner>
+  <summary>
+    The size of the encoded image, of the page around where the user pointed,
+    that a call of the get_pointer tool answered with. Recorded for each call
+    that is answered with an image.
+  </summary>
+</histogram>
+
 <histogram name="Actor.Tools.PageStabilization.{ToolRequest}" units="ms"
     expires_after="2027-04-11">
   <owner>dtapuska@google.com</owner>
@@ -1385,7 +1566,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Tools.ScriptTool.ActionResultCode"
-    enum="ActionResultCode" expires_after="2027-03-05">
+    enum="ActionResultCode" expires_after="2027-05-30">
   <owner>mfoltz@google.com</owner>
   <owner>agentic-web-platform-team@google.com</owner>
   <summary>
@@ -1395,7 +1576,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Tools.ScriptTool.InputSizeBytes" units="bytes"
-    expires_after="2027-03-05">
+    expires_after="2027-05-30">
   <owner>mfoltz@google.com</owner>
   <owner>agentic-web-platform-team@google.com</owner>
   <summary>
@@ -1405,7 +1586,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Tools.ScriptTool.InvocationResult" enum="BooleanSuccess"
-    expires_after="2027-03-05">
+    expires_after="2027-05-30">
   <owner>mfoltz@google.com</owner>
   <owner>agentic-web-platform-team@google.com</owner>
   <summary>
@@ -1415,7 +1596,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Tools.ScriptTool.OutputSizeBytes" units="bytes"
-    expires_after="2027-03-05">
+    expires_after="2027-05-30">
   <owner>mfoltz@google.com</owner>
   <owner>agentic-web-platform-team@google.com</owner>
   <summary>
@@ -1437,7 +1618,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Tools.TimeOfUseValidation" enum="TimeOfUseResult"
-    expires_after="2027-03-28">
+    expires_after="2027-05-30">
   <owner>mfoltz@google.com</owner>
   <owner>rodneyding@google.com</owner>
   <summary>

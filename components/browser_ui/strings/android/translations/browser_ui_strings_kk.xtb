@@ -31,6 +31,7 @@
 <translation id="1321110954513621549">Рұқсат берілген • Болжалды</translation>
 <translation id="1323433172918577554">Толық ақпарат</translation>
 <translation id="1333965224356556482">Сайттардың геодерегіңізді көруіне рұқсат бермеу</translation>
+<translation id="1352358548984352201">Іздеуді жақсарту үшін контекст ретінде қойындылар, суреттер және т.б. қосыңыз.</translation>
 <translation id="1369915414381695676"><ph name="SITE_NAME" /> сайты қосылды</translation>
 <translation id="1371239764779356792">Сайттың деректерді құрылғыңызда сақтауына рұқсат ету</translation>
 <translation id="1383876407941801731">Іздеу</translation>
@@ -87,6 +88,7 @@
 <translation id="1848033246551405023">Sans Serif қарпі</translation>
 <translation id="1861244985839668297">Қосылса, сайттар HID құрылғыларын пайдалануға рұқсат сұрай алады. Өшірілсе, пайдалана алмайды.</translation>
 <translation id="1861262398884155592">Бұл қалта бос</translation>
+<translation id="1871213582159462941">Бет немесе фотосурет туралы сұраңыз</translation>
 <translation id="1881806992065048905">Жаңа қойынды беті көрінісінің төменгі парақшасы</translation>
 <translation id="1887786770086287077">Бұл құрылғыда орынды анықтау қызметі өшірулі. Оны <ph name="BEGIN_LINK" />Android параметрлері<ph name="END_LINK" /> арқылы қосыңыз.</translation>
 <translation id="1906181697255754968">Жұмысыңызды автоматты түрде сақтау сияқты функциялар үшін сайттар құрылғыңыздағы файлдар мен қалталарға кіреді.</translation>
@@ -238,7 +240,6 @@
 <translation id="3360338140203645771">Сақталған масштабтау деңгейлерін жою қажет пе?</translation>
 <translation id="3362437373201486687">Bluetooth құрылғылары сканерленуде</translation>
 <translation id="3368138297038111198">Терезені бөлісіп жатыр</translation>
-<translation id="3376322973772560482">{LOADED_COUNT,plural, =1{Жадтың аз болғанына байланысты 1/{TOTAL_COUNT} элемент көрсетіліп тұр.}other{Жадтың аз болғанына байланысты #/{TOTAL_COUNT} элемент көрсетіліп тұр.}}</translation>
 <translation id="3386292677130313581">Сайттар орналасқан орныңызды анықтау үшін рұқсат сұрайды (ұсынылады)</translation>
 <translation id="3403537308306431953"><ph name="ZOOM_LEVEL" />%%</translation>
 <translation id="344449859752187052">Үшінші тарап cookie файлдары блокталған</translation>

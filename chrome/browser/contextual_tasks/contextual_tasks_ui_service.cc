@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "base/command_line.h"
+#include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/feature_list.h"
 #include "base/logging.h"
@@ -21,9 +22,11 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/supports_user_data.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/companion/text_finder/text_finder_manager.h"
 #include "chrome/browser/companion/text_finder/text_highlighter_manager.h"
@@ -68,7 +71,6 @@
 #include "components/contextual_tasks/public/contextual_tasks_service.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/contextual_tasks/public/utils.h"
-#include "components/lens/lens_features.h"
 #include "components/lens/lens_url_utils.h"
 #include "components/omnibox/browser/aim_eligibility_service.h"
 #include "components/omnibox/common/logger.h"
@@ -123,6 +125,52 @@ using sessions::SessionTabHelper;
 namespace contextual_tasks {
 
 namespace {
+
+const void* const kForcedEmbeddedPageParamsUserDataKey =
+    &kForcedEmbeddedPageParamsUserDataKey;
+
+class ForcedEmbeddedPageParamsUserData : public base::SupportsUserData::Data {
+ public:
+  explicit ForcedEmbeddedPageParamsUserData(
+      base::flat_map<std::string, std::string> params)
+      : params_(std::move(params)) {}
+  ~ForcedEmbeddedPageParamsUserData() override = default;
+
+  const base::flat_map<std::string, std::string>& params() const {
+    return params_;
+  }
+
+ private:
+  base::flat_map<std::string, std::string> params_;
+};
+
+bool CanUseForcedEmbeddedPageParamsOverride(const Profile* profile) {
+  return profile && !profile->IsOffTheRecord() && !profile->IsGuestSession();
+}
+
+// Checks whether `url` already contains `key` with `value`, matching either the
+// GURL-canonicalized raw query value (needed for code points that
+// `base::UnescapeURLComponent()` leaves encoded, such as `\u00A0`) or the
+// unescaped value (so equivalent encodings like `%20` vs `+` match).
+bool HasForcedQueryParam(const GURL& url,
+                         std::string_view key,
+                         std::string_view value) {
+  const GURL expected_url = net::AppendOrReplaceQueryParameter(
+      GURL("https://example.invalid/"), key, value);
+  net::QueryIterator expected_it(expected_url);
+  if (expected_it.IsAtEnd()) {
+    return false;
+  }
+  const std::string_view expected_key = expected_it.GetKey();
+  const std::string_view expected_raw_value = expected_it.GetValue();
+  for (net::QueryIterator it(url); !it.IsAtEnd(); it.Advance()) {
+    if (it.GetKey() == expected_key) {
+      return it.GetValue() == expected_raw_value ||
+             it.GetUnescapedValue() == value;
+    }
+  }
+  return false;
+}
 
 // An allowlist of origins to allow account linking features to work with
 // Contextual Tasks. This list should only contain trusted domains, defined as:
@@ -220,6 +268,12 @@ bool IsSignInDomain(const GURL& url) {
     }
   }
   return false;
+}
+
+bool IsProtectedAuthUrl(const GURL& url) {
+  return IsSignInDomain(url) ||
+         GaiaUrls::GetInstance()->gaia_origin().IsSameOriginWith(url) ||
+         net::IsSubdomainOf(url.host(), "accounts.google.com");
 }
 
 // LINT.IfChange(EntrypointSource)
@@ -698,14 +752,16 @@ bool ContextualTasksUiService::ShouldShowOauthErrorDialog(
     return true;
   }
   // Bypass the OAuth error dialog for users who are consistently signed out on
-  // a surface that admits them: the unified Lens side panel when it is
-  // configured to allow signed-out users, or side panel cobrowse on Desktop
-  // Android. Browsing signed out is expected there, so an error dialog would
-  // be noise.
+  // a surface that admits them: the side panel on Desktop, or side panel
+  // cobrowse on Desktop Android when enabled. Browsing signed out is expected
+  // there, so an error dialog would be noise.
   const bool is_tab = tabs::TabInterface::MaybeGetFromContents(web_contents);
+#if BUILDFLAG(IS_ANDROID)
   const bool allows_signed_out_browsing =
-      lens::features::IsLensSidePanelUnificationAllowSignedOut() ||
       IsAllowSignedOutUserInDesktopAndroidEnabled();
+#else
+  const bool allows_signed_out_browsing = true;
+#endif
   if (!is_signed_in && !is_tab && allows_signed_out_browsing) {
     return false;
   }
@@ -1427,10 +1483,9 @@ bool ContextualTasksUiService::ShouldRedirectIneligibleRequest(
     return false;
   }
 
-  // Bypasses the redirect check if the session was started from Lens and the
-  // Lens side panel unification feature is enabled (either as an active
-  // session or a pending session for the given task ID), or if the active tab
-  // is present in context on the WebContents.
+  // Bypasses the redirect check if the session is allowed in the side panel
+  // while ineligible (either in a side panel WebContents or for a side panel
+  // task ID), or if the active tab is present in context on the WebContents.
   if (IsSessionAllowedWhileIneligible(source_contents, task_id) ||
       IsActiveTabInContext(source_contents)) {
     return false;
@@ -1456,10 +1511,13 @@ bool ContextualTasksUiService::ShouldRedirectIneligibleRequest(
 bool ContextualTasksUiService::IsSessionAllowedWhileIneligible(
     content::WebContents* web_contents,
     const base::Uuid& task_id) const {
-  if (!lens::features::IsLensSidePanelUnificationEnabled()) {
-    return false;
-  }
-
+#if BUILDFLAG(IS_ANDROID)
+  // Desktop Android does not have Lens side panel unification; signed-out
+  // access there is gated solely by
+  // `IsAllowSignedOutUserInDesktopAndroidEnabled()` and still requires
+  // `IsEligibleWithoutIdentity()`.
+  return false;
+#else
   // Allow if the side panel is available and the request is destined for the
   // side panel.
   if (eligibility_manager_ && eligibility_manager_->IsSidePanelAvailable()) {
@@ -1475,6 +1533,7 @@ bool ContextualTasksUiService::IsSessionAllowedWhileIneligible(
   }
 
   return false;
+#endif
 }
 
 void ContextualTasksUiService::AddPendingSessionHandleForTesting(  // IN-TEST
@@ -1604,13 +1663,34 @@ bool ContextualTasksUiService::ShouldAddRequiredSidePanelUrlChanges(
     return false;
   }
 
+  const bool is_protected_auth_url = IsProtectedAuthUrl(url);
+
   // Check if host override is set and needs to be applied.
   std::optional<HostOverride> forced_host = GetForcedEmbeddedPageHost();
-  if (forced_host && !forced_host->Matches(url) && !IsSignInDomain(url)) {
+  if (forced_host && !forced_host->Matches(url) && !is_protected_auth_url) {
     OMNIBOX_LOG("nav_trace")
         << "ShouldAddRequiredSidePanelUrlChanges: host mismatch: "
         << std::string(url.host()) << " vs forced " << forced_host->ToString();
     return true;
+  }
+
+  // Check if any forced URL parameter override is missing or has a different
+  // value.
+  Profile* source_profile =
+      source_contents
+          ? Profile::FromBrowserContext(source_contents->GetBrowserContext())
+          : profile_.get();
+  const base::flat_map<std::string, std::string> forced_params =
+      GetForcedEmbeddedPageParamsForProfile(source_profile);
+  if (!is_protected_auth_url) {
+    for (const auto& [key, value] : forced_params) {
+      if (!HasForcedQueryParam(url, key, value)) {
+        OMNIBOX_LOG("nav_trace")
+            << "ShouldAddRequiredSidePanelUrlChanges: forced param mismatch "
+            << key;
+        return true;
+      }
+    }
   }
 
   // Retrieve expected common search parameters (gsc=2, hl, cs, gl=us, etc.).
@@ -1624,6 +1704,9 @@ bool ContextualTasksUiService::ShouldAddRequiredSidePanelUrlChanges(
   // Check if any expected parameter is missing, or if `cs` (dark mode) or
   // `gsc` (side panel) is out of sync.
   for (const auto& [key, value] : expected_params) {
+    if (forced_params.contains(key)) {
+      continue;
+    }
     std::string current_val;
     bool has_key = net::GetValueForKeyInQuery(url, key, &current_val);
     if (!has_key) {
@@ -1653,6 +1736,9 @@ bool ContextualTasksUiService::AddRequiredSidePanelUrlChanges(
 
   GURL new_url =
       AddRequiredSidePanelUrlChanges(url_params.url, source_contents);
+  if (new_url == url_params.url) {
+    return false;
+  }
 
   OMNIBOX_LOG("nav_trace")
       << "AddRequiredSidePanelUrlChanges: loading parameterized URL: "
@@ -1682,10 +1768,8 @@ bool ContextualTasksUiService::AddRequiredSidePanelUrlChanges(
 GURL ContextualTasksUiService::AddRequiredSidePanelUrlChanges(
     const GURL& url,
     content::WebContents* source_contents) {
-  if (!source_contents || !url.SchemeIsHTTPOrHTTPS() || IsSignInDomain(url) ||
-      GaiaUrls::GetInstance()->gaia_origin().IsSameOriginWith(url) ||
-      net::IsSubdomainOf(url.host(), "accounts.google.com") ||
-      base::StartsWith(url.path(), "/sorry/")) {
+  if (!source_contents || !url.SchemeIsHTTPOrHTTPS() ||
+      IsProtectedAuthUrl(url) || base::StartsWith(url.path(), "/sorry/")) {
     return url;
   }
 
@@ -1712,12 +1796,54 @@ GURL ContextualTasksUiService::AddRequiredSidePanelUrlChanges(
     }
   }
 
+  Profile* profile =
+      Profile::FromBrowserContext(source_contents->GetBrowserContext());
+  for (const auto& [key, value] :
+       GetForcedEmbeddedPageParamsForProfile(profile)) {
+    new_url = net::AppendOrReplaceQueryParameter(new_url, key, value);
+  }
+
   std::optional<HostOverride> forced_host = GetForcedEmbeddedPageHost();
-  if (forced_host && !IsSignInDomain(new_url)) {
+  if (forced_host && !IsProtectedAuthUrl(new_url)) {
     new_url = forced_host->ApplyToUrl(new_url);
   }
 
   return new_url;
+}
+
+// static
+base::flat_map<std::string, std::string>
+ContextualTasksUiService::GetForcedEmbeddedPageParamsForProfile(
+    const Profile* profile) {
+  if (CanUseForcedEmbeddedPageParamsOverride(profile)) {
+    if (auto* user_data = static_cast<ForcedEmbeddedPageParamsUserData*>(
+            profile->GetUserData(kForcedEmbeddedPageParamsUserDataKey))) {
+      return user_data->params();
+    }
+  }
+  return GetForcedEmbeddedPageParams();
+}
+
+// static
+void ContextualTasksUiService::SetForcedEmbeddedPageParamsOverrideForProfile(
+    Profile* profile,
+    std::optional<base::flat_map<std::string, std::string>> params) {
+  if (!CanUseForcedEmbeddedPageParamsOverride(profile)) {
+    return;
+  }
+  if (!params.has_value()) {
+    profile->RemoveUserData(kForcedEmbeddedPageParamsUserDataKey);
+    return;
+  }
+  base::flat_map<std::string, std::string> sanitized;
+  for (auto& [key, value] : *params) {
+    if (IsValidForcedEmbeddedPageParam(key, value)) {
+      sanitized.insert_or_assign(std::move(key), std::move(value));
+    }
+  }
+  profile->SetUserData(
+      kForcedEmbeddedPageParamsUserDataKey,
+      std::make_unique<ForcedEmbeddedPageParamsUserData>(std::move(sanitized)));
 }
 
 bool ContextualTasksUiService::IsWebContentsInSidePanel(
@@ -2435,11 +2561,17 @@ bool ContextualTasksUiService::HandleNavigationImpl(
        ui::PageTransitionCoreTypeIs(page_transition,
                                     ui::PAGE_TRANSITION_RELOAD));
 
-  bool is_nav_within_existing_session =
-      lens::features::IsLensSidePanelUnificationEnabled() &&
+#if BUILDFLAG(IS_ANDROID)
+  // Desktop Android does not have Lens side panel unification; signed-out
+  // navigation interception is gated solely via
+  // `allow_signed_out_for_desktop_android`.
+  const bool is_nav_within_existing_session = false;
+#else
+  const bool is_nav_within_existing_session =
       (is_from_embedded_page || is_forward_link_navigation) &&
       source_contents &&
       IsContextualTasksUrl(source_contents->GetLastCommittedURL());
+#endif
 
   // Make sure the user is eligible to use the feature before attempting to
   // intercept.

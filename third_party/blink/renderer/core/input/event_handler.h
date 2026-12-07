@@ -31,6 +31,7 @@
 #include "base/debug/crash_logging.h"
 #include "base/gtest_prod_util.h"
 #include "base/time/time.h"
+#include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/platform/web_input_event_result.h"
@@ -55,6 +56,7 @@ class Cursor;
 namespace blink {
 
 class DataTransfer;
+class DragData;
 class PaintLayer;
 class Element;
 class Event;
@@ -124,9 +126,29 @@ class CORE_EXPORT EventHandler final : public GarbageCollected<EventHandler> {
   void ResetLastMousePositionForWebTest();
   void ClearMouseEventManager() const { mouse_event_manager_->Clear(); }
 
-  WebInputEventResult UpdateDragAndDrop(const WebMouseEvent&, DataTransfer*);
-  void CancelDragAndDrop(const WebMouseEvent&, DataTransfer*);
-  WebInputEventResult PerformDragAndDrop(const WebMouseEvent&, DataTransfer*);
+  // Dispatches drag target events (dragenter/dragover/dragleave) for a drag
+  // update. `legacy_data_transfer` is non-null only when
+  // `kPerEventDragDataTransfer` is disabled (legacy shared-DataTransfer mode);
+  // when enabled it is null and MouseEventManager creates a fresh DataTransfer
+  // per dispatched event.
+  DragTargetResponse UpdateDragAndDrop(const WebMouseEvent&,
+                                       const DragData&,
+                                       DataTransfer* legacy_data_transfer);
+  // Dispatches dragleave and clears drag target state. `legacy_data_transfer`
+  // is non-null only when `kPerEventDragDataTransfer` is disabled.
+  void CancelDragAndDrop(const WebMouseEvent&,
+                         const DragData&,
+                         DataTransfer* legacy_data_transfer);
+  // Dispatches drop and clears drag target state. `browser_drag_operation`
+  // initializes `dropEffect` on the freshly created drop DataTransfer when
+  // `kPerEventDragDataTransfer` is enabled (previously initialized on the
+  // shared DataTransfer in DragController::PerformDrop). `legacy_data_transfer`
+  // is non-null only when `kPerEventDragDataTransfer` is disabled.
+  WebInputEventResult PerformDragAndDrop(
+      const WebMouseEvent&,
+      const DragData&,
+      ui::mojom::blink::DragOperation browser_drag_operation,
+      DataTransfer* legacy_data_transfer);
   void UpdateDragStateAfterEditDragIfNeeded(Element* root_editable_element);
 
   void ScheduleHoverStateUpdate();
@@ -484,8 +506,8 @@ class CORE_EXPORT EventHandler final : public GarbageCollected<EventHandler> {
   TouchAdjustmentResult touch_adjustment_result_;
 
   struct {
-    DOMNodeId mouse_down_target = kInvalidDOMNodeId;
-    DOMNodeId tap_target = kInvalidDOMNodeId;
+    DOMNodeIdType mouse_down_target;
+    DOMNodeIdType tap_target;
     base::TimeTicks mouse_down_time;
     base::TimeTicks tap_time;
   } discarded_events_;

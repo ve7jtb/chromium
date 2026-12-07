@@ -66,6 +66,7 @@
 #include "chrome/browser/signin/signin_util.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/extensions/application_launch.h"
@@ -198,7 +199,9 @@ bool CanOpenProfileOnStartup(StartupProfileInfo profile_info) {
   Profile* profile = profile_info.profile;
 
   // System profiles are not available.
-  CHECK(!profile->IsSystemProfile(), base::NotFatalUntil::M162);
+  // TODO(crbug.com/588594401): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK(!profile->IsSystemProfile());
 
   // Profiles that require signin are not available.
   ProfileAttributesEntry* entry =
@@ -803,6 +806,10 @@ void StartupBrowserCreator::LaunchBrowser(
   SCOPED_UMA_HISTOGRAM_TIMER("Startup.StartupBrowserCreator.LaunchBrowser");
 
   CHECK(profile, base::NotFatalUntil::M162);
+  if (GetBrowserWindowCreationStatusForProfile(*profile) ==
+      BrowserWindowInterface::CreationStatus::kErrorShuttingDown) {
+    return;
+  }
 #if BUILDFLAG(IS_WIN)
   CHECK(!command_line.HasSwitch(credential_provider::kGcpwSigninSwitch),
         base::NotFatalUntil::M162);

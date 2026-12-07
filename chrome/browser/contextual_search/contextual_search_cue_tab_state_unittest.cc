@@ -30,7 +30,6 @@
 #include "content/public/test/web_contents_tester.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "ui/base/models/image_model.h"
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
 namespace contextual_search {
@@ -77,35 +76,18 @@ class FakeCueTarget : public ContextualSearchCueTarget {
     }
     return false;
   }
-
-  base::WeakPtr<ContextualSearchCueTarget> GetWeakPtr() {
-    return weak_ptr_factory_.GetWeakPtr();
-  }
-
- private:
-  base::WeakPtrFactory<FakeCueTarget> weak_ptr_factory_{this};
 };
 
 class ContextualSearchCueTabStateTest
     : public ChromeRenderViewHostTestHarness {
  public:
-  explicit ContextualSearchCueTabStateTest(bool enable_v2_multi_source = true)
+  ContextualSearchCueTabStateTest()
       : ChromeRenderViewHostTestHarness(
             base::test::TaskEnvironment::TimeSource::MOCK_TIME) {
-    std::vector<base::test::FeatureRefAndParams> enabled_features = {
-        {contextual_cueing::kContextualCueingV2, {}},
-    };
-    std::vector<base::test::FeatureRef> disabled_features;
-    if (enable_v2_multi_source) {
-      enabled_features.push_back(
-          {contextual_cueing::kContextualCueingV2MultiSource,
-           {{"ContextualCueingV2MultiSourceAnnotationTimeout", "3s"}}});
-    } else {
-      disabled_features.push_back(
-          contextual_cueing::kContextualCueingV2MultiSource);
-    }
-    feature_list_.InitWithFeaturesAndParameters(enabled_features,
-                                                disabled_features);
+    feature_list_.InitWithFeaturesAndParameters(
+        {{contextual_cueing::kContextualCueingV2,
+          {{"ContextualCueingV2MultiSourceAnnotationTimeout", "3s"}}}},
+        {});
   }
 
   TestingProfile::TestingFactories GetTestingFactories() const override {
@@ -349,25 +331,6 @@ TEST_F(ContextualSearchCueTabStateTest,
   GetTestSyncService()->Shutdown();
   EXPECT_FALSE(classifier_bridge_->demand_active());
   EXPECT_FALSE(GetTestSyncService()->HasObserver(cue_tab_state_.get()));
-
-  SetHistorySyncEnabled(true);
-  EXPECT_FALSE(classifier_bridge_->demand_active());
-}
-
-class ContextualSearchCueTabStateV1Test
-    : public ContextualSearchCueTabStateTest {
- public:
-  ContextualSearchCueTabStateV1Test()
-      : ContextualSearchCueTabStateTest(/*enable_v2_multi_source=*/false) {}
-};
-
-TEST_F(ContextualSearchCueTabStateV1Test,
-       CategoryClassifierObservation_DisabledWhenV2MultiSourceOff) {
-  EXPECT_FALSE(classifier_bridge_->demand_active());
-  EXPECT_FALSE(GetTestSyncService()->HasObserver(cue_tab_state_.get()));
-
-  SetHistorySyncEnabled(false);
-  EXPECT_FALSE(classifier_bridge_->demand_active());
 
   SetHistorySyncEnabled(true);
   EXPECT_FALSE(classifier_bridge_->demand_active());

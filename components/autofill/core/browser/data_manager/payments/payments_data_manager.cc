@@ -605,16 +605,6 @@ const Iban* PaymentsDataManager::GetIbanByGUID(const std::string& guid) const {
   return iter != local_ibans_.end() ? iter->get() : nullptr;
 }
 
-const AutofillOfferData* PaymentsDataManager::GetMerchantPromoCodeByOfferId(
-    std::string_view offer_id) const {
-  auto iter = std::ranges::find_if(
-      autofill_offer_data_,
-      [&offer_id](const std::unique_ptr<AutofillOfferData>& offer_data) {
-        return offer_data->GetOfferId() == offer_id;
-      });
-  return iter != autofill_offer_data_.end() ? iter->get() : nullptr;
-}
-
 const Iban* PaymentsDataManager::GetIbanByInstrumentId(
     int64_t instrument_id) const {
   for (const Iban* iban : GetServerIbans()) {
@@ -968,6 +958,19 @@ PaymentsDataManager::GetActiveAutofillPromoCodeOffers() const {
     return !offer->IsActive() || offer->GetPromoCode().empty();
   });
   return active_promo_code_offers;
+}
+
+std::vector<const AutofillOfferData*>
+PaymentsDataManager::GetAutofillOffersForSettings() const {
+  if (!base::FeatureList::IsEnabled(
+          features::kAutofillEnableWalletDirectOffers)) {
+    return {};
+  }
+  // All offers stored on the client are returned, including expired ones and
+  // ones that can't be used for filling, e.g. because of the locale or country,
+  // so that users can see all of them.
+  return base::ToVector<const AutofillOfferData*>(
+      autofill_offer_data_, &std::unique_ptr<AutofillOfferData>::get);
 }
 
 std::vector<const AutofillOfferData*>

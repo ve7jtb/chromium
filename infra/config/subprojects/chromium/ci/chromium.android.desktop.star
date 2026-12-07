@@ -219,7 +219,7 @@ ci.builder(
             "android_desktop",
             "android_builder",
             "android_with_static_analysis",
-            "release_builder",
+            "release_builder_with_dchecks",
             "remoteexec",
             "minimal_symbols",
             "x64",
@@ -398,6 +398,7 @@ ci.thin_tester(
                 args = [
                     "--test-launcher-filter-file=../../testing/buildbot/filters/android.desktop.emulator_17.android_browsertests.filter",
                 ],
+                enable_rts_filtering = True,
                 swarming = targets.swarming(
                     shards = 30,
                 ),
@@ -411,6 +412,7 @@ ci.thin_tester(
                     # shares TabSwitcherBackPressHandlerManager with Hub.
                     "--gtest_filter=-org.chromium.chrome.browser.app.tab_activity_glue.TabletPhoneLayoutChangeTest.testTabSwitcherStateRetention_FlakeCheck",
                 ],
+                enable_rts_filtering = True,
                 swarming = targets.swarming(
                     shards = 40,
                 ),
@@ -425,6 +427,7 @@ ci.thin_tester(
                 ),
             ),
             "chrome_public_unit_test_apk": targets.mixin(
+                enable_rts_filtering = True,
                 swarming = targets.swarming(
                     shards = 5,
                 ),

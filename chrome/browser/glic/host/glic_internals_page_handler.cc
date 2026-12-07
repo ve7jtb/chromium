@@ -13,6 +13,7 @@
 
 #include "base/base64.h"
 #include "base/command_line.h"
+#include "base/containers/enum_set.h"
 #include "base/containers/flat_set.h"
 #include "base/functional/callback_helpers.h"
 #include "base/i18n/tag_converters.h"
@@ -24,7 +25,6 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/glic/actor/glic_actor_policy_checker.h"
 #include "chrome/browser/glic/common/local_hotkey_manager.h"
@@ -58,6 +58,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/common/chrome_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/glic/glic_pref_names.h"
 #include "components/google/core/common/google_util.h"
@@ -90,6 +91,19 @@ mojom::GlicExperimentalTriggeringState ConvertGlicExperimentalTriggeringState(
     case syncer::DeviceInfo::GlicExperimentalTriggeringState::kReady:
       return mojom::GlicExperimentalTriggeringState::kReady;
   }
+}
+
+// Returns the features that `spec` supports. For consumer Gemini, this checks
+// each feature's flag, which activates its field trial.
+std::vector<mojom::GlicFeature> GetSupportedFeatures(
+    const GlicProviderSpec& spec) {
+  std::vector<mojom::GlicFeature> features;
+  for (GlicFeature feature : base::EnumSet<GlicFeature>::All()) {
+    if (spec.SupportsFeature(feature)) {
+      features.push_back(feature);
+    }
+  }
+  return features;
 }
 
 mojom::ProfileEnablementPtr BuildProfileEnablement(
@@ -651,9 +665,8 @@ void GlicInternalsPageHandler::GetInternalsDataPayload(
   payload->show_error_allowed =
       profile->GetPrefs()->GetBoolean(prefs::kGlicShowErrorAllowed);
 
-  payload->experimental_triggering_enabled =
-      GetGlicProviderSpec(profile).SupportsFeature(
-          GlicFeature::kExperimentalTriggering);
+  payload->supported_features =
+      GetSupportedFeatures(GetGlicProviderSpec(profile));
 
   if (g_browser_process->local_state()) {
     payload->hotkey_global_scope_migrated_v2 =

@@ -13,12 +13,37 @@ option optimize_for = LITE_RUNTIME;
 message AutoTodosRequest {
   // Existing todos stored for the user to deduplicate against.
   repeated AutoTodoItem existing_todos = 1;
+
+  // Controls how the server retrieves or generates todos for this request.
+  enum FetchMode {
+    // Defaults to FETCH_MODE_CACHE_OR_GENERATE.
+    FETCH_MODE_UNSPECIFIED = 0;
+
+    // Reads cached todos first and generates fresh todos if the cache is empty.
+    FETCH_MODE_CACHE_OR_GENERATE = 1;
+
+    // Reads cached todos only; returns an empty response if no cached todos are
+    // available without triggering generation.
+    FETCH_MODE_CACHE_ONLY = 2;
+
+    // Bypasses cached todos and generates fresh todos on demand.
+    FETCH_MODE_FORCE_REGENERATE = 3;
+  }
+
+  // How the server should retrieve or generate todos for this request. Defaults
+  // to FETCH_MODE_CACHE_OR_GENERATE when unset.
+  FetchMode fetch_mode = 2;
 }
 
 message AutoTodosResponse {
   // The list of Todos to be given to the user, consisting only of new or
   // updated existing todos.
   repeated AutoTodoItem todos = 1;
+
+  // The time when the returned Todos were last freshly generated. Unset when no
+  // generation timestamp is available (e.g., on a cache miss or error
+  // fallback).
+  Timestamp last_generation_time = 2;
 }
 
 message AutoTodoItem {
@@ -32,8 +57,10 @@ message AutoTodoItem {
   // The references/sources where the Todo was extracted from.
   repeated SourceReference source_references = 3;
 
+  // Deprecated: Use `actions` instead. Retained for backward compatibility
+  // while Chrome clients migrate to structured actions.
   // The URL where the user can complete the Todo.
-  string actionable_url = 4;
+  string actionable_url = 4 [deprecated = true];
 
   // Importance score of the Todo from 0.0 to 1.0.
   float importance_score = 5;
@@ -50,4 +77,80 @@ message AutoTodoItem {
 
   // Unique identifier for the todo.
   string id = 7;
+
+  // Next-step browser action opened directly by the user.
+  message HumanAction {
+    // Resolved safe http(s) URL where the user can complete the Todo.
+    string target_url = 1;
+  }
+
+  // Next-step browser action that opens multiple cited source references
+  // together.
+  message ViewReferencesAction {
+    // The cited source references to open together.
+    repeated SourceReference references = 1;
+  }
+
+  // Next-step agentic browser task action.
+  message BrowserTaskAction {
+    // Resolved safe http(s) URL where the browser task should start.
+    string target_url = 1;
+
+    // Self-contained natural-language instruction prompt for executing the
+    // task.
+    string action_prompt = 2;
+  }
+
+  // Actionable next step associated with an AutoTodoItem.
+  message Action {
+    // Concise user-facing button label.
+    string label = 1;
+
+    oneof action {
+      // Single-destination action opening a URL for the user.
+      HumanAction human_action = 2;
+
+      // Multi-destination action opening cited references together (e.g., in
+      // a tab group).
+      ViewReferencesAction view_references_action = 3;
+
+      // Agentic browser action starting from a URL with an instruction prompt.
+      BrowserTaskAction browser_task_action = 4;
+    }
+  }
+
+  // Structured next-step actions for completing or continuing this Todo.
+  repeated Action actions = 8;
+
+  // Deadline after which this Todo is past due or no longer relevant.
+  message Deadline {
+    oneof deadline {
+      // Timezone-independent calendar date, evaluated against the user's local
+      // calendar date at render time so date-only deadlines do not shift
+      // weekdays across time zones.
+      Date date = 1;
+
+      // Absolute UTC instant after which the Todo is past due or no longer
+      // relevant.
+      Timestamp time = 2;
+    }
+  }
+
+  // Optional deadline after which this Todo is past due or no longer relevant.
+  // Unset when no confident deadline was extracted from the user's activity.
+  Deadline deadline = 9;
 }
+
+message TaskStatusMutation {
+  // ID of the todo to update (matches AutoTodoItem.id).
+  string task_id = 1;
+
+  // The updated status of the todo.
+  AutoTodoItem.Status status = 2;
+}
+
+message MutateAutoTodosRequest {
+  repeated TaskStatusMutation status_mutations = 1;
+}
+
+message MutateAutoTodosResponse {}

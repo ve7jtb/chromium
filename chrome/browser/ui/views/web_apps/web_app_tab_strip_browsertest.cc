@@ -2,16 +2,22 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <optional>
+
+#include "base/location.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
 #include "base/memory/stack_allocated.h"
+#include "base/memory/weak_ptr.h"
+#include "base/run_loop.h"
 #include "base/strings/string_util.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
-#include "chrome/browser/apps/link_capturing/link_capturing_feature_test_support.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
@@ -66,12 +72,20 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/embedder_support/switches.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_view.h"
 #include "components/page_load_metrics/browser/page_load_metrics_test_waiter.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/url_formatter/url_formatter.h"
 #include "components/webapps/browser/install_result_code.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/content_features.h"
+#include "content/public/common/result_codes.h"
 #include "content/public/test/background_color_change_waiter.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -120,6 +134,11 @@ class TabAddedAndRemovedWaiter : public TabStripModelObserver {
     run_loop_.Run();
   }
 
+  // Returns true if the removal of the added tab changed the active tab.
+  bool active_tab_changed_on_remove() const {
+    return active_tab_changed_on_remove_;
+  }
+
   // TabStripModelObserver:
   void OnTabStripModelChanged(
       TabStripModel* tab_strip_model,
@@ -137,6 +156,7 @@ class TabAddedAndRemovedWaiter : public TabStripModelObserver {
       for (const auto& contents : change.GetRemove()->contents) {
         if (added_contents_ && contents.contents == added_contents_) {
           removed_ = true;
+          active_tab_changed_on_remove_ = selection.active_tab_changed();
           added_contents_ = nullptr;
           if (added_ && removed_) {
             run_loop_.Quit();
@@ -152,7 +172,63 @@ class TabAddedAndRemovedWaiter : public TabStripModelObserver {
   raw_ptr<content::WebContents> added_contents_ = nullptr;
   bool added_ = false;
   bool removed_ = false;
+  bool active_tab_changed_on_remove_ = false;
   base::RunLoop run_loop_;
+};
+
+// Waits for `expected_contents` to become the active tab in `tab_strip`.
+class ActiveTabWaiter : public TabStripModelObserver {
+ public:
+  ActiveTabWaiter(TabStripModel& tab_strip,
+                  content::WebContents& expected_contents)
+      : tab_strip_(tab_strip), expected_contents_(expected_contents) {
+    tab_strip_->AddObserver(this);
+  }
+  ~ActiveTabWaiter() override = default;
+
+  void Wait() {
+    if (activated_ ||
+        tab_strip_->GetActiveWebContents() == &expected_contents_.get()) {
+      return;
+    }
+    run_loop_.Run();
+  }
+
+  // TabStripModelObserver:
+  void OnTabStripModelChanged(
+      TabStripModel* tab_strip_model,
+      const TabStripModelChange& change,
+      const TabStripSelectionChange& selection) override {
+    tabs::TabInterface* const new_tab = selection.new_state.active_tab();
+    if (selection.active_tab_changed() && new_tab &&
+        new_tab->GetContents() == &expected_contents_.get()) {
+      activated_ = true;
+      run_loop_.Quit();
+    }
+  }
+
+ private:
+  const raw_ref<TabStripModel> tab_strip_;
+  const raw_ref<content::WebContents> expected_contents_;
+  bool activated_ = false;
+  base::RunLoop run_loop_;
+};
+
+// Counts the navigations that start in a `WebContents`.
+class NavigationStartCounter : public content::WebContentsObserver {
+ public:
+  explicit NavigationStartCounter(content::WebContents* web_contents)
+      : content::WebContentsObserver(web_contents) {}
+
+  // content::WebContentsObserver:
+  void DidStartNavigation(content::NavigationHandle* handle) override {
+    ++count_;
+  }
+
+  int count() const { return count_; }
+
+ private:
+  int count_ = 0;
 };
 
 }  // namespace
@@ -160,18 +236,12 @@ namespace web_app {
 
 class WebAppTabStripBrowserTestBase : public WebAppBrowserTestBase {
  public:
-  explicit WebAppTabStripBrowserTestBase(
-      apps::test::LinkCapturingFeatureVersion link_capturing_version) {
-    std::vector<base::test::FeatureRefAndParams> enabled_features =
-        apps::test::GetFeaturesToEnableLinkCapturingUX(link_capturing_version);
-    enabled_features.emplace_back(blink::features::kDesktopPWAsTabStrip,
-                                  base::FieldTrialParams());
-    enabled_features.emplace_back(features::kDesktopPWAsTabStripSettings,
-                                  base::FieldTrialParams());
-    enabled_features.emplace_back(
-        blink::features::kDesktopPWAsTabStripCustomizations,
-        base::FieldTrialParams());
-    features_.InitWithFeaturesAndParameters(enabled_features, {});
+  WebAppTabStripBrowserTestBase() {
+    features_.InitWithFeatures(
+        {blink::features::kDesktopPWAsTabStrip,
+         features::kDesktopPWAsTabStripSettings,
+         blink::features::kDesktopPWAsTabStripCustomizations},
+        {});
   }
   ~WebAppTabStripBrowserTestBase() override = default;
 
@@ -235,13 +305,59 @@ class WebAppTabStripBrowserTestBase : public WebAppBrowserTestBase {
 
   void OpenUrlAndWait(BrowserWindowInterface* app_browser, GURL url) {
     TabStripModel* tab_strip = app_browser->GetTabStripModel();
+    content::WebContents* active_contents = tab_strip->GetActiveWebContents();
 
-    content::WaitForLoadStop(tab_strip->GetActiveWebContents());
+    content::WaitForLoadStop(active_contents);
+
+    // `TabbedWebAppNavigationThrottle` posts `OpenInNewTab()` when navigating
+    // away from the pinned home tab, so watch for the new tab before starting
+    // the navigation.
+    const AppBrowserController* app_controller =
+        AppBrowserController::From(app_browser);
+    content::WebContents* home_tab =
+        app_controller ? app_controller->GetPinnedHomeTab() : nullptr;
+    std::optional<ui_test_utils::AllBrowserTabAddedWaiter> tab_added_waiter;
+    if (home_tab && home_tab == active_contents &&
+        registrar()
+            .GetAppPinnedHomeTabUrl(app_controller->app_id())
+            .has_value() &&
+        !app_controller->IsUrlInHomeTabScope(url)) {
+      tab_added_waiter.emplace();
+    }
 
     NavigateParams params(app_browser, url,
                           ui::PageTransition::PAGE_TRANSITION_LINK);
     params.disposition = ui::mojom::WindowOpenDisposition::kCurrentTab;
     ui_test_utils::NavigateToURL(&params);
+
+    if (tab_added_waiter) {
+      content::WebContents* new_tab = tab_added_waiter->Wait();
+      content::WaitForLoadStop(new_tab);
+    }
+  }
+
+  // Changes the URL of `web_contents` with `history.replaceState()`. This is a
+  // same-document navigation, so `TabbedWebAppNavigationThrottle` ignores it.
+  void ReplaceState(content::WebContents* web_contents, const GURL& url) {
+    content::TestNavigationObserver observer(web_contents, 1);
+    ASSERT_TRUE(content::ExecJs(
+        web_contents,
+        content::JsReplace("history.replaceState(null, '', $1);", url)));
+    observer.Wait();
+    ASSERT_EQ(web_contents->GetLastCommittedURL(), url);
+  }
+
+  // Installs a beforeunload handler on `web_contents` so closing its window
+  // keeps all tabs alive while `is_attempting_to_close_browser()` is true.
+  void AddBeforeUnloadHandler(content::WebContents* web_contents) {
+    ASSERT_TRUE(
+        content::ExecJs(web_contents,
+                        "window.addEventListener('beforeunload', (event) => {\n"
+                        "  event.preventDefault();\n"
+                        "  event.returnValue = '';\n"
+                        "});"));
+    content::PrepContentsForBeforeUnloadTest(web_contents);
+    ASSERT_TRUE(web_contents->NeedToFireBeforeUnloadOrUnloadEvents());
   }
 
   SkColor GetTabColor(BrowserView* browser_view) {
@@ -291,15 +407,9 @@ class WebAppTabStripBrowserTestBase : public WebAppBrowserTestBase {
   base::test::ScopedFeatureList features_;
 };
 
-class WebAppTabStripBrowserTest : public WebAppTabStripBrowserTestBase,
-                                  public testing::WithParamInterface<
-                                      apps::test::LinkCapturingFeatureVersion> {
- public:
-  WebAppTabStripBrowserTest() : WebAppTabStripBrowserTestBase(GetParam()) {}
-  ~WebAppTabStripBrowserTest() override = default;
-};
+using WebAppTabStripBrowserTest = WebAppTabStripBrowserTestBase;
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
                        CustomTabBarUpdateOnTabSwitch) {
   App app = InstallAndLaunch();
 
@@ -338,7 +448,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
   EXPECT_TRUE(custom_tab_bar->GetVisible());
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
                        CustomTabBarStaleOriginOnTabSwitchSpoof) {
   App app = InstallAndLaunch();
 
@@ -386,7 +496,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
   EXPECT_EQ(custom_tab_bar->location_for_testing(), expected_loc1);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, PopOutTabOnInstall) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, PopOutTabOnInstall) {
   GURL start_url = embedded_test_server()->GetURL("/web_apps/basic.html");
 
   NavigateViaLinkClickToURLAndWait(browser(), start_url);
@@ -443,7 +553,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, PopOutTabOnInstall) {
 // TODO(crbug.com/40598974) Enabled tab strip for web apps on non-Chrome OS.
 #if BUILDFLAG(IS_CHROMEOS)
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
                        ActiveTabColorIsBackgroundColor) {
   // Ensure we're not using the system theme on Linux.
   ThemeService* theme_service =
@@ -527,7 +637,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
 
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, AutoNewTabUrl) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, AutoNewTabUrl) {
   GURL start_url = embedded_test_server()->GetURL(
       "/banners/"
       "manifest_test_page.html?manifest=manifest_tabbed_display_override.json");
@@ -542,7 +652,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, AutoNewTabUrl) {
       registrar().GetAppStartUrl(app_id));
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, NewTabUrl) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, NewTabUrl) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -556,7 +666,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, NewTabUrl) {
       embedded_test_server()->GetURL("/web_apps/favicon_only.html"));
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, NonTabbedWebApp) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, NonTabbedWebApp) {
   Profile* profile = browser()->GetProfile();
 
   auto web_app_info = web_app::WebAppInstallInfo::CreateWithStartUrlForTesting(
@@ -571,7 +681,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, NonTabbedWebApp) {
                   ->ShouldHideNewTabButton());
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, InstallingPinsHomeTab) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, InstallingPinsHomeTab) {
   GURL start_url = embedded_test_server()->GetURL(
       "/web_apps/tab_strip_customizations.html#blah");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -594,7 +704,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, InstallingPinsHomeTab) {
 
 // Tests that the monochrome app icon is used on the home tab and it is
 // correctly colored.
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, MonochromeAppIconOnHomeTab) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, MonochromeAppIconOnHomeTab) {
   // Ensure we're not using the system theme on Linux.
   ThemeService* theme_service =
       ThemeServiceFactory::GetForProfile(browser()->GetProfile());
@@ -644,7 +754,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, MonochromeAppIconOnHomeTab) {
   EXPECT_EQ(SK_ColorWHITE, favicon_bitmap->getColor(0, 0));
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, InstallFromNonHomeTabUrl) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, InstallFromNonHomeTabUrl) {
   GURL install_url = embedded_test_server()->GetURL(
       "/web_apps/get_manifest.html?tab_strip_customizations.json");
   GURL start_url =
@@ -667,7 +777,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, InstallFromNonHomeTabUrl) {
   EXPECT_EQ(tab_strip->GetWebContentsAt(1)->GetVisibleURL(), install_url);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, OpeningPinsHomeTab) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, OpeningPinsHomeTab) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   // Install and close app.
@@ -702,7 +812,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, OpeningPinsHomeTab) {
   EXPECT_EQ(tab_strip->active_index(), 0);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, ReparentingPinsHomeTab) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, ReparentingPinsHomeTab) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   // Install and close app.
@@ -749,7 +859,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, ReparentingPinsHomeTab) {
   EXPECT_EQ(tab_strip->active_index(), 0);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, NavigationThrottle) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, NavigationThrottle) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -812,7 +922,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, NavigationThrottle) {
   EXPECT_EQ(tab_strip->GetWebContentsAt(0)->GetVisibleURL(), start_url);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, TargetBlankLink) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, TargetBlankLink) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -845,9 +955,11 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, TargetBlankLink) {
   EXPECT_EQ(tab_strip->GetActiveWebContents()->GetVisibleURL(),
             embedded_test_server()->GetURL(
                 "/web_apps/tab_strip_customizations.html#target_blank"));
+  // The home tab was active before the blank tab closed.
+  EXPECT_FALSE(added_removed_waiter.active_tab_changed_on_remove());
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, OpenInChrome) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, OpenInChrome) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -865,7 +977,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, OpenInChrome) {
                   ->IsCommandEnabled(IDC_OPEN_IN_CHROME));
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, WebAppMenuModelTabbedApp) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, WebAppMenuModelTabbedApp) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -877,7 +989,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, WebAppMenuModelTabbedApp) {
   EXPECT_TRUE(model.GetIndexOfCommandId(IDC_NEW_TAB).has_value());
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, WebAppMenuModelNonTabbedApp) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, WebAppMenuModelNonTabbedApp) {
   GURL start_url = embedded_test_server()->GetURL("/web_apps/basic.html");
   webapps::AppId app_id = InstallTestWebApp(start_url, /*await_metric=*/false);
   BrowserWindowInterface* app_browser = LaunchWebAppBrowser(app_id);
@@ -888,7 +1000,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, WebAppMenuModelNonTabbedApp) {
   EXPECT_FALSE(model.GetIndexOfCommandId(IDC_NEW_TAB).has_value());
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, MoveTabsToNewWindow) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, MoveTabsToNewWindow) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -921,7 +1033,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, MoveTabsToNewWindow) {
   EXPECT_EQ(new_browser->GetTabStripModel()->active_index(), 1);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, MoveTabsToExistingWindow) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, MoveTabsToExistingWindow) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -960,7 +1072,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, MoveTabsToExistingWindow) {
   EXPECT_EQ(app_browser->GetTabStripModel()->count(), 2);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
                        OnlyNavigateHomeTabIfDifferentUrl) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
@@ -982,8 +1094,9 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
             EvalJs(tab_strip->GetWebContentsAt(0), "var test = 5"));
 
   // Navigate to a non home tab URL.
-  OpenUrlAndWait(app_browser,
-                 embedded_test_server()->GetURL("/web_apps/get_manifest.html"));
+  const GURL other_url =
+      embedded_test_server()->GetURL("/web_apps/get_manifest.html");
+  OpenUrlAndWait(app_browser, other_url);
   EXPECT_EQ(tab_strip->count(), 2);
   EXPECT_EQ(tab_strip->active_index(), 1);
 
@@ -1003,9 +1116,28 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
   EXPECT_EQ(true, EvalJs(tab_strip->GetWebContentsAt(0), "test == 5"));
   EXPECT_EQ(tab_strip->GetWebContentsAt(0)->GetVisibleURL(), start_url);
   EXPECT_EQ(tab_strip->active_index(), 0);
+
+  // Trigger a renderer-initiated navigation to the same home tab URL from the
+  // non home tab. This bypasses BrowserNavigator and reaches
+  // `TabbedWebAppNavigationThrottle`, which posts `FocusHomeTabTask()`.
+  tab_strip->ActivateTabAt(1);
+  ASSERT_EQ(tab_strip->active_index(), 1);
+  content::WebContents* home_tab = tab_strip->GetWebContentsAt(0);
+  content::WebContents* other_tab = tab_strip->GetWebContentsAt(1);
+  ActiveTabWaiter home_tab_waiter(*tab_strip, *home_tab);
+  NavigationStartCounter home_tab_navigation_starts(home_tab);
+  ASSERT_TRUE(content::ExecJs(
+      other_tab, content::JsReplace("window.location.href = $1;", start_url)));
+  home_tab_waiter.Wait();
+
+  EXPECT_EQ(home_tab_navigation_starts.count(), 0);
+  EXPECT_EQ(true, EvalJs(home_tab, "test == 5"));
+  EXPECT_EQ(home_tab->GetVisibleURL(), start_url);
+  EXPECT_EQ(other_tab->GetLastCommittedURL(), other_url);
+  EXPECT_EQ(tab_strip->active_index(), 0);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, NoFavicons) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, NoFavicons) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -1020,7 +1152,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, NoFavicons) {
   EXPECT_FALSE(TabUIHelper::From(tab_interface)->ShouldDisplayFavicon());
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
                        OnlyThrottlePrimaryMainFrame) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
@@ -1047,7 +1179,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
   EXPECT_EQ(tab_strip->count(), 1);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, DontCreateThrottleForReload) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, DontCreateThrottleForReload) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -1067,7 +1199,318 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, DontCreateThrottleForReload) {
   EXPECT_EQ(tab_strip->GetWebContentsAt(0)->GetVisibleURL(), start_url);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, QueryParamsInStartUrl) {
+// Tests that a navigation to a home tab URL in another tab does not navigate or
+// activate the home tab synchronously. `LoadIfNecessary()` starts the
+// navigation, and the code below it on the stack must not see the home tab
+// change (crbug.com/590077504).
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
+                       FocusHomeTabIsNotSynchronousOnLoadIfNecessary) {
+  GURL start_url =
+      embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
+  webapps::AppId app_id = InstallTestWebApp(start_url);
+  BrowserWindowInterface* app_browser =
+      FindWebAppBrowser(browser()->GetProfile(), app_id);
+  TabStripModel* tab_strip = app_browser->GetTabStripModel();
+  ASSERT_TRUE(registrar().IsTabbedWindowModeEnabled(app_id));
+
+  // Open a non home tab.
+  OpenUrlAndWait(app_browser,
+                 embedded_test_server()->GetURL("/web_apps/get_manifest.html"));
+  ASSERT_EQ(tab_strip->count(), 2);
+  ASSERT_EQ(tab_strip->active_index(), 1);
+  content::WebContents* home_tab = tab_strip->GetWebContentsAt(0);
+  content::WebContents* other_tab = tab_strip->GetWebContentsAt(1);
+
+  // Give the non home tab a home tab URL.
+  const GURL home_tab_url = embedded_test_server()->GetURL(
+      "/web_apps/tab_strip_customizations.html#replaced");
+  ASSERT_NO_FATAL_FAILURE(ReplaceState(other_tab, home_tab_url));
+
+  // Kill the renderer of the home tab. A navigation in the home tab then
+  // replaces its `RenderFrameHost` when the navigation starts.
+  content::RenderProcessHost* home_process =
+      home_tab->GetPrimaryMainFrame()->GetProcess();
+  content::RenderProcessHostWatcher exit_watcher(
+      home_process, content::RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  home_process->Shutdown(content::RESULT_CODE_KILLED);
+  exit_watcher.Wait();
+  content::RenderFrameHostWrapper home_rfh(home_tab->GetPrimaryMainFrame());
+
+  NavigationStartCounter home_tab_navigation_starts(home_tab);
+  content::TestNavigationObserver home_tab_observer(home_tab, 1);
+
+  // Reload the non home tab with `LoadIfNecessary()`, like a discarded tab
+  // that becomes active.
+  other_tab->GetController().SetNeedsReload();
+  other_tab->GetController().LoadIfNecessary();
+
+  // The throttle canceled the navigation and posted the work in the home tab.
+  EXPECT_EQ(tab_strip->active_index(), 1);
+  EXPECT_FALSE(home_rfh.IsDestroyed());
+  EXPECT_EQ(home_tab_navigation_starts.count(), 0);
+
+  // The posted task navigates and activates the home tab.
+  home_tab_observer.Wait();
+  EXPECT_EQ(tab_strip->count(), 2);
+  EXPECT_EQ(tab_strip->active_index(), 0);
+  EXPECT_EQ(home_tab->GetLastCommittedURL(), home_tab_url);
+  EXPECT_EQ(other_tab->GetLastCommittedURL(), home_tab_url);
+}
+
+// Tests that a navigation to a non home tab URL in the home tab does not open
+// a new tab synchronously.
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
+                       OpenInNewTabIsNotSynchronousOnLoadIfNecessary) {
+  GURL start_url =
+      embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
+  webapps::AppId app_id = InstallTestWebApp(start_url);
+  BrowserWindowInterface* app_browser =
+      FindWebAppBrowser(browser()->GetProfile(), app_id);
+  TabStripModel* tab_strip = app_browser->GetTabStripModel();
+  ASSERT_TRUE(registrar().IsTabbedWindowModeEnabled(app_id));
+  ASSERT_EQ(tab_strip->count(), 1);
+  content::WebContents* home_tab = tab_strip->GetWebContentsAt(0);
+
+  // Give the home tab a non home tab URL.
+  const GURL other_url =
+      embedded_test_server()->GetURL("/web_apps/get_manifest.html");
+  ASSERT_NO_FATAL_FAILURE(ReplaceState(home_tab, other_url));
+
+  ui_test_utils::TabAddedWaiter tab_added_waiter(app_browser);
+
+  // Reload the home tab with `LoadIfNecessary()`.
+  home_tab->GetController().SetNeedsReload();
+  home_tab->GetController().LoadIfNecessary();
+
+  // The throttle canceled the navigation and posted the open of the new tab.
+  EXPECT_EQ(tab_strip->count(), 1);
+
+  // The posted task opens the new tab.
+  content::WebContents* new_tab = tab_added_waiter.Wait();
+  content::WaitForLoadStop(new_tab);
+  EXPECT_EQ(tab_strip->count(), 2);
+  EXPECT_EQ(tab_strip->active_index(), 1);
+  EXPECT_EQ(tab_strip->GetWebContentsAt(1), new_tab);
+  EXPECT_EQ(new_tab->GetLastCommittedURL(), other_url);
+}
+
+// Tests that the posted home tab task does nothing when the home tab is gone
+// before the task runs.
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
+                       FocusHomeTabTaskAfterAllTabsClosed) {
+  GURL start_url =
+      embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
+  webapps::AppId app_id = InstallTestWebApp(start_url);
+  BrowserWindowInterface* app_browser =
+      FindWebAppBrowser(browser()->GetProfile(), app_id);
+  TabStripModel* tab_strip = app_browser->GetTabStripModel();
+  ASSERT_TRUE(registrar().IsTabbedWindowModeEnabled(app_id));
+
+  // Open a non home tab, and give it a home tab URL.
+  OpenUrlAndWait(app_browser,
+                 embedded_test_server()->GetURL("/web_apps/get_manifest.html"));
+  ASSERT_EQ(tab_strip->count(), 2);
+  ASSERT_EQ(tab_strip->active_index(), 1);
+  base::WeakPtr<content::WebContents> home_tab =
+      tab_strip->GetWebContentsAt(0)->GetWeakPtr();
+  content::WebContents* other_tab = tab_strip->GetWebContentsAt(1);
+  ASSERT_NO_FATAL_FAILURE(ReplaceState(
+      other_tab, embedded_test_server()->GetURL(
+                     "/web_apps/tab_strip_customizations.html#replaced")));
+
+  ui_test_utils::BrowserDestroyedObserver browser_destroyed(app_browser);
+
+  // Reload the non home tab. The throttle posts the home tab task.
+  other_tab->GetController().SetNeedsReload();
+  other_tab->GetController().LoadIfNecessary();
+  EXPECT_EQ(tab_strip->active_index(), 1);
+
+  // Close all tabs before the posted task runs. The window closes later.
+  tab_strip->CloseAllTabs();
+  EXPECT_FALSE(home_tab);
+
+  // The posted task runs before the window closes, and must not crash.
+  browser_destroyed.Wait();
+}
+
+// Tests that the posted home tab task does nothing when the window starts
+// closing via beforeunload while all tabs are still alive.
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
+                       FocusHomeTabTaskWhenWindowIsClosing) {
+  GURL start_url =
+      embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
+  webapps::AppId app_id = InstallTestWebApp(start_url);
+  BrowserWindowInterface* app_browser =
+      FindWebAppBrowser(browser()->GetProfile(), app_id);
+  TabStripModel* tab_strip = app_browser->GetTabStripModel();
+  ASSERT_TRUE(registrar().IsTabbedWindowModeEnabled(app_id));
+
+  // Open a tab with a beforeunload handler so window close keeps tabs alive.
+  const GURL other_url =
+      embedded_test_server()->GetURL("/web_apps/get_manifest.html");
+  OpenUrlAndWait(app_browser, other_url);
+  ASSERT_EQ(tab_strip->count(), 2);
+  ASSERT_EQ(tab_strip->active_index(), 1);
+  content::WebContents* blocking_tab = tab_strip->GetWebContentsAt(1);
+  ASSERT_NO_FATAL_FAILURE(AddBeforeUnloadHandler(blocking_tab));
+
+  // Open a second non home tab, and give it a home tab URL.
+  tab_strip->ActivateTabAt(0);
+  OpenUrlAndWait(app_browser, other_url);
+  ASSERT_EQ(tab_strip->count(), 3);
+  ASSERT_EQ(tab_strip->active_index(), 1);
+  ASSERT_EQ(tab_strip->GetWebContentsAt(2), blocking_tab);
+  base::WeakPtr<content::WebContents> home_tab =
+      tab_strip->GetWebContentsAt(0)->GetWeakPtr();
+  content::WebContents* other_tab = tab_strip->GetWebContentsAt(1);
+  ASSERT_NO_FATAL_FAILURE(ReplaceState(
+      other_tab, embedded_test_server()->GetURL(
+                     "/web_apps/tab_strip_customizations.html#replaced")));
+
+  NavigationStartCounter home_tab_navigation_starts(home_tab.get());
+
+  // Reload the non home tab. The throttle posts `FocusHomeTabTask()`.
+  other_tab->GetController().SetNeedsReload();
+  other_tab->GetController().LoadIfNecessary();
+  EXPECT_EQ(tab_strip->active_index(), 1);
+
+  // Start closing the window before the posted task runs.
+  chrome::CloseWindow(app_browser);
+  ASSERT_TRUE(
+      UnloadController::From(app_browser)->is_attempting_to_close_browser());
+  ASSERT_FALSE(tab_strip->closing_all());
+  ASSERT_FALSE(app_browser->IsDeleteScheduled());
+  ASSERT_TRUE(home_tab);
+
+  // Wait for the posted `FocusHomeTabTask()` on this sequence to run.
+  base::RunLoop task_barrier;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, task_barrier.QuitClosure());
+  task_barrier.Run();
+
+  // `FocusHomeTabTask()` returned early because the window is closing, even
+  // though `home_tab` is still alive.
+  EXPECT_TRUE(home_tab);
+  EXPECT_EQ(tab_strip->count(), 3);
+  EXPECT_TRUE(
+      UnloadController::From(app_browser)->is_attempting_to_close_browser());
+  EXPECT_FALSE(tab_strip->closing_all());
+  EXPECT_FALSE(app_browser->IsDeleteScheduled());
+  EXPECT_EQ(home_tab_navigation_starts.count(), 0);
+  EXPECT_EQ(home_tab->GetLastCommittedURL(), start_url);
+  EXPECT_NE(tab_strip->active_index(), 0);
+
+  // Accept the beforeunload dialog so the window closes cleanly.
+  javascript_dialogs::AppModalDialogController* dialog =
+      ui_test_utils::WaitForAppModalDialog();
+  ASSERT_TRUE(dialog);
+  ASSERT_TRUE(dialog->is_before_unload_dialog());
+  ui_test_utils::BrowserDestroyedObserver browser_destroyed(app_browser);
+  dialog->view()->AcceptAppModalDialog();
+  browser_destroyed.Wait();
+}
+
+// Tests that the posted new tab task does nothing when the home tab is gone
+// before the task runs.
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
+                       OpenInNewTabTaskAfterAllTabsClosed) {
+  GURL start_url =
+      embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
+  webapps::AppId app_id = InstallTestWebApp(start_url);
+  BrowserWindowInterface* app_browser =
+      FindWebAppBrowser(browser()->GetProfile(), app_id);
+  TabStripModel* tab_strip = app_browser->GetTabStripModel();
+  ASSERT_TRUE(registrar().IsTabbedWindowModeEnabled(app_id));
+  ASSERT_EQ(tab_strip->count(), 1);
+
+  base::WeakPtr<content::WebContents> home_tab =
+      tab_strip->GetWebContentsAt(0)->GetWeakPtr();
+  ASSERT_NO_FATAL_FAILURE(ReplaceState(
+      home_tab.get(),
+      embedded_test_server()->GetURL("/web_apps/get_manifest.html")));
+
+  ui_test_utils::BrowserDestroyedObserver browser_destroyed(app_browser);
+
+  // Reload the home tab. The throttle posts `OpenInNewTabTask()`.
+  home_tab->GetController().SetNeedsReload();
+  home_tab->GetController().LoadIfNecessary();
+  EXPECT_EQ(tab_strip->count(), 1);
+
+  // Close all tabs before the posted task runs. The window closes later.
+  tab_strip->CloseAllTabs();
+  EXPECT_FALSE(home_tab);
+
+  // The posted task runs before the window closes, and must not crash.
+  browser_destroyed.Wait();
+}
+
+// Tests that the posted new tab task does nothing when the window starts
+// closing via beforeunload while the home tab is still alive.
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
+                       OpenInNewTabTaskWhenWindowIsClosing) {
+  GURL start_url =
+      embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
+  webapps::AppId app_id = InstallTestWebApp(start_url);
+  BrowserWindowInterface* app_browser =
+      FindWebAppBrowser(browser()->GetProfile(), app_id);
+  TabStripModel* tab_strip = app_browser->GetTabStripModel();
+  ASSERT_TRUE(registrar().IsTabbedWindowModeEnabled(app_id));
+
+  // Open a tab with a beforeunload handler so window close keeps tabs alive.
+  const GURL other_url =
+      embedded_test_server()->GetURL("/web_apps/get_manifest.html");
+  OpenUrlAndWait(app_browser, other_url);
+  ASSERT_EQ(tab_strip->count(), 2);
+  ASSERT_EQ(tab_strip->active_index(), 1);
+  ASSERT_NO_FATAL_FAILURE(
+      AddBeforeUnloadHandler(tab_strip->GetWebContentsAt(1)));
+
+  // Give the home tab a non home tab URL.
+  tab_strip->ActivateTabAt(0);
+  ASSERT_EQ(tab_strip->active_index(), 0);
+  base::WeakPtr<content::WebContents> home_tab =
+      tab_strip->GetWebContentsAt(0)->GetWeakPtr();
+  ASSERT_NO_FATAL_FAILURE(ReplaceState(home_tab.get(), other_url));
+
+  // Reload the home tab. The throttle posts `OpenInNewTabTask()`.
+  home_tab->GetController().SetNeedsReload();
+  home_tab->GetController().LoadIfNecessary();
+  EXPECT_EQ(tab_strip->count(), 2);
+
+  // Start closing the window before the posted task runs.
+  chrome::CloseWindow(app_browser);
+  ASSERT_TRUE(
+      UnloadController::From(app_browser)->is_attempting_to_close_browser());
+  ASSERT_FALSE(tab_strip->closing_all());
+  ASSERT_FALSE(app_browser->IsDeleteScheduled());
+  ASSERT_TRUE(home_tab);
+
+  // Wait for the posted `OpenInNewTabTask()` on this sequence to run.
+  base::RunLoop task_barrier;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, task_barrier.QuitClosure());
+  task_barrier.Run();
+
+  // `OpenInNewTabTask()` returned early because the window is closing, even
+  // though `home_tab` is still alive.
+  EXPECT_TRUE(home_tab);
+  EXPECT_EQ(tab_strip->count(), 2);
+  EXPECT_TRUE(
+      UnloadController::From(app_browser)->is_attempting_to_close_browser());
+  EXPECT_FALSE(tab_strip->closing_all());
+  EXPECT_FALSE(app_browser->IsDeleteScheduled());
+
+  // Accept the beforeunload dialog so the window closes cleanly.
+  javascript_dialogs::AppModalDialogController* dialog =
+      ui_test_utils::WaitForAppModalDialog();
+  ASSERT_TRUE(dialog);
+  ASSERT_TRUE(dialog->is_before_unload_dialog());
+  ui_test_utils::BrowserDestroyedObserver browser_destroyed(app_browser);
+  dialog->view()->AcceptAppModalDialog();
+  browser_destroyed.Wait();
+}
+
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, QueryParamsInStartUrl) {
   GURL start_url = embedded_test_server()->GetURL(
       "/web_apps/get_manifest.html?tab_strip_query_params_in_start_url.json");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -1113,7 +1556,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, QueryParamsInStartUrl) {
                 "/web_apps/get_manifest.html?query=param"));
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
                        OutOfScopeNavigationFromHomeTab) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
@@ -1142,7 +1585,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
       GURL("https://www.example.com"));
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, TabbedModeMediaCSS) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, TabbedModeMediaCSS) {
   GURL start_url = embedded_test_server()->GetURL(
       "/banners/"
       "manifest_test_page.html?manifest=manifest_tabbed_display_override.json");
@@ -1161,7 +1604,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, TabbedModeMediaCSS) {
   ASSERT_TRUE(EvalJs(web_contents, match_media_tabbed).ExtractBool());
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
                        CloseTabCommandDisabledForHomeTab) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
@@ -1198,7 +1641,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
   EXPECT_FALSE(commandController->IsCommandEnabled(IDC_CLOSE_TAB));
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
                        MiddleClickDoesntCloseHomeTab) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
@@ -1238,7 +1681,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
 
 // Tests that the home tab is not closable unless it is the only tab left in the
 // window. This is to ensure that window.close() does not close the home tab.
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabCantBeClosedUsingJS) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, HomeTabCantBeClosedUsingJS) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -1275,7 +1718,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabCantBeClosedUsingJS) {
       unload_controller->CanCloseContents(tab_strip->GetWebContentsAt(1)));
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabScopeSegmentWildcard) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, HomeTabScopeSegmentWildcard) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -1315,7 +1758,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabScopeSegmentWildcard) {
   EXPECT_EQ(tab_strip->GetActiveWebContents()->GetVisibleURL(), start_url);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabScopeFixedString) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, HomeTabScopeFixedString) {
   GURL start_url = embedded_test_server()->GetURL(
       "/web_apps/get_manifest.html?tab_strip_fixed_home_scope.json");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -1366,7 +1809,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabScopeFixedString) {
   EXPECT_EQ(tab_strip->GetActiveWebContents()->GetVisibleURL(), start_url);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabScopeWildcardString) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, HomeTabScopeWildcardString) {
   GURL start_url = embedded_test_server()->GetURL(
       "/web_apps/get_manifest.html?tab_strip_wildcard_home_scope.json");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -1416,7 +1859,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabScopeWildcardString) {
   EXPECT_EQ(tab_strip->GetActiveWebContents()->GetVisibleURL(), start_url);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, CloseAllTabsCommand) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, CloseAllTabsCommand) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -1448,7 +1891,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, CloseAllTabsCommand) {
   EXPECT_EQ(tab_strip->active_index(), 0);
 }
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest,
                        NewTabButtonUrlInHomeTabScope) {
   GURL start_url = embedded_test_server()->GetURL(
       "/web_apps/get_manifest.html?tab_strip_wildcard_home_scope.json");
@@ -1468,7 +1911,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest,
 
 // Tests that middle clicking links to the home tab, opens the link in the home
 // tab.
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, MiddleClickHomeTabLink) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, MiddleClickHomeTabLink) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallWebAppFromPage(
@@ -1509,7 +1952,7 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, MiddleClickHomeTabLink) {
 }
 
 // Tests the page title, which is used for accessibility.
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, PageTitle) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, PageTitle) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallWebAppFromPage(
@@ -1550,16 +1993,11 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, PageTitle) {
 
 // Browser tests that verify web-app tab strip behavior when locked (and not
 // locked) for OnTask. Only relevant for non-web browser scenarios.
-using WebAppTabStripForOnTaskBrowserTestParam =
-    std::tuple<apps::test::LinkCapturingFeatureVersion, bool>;
-
 class WebAppTabStripForOnTaskBrowserTest
     : public WebAppTabStripBrowserTestBase,
-      public testing::WithParamInterface<
-          WebAppTabStripForOnTaskBrowserTestParam> {
+      public testing::WithParamInterface<bool> {
  public:
-  WebAppTabStripForOnTaskBrowserTest()
-      : WebAppTabStripBrowserTestBase(std::get<0>(GetParam())) {
+  WebAppTabStripForOnTaskBrowserTest() {
     scoped_feature_list_.InitWithFeatureState(
         features::kUseUnifiedLockedStateController,
         is_unified_locked_state_controller_enabled_);
@@ -1567,8 +2005,7 @@ class WebAppTabStripForOnTaskBrowserTest
   ~WebAppTabStripForOnTaskBrowserTest() override = default;
 
  protected:
-  const bool is_unified_locked_state_controller_enabled_ =
-      std::get<1>(GetParam());
+  const bool is_unified_locked_state_controller_enabled_ = GetParam();
 
   void PinWindow(BrowserWindowInterface* browser) {
     if (is_unified_locked_state_controller_enabled_) {
@@ -1667,17 +2104,13 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripForOnTaskBrowserTest,
   EXPECT_EQ(tab_strip_model->count(), 0);
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    All,
-    WebAppTabStripForOnTaskBrowserTest,
-    testing::Combine(
-        testing::Values(apps::test::LinkCapturingFeatureVersion::kV2DefaultOff,
-                        apps::test::LinkCapturingFeatureVersion::kV2DefaultOn),
-        testing::Bool()));
+INSTANTIATE_TEST_SUITE_P(All,
+                         WebAppTabStripForOnTaskBrowserTest,
+                         testing::Bool());
 
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
-IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabCantBeClosedViaUI) {
+IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, HomeTabCantBeClosedViaUI) {
   GURL start_url =
       embedded_test_server()->GetURL("/web_apps/tab_strip_customizations.html");
   webapps::AppId app_id = InstallTestWebApp(start_url);
@@ -1705,12 +2138,5 @@ IN_PROC_BROWSER_TEST_P(WebAppTabStripBrowserTest, HomeTabCantBeClosedViaUI) {
   CloseTabFor(browser_view, 0);
   EXPECT_EQ(tab_strip_model->count(), 0);
 }
-
-INSTANTIATE_TEST_SUITE_P(
-    All,
-    WebAppTabStripBrowserTest,
-    testing::Values(apps::test::LinkCapturingFeatureVersion::kV2DefaultOff,
-                    apps::test::LinkCapturingFeatureVersion::kV2DefaultOn),
-    apps::test::LinkCapturingVersionToString);
 
 }  // namespace web_app

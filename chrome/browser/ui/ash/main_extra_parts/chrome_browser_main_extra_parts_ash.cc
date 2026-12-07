@@ -11,6 +11,7 @@
 #include "ash/constants/ash_switches.h"
 #include "ash/constants/webui_url_constants.h"
 #include "ash/display/refresh_rate_controller.h"
+#include "ash/metrics/login_unlock_throughput_recorder.h"
 #include "ash/multi_user/multi_user_window_manager.h"
 #include "ash/public/cpp/new_window_delegate.h"
 #include "ash/public/cpp/projector/projector_controller.h"
@@ -422,8 +423,8 @@ void ChromeBrowserMainExtraPartsAsh::PreProfileInit() {
   chrome_shelf_controller_initializer_ =
       std::make_unique<internal::ChromeShelfControllerInitializer>();
 
-  ui::SelectFileDialog::SetFactory(
-      std::make_unique<SelectFileDialogExtensionFactory>());
+  select_file_dialog_factory_ =
+      std::make_unique<SelectFileDialogExtensionFactory>();
 
   exo_parts_ = ExoParts::CreateIfNecessary();
   if (exo_parts_) {

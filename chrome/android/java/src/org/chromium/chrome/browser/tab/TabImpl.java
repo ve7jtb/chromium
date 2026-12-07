@@ -43,7 +43,6 @@ import org.chromium.base.Log;
 import org.chromium.base.ObserverList;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.ThreadUtils;
-import org.chromium.base.Token;
 import org.chromium.base.TraceEvent;
 import org.chromium.base.TriState;
 import org.chromium.base.TriStateUtils;
@@ -68,7 +67,7 @@ import org.chromium.chrome.browser.content.ContentUtils;
 import org.chromium.chrome.browser.content.WebContentsFactory;
 import org.chromium.chrome.browser.desktop_site.DesktopSiteUtils;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.history.HistoryManagerUtils;
+import org.chromium.chrome.browser.history.IncognitoHistoryDisclaimerCoordinator;
 import org.chromium.chrome.browser.native_page.NativePageAssassin;
 import org.chromium.chrome.browser.native_page.NativePageFactory;
 import org.chromium.chrome.browser.night_mode.NightModeUtils;
@@ -107,6 +106,7 @@ import org.chromium.components.security_state.SecurityStateModel;
 import org.chromium.components.sensitive_content.SensitiveContentClient;
 import org.chromium.components.sensitive_content.SensitiveContentFeatures;
 import org.chromium.components.split_tabs.SplitTabId;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tabs.DetachReason;
 import org.chromium.components.tabs.TabAlert;
 import org.chromium.components.url_formatter.UrlFormatter;
@@ -114,7 +114,6 @@ import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.components.web_distiller.core.WebDistillerUrlUtils;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.browser.NavigationResult;
-import org.chromium.content_public.browser.SelectionPopupController;
 import org.chromium.content_public.browser.ViewEventSink;
 import org.chromium.content_public.browser.ViewFocusChangeSuppression;
 import org.chromium.content_public.browser.Visibility;
@@ -122,6 +121,7 @@ import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.WebContentsAccessibility;
 import org.chromium.content_public.browser.back_forward_transition.AnimationStage;
 import org.chromium.content_public.browser.navigation_controller.UserAgentOverrideOption;
+import org.chromium.content_public.browser.selection.SelectionPopupController;
 import org.chromium.ui.base.ImmutableWeakReference;
 import org.chromium.ui.base.PageTransition;
 import org.chromium.ui.base.ViewAndroidDelegate;
@@ -317,7 +317,7 @@ class TabImpl implements Tab {
     private long mTimestampMillis = INVALID_TIMESTAMP;
     private int mParentId = INVALID_TAB_ID;
     private int mRootId;
-    private @Nullable Token mTabGroupId;
+    private @Nullable TabGroupId mTabGroupId;
     private @Nullable SplitTabId mSplitTabId;
     private boolean mTabHasSensitiveContent;
     private boolean mIsPinned;
@@ -949,7 +949,8 @@ class TabImpl implements Tab {
         try (TraceEvent e = TraceEvent.scoped("Tab.loadUrl")) {
             boolean shouldIntercept = isTabInBrowser() && !isDormant();
             if (shouldIntercept
-                    && HistoryManagerUtils.maybeInterceptLoadUrl(this, params.getUrl())) {
+                    && IncognitoHistoryDisclaimerCoordinator.maybeInterceptLoadUrl(
+                            this, params.getUrl())) {
                 params.destroyAdditionalNavigationParams();
                 return new LoadUrlResult(
                         TabLoadStatus.PAGE_LOAD_FAILED, /* navigationHandle= */ null);
@@ -1365,6 +1366,7 @@ class TabImpl implements Tab {
         return mNativeTabAndroid != 0;
     }
 
+    @CalledByNative
     @Override
     public boolean isDestroyed() {
         return mIsDestroyed;
@@ -1840,7 +1842,7 @@ class TabImpl implements Tab {
             mParentId = state.parentId;
         }
         setRootId(state.rootId == Tab.INVALID_TAB_ID ? mId : state.rootId);
-        setTabGroupId(state.tabGroupId);
+        setTabGroupId(TabGroupId.fromOptionalToken(state.tabGroupId));
         setUserAgent(state.userAgent);
         setTabHasSensitiveContent(state.tabHasSensitiveContent);
         setIsPinned(state.isPinned);
@@ -2128,7 +2130,12 @@ class TabImpl implements Tab {
             String downloadUrl = PdfUtils.getPdfReDownloadUrlForNavigation(url, isPdf);
             if (downloadUrl != null) {
                 // When the download url is not null, we are navigating to a pdf native page which
-                // requires re-download. Load the download url to trigger the re-download.
+                // requires re-download. Dismiss any attached native page so stale content (e.g. a
+                // previously viewed PDF after history traversal) is not shown under the new omnibox
+                // URL while re-downloading.
+                showRenderedPage();
+                if (isDestroyed()) return;
+                // Load the download url to trigger the re-download.
                 var param = new LoadUrlParams(downloadUrl);
                 // To avoid a SameSite=strict cookie bypass, it is important to preserve whether the
                 // navigation was renderer initiated and what its initiator origin was.
@@ -2904,13 +2911,13 @@ class TabImpl implements Tab {
 
     @Override
     @CalledByNative
-    public @JniType("std::optional<base::Token>") @Nullable Token getTabGroupId() {
+    public @JniType("std::optional<tab_groups::TabGroupId>") @Nullable TabGroupId getTabGroupId() {
         return mTabGroupId;
     }
 
     @Override
-    public void setTabGroupId(@Nullable Token tabGroupId) {
-        assert tabGroupId == null || !tabGroupId.isZero() : "A TabGroupId token must be non-zero.";
+    public void setTabGroupId(@Nullable TabGroupId tabGroupId) {
+        assert tabGroupId == null || !tabGroupId.isEmpty() : "A TabGroupId token must be non-zero.";
         if (Objects.equals(mTabGroupId, tabGroupId) || isDestroyed()) return;
         mTabGroupId = tabGroupId;
         for (TabObserver observer : mObservers) {
@@ -2930,15 +2937,42 @@ class TabImpl implements Tab {
 
     private void setSplitTabId(@Nullable SplitTabId splitTabId) {
         if (Objects.equals(mSplitTabId, splitTabId) || isDestroyed()) return;
-        // TODO(crbug.com/585322669, crbug.com/585322789): Notify TabObservers and native
-        // SplitChangedCallbacks when mSplitTabId changes.
+
+        // Only update the cached mSplitTabId field here.
+        //
+        // Unlike isPinned and tabGroupId, a Split View contains multiple tabs that native
+        // TabStripCollection::CreateSplit() and Unsplit() move one at a time. Notifying
+        // observers while those tabs are still being moved would expose partially updated state
+        // (for example, only one tab having the new SplitTabId) and could let an observer modify
+        // or destroy the SplitTabCollection while native code is still iterating over it.
+        //
+        // Therefore, we shouldn't notify any observer here. Instead, TabCollectionTabModelImpl will
+        // notify TabObservers by calling onSplitTabIdChanged() after a Split View change completes.
         mSplitTabId = splitTabId;
+    }
+
+    @Override
+    public void onSplitTabIdChanged(@Nullable SplitTabId splitTabId) {
+        if (isDestroyed()) return;
+        assert Objects.equals(mSplitTabId, splitTabId)
+                : "mSplitTabId does not match splitTabId. onSplitTabIdChanged() must be called"
+                        + " after setSplitTabId(), and observers must not mutate Split Views"
+                        + " during notifications.";
+
+        for (TabObserver observer : mObservers) {
+            observer.onSplitTabIdChanged(this, splitTabId);
+        }
+
+        // A TabObserver above may have destroyed this tab and cleared mNativeTabAndroid.
+        if (mNativeTabAndroid != 0) {
+            TabImplJni.get().notifySplitTabChanged(mNativeTabAndroid, splitTabId);
+        }
     }
 
     @CalledByNative
     private void updateParentCollectionProperties(
             boolean isPinned,
-            @Nullable @JniType("std::optional<base::Token>") Token tabGroupId,
+            @Nullable @JniType("std::optional<tab_groups::TabGroupId>") TabGroupId tabGroupId,
             @Nullable @JniType("std::optional<split_tabs::SplitTabId>") SplitTabId splitTabId) {
         setIsPinned(isPinned);
         setTabGroupId(tabGroupId);
@@ -3539,7 +3573,11 @@ class TabImpl implements Tab {
 
         void notifyTabGroupChanged(
                 long nativeTabAndroid,
-                @JniType("std::optional<base::Token>") @Nullable Token tabGroupId);
+                @JniType("std::optional<tab_groups::TabGroupId>") @Nullable TabGroupId tabGroupId);
+
+        void notifySplitTabChanged(
+                long nativeTabAndroid,
+                @JniType("std::optional<split_tabs::SplitTabId>") @Nullable SplitTabId splitTabId);
 
         void onDraggingStateChanged(long nativeTabAndroid, boolean isDragging);
 

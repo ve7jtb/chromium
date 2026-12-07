@@ -11,7 +11,6 @@
 
 @protocol FacePileProviding;
 class TabGroup;
-enum class TabGroupActionType;
 namespace collaboration {
 enum class CollaborationServiceShareOrManageEntryPoint;
 }  // namespace collaboration
@@ -26,17 +25,8 @@ enum class CollaborationServiceShareOrManageEntryPoint;
 // Shows the recent activity for the shared group.
 - (void)showRecentActivityForGroup:(base::WeakPtr<const TabGroup>)tabGroup;
 
-// Displays a confirmation dialog to confirm that the current `tabGroup` is
-// going to take an `actionType`.
-- (void)
-    showTabGroupIndicatorConfirmationForAction:(TabGroupActionType)actionType
-                                         group:(base::WeakPtr<const TabGroup>)
-                                                   tabGroup;
-
-// Starts the leave or delete shared group flow.
-- (void)startLeaveOrDeleteSharedGroup:(base::WeakPtr<const TabGroup>)tabGroup
-                            forAction:(TabGroupActionType)actionType
-                     withConfirmation:(BOOL)confirmation;
+// Dismisses the tab group confirmation dialog if one is displayed.
+- (void)dismissTabGroupConfirmation;
 
 // Displays a snackbar after closing a tab group locally.
 - (void)showTabGroupIndicatorSnackbarAfterClosingGroup;

@@ -147,7 +147,7 @@ source_set("picture_in_picture") {
       "//ash/public/cpp",
       "//ash/strings",
       "//chrome/app/vector_icons",
-      "//chrome/browser/chromeos/policy/dlp",
+      "//chrome/browser/ash/policy/dlp",
     ]
   }
 }
@@ -185,6 +185,7 @@ source_set("unit_tests") {
     "//components/permissions",
     "//components/prefs",
     "//components/strings:components_strings",
+    "//components/viz/common",
     "//components/web_modal",
     "//content/public/browser",
     "//content/test:test_support",
@@ -228,7 +229,7 @@ source_set("unit_tests") {
     deps += [
       "//ash/constants",
       "//ash/public/cpp",
-      "//chrome/browser/chromeos/policy/dlp",
+      "//chrome/browser/ash/policy/dlp",
       "//chromeos/ui/base",
       "//ui/aura",
       "//ui/events:test_support",

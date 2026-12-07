@@ -1010,6 +1010,8 @@ chromium-metrics-reviews@google.com.
   </int>
 </enum>
 
+<!-- LINT.IfChange(PasswordDropdownSelectedOption) -->
+
 <enum name="PasswordDropdownSelectedOption">
   <int value="0" label="Password"/>
   <int value="1" label="Manage passwords"/>
@@ -1023,18 +1025,25 @@ chromium-metrics-reviews@google.com.
   <int value="8" label="Backup password"/>
   <int value="9" label="Trouble signing in"/>
   <int value="10" label="WebAuthn passkey QR code"/>
+  <int value="11" label="Unlock Trusted Vault"/>
 </enum>
+
+<!-- LINT.ThenChange(/components/password_manager/core/browser/password_manager_metrics_util.h:PasswordDropdownSelectedOption) -->
 
 <enum name="PasswordDropdownState">
   <int value="0" label="Password suggestions"/>
   <int value="1" label="Passwords and generate new password"/>
 </enum>
 
+<!-- LINT.IfChange(PasswordFillingReauthPromoShown) -->
+
 <enum name="PasswordFillingReauthPromoShown">
   <int value="0" label="Not shown"/>
   <int value="1" label="Shown among other suggestions"/>
   <int value="2" label="Shown alone"/>
 </enum>
+
+<!-- LINT.ThenChange(/components/password_manager/core/browser/password_suggestion_generator.h:PasswordFillingReauthPromoShown) -->
 
 <enum name="PasswordFormHadUsernameField">
   <int value="0" label="No username field"/>
@@ -1870,6 +1879,22 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="SYNC_CREDENTIALS"/>
   <int value="6" label="SAVING_ON_HTTP_AFTER_HTTPS"/>
 </enum>
+
+<!-- LINT.IfChange(RemoteActorCredentialSavingResult) -->
+
+<enum name="RemoteActorCredentialSavingResult">
+  <int value="0" label="Other error"/>
+  <int value="1" label="Success"/>
+  <int value="2" label="User identity or sync state invalid"/>
+  <int value="3" label="No sync or account storage"/>
+  <int value="4" label="Blocked by policy"/>
+  <int value="5" label="Sharing service unavailable"/>
+  <int value="6" label="Sharing failed"/>
+  <int value="7" label="Credential already exists"/>
+  <int value="8" label="Cancelled"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/password_manager/core/browser/remote_actor/remote_actor_credential_saving_result.h:RemoteActorCredentialSavingResult) -->
 
 <!-- LINT.IfChange(RemoteActorCredentialSharingFailureReason) -->
 

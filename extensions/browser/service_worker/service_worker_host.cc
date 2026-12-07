@@ -27,6 +27,7 @@
 #include "extensions/common/api/messaging/port_context.h"
 #include "extensions/common/api/messaging/signing_certificate.h"
 #include "extensions/common/constants.h"
+#include "extensions/common/mojom/extra_response_data.mojom.h"
 #include "extensions/common/mojom/frame.mojom.h"
 #include "extensions/common/mojom/response_wrapper.mojom.h"
 #include "extensions/common/permissions/permissions_data.h"
@@ -292,15 +293,6 @@ void ServiceWorkerHost::RequestWorker(mojom::RequestParamsPtr params,
   dispatcher_->DispatchForServiceWorker(
       std::move(params), render_process_host_->GetID().GetUnsafeValue(),
       std::move(callback));
-}
-
-void ServiceWorkerHost::WorkerResponseAck(const base::Uuid& request_uuid) {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  if (!GetBrowserContext()) {
-    return;
-  }
-
-  dispatcher_->ProcessResponseAck(request_uuid);
 }
 
 content::BrowserContext* ServiceWorkerHost::GetBrowserContext() {

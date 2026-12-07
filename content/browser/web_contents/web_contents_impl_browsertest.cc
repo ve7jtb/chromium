@@ -43,6 +43,7 @@
 #include "components/ukm/test_ukm_recorder.h"
 #include "components/url_formatter/url_formatter.h"
 #include "content/browser/embedder_isolation_info.h"
+#include "content/browser/permissions/permission_controller_impl.h"
 #include "content/browser/preloading/prerender/prerender_host_registry.h"
 #include "content/browser/renderer_host/cross_process_frame_connector.h"
 #include "content/browser/renderer_host/frame_tree.h"
@@ -102,6 +103,7 @@
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_browser_test.h"
 #include "content/public/test/content_browser_test_utils.h"
+#include "content/public/test/hit_test_region_observer.h"
 #include "content/public/test/mock_client_hints_controller_delegate.h"
 #include "content/public/test/mock_web_contents_observer.h"
 #include "content/public/test/navigation_handle_observer.h"
@@ -138,6 +140,7 @@
 #include "third_party/blink/public/common/client_hints/client_hints.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
+#include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
@@ -147,6 +150,7 @@
 #include "ui/base/clipboard/clipboard_format_type.h"
 #include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
+#include "ui/base/ui_base_switches.h"
 #include "ui/color/color_provider_manager.h"
 #include "ui/color/color_provider_utils.h"
 #include "ui/display/screen.h"
@@ -8271,8 +8275,10 @@ IN_PROC_BROWSER_TEST_F(
                      "new Promise(resolve => setTimeout(() => {"
                      "  resolve(window.receivedMouseDown);"
                      "}));"));
-  EXPECT_TRUE(web_contents->GetInputEventRouter()
-                  ->root_view_receive_additional_mouse_up_);
+  EXPECT_EQ(
+      static_cast<RenderWidgetHostViewBase*>(
+          web_contents->GetRenderWidgetHostView()),
+      web_contents->GetInputEventRouter()->additional_mouse_up_target_.get());
 
   SimulateMouseEvent(web_contents, blink::WebMouseEvent::Type::kMouseUp,
                      blink::WebMouseEvent::Button::kLeft,
@@ -8283,8 +8289,8 @@ IN_PROC_BROWSER_TEST_F(
                      "new Promise(resolve => setTimeout(() => {"
                      "  resolve(window.receivedMouseUp);"
                      "}));"));
-  EXPECT_FALSE(web_contents->GetInputEventRouter()
-                   ->root_view_receive_additional_mouse_up_);
+  EXPECT_EQ(nullptr,
+            web_contents->GetInputEventRouter()->additional_mouse_up_target_);
 
   // Type again in input element, insert text should be left to right.
   SimulateCharTyped(web_contents, 'E');
@@ -8303,6 +8309,178 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_EQ("EF",
             EvalJs(web_contents, "document.getElementById('input1').value")
                 .ExtractString());
+}
+
+// Regression test for crbug.com/577983352 and crbug.com/574635311: navigating
+// while a main-frame selection autoscroll drag is active, or sending the
+// SetAutoscrollSelectionActiveInMainFrame IPC without a matching MouseDown on
+// the root view, must not leak subsequent cross-origin iframe MouseUp events to
+// the embedding main frame.
+IN_PROC_BROWSER_TEST_F(WebContentsImplBrowserTest,
+                       AutoscrollSelectionMouseUpDoesNotLeakToCrossOriginPage) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  auto* router = web_contents->GetInputEventRouter();
+  ASSERT_TRUE(router);
+
+  GURL page1_url = embedded_test_server()->GetURL("a.com", "/title1.html");
+  auto arm_selection_autoscroll_on_page1 = [&]() {
+    ASSERT_TRUE(NavigateToURL(shell(), page1_url));
+    ASSERT_TRUE(ExecJs(web_contents, R"JS(
+      document.body.style.margin = '0';
+      document.body.innerHTML = `
+        <div id="scroller" style="overflow: scroll; width: 300px; height: 60px;
+                                  font-size: 20px; line-height: 24px;">
+          SELECT ME SELECT ME SELECT ME SELECT ME
+          <div style="height: 500px;"></div>
+        </div>`;
+    )JS"));
+    WaitForHitTestData(web_contents->GetPrimaryMainFrame());
+
+    auto* view = static_cast<RenderWidgetHostViewBase*>(
+        web_contents->GetRenderWidgetHostView());
+    SimulateMouseEvent(web_contents, blink::WebInputEvent::Type::kMouseDown,
+                       blink::WebMouseEvent::Button::kLeft, gfx::Point(10, 15));
+    SimulateMouseEvent(web_contents, blink::WebInputEvent::Type::kMouseMove,
+                       blink::WebMouseEvent::Button::kLeft,
+                       gfx::Point(150, 15));
+    RunUntilInputProcessed(
+        web_contents->GetPrimaryMainFrame()->GetRenderWidgetHost());
+    ASSERT_TRUE(base::test::RunUntil([&]() {
+      return router->additional_mouse_up_target_for_testing() == view;
+    }));
+  };
+
+  // 1. Start a text-selection drag in P to arm selection autoscroll, keeping
+  // the mouse button held down.
+  ASSERT_NO_FATAL_FAILURE(arm_selection_autoscroll_on_page1());
+
+  // 2. Navigate the main frame while the mouse button is still held down to a
+  // new page P2 that embeds a cross-origin OOPIF (b.com).
+  GURL page2_url = embedded_test_server()->GetURL(
+      "a.com", "/cross_site_iframe_factory.html?a(b)");
+  ASSERT_TRUE(NavigateToURL(shell(), page2_url));
+  WaitForLoadStop(web_contents);
+
+  RenderFrameHostImpl* main_frame = web_contents->GetPrimaryMainFrame();
+  RenderFrameHostImpl* child_frame =
+      main_frame->child_at(0)->current_frame_host();
+  ASSERT_TRUE(child_frame->IsCrossProcessSubframe());
+  WaitForHitTestData(main_frame);
+  WaitForHitTestData(child_frame);
+
+  // The latch and mouse-down state from P must have been cleared on navigation,
+  // so even attempting to re-arm before MouseUp is rejected.
+  EXPECT_EQ(nullptr, router->additional_mouse_up_target_for_testing());
+  main_frame->GetRenderWidgetHost()->SetAutoscrollSelectionActiveInMainFrame(
+      true);
+  EXPECT_EQ(nullptr, router->additional_mouse_up_target_for_testing());
+
+  // 3. Listen for mouseup events in both the embedding main frame and the
+  // cross-origin iframe, then release the held mouse button directly over the
+  // cross-origin iframe and click inside it again.
+  ASSERT_TRUE(ExecJs(main_frame, R"JS(
+    window.mainMouseUpCount = 0;
+    document.addEventListener('mouseup', () => { window.mainMouseUpCount++; });
+  )JS"));
+  ASSERT_TRUE(ExecJs(child_frame, R"JS(
+    window.childMouseUpCount = 0;
+    document.addEventListener('mouseup', () => { window.childMouseUpCount++; });
+  )JS"));
+
+  gfx::Point iframe_center = gfx::ToFlooredPoint(
+      GetCenterCoordinatesOfElementWithId(main_frame, "child-0"));
+  SimulateMouseEvent(web_contents, blink::WebInputEvent::Type::kMouseUp,
+                     blink::WebMouseEvent::Button::kLeft, iframe_center);
+  RunUntilInputProcessed(child_frame->GetRenderWidgetHost());
+  RunUntilInputProcessed(main_frame->GetRenderWidgetHost());
+  EXPECT_EQ(1, EvalJs(child_frame, "window.childMouseUpCount"));
+  EXPECT_EQ(0, EvalJs(main_frame, "window.mainMouseUpCount"));
+
+  SimulateMouseClickAt(web_contents, 0, blink::WebMouseEvent::Button::kLeft,
+                       iframe_center);
+  RunUntilInputProcessed(child_frame->GetRenderWidgetHost());
+  RunUntilInputProcessed(main_frame->GetRenderWidgetHost());
+
+  EXPECT_EQ(2, EvalJs(child_frame, "window.childMouseUpCount"));
+  EXPECT_EQ(0, EvalJs(main_frame, "window.mainMouseUpCount"));
+
+  // 4. Also verify a compromised primary-main-frame renderer cannot arm the
+  // latch directly via IPC when no mouse button is down on the root view.
+  main_frame->GetRenderWidgetHost()->SetAutoscrollSelectionActiveInMainFrame(
+      true);
+  EXPECT_EQ(nullptr, router->additional_mouse_up_target_for_testing());
+
+  SimulateMouseClickAt(web_contents, 0, blink::WebMouseEvent::Button::kLeft,
+                       iframe_center);
+  RunUntilInputProcessed(child_frame->GetRenderWidgetHost());
+  RunUntilInputProcessed(main_frame->GetRenderWidgetHost());
+
+  EXPECT_EQ(3, EvalJs(child_frame, "window.childMouseUpCount"));
+  EXPECT_EQ(0, EvalJs(main_frame, "window.mainMouseUpCount"));
+
+  // 5. Verify cross-site navigation while selection autoscroll is active also
+  // clears the latch (even when the outgoing page enters BFCache).
+  ASSERT_NO_FATAL_FAILURE(arm_selection_autoscroll_on_page1());
+
+  GURL cross_site_url = embedded_test_server()->GetURL(
+      "c.com", "/cross_site_iframe_factory.html?c(b)");
+  ASSERT_TRUE(NavigateToURL(shell(), cross_site_url));
+  WaitForLoadStop(web_contents);
+  EXPECT_EQ(nullptr, router->additional_mouse_up_target_for_testing());
+
+  // Release the held mouse button so global Aura mouse state is restored.
+  SimulateMouseEvent(web_contents, blink::WebInputEvent::Type::kMouseUp,
+                     blink::WebMouseEvent::Button::kLeft, gfx::Point(5, 5));
+  RunUntilInputProcessed(
+      web_contents->GetPrimaryMainFrame()->GetRenderWidgetHost());
+}
+
+// Regression test verifying that hiding the page/widget clears the browser-side
+// autoscroll selection additional mouse-up latch.
+IN_PROC_BROWSER_TEST_F(WebContentsImplBrowserTest,
+                       WasHiddenClearsAutoscrollSelectionAdditionalMouseUp) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  auto* router = web_contents->GetInputEventRouter();
+  ASSERT_TRUE(router);
+
+  GURL url = embedded_test_server()->GetURL("a.com", "/title1.html");
+  ASSERT_TRUE(NavigateToURL(shell(), url));
+  ASSERT_TRUE(ExecJs(web_contents, R"JS(
+    document.body.style.margin = '0';
+    document.body.innerHTML = `
+      <div id="scroller" style="overflow: scroll; width: 300px; height: 60px;
+                                font-size: 20px; line-height: 24px;">
+        SELECT ME SELECT ME SELECT ME SELECT ME
+        <div style="height: 500px;"></div>
+      </div>`;
+  )JS"));
+  WaitForHitTestData(web_contents->GetPrimaryMainFrame());
+
+  auto* view = static_cast<RenderWidgetHostViewBase*>(
+      web_contents->GetRenderWidgetHostView());
+  SimulateMouseEvent(web_contents, blink::WebInputEvent::Type::kMouseDown,
+                     blink::WebMouseEvent::Button::kLeft, gfx::Point(10, 15));
+  SimulateMouseEvent(web_contents, blink::WebInputEvent::Type::kMouseMove,
+                     blink::WebMouseEvent::Button::kLeft, gfx::Point(150, 15));
+  RunUntilInputProcessed(
+      web_contents->GetPrimaryMainFrame()->GetRenderWidgetHost());
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return router->additional_mouse_up_target_for_testing() == view;
+  }));
+
+  web_contents->WasHidden();
+  EXPECT_EQ(nullptr, router->additional_mouse_up_target_for_testing());
+
+  // Release the held mouse button so global Aura mouse state is restored.
+  web_contents->WasShown();
+  SimulateMouseEvent(web_contents, blink::WebInputEvent::Type::kMouseUp,
+                     blink::WebMouseEvent::Button::kLeft, gfx::Point(5, 5));
+  RunUntilInputProcessed(
+      web_contents->GetPrimaryMainFrame()->GetRenderWidgetHost());
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -10544,6 +10722,214 @@ IN_PROC_BROWSER_TEST_F(WebContentsImplBrowserTest,
   EXPECT_EQ(weak_child_rfh, nullptr);
   // Ensure the listener is answered to avoid leaking the Mojo callback.
   EXPECT_TRUE(listener->was_canceled());
+}
+
+namespace {
+
+class AlwaysOnTopCanCreateWindowBrowserClient
+    : public ContentBrowserTestContentBrowserClient {
+ public:
+  bool CanCreateWindow(RenderFrameHost* opener,
+                       const GURL& opener_url,
+                       const GURL& opener_top_level_frame_url,
+                       const url::Origin& source_origin,
+                       mojom::WindowContainerType container_type,
+                       const GURL& target_url,
+                       const Referrer& referrer,
+                       const std::string& frame_name,
+                       WindowOpenDisposition disposition,
+                       const blink::mojom::WindowFeatures& features,
+                       bool user_gesture,
+                       bool opener_suppressed,
+                       bool* no_javascript_access) override {
+    last_can_create_always_on_top_ = features.always_on_top;
+    return ContentBrowserTestContentBrowserClient::CanCreateWindow(
+        opener, opener_url, opener_top_level_frame_url, source_origin,
+        container_type, target_url, referrer, frame_name, disposition, features,
+        user_gesture, opener_suppressed, no_javascript_access);
+  }
+
+  std::optional<bool> TakeLastCanCreateAlwaysOnTop() {
+    return std::exchange(last_can_create_always_on_top_, std::nullopt);
+  }
+
+ private:
+  std::optional<bool> last_can_create_always_on_top_;
+};
+
+class RecordingAlwaysOnTopDelegate : public WebContentsDelegate {
+ public:
+  WebContents* AddNewContents(
+      WebContents* source,
+      std::unique_ptr<WebContents> new_contents,
+      const GURL& target_url,
+      ui::mojom::WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      bool user_gesture,
+      bool* was_blocked) override {
+    last_features_ = window_features;
+    owned_contents_.push_back(std::move(new_contents));
+    if (add_new_contents_closure_) {
+      std::move(add_new_contents_closure_).Run();
+    }
+    return owned_contents_.back().get();
+  }
+
+  void WaitForAddNewContents() {
+    if (last_features_.has_value()) {
+      return;
+    }
+    base::RunLoop run_loop;
+    add_new_contents_closure_ = run_loop.QuitClosure();
+    run_loop.Run();
+  }
+
+  blink::mojom::WindowFeatures TakeLastFeatures() {
+    WaitForAddNewContents();
+    blink::mojom::WindowFeatures result = *last_features_;
+    last_features_.reset();
+    return result;
+  }
+
+ private:
+  std::optional<blink::mojom::WindowFeatures> last_features_;
+  base::OnceClosure add_new_contents_closure_;
+  std::vector<std::unique_ptr<WebContents>> owned_contents_;
+};
+
+void GrantWindowManagementOverride(BrowserContext* browser_context,
+                                   const url::Origin& origin) {
+  PermissionControllerImpl* permission_controller =
+      PermissionControllerImpl::FromBrowserContext(browser_context);
+  base::test::TestFuture<PermissionControllerImpl::OverrideStatus> future;
+  permission_controller->GrantPermissionOverrides(
+      origin, origin, {blink::PermissionType::WINDOW_MANAGEMENT},
+      future.GetCallback());
+  ASSERT_EQ(future.Get(),
+            PermissionControllerImpl::OverrideStatus::kOverrideSet);
+}
+
+}  // namespace
+
+class WebContentsImplAlwaysOnTopBrowserTest
+    : public WebContentsImplBrowserTest {
+ public:
+  WebContentsImplAlwaysOnTopBrowserTest() {
+    scoped_feature_list_.InitAndEnableFeature(
+        blink::features::kWindowOpenAlwaysOnTop);
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(WebContentsImplAlwaysOnTopBrowserTest,
+                       EnforcesWindowManagementPermissionAndPolicy) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  AlwaysOnTopCanCreateWindowBrowserClient browser_client;
+  RecordingAlwaysOnTopDelegate delegate;
+  WebContents* opener = shell()->web_contents();
+  opener->SetDelegate(&delegate);
+  absl::Cleanup restore_delegate = [opener, shell = shell()] {
+    opener->SetDelegate(shell);
+  };
+
+  const GURL url_a = embedded_test_server()->GetURL("a.com", "/title1.html");
+  const GURL url_b = embedded_test_server()->GetURL("b.com", "/title2.html");
+  ASSERT_TRUE(NavigateToURL(opener, url_a));
+
+  // 1. Without permission, both CanCreateWindow and AddNewContents observe
+  // always_on_top == false (for both normal and noopener popups).
+  EXPECT_TRUE(ExecJs(
+      opener, "window.open('about:blank', 'p1', 'popup,alwaysontop=true')"));
+  EXPECT_FALSE(delegate.TakeLastFeatures().always_on_top);
+  EXPECT_EQ(false, browser_client.TakeLastCanCreateAlwaysOnTop());
+
+  EXPECT_TRUE(ExecJs(opener,
+                     "window.open('about:blank', '_blank', "
+                     "'popup,noopener,alwaysontop=true')"));
+  EXPECT_FALSE(delegate.TakeLastFeatures().always_on_top);
+  EXPECT_EQ(false, browser_client.TakeLastCanCreateAlwaysOnTop());
+
+  // 2. Grant window-management to both a.com and b.com via permission
+  // overrides. Main frame on a.com succeeds for both normal and noopener.
+  GrantWindowManagementOverride(opener->GetBrowserContext(),
+                                url::Origin::Create(url_a));
+  GrantWindowManagementOverride(opener->GetBrowserContext(),
+                                url::Origin::Create(url_b));
+
+  EXPECT_TRUE(ExecJs(
+      opener, "window.open('about:blank', 'p2', 'popup,alwaysontop=true')"));
+  EXPECT_TRUE(delegate.TakeLastFeatures().always_on_top);
+  EXPECT_EQ(true, browser_client.TakeLastCanCreateAlwaysOnTop());
+
+  EXPECT_TRUE(ExecJs(opener,
+                     "window.open('about:blank', '_blank', "
+                     "'popup,noopener,alwaysontop=true')"));
+  EXPECT_TRUE(delegate.TakeLastFeatures().always_on_top);
+  EXPECT_EQ(true, browser_client.TakeLastCanCreateAlwaysOnTop());
+
+  // 3. Cross-origin OOPIF a.com(b.com) without allow="window-management" is
+  // denied by permissions policy even though b.com has WINDOW_MANAGEMENT
+  // granted in PermissionControllerImpl::permission_overrides_.
+  ASSERT_TRUE(ExecJs(opener, JsReplace(R"(
+    new Promise(resolve => {
+      const f = document.createElement('iframe');
+      f.src = $1;
+      f.onload = resolve;
+      document.body.appendChild(f);
+    });
+  )",
+                                       url_b)));
+  RenderFrameHost* child_b_denied =
+      ChildFrameAt(opener->GetPrimaryMainFrame(), 0);
+  ASSERT_TRUE(child_b_denied);
+  EXPECT_TRUE(
+      ExecJs(child_b_denied,
+             "window.open('about:blank', 'p3', 'popup,alwaysontop=true')"));
+  EXPECT_FALSE(delegate.TakeLastFeatures().always_on_top);
+  EXPECT_EQ(false, browser_client.TakeLastCanCreateAlwaysOnTop());
+
+  // 4. Nested a.com(b.com(a.com)) where middle b.com omits
+  // allow="window-management": inner a.com is denied despite matching the
+  // top-level origin.
+  ASSERT_TRUE(ExecJs(child_b_denied, JsReplace(R"(
+    new Promise(resolve => {
+      const f = document.createElement('iframe');
+      f.allow = 'window-management';
+      f.src = $1;
+      f.onload = resolve;
+      document.body.appendChild(f);
+    });
+  )",
+                                               url_a)));
+  RenderFrameHost* grandchild_a_denied = ChildFrameAt(child_b_denied, 0);
+  ASSERT_TRUE(grandchild_a_denied);
+  EXPECT_TRUE(
+      ExecJs(grandchild_a_denied,
+             "window.open('about:blank', 'p4', 'popup,alwaysontop=true')"));
+  EXPECT_FALSE(delegate.TakeLastFeatures().always_on_top);
+  EXPECT_EQ(false, browser_client.TakeLastCanCreateAlwaysOnTop());
+
+  // 5. Cross-origin OOPIF a.com(b.com) with allow="window-management" succeeds.
+  ASSERT_TRUE(ExecJs(opener, JsReplace(R"(
+    new Promise(resolve => {
+      const f = document.createElement('iframe');
+      f.allow = 'window-management';
+      f.src = $1;
+      f.onload = resolve;
+      document.body.appendChild(f);
+    });
+  )",
+                                       url_b)));
+  RenderFrameHost* child_b_allowed =
+      ChildFrameAt(opener->GetPrimaryMainFrame(), 1);
+  ASSERT_TRUE(child_b_allowed);
+  EXPECT_TRUE(
+      ExecJs(child_b_allowed,
+             "window.open('about:blank', 'p5', 'popup,alwaysontop=true')"));
+  EXPECT_TRUE(delegate.TakeLastFeatures().always_on_top);
+  EXPECT_EQ(true, browser_client.TakeLastCanCreateAlwaysOnTop());
 }
 
 }  // namespace content

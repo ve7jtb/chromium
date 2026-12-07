@@ -25,6 +25,7 @@ source_set("share") {
 
   public_deps = [
     "//base",
+    "//base/i18n:language_tag",
     "//chrome/browser/share/proto",
     "//components/leveldb_proto",
     "//ui/base",
@@ -42,6 +43,7 @@ source_set("impl") {
 
   deps = [
     "//base",
+    "//base/i18n:language_tag",
     "//chrome/browser/favicon",
     "//chrome/browser/profiles",
     "//chrome/browser/share/proto",
@@ -147,6 +149,7 @@ if (is_android) {
       "android/java/src/org/chromium/chrome/browser/share/ShareDelegateSupplier.java",
       "android/java/src/org/chromium/chrome/browser/share/ShareHistoryBridge.java",
       "android/java/src/org/chromium/chrome/browser/share/ShareRankingBridge.java",
+      "android/java/src/org/chromium/chrome/browser/share/ShareUtils.java",
       "android/java/src/org/chromium/chrome/browser/share/share_sheet/ChromeOptionShareCallback.java",
     ]
 
@@ -156,7 +159,9 @@ if (is_android) {
       "//chrome/browser/preferences:java",
       "//chrome/browser/profiles/android:java",
       "//chrome/browser/tab:java",
+      "//chrome/browser/ui/android/pdf:pdf_utils_java",
       "//components/browser_ui/share/android:java",
+      "//components/embedder_support/android:util_java",
       "//content/public/android:content_java",
       "//third_party/androidx:androidx_annotation_annotation_java",
       "//third_party/jni_zero:jni_zero_java",

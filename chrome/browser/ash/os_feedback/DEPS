@@ -9,11 +9,9 @@ include_rules = [
   "+chrome/browser/ash/multidevice_setup",
   "+chrome/browser/ash/policy/dlp",
   "+chrome/browser/ash/system_web_apps",
-  "+chrome/browser/chromeos/policy/dlp",
   "+chrome/browser/feedback",
   "+chrome/browser/profiles",
   "+chrome/browser/ui/ash/system_web_apps",
-  "+chrome/browser/ui/chrome_pages.h",
   "+chrome/browser/ui/dialogs/browser_dialogs.h",
   "+chrome/browser/ui/webui/ash",
   "+chrome/test/base",
@@ -24,5 +22,6 @@ specific_include_rules = {
     "+chrome/browser/signin",
     "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
     "+chrome/browser/ui/browser_window/public/global_browser_collection.h",
+    "+chrome/browser/ui/chrome_pages.h",
   ],
 }

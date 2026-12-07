@@ -15,7 +15,6 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
-#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
 #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
@@ -680,7 +679,11 @@ void TabDragHandler::PrepareForDetachedWindowDrag(
     total_dragged_width += unique_dragged_views[i]->width();
   }
 
-  int start_x = 0;
+  const int leading_padding =
+      GetLeadingChildPadding(unique_dragged_views.front());
+  const int trailing_padding =
+      GetTrailingChildPadding(unique_dragged_views.back());
+  int start_x = leading_padding;
   const gfx::Rect source_draggable_bounds =
       source_handler->get_draggable_bounds_callback_.Run();
 
@@ -710,8 +713,9 @@ void TabDragHandler::PrepareForDetachedWindowDrag(
           (static_cast<float>(new_draggable_width) / old_draggable_width));
     }
     const int max_start_x =
-        std::max(0, new_draggable_width - total_dragged_width);
-    start_x = std::clamp(leading_x, 0, max_start_x);
+        std::max(leading_padding,
+                 new_draggable_width - total_dragged_width - trailing_padding);
+    start_x = std::clamp(leading_x, leading_padding, max_start_x);
   }
 
   detached_drag_range_ = gfx::Range(start_x, start_x + total_dragged_width);
@@ -782,8 +786,7 @@ void TabDragHandler::DestroyDragController() {
 
 void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
   const auto& drag_data = drag_controller_->GetSessionData();
-  if (base::FeatureList::IsEnabled(features::kCollapseTabGroupDuringDrag) &&
-      drag_data.group_header_drag_data_.has_value()) {
+  if (drag_data.group_header_drag_data_.has_value()) {
     tab_groups::TabGroupId group_id = drag_data.group_header_drag_data_->group;
     const TabGroup* group =
         tab_strip_model_->group_model()->GetTabGroup(group_id);

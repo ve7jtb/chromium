@@ -21,6 +21,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_tokenizer.h"
 #include "base/strings/string_util.h"
+#include "base/types/expected_macros.h"
 #include "build/build_config.h"
 #include "components/enterprise/net/core/auth_scope_metadata.h"
 #include "components/enterprise/net/core/features.h"
@@ -28,6 +29,7 @@
 #include "components/policy/core/common/policy_logger.h"
 #include "components/prefs/pref_service.h"
 #include "net/base/auth.h"
+#include "net/base/ip_address.h"
 #include "net/base/proxy_chain.h"
 #include "net/base/proxy_server.h"
 #include "net/base/proxy_string_util.h"
@@ -39,7 +41,6 @@
 
 #if BUILDFLAG(IS_IOS)
 #include "base/logging.h"
-#include "net/base/ip_address.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #endif  // BUILDFLAG(IS_IOS)
 
@@ -159,6 +160,57 @@ base::DictValue AuthConfigToDict(const ProxyAuthConfig& auth) {
   return dict;
 }
 
+std::optional<std::string_view> ProvisioningDomainProxyProtocolToString(
+    net::ProxyServer::Scheme scheme) {
+  switch (scheme) {
+    case net::ProxyServer::SCHEME_HTTPS:
+      return "https-connect";
+    case net::ProxyServer::SCHEME_HTTP:
+      return "http-connect";
+    case net::ProxyServer::SCHEME_SOCKS5:
+      return "socks5";
+    default:
+      return std::nullopt;
+  }
+}
+
+// Strips square brackets around the address portion of a bracketed IPv6 CIDR
+// block (e.g. "[2001:DB8::]/32" -> "2001:db8::/32") and canonicalizes the IPv6
+// address so `net::ParseCIDRBlock()` accepts it.
+std::string NormalizeBracketedIpv6Cidr(std::string_view raw) {
+  std::string_view trimmed = base::TrimWhitespaceASCII(raw, base::TRIM_ALL);
+  size_t prefix_bits = 0;
+  if (std::optional<net::IPAddress> prefix =
+          net::ParseCIDRBlockNonStandardURLFormat(trimmed, &prefix_bits);
+      prefix.has_value() && prefix->IsIPv6()) {
+    return base::StrCat(
+        {prefix->ToString(), "/", base::NumberToString(prefix_bits)});
+  }
+  return std::string(trimmed);
+}
+
+void LogIgnoredRoutingRule(std::string_view pvd_id, std::string_view reason) {
+  if (pvd_id.empty()) {
+    LOG_POLICY(WARNING, ENTERPRISE_PROXY)
+        << "Ignoring proxy-match rule: " << reason;
+  } else {
+    LOG_POLICY(WARNING, ENTERPRISE_PROXY)
+        << "Ignoring proxy-match rule in PvD '" << pvd_id << "': " << reason;
+  }
+}
+
+// Normalizes a `domains` entry so bare IPv6 literals ("2001:db8::1") are
+// bracketed ("[2001:db8::1]") before port concatenation or URL host matching,
+// and bracketed IPv6 CIDRs ("[2001:db8::]/32") are unbracketed.
+std::string NormalizeDomainPattern(std::string_view raw_domain) {
+  std::string normalized = NormalizeBracketedIpv6Cidr(raw_domain);
+  net::IPAddress ip_address;
+  if (ip_address.AssignFromIPLiteral(normalized) && ip_address.IsIPv6()) {
+    return base::StrCat({"[", normalized, "]"});
+  }
+  return normalized;
+}
+
 struct PlaceholderReplacement {
   std::string_view placeholder;
   std::string_view replacement;
@@ -194,30 +246,33 @@ std::vector<ProxyExtraHeader> ParseExtraHeadersList(
       continue;
     }
     const base::DictValue& header_dict = header_value.GetDict();
-    const std::string* key = header_dict.FindString(kKeyKey);
+    std::optional<std::string_view> key = header_dict.FindStr(kKeyKey);
     if (!key || key->empty()) {
       continue;
     }
 
-    if (const std::string* constant_val = header_dict.FindString("constant")) {
-      extra_headers.emplace_back(*key, *constant_val,
+    if (std::optional<std::string_view> constant_val =
+            header_dict.FindStr("constant")) {
+      extra_headers.emplace_back(std::string(*key), std::string(*constant_val),
                                  ProxyExtraHeader::HeaderType::kConstant);
-    } else if (const std::string* variable_val =
-                   header_dict.FindString("variable")) {
-      extra_headers.emplace_back(*key, *variable_val,
+    } else if (std::optional<std::string_view> variable_val =
+                   header_dict.FindStr("variable")) {
+      extra_headers.emplace_back(std::string(*key), std::string(*variable_val),
                                  ProxyExtraHeader::HeaderType::kVariable);
-    } else if (const std::string* value = header_dict.FindString(kValueKey)) {
-      const std::string* type = header_dict.FindString(kTypeKey);
+    } else if (std::optional<std::string_view> value =
+                   header_dict.FindStr(kValueKey)) {
       ProxyExtraHeader::HeaderType header_type =
           ProxyExtraHeader::HeaderType::kConstant;
-      if (type) {
+      if (std::optional<std::string_view> type =
+              header_dict.FindStr(kTypeKey)) {
         if (base::EqualsCaseInsensitiveASCII(*type, "variable")) {
           header_type = ProxyExtraHeader::HeaderType::kVariable;
         }
-      } else if (value->find("${") != std::string::npos) {
+      } else if (value->contains("${")) {
         header_type = ProxyExtraHeader::HeaderType::kVariable;
       }
-      extra_headers.emplace_back(*key, *value, header_type);
+      extra_headers.emplace_back(std::string(*key), std::string(*value),
+                                 header_type);
     }
   }
   return extra_headers;
@@ -226,20 +281,22 @@ std::vector<ProxyExtraHeader> ParseExtraHeadersList(
 std::optional<
     std::pair<std::string, ProvisioningDomainProxyConfig::ProxyEndpoint>>
 ParseProxy(const base::DictValue& proxy_dict) {
-  const std::string* protocol = proxy_dict.FindString(kProtocolKey);
-  const std::string* proxy_uri = proxy_dict.FindString(kProxyKey);
-  if (!protocol || protocol->empty() || !proxy_uri || proxy_uri->empty()) {
+  ASSIGN_OR_RETURN(std::string_view protocol, proxy_dict.FindStr(kProtocolKey));
+  if (protocol.empty()) {
+    return std::nullopt;
+  }
+  ASSIGN_OR_RETURN(std::string_view proxy_uri, proxy_dict.FindStr(kProxyKey));
+  if (proxy_uri.empty()) {
     return std::nullopt;
   }
 
   net::ProxyServer::Scheme scheme =
-      ParseProvisioningDomainProxyProtocol(*protocol);
+      ParseProvisioningDomainProxyProtocol(protocol);
   if (scheme == net::ProxyServer::SCHEME_INVALID) {
     return std::nullopt;
   }
 
-  net::ProxyServer proxy_server =
-      net::ProxyUriToProxyServer(*proxy_uri, scheme);
+  net::ProxyServer proxy_server = net::ProxyUriToProxyServer(proxy_uri, scheme);
 
   if (!proxy_server.is_valid()) {
     return std::nullopt;
@@ -252,12 +309,13 @@ ParseProxy(const base::DictValue& proxy_dict) {
 
   // "identifier" is optional in the draft; if omitted, fall back to the proxy
   // URI.
-  const std::string* identifier = proxy_dict.FindString(kIdentifierKey);
+  std::optional<std::string_view> identifier =
+      proxy_dict.FindStr(kIdentifierKey);
   if (!identifier || identifier->empty()) {
-    identifier = proxy_dict.FindString("identity");
+    identifier = proxy_dict.FindStr("identity");
   }
-  std::string id =
-      (identifier && !identifier->empty()) ? *identifier : *proxy_uri;
+  std::string id((identifier && !identifier->empty()) ? *identifier
+                                                      : proxy_uri);
 
   std::optional<ProxyAuthConfig> auth;
   std::vector<ProxyExtraHeader> extra_headers;
@@ -275,7 +333,7 @@ ParseProxy(const base::DictValue& proxy_dict) {
       // `ParseAuthType()` currently maps unrecognized auth types to
       // `AuthType::kNone` (see crbug.com/542666426); unrecognized or missing
       // `type` values must still fail closed on non-HTTPS proxies.
-      const std::string* type = auth_dict->FindString(kTypeKey);
+      std::optional<std::string_view> type = auth_dict->FindStr(kTypeKey);
       const bool has_browser_auth =
           !type || !base::EqualsCaseInsensitiveASCII(*type, kAuthNone);
       if (has_browser_auth && !proxy_server.is_https()) {
@@ -285,14 +343,10 @@ ParseProxy(const base::DictValue& proxy_dict) {
         return std::nullopt;
       }
 
-      ProxyAuthConfig parsed_auth;
-      if (type) {
-        parsed_auth.type = ParseAuthType(*type);
-      }
-      if (const std::string* scope = auth_dict->FindString(kScopeKey)) {
-        parsed_auth.scope = ParseAuthScope(*scope);
-      }
-      auth = parsed_auth;
+      auth = ProxyAuthConfig{
+          .type = ParseAuthType(type.value_or("")),
+          .scope = ParseAuthScope(auth_dict->FindStr(kScopeKey).value_or("")),
+      };
     }
     const base::ListValue* extra_headers_list =
         chrome_dict->FindList(kExtraHeadersKey);
@@ -416,7 +470,7 @@ bool ParseDestinationMatcherStrings(const base::DictValue& match_dict,
     // delimiters that `ProxyHostMatchingRules::ParseFromString()` would split
     // into separate tokens when `RoutingRule` is copied.
     std::string_view trimmed =
-        base::TrimWhitespaceASCII(entry_value.GetString(), base::TRIM_ALL);
+        base::TrimWhitespaceASCII(entry_value.GetStr(), base::TRIM_ALL);
     if (!trimmed.empty() &&
         trimmed.find_first_of("<>,;") == std::string_view::npos) {
       out.emplace_back(trimmed);
@@ -446,19 +500,22 @@ std::string_view ProvisioningDomainStateToString(
 }
 
 std::optional<ProvisioningDomainProxyConfig::RoutingRule> ParseRoutingRule(
-    const base::DictValue& match_dict) {
+    const base::DictValue& match_dict,
+    std::string_view pvd_id) {
   std::vector<std::string> proxies;
   if (const base::Value* proxies_value = match_dict.Find(kProxiesKey)) {
     const base::ListValue* proxies_list = proxies_value->GetIfList();
     if (!proxies_list) {
+      LogIgnoredRoutingRule(pvd_id, "`proxies` is not a list.");
       return std::nullopt;
     }
     for (const auto& proxy_value : *proxies_list) {
       if (proxy_value.is_string()) {
-        proxies.push_back(proxy_value.GetString());
+        proxies.emplace_back(proxy_value.GetStr());
       }
     }
     if (!proxies_list->empty() && proxies.empty()) {
+      LogIgnoredRoutingRule(pvd_id, "all `proxies` entries were invalid.");
       return std::nullopt;
     }
   }
@@ -470,27 +527,47 @@ std::optional<ProvisioningDomainProxyConfig::RoutingRule> ParseRoutingRule(
 
   bool has_destination_entries = false;
   std::vector<std::string> domains;
-  std::vector<std::string> subnets;
+  std::vector<std::string> raw_subnets;
   if (!ParseDestinationMatcherStrings(match_dict, kDomainsKey, domains,
                                       has_destination_entries) ||
-      !ParseDestinationMatcherStrings(match_dict, kSubnetsKey, subnets,
+      !ParseDestinationMatcherStrings(match_dict, kSubnetsKey, raw_subnets,
                                       has_destination_entries)) {
-    LOG_POLICY(WARNING, ENTERPRISE_PROXY)
-        << "Ignoring proxy-match rule: `domains` or `subnets` is not a list.";
+    LogIgnoredRoutingRule(pvd_id, "`domains` or `subnets` is not a list.");
     return std::nullopt;
   }
 
-  // Do not widen a rule whose `domains` or `subnets` list was non-empty in
-  // JSON into a global `"*"` catch-all when all of its entries were rejected.
+  for (std::string& domain : domains) {
+    domain = NormalizeDomainPattern(domain);
+  }
+
+  std::vector<std::string> subnets;
+  subnets.reserve(raw_subnets.size());
+  for (const std::string& raw_subnet : raw_subnets) {
+    std::string normalized = NormalizeBracketedIpv6Cidr(raw_subnet);
+    // `AddRuleFromString()` treats inputs without `/` as hostname patterns;
+    // require `subnets` entries to be valid CIDR blocks.
+    net::IPAddress prefix;
+    size_t prefix_length_in_bits = 0;
+    if (net::ParseCIDRBlock(normalized, &prefix, &prefix_length_in_bits)) {
+      subnets.push_back(std::move(normalized));
+    }
+  }
+
+  // If `domains` or `subnets` had entries in JSON but none were valid (or all
+  // were stripped), drop the rule instead of widening it to wildcard `*`.
   if (has_destination_entries && domains.empty() && subnets.empty()) {
-    LOG_POLICY(WARNING, ENTERPRISE_PROXY)
-        << "Ignoring proxy-match rule: all `domains`/`subnets` entries were "
-           "invalid.";
+    LogIgnoredRoutingRule(pvd_id,
+                          "all `domains`/`subnets` entries were invalid.");
     return std::nullopt;
   }
 
   std::vector<uint16_t> ports;
-  if (const base::ListValue* ports_list = match_dict.FindList(kPortsKey)) {
+  if (const base::Value* ports_value = match_dict.Find(kPortsKey)) {
+    const base::ListValue* ports_list = ports_value->GetIfList();
+    if (!ports_list) {
+      LogIgnoredRoutingRule(pvd_id, "`ports` is not a list.");
+      return std::nullopt;
+    }
     for (const auto& port_value : *ports_list) {
       // TODO(crbug.com/538199264): PvD standard supports port range strings
       // (e.g. "1024-65535"), and ProxyHostMatchingRules is missing support
@@ -499,8 +576,7 @@ std::optional<ProvisioningDomainProxyConfig::RoutingRule> ParseRoutingRule(
       // We should add proper port range support to ProxyHostMatchingRules.
       if (port_value.is_string()) {
         uint32_t port = 0;
-        if (base::StringToUint(port_value.GetString(), &port) &&
-            port <= 65535) {
+        if (base::StringToUint(port_value.GetStr(), &port) && port <= 65535) {
           ports.push_back(static_cast<uint16_t>(port));
         }
       } else if (port_value.is_int()) {
@@ -509,6 +585,14 @@ std::optional<ProvisioningDomainProxyConfig::RoutingRule> ParseRoutingRule(
           ports.push_back(static_cast<uint16_t>(port));
         }
       }
+    }
+    // If `ports` was non-empty (e.g. only unsupported port ranges like
+    // "8000-8005" or invalid values) and zero single ports parsed, drop the
+    // rule rather than silently widening it to all ports or global `*`.
+    if (!ports_list->empty() && ports.empty()) {
+      LogIgnoredRoutingRule(pvd_id,
+                            "all `ports` entries were invalid or unsupported.");
+      return std::nullopt;
     }
   }
 
@@ -569,10 +653,13 @@ std::optional<ProvisioningDomainProxyConfig::RoutingRule> ParseRoutingRule(
     }
   }
 
+  // Reject any rule where zero positive destination patterns parsed (e.g.
+  // subnet+port combinations unsupported by `net::ParseCIDRBlock()`, or
+  // invalid domain/CIDR strings) so
+  // `StructTraits<DynamicRoutingRuleDataView>::Read()` never receives empty
+  // `destination_matchers` and disconnects the Mojo pipe.
   if (destination_matchers.rules().empty()) {
-    LOG_POLICY(WARNING, ENTERPRISE_PROXY)
-        << "Ignoring proxy-match rule: no valid destination matchers were "
-           "parsed.";
+    LogIgnoredRoutingRule(pvd_id, "no valid destination matchers were parsed.");
     return std::nullopt;
   }
 
@@ -642,23 +729,19 @@ net::HttpRequestHeaders ResolveExtraHeadersWithValues(
 
 std::optional<ProvisioningDomainConfig> ParseProxyProvisioningDomainPolicy(
     const base::DictValue& domain_dict) {
-  const std::string* pvd_id = domain_dict.FindString(kPvdIdKey);
-  if (!pvd_id || pvd_id->empty()) {
+  ASSIGN_OR_RETURN(std::string_view pvd_id, domain_dict.FindStr(kPvdIdKey));
+  if (pvd_id.empty()) {
     return std::nullopt;
   }
 
   ProvisioningDomainConfig policy;
-  policy.pvd_id = *pvd_id;
+  policy.pvd_id = pvd_id;
 
   if (const base::DictValue* auth_dict = domain_dict.FindDict(kAuthConfigKey)) {
-    ProxyAuthConfig auth;
-    if (const std::string* type = auth_dict->FindString(kTypeKey)) {
-      auth.type = ParseAuthType(*type);
-    }
-    if (const std::string* scope = auth_dict->FindString(kScopeKey)) {
-      auth.scope = ParseAuthScope(*scope);
-    }
-    policy.auth_config = auth;
+    policy.auth_config = ProxyAuthConfig{
+        .type = ParseAuthType(auth_dict->FindStr(kTypeKey).value_or("")),
+        .scope = ParseAuthScope(auth_dict->FindStr(kScopeKey).value_or("")),
+    };
   }
 
   const base::ListValue* policy_extra_headers =
@@ -682,14 +765,13 @@ std::optional<ProvisioningDomainProxyConfig> ParseProvisioningDomainConfig(
   ProvisioningDomainProxyConfig config_data;
 
   // Parse identifier and expiration time.
-  if (const std::string* identifier = dict.FindString(kIdentifierKey)) {
-    config_data.pvd_id = *identifier;
-  }
+  config_data.pvd_id = dict.FindStr(kIdentifierKey).value_or("");
 
-  if (const std::string* expires_str = dict.FindString(kExpiresKey)) {
+  if (std::optional<std::string_view> expires_str = dict.FindStr(kExpiresKey)) {
     base::Time expires_time;
-    if (base::Time::FromUTCString(expires_str->c_str(), &expires_time) ||
-        base::Time::FromString(expires_str->c_str(), &expires_time)) {
+    std::string expires(*expires_str);
+    if (base::Time::FromUTCString(expires.c_str(), &expires_time) ||
+        base::Time::FromString(expires.c_str(), &expires_time)) {
       config_data.expires = expires_time;
     }
   }
@@ -717,7 +799,7 @@ std::optional<ProvisioningDomainProxyConfig> ParseProvisioningDomainConfig(
       continue;
     }
     std::optional<ProvisioningDomainProxyConfig::RoutingRule> routing_rule =
-        ParseRoutingRule(match_value.GetDict());
+        ParseRoutingRule(match_value.GetDict(), config_data.pvd_id);
     if (!routing_rule.has_value()) {
       continue;
     }
@@ -818,13 +900,20 @@ base::DictValue ProvisioningDomainProxyConfigToDict(
 
   base::ListValue endpoints_list;
   for (const auto& [id, endpoint] : proxy_config.proxy_endpoints) {
+    if (!endpoint.proxy_chain.is_single_proxy()) {
+      continue;
+    }
+    const net::ProxyServer& proxy_server = endpoint.proxy_chain.First();
+    std::optional<std::string_view> protocol =
+        ProvisioningDomainProxyProtocolToString(proxy_server.scheme());
+    if (!protocol.has_value()) {
+      continue;
+    }
+
     base::DictValue endpoint_dict;
     endpoint_dict.Set(kIdentifierKey, id);
-    endpoint_dict.Set(kProtocolKey, "https-connect");
-    if (endpoint.proxy_chain.IsValid() && !endpoint.proxy_chain.is_direct()) {
-      endpoint_dict.Set(
-          kProxyKey, net::ProxyServerToProxyUri(endpoint.proxy_chain.First()));
-    }
+    endpoint_dict.Set(kProtocolKey, *protocol);
+    endpoint_dict.Set(kProxyKey, net::ProxyServerToProxyUri(proxy_server));
     base::DictValue chrome_dict;
     if (endpoint.auth.has_value()) {
       chrome_dict.Set(kAuthKey, AuthConfigToDict(*endpoint.auth));

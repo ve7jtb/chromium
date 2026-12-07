@@ -25,6 +25,10 @@ namespace content {
 class WebContents;
 }  // namespace content
 
+namespace ui {
+class ResourceManager;
+}  // namespace ui
+
 namespace android {
 
 class ContextualSearchLayer;
@@ -45,12 +49,9 @@ class ContextualSearchSceneLayer : public SceneLayer,
 
   ~ContextualSearchSceneLayer() override;
 
-  void CreateContextualSearchLayer(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& jresource_manager);
+  void CreateContextualSearchLayer(ui::ResourceManager* resource_manager);
 
   void UpdateContextualSearchLayer(
-      JNIEnv* env,
       int32_t search_bar_background_resource_id,
       int32_t search_bar_background_color,
       int32_t search_context_resource_id,
@@ -126,10 +127,9 @@ class ContextualSearchSceneLayer : public SceneLayer,
       const GURL& url,
       const SkBitmap* bitmap) override;
 
-  void SetContentTree(JNIEnv* env,
-                      const base::android::JavaRef<jobject>& jcontent_tree);
+  void SetContentTree(SceneLayer* content_tree);
 
-  void HideTree(JNIEnv* env);
+  void HideTree();
 
  private:
   void FetchThumbnail(Profile* profile);

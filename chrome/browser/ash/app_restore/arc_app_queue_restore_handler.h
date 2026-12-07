@@ -10,6 +10,7 @@
 #include <optional>
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_multi_source_observation.h"
 #include "base/scoped_observation.h"
@@ -25,6 +26,9 @@
 #include "ui/aura/window.h"
 #include "ui/aura/window_observer.h"
 #include "ui/wm/public/activation_change_observer.h"
+
+class PrefService;
+class Profile;
 
 namespace apps {
 class AppUpdate;
@@ -78,10 +82,16 @@ class ArcAppQueueRestoreHandler
     }
   };
 
+  // `local_state` must not be null and must outlive `this` and
+  // `ChromeShelfController`.
   // `scheduler_configuration_manager` should be non-null and must outlive
   // `this`. In tests, it may be null.
-  explicit ArcAppQueueRestoreHandler(
-      SchedulerConfigurationManagerBase* scheduler_configuration_manager);
+  // `profile` is the Profile whose ARC apps are restored by `this`. It must not
+  // be null and must outlive `this`.
+  ArcAppQueueRestoreHandler(
+      PrefService* local_state,
+      SchedulerConfigurationManagerBase* scheduler_configuration_manager,
+      Profile* profile);
   ArcAppQueueRestoreHandler(const ArcAppQueueRestoreHandler&) = delete;
   ArcAppQueueRestoreHandler& operator=(const ArcAppQueueRestoreHandler&) =
       delete;
@@ -90,6 +100,7 @@ class ArcAppQueueRestoreHandler
   // Invoked when the restoration process can start. Reads the restore data, and
   // add the ARC apps windows to `windows_` and `no_stack_windows_`. For each
   // AppLaunchHandler, it is only expected be called once.
+  // `app_launch_handler` must be for the same Profile as `this`.
   void RestoreArcApps(AppLaunchHandler* app_launch_handler);
 
   void OnAppConnectionReady();
@@ -194,6 +205,9 @@ class ArcAppQueueRestoreHandler
 
   void RecordArcGhostWindowLaunch(bool is_arc_ghost_window);
   void RecordRestoreResult();
+
+  const raw_ref<PrefService> local_state_;
+  const raw_ref<Profile> profile_;
 
   raw_ptr<AppLaunchHandler, DanglingUntriaged> handler_ = nullptr;
 

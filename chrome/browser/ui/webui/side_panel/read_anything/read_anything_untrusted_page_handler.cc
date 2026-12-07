@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/webui/side_panel/read_anything/read_anything_untrusted_page_handler.h"
 
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -25,9 +27,11 @@
 #include "chrome/browser/feedback/show_feedback_page.h"
 #include "chrome/browser/language/language_model_manager_factory.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/readaloud/read_aloud_service.h"
+#include "chrome/browser/readaloud/read_aloud_service_factory.h"
 #include "chrome/browser/reader_mode/reader_mode_service_factory.h"
-#include "chrome/browser/screen_ai/screen_ai_service_router.h"
-#include "chrome/browser/screen_ai/screen_ai_service_router_factory.h"
+#include "chrome/browser/screen_ai/main_content_extraction_service_handler.h"
+#include "chrome/browser/screen_ai/main_content_extraction_service_handler_factory.h"
 #include "chrome/browser/speech/extension_api/tts_engine_extension_api.h"
 #include "chrome/browser/translate/chrome_translate_client.h"
 #include "chrome/browser/ui/read_anything/read_anything_controller.h"
@@ -331,9 +335,12 @@ bool IsPdfContents(content::WebContents* contents, bool has_pdf_observer) {
   if (!contents) {
     return false;
   }
+  // With OOPIF PDF, embedded PDFs also attach a `MimeHandlerStreamManager`, so
+  // also check that the tab itself is a PDF.
   return chrome_pdf::features::IsOopifPdfEnabled()
-             ? !!extensions::mime_handler::MimeHandlerStreamManager::
-                    FromWebContents(contents)
+             ? IsFullPagePdf(contents) &&
+                   !!extensions::mime_handler::MimeHandlerStreamManager::
+                        FromWebContents(contents)
              : has_pdf_observer;
 }
 
@@ -543,12 +550,11 @@ ReadAnythingUntrustedPageHandler::ReadAnythingUntrustedPageHandler(
   SetDefaultLanguageCode(prefs_lang);
 
   if (use_screen_ai_service_) {
-    screen_ai::ScreenAIServiceRouterFactory::GetForBrowserContext(profile_)
-        ->GetServiceStateAsync(
-            screen_ai::ScreenAIServiceRouter::Service::kMainContentExtraction,
-            base::BindOnce(
-                &ReadAnythingUntrustedPageHandler::OnScreenAIServiceInitialized,
-                weak_factory_.GetWeakPtr()));
+    screen_ai::MainContentExtractionServiceHandlerFactory::GetForBrowserContext(
+        profile_)
+        ->GetServiceStateAsync(base::BindOnce(
+            &ReadAnythingUntrustedPageHandler::OnScreenAIServiceInitialized,
+            weak_factory_.GetWeakPtr()));
   }
 
   if (features::IsReadAnythingWithReadabilityEnabled()) {
@@ -844,19 +850,6 @@ void ReadAnythingUntrustedPageHandler::SendNextLanguageRequest() {
 }
 #endif
 
-ReadAnythingController*
-ReadAnythingUntrustedPageHandler::GetReadAnythingController() {
-  content::WebContents* main_web_contents = main_observer_->web_contents();
-  CHECK(main_web_contents);
-
-  tabs::TabInterface* tab =
-      tabs::TabInterface::GetFromContents(main_web_contents);
-  CHECK(tab);
-
-  auto* ra_controller = ReadAnythingController::From(tab);
-  return ra_controller;
-}
-
 void ReadAnythingUntrustedPageHandler::OnDistillationStateChanged(
     read_anything::mojom::ReadAnythingDistillationState new_state) {
   // Distillation state transitions to kNotAttempted are only valid during
@@ -881,10 +874,8 @@ void ReadAnythingUntrustedPageHandler::OnDistillationStateChanged(
   // Update IPH before ReadAnythingController, which moves Reading Mode from
   // immersive to the side panel when the page is empty.
   iph_controller_->OnDistillationStateChanged(new_state);
-  auto* ra_controller = GetReadAnythingController();
-  CHECK(ra_controller);
-
-  ra_controller->OnEmptyStateChanged(
+  CHECK(read_anything_controller_);
+  read_anything_controller_->OnEmptyStateChanged(
       new_state == ReadAnythingDistillationState::kDistillationEmpty);
 
   // Translate only once the content is distilled, so that the translation
@@ -1169,7 +1160,7 @@ void ReadAnythingUntrustedPageHandler::OnSendFeedback() {
       base::DictValue()
           .Set("presentation_state",
                std::to_underlying(
-                   GetReadAnythingController()->GetPresentationState()))
+                   read_anything_controller_->GetPresentationState()))
           .Set("distillation_state", std::to_underlying(distillation_state_))
           .Set("is_pdf", IsPdfContents(GetWebContents(), !!pdf_observer_))
           .Set("font_name",
@@ -1274,6 +1265,69 @@ void ReadAnythingUntrustedPageHandler::OnLineFocusChanged(
 
 void ReadAnythingUntrustedPageHandler::OnAiPlaybackStateChanged(bool enabled) {
   iph_controller_->OnAiPlaybackStateChanged(enabled);
+}
+
+void ReadAnythingUntrustedPageHandler::OnAiPlaybackFeedback(
+    read_anything::mojom::AiPlaybackFeedbackPtr feedback) {
+  using Service = readaloud::ReadAloudService;
+  Service::FeedbackType feedback_type = Service::FeedbackType::kPositive;
+  std::vector<Service::NegativeFeedbackReason> service_reasons;
+  switch (feedback->which()) {
+    case read_anything::mojom::AiPlaybackFeedback::Tag::kPositive:
+      feedback_type = Service::FeedbackType::kPositive;
+      break;
+    case read_anything::mojom::AiPlaybackFeedback::Tag::kNegative: {
+      feedback_type = Service::FeedbackType::kNegative;
+      const auto& reasons = feedback->get_negative();
+      // LINT.IfChange(AiPlaybackNegativeFeedbackReasons)
+      if (reasons->not_factually_correct) {
+        service_reasons.push_back(
+            Service::NegativeFeedbackReason::kNotFactuallyCorrect);
+      }
+      if (reasons->bad_voice) {
+        service_reasons.push_back(Service::NegativeFeedbackReason::kBadVoice);
+      }
+      if (reasons->not_engaging) {
+        service_reasons.push_back(
+            Service::NegativeFeedbackReason::kNotEngaging);
+      }
+      if (reasons->offensive_content) {
+        service_reasons.push_back(
+            Service::NegativeFeedbackReason::kOffensiveContent);
+      }
+      if (reasons->technical_issue) {
+        service_reasons.push_back(
+            Service::NegativeFeedbackReason::kTechnicalIssue);
+      }
+      // LINT.ThenChange(//chrome/common/read_anything/read_anything.mojom:AiPlaybackNegativeFeedbackReasons)
+      if (service_reasons.empty()) {
+        receiver_.ReportBadMessage("AI Playback feedback has no reasons");
+        return;
+      }
+      break;
+    }
+  }
+
+  content::WebContents* contents =
+      main_observer_ ? main_observer_->web_contents() : nullptr;
+  if (!contents || !chrome::CanSubmitFeedback(profile_)) {
+    return;
+  }
+  // TODO(b/584339399): No-op until ReadAloudService playback is wired on
+  // desktop.
+  Service* service =
+      readaloud::ReadAloudServiceFactory::GetForProfileIfExists(profile_);
+  if (!service) {
+    return;
+  }
+  // Feedback uploads without a confirmation dialog; consume activation so a
+  // compromised renderer cannot send multiple IPCs from one click's window.
+  if (!ConsumeTransientUserActivation()) {
+    return;
+  }
+  service->SendAiPlaybackFeedback(
+      contents, Service::AiPlaybackFeedbackSurface::kDesktopReadingMode,
+      feedback_type, service_reasons);
 }
 
 void ReadAnythingUntrustedPageHandler::UpdateForListenToThisPage(
@@ -2454,4 +2508,9 @@ void ReadAnythingUntrustedPageHandler::OnLockStateChanged(bool locked) {
 bool ReadAnythingUntrustedPageHandler::HasTransientUserActivation() const {
   return web_ui_ && web_ui_->GetRenderFrameHost() &&
          web_ui_->GetRenderFrameHost()->HasTransientUserActivation();
+}
+
+bool ReadAnythingUntrustedPageHandler::ConsumeTransientUserActivation() {
+  return web_ui_ && web_ui_->GetRenderFrameHost() &&
+         web_ui_->GetRenderFrameHost()->ConsumeTransientUserActivation();
 }

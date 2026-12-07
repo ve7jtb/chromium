@@ -59,6 +59,7 @@
 <translation id="1183189057400844278">আপনার Google অ্যাকাউন্টে সবসময় পাসওয়ার্ড যাতে ব্যবহার করতে পারেন তা কনফার্ম করার জন্য, নিজের পরিচয় যাচাই করুন</translation>
 <translation id="1187810343066461819">এছাড়া, এই গাড়ি থেকে বুকমার্ক, ইতিহাস এবং আরও অনেক কিছু মুছে দিন</translation>
 <translation id="1191987227666124897">অপ্ট-আউট করার অনুরোধ</translation>
+<translation id="119220636935771414">চালু না থাকা ট্যাব, অন্যান্য ডিভাইসের গ্রুপ</translation>
 <translation id="1193729455103054076">শক্তিশালী পাসওয়ার্ড ব্যবহার করতে চান?</translation>
 <translation id="11947597112837849">ইমেল অ্যাড্রেস</translation>
 <translation id="1197267115302279827">বুকমার্কগুলি সরান</translation>
@@ -115,6 +116,7 @@
 আপনার Chrome ব্যবহার করার অভিজ্ঞতা উন্নত করতে, ডেটা ব্যবহার করে এমন আরও সেটিংসের জন্য <ph name="BEGIN_LINK2" />Google পরিষেবা<ph name="END_LINK2" /> লিঙ্কে যান।</translation>
 <translation id="1407069428457324124">ডার্ক থিম</translation>
 <translation id="1407135791313364759">সব খুলুন</translation>
+<translation id="1408135466133328510">ডিফল্ট জুম, ক্যাপশন</translation>
 <translation id="1409879593029778104">ফাইল ইতিমধ্যেই থাকায় <ph name="FILE_NAME" /> ডাউনলোড আটকানো হয়েছে।</translation>
 <translation id="1413446866325418126">আপনার Google অ্যাকাউন্টে ডেটা সেভ করুন</translation>
 <translation id="1414919006379339073">বর্তমান উইন্ডো বন্ধ করুন</translation>
@@ -166,6 +168,7 @@
 <translation id="1600756129506222718"><ph name="TAB_TITLE" />, শেয়ারিং ট্যাব</translation>
 <translation id="1601378265092360672">ব্রাউজ করা ডেটার মধ্যে অন্তর্ভুক্ত হল, আপনার ব্রাউজিং ইতিহাস, কুকি ও অন্যান্য সাইট ডেটা, ক্যাশে সেভ করা ছবি ও ফাইল এবং খোলা ট্যাব</translation>
 <translation id="160275202205869636">এটি চালু হলে, আপনার Google অ্যাকাউন্টে ডেটা ব্যবহার করে সেভ করুন। বন্ধ থাকলে, শুধুমাত্র এই ডিভাইসে ডেটা সেভ হয়।</translation>
+<translation id="1620510694547887537">ক্যামেরা</translation>
 <translation id="1628019612362412531">{NUM_SELECTED,plural, =1{১ টি নির্বাচিত আইটেম সরান}one{#টি নির্বাচিত আইটেম সরান}other{#টি নির্বাচিত আইটেম সরান}}</translation>
 <translation id="1639239467298939599">লোড হচ্ছে</translation>
 <translation id="1641113438599504367">নিরাপদ ব্রাউজিং</translation>
@@ -177,6 +180,7 @@
 <translation id="1672586136351118594">আর দেখতে চাই না</translation>
 <translation id="1683774088349393383">\u0020এবং <ph name="MONTHS_ARCHIVED" /> মাস পরে বন্ধ হয়ে যায়</translation>
 <translation id="1689333818294560261">বিশেষ নাম</translation>
+<translation id="1692712537475336402">ব্রাউজ করা ডেটা, নিরাপত্তা সংক্রান্ত পরীক্ষা</translation>
 <translation id="1696555181932908973"><ph name="SITE_ETLD_PLUS_ONE" />-এ চালিয়ে যেতে অন্য উপায় চেষ্টা করে দেখতে পারেন।</translation>
 <translation id="1702543251015153180">ডার্ক থিম সেটিংস পরিবর্তন করবেন?</translation>
 <translation id="1702907158640575240">ম্যানেজ করা ব্রাউজার</translation>
@@ -576,6 +580,7 @@
 <translation id="3232754137068452469">ওয়েব অ্যাপ</translation>
 <translation id="3236059992281584593">১ মিনিট বাকি আছে</translation>
 <translation id="3237087289225714896">স্ট্যান্ডার্ড প্রিলোডিং:</translation>
+<translation id="3242123554343253302">Chrome প্রোফাইল যোগ করুন</translation>
 <translation id="3243650379537999343">ড্র করুন</translation>
 <translation id="3244271242291266297">মিমি</translation>
 <translation id="3245429137663807393">আপনি Chrome ব্যবহারের রিপোর্ট শেয়ার করলেও, আপনার দেখা URL তার মধ্যে অন্তর্ভুক্ত থাকে</translation>
@@ -1401,6 +1406,7 @@
 <translation id="6411219469806822692">এর চেয়ে উপরে আর যেতে পারবেন না। পৃষ্ঠার উপর থেকে শুরু করার চেষ্টা করে দেখুন।</translation>
 <translation id="6412215853589222273"><ph name="TAB_TITLE" />, একাধিক বেছে নেওয়া ট্যাব</translation>
 <translation id="641643625718530986">প্রিন্ট...</translation>
+<translation id="6421842534761702437">কোনও সাইট কীভাবে আপনার ডেটা অ্যাক্সেস করতে পারবে তা পরিবর্তন করতে, এই মেনুতে <ph name="EXTENSION_NAME" />-এর অধীনে “শুধু আপনি ক্লিক করলে” বিকল্পটি বেছে নিন।</translation>
 <translation id="6433501201775827830">আপনার সার্চ ইঞ্জিন বেছে নিন</translation>
 <translation id="6434309073475700221">বাতিল</translation>
 <translation id="6435307030888827407">সাইন-আউট করে থাকুন</translation>
@@ -2085,6 +2091,7 @@
 <translation id="8863714995118816041"><ph name="SITE_NAME" />-এর জন্য আবার অনুমতি দেওয়া হয়েছে</translation>
 <translation id="8864055848767439877"><ph name="APP_NAME" />-এর সাথে <ph name="TAB_NAME" /> শেয়ার করা হচ্ছে</translation>
 <translation id="8865415417596392024">আপনার অ্যাকাউন্টের Chrome ডেটা</translation>
+<translation id="8866771569205959287">পছন্দের ভাষা, অনুবাদ</translation>
 <translation id="886968456388055613">কে ব্রাউজ করেছেন সেই অনুযায়ী ফিল্টার করুন</translation>
 <translation id="8872506776304248286">অ্যাপ্লিকেশানে খুলুন</translation>
 <translation id="8876112961028111440">আপনার সব ডিভাইস জুড়ে বুকমার্ক, পাসওয়ার্ড, অটোফিল সংক্রান্ত তথ্য ও আরও অনেক কিছু পেতে সাইন-ইন করুন।</translation>
@@ -2130,6 +2137,7 @@
 <translation id="9027728231343310283"><ph name="SITE" />-কে দেওয়া অনুমতি প্রত্যাহার করুন</translation>
 <translation id="9035378196785279980">এখানে যান\u2026</translation>
 <translation id="9038316201889095704">সেভ না করা পরিবর্তন থাকলে পৃষ্ঠায় খোঁজার সুবিধা বন্ধ থাকে।</translation>
+<translation id="9038940927403120310">ফুল স্ক্রিন মোড চালু বা বন্ধ করুন</translation>
 <translation id="904146253922032365">ট্যাব ভার্টিক্যালি দেখতে টাচ করে হোল্ড করুন</translation>
 <translation id="9042893549633094279">গোপনীয়তা এবং নিরাপত্তা</translation>
 <translation id="9047347135558855162">Chrome-এ দ্রুত সার্চ করুন</translation>
@@ -2159,6 +2167,7 @@
 <translation id="9106148373857059373">বুকমার্ক সেভ ফ্লো বন্ধ করা হয়েছে</translation>
 <translation id="9108808586816295166">নিরাপদ ডিএনএস সবসময় উপলভ্য নাও থাকতে পারে</translation>
 <translation id="9112483451228487295">ব্রাউজ করা ডেটা ঝটপট মুছে দিন</translation>
+<translation id="9114157328827328761">থিম, হোমপেজ, টুলবার শর্টকাট</translation>
 <translation id="9124978074365039456">আপনার ক্যামেরা ও ফটো গ্যালারি ব্যবহার করে যা দেখেন তা কিনুন, অনুবাদ ও শনাক্ত করুন</translation>
 <translation id="9130135798965366513">চালিয়ে যেতে, <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> এই সাইটের সাথে আপনার <ph name="FIELDS_STRING" /> শেয়ার করবে। এই সাইটের <ph name="BEGIN_LINK1" />গোপনীয়তা নীতি<ph name="END_LINK1" /> ও <ph name="BEGIN_LINK2" />পরিষেবার শর্তাবলী<ph name="END_LINK2" /> দেখুন।</translation>
 <translation id="9133397713400217035">অফলাইন কন্টেন্ট দেখুন</translation>

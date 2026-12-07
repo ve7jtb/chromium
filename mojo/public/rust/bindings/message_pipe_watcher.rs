@@ -47,7 +47,8 @@ struct MessagePipeWatcherState {
     // Mutex once we implement those.
     message_handler: Mutex<Box<dyn MessagePipeWatcherHandler>>,
     // The user-provided disconnect handler. This can be read/written
-    // off-sequence, so it must be wrapped in a real Mutex, not a sequenced equivalent.
+    // off-sequence, so it must be wrapped in a real Mutex, not a sequenced
+    // equivalent.
     disconnect_info: Mutex<DisconnectInfo>,
 }
 

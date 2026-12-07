@@ -4,9 +4,9 @@
 import type {CrActionMenuElement} from '//resources/cr_elements/cr_action_menu/cr_action_menu.js';
 import type {CrLazyRenderLitElement} from '//resources/cr_elements/cr_lazy_render/cr_lazy_render_lit.js';
 import type {AppElement} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
-import {AudioBrowserProxyImpl, BlockSelectionHighlighter, BrowserProxy, ContentBrowserProxyImpl, ContentController, LineFocusController, MetricsBrowserProxyImpl, NodeStore, playFromSelectionTimeout, ReadAloudHighlighter, ReadAloudNode, ReadAloudNodeStore, ReadAnythingLogger, SelectionController, setInstance, SpeechBrowserProxyImpl, SpeechController, TextSegmenter, ToolbarEvent, VisualBrowserProxyImpl, VoiceLanguageController, VoiceNotificationManager, WordBoundaries} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {AiPlaybackController, AudioBrowserProxyImpl, BlockSelectionHighlighter, BrowserProxy, ContentBrowserProxyImpl, ContentController, LineFocusController, MetricsBrowserProxyImpl, NodeStore, playFromSelectionTimeout, ReadAloudHighlighter, ReadAloudNode, ReadAloudNodeStore, ReadAnythingLogger, SelectionController, setInstance, SpeechBrowserProxyImpl, SpeechController, TextSegmenter, ToolbarEvent, VisualBrowserProxyImpl, VoiceLanguageController, VoiceNotificationManager, WordBoundaries} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import type {Segment} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
-import {assertEquals, assertStringContains, assertStringExcludes, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
+import {assertEquals, assertNotEquals, assertStringContains, assertStringExcludes, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
 import {MockTimer} from 'chrome-untrusted://webui-test/mock_timer.js';
 import {microtasksFinished} from 'chrome-untrusted://webui-test/test_util.js';
 
@@ -19,6 +19,7 @@ import {TestSpeechBrowserProxy} from './test_speech_browser_proxy.js';
 import {TestVisualBrowserProxy} from './test_visual_browser_proxy.js';
 
 export interface TestSetupResult {
+  aiPlaybackController: AiPlaybackController;
   audioBrowserProxy: TestAudioBrowserProxy;
   blockSelectionHighlighter: BlockSelectionHighlighter;
   browserProxy: TestColorUpdaterBrowserProxy;
@@ -46,6 +47,7 @@ export interface AppTestSetupResult extends TestSetupResult {
 }
 
 export interface AppTestFlags {
+  experimentalPlaybackUiEnabled?: boolean;
   readAnythingImprovedUiEnabled?: boolean;
   // Uses the real ReadAloud model instead of TestReadAloudModel.
   // Only for integration tests that need text segmented from the DOM.
@@ -76,6 +78,10 @@ export function setupTestEnvironment(flags?: AppTestFlags): TestSetupResult {
   const browserProxy = new TestColorUpdaterBrowserProxy();
   BrowserProxy.setInstance(browserProxy);
   const visualBrowserProxy = new TestVisualBrowserProxy();
+  if (flags?.experimentalPlaybackUiEnabled !== undefined) {
+    visualBrowserProxy.experimentalPlaybackUiEnabled =
+        flags.experimentalPlaybackUiEnabled;
+  }
   if (flags?.readAnythingImprovedUiEnabled !== undefined) {
     visualBrowserProxy.readAnythingImprovedUiEnabled =
         flags.readAnythingImprovedUiEnabled;
@@ -108,6 +114,8 @@ export function setupTestEnvironment(flags?: AppTestFlags): TestSetupResult {
   TextSegmenter.setInstance(textSegmenter);
 
   // Controllers that only depend on the above 2 section.
+  const aiPlaybackController = new AiPlaybackController();
+  AiPlaybackController.setInstance(aiPlaybackController);
   const selectionController = new SelectionController();
   SelectionController.setInstance(selectionController);
   const voiceLanguageController = new VoiceLanguageController();
@@ -128,6 +136,7 @@ export function setupTestEnvironment(flags?: AppTestFlags): TestSetupResult {
   ContentController.setInstance(contentController);
 
   return {
+    aiPlaybackController,
     audioBrowserProxy,
     blockSelectionHighlighter,
     browserProxy,
@@ -363,6 +372,17 @@ export function createShortContainer(): HTMLElement {
   applyContainerStyles(container);
   document.body.appendChild(container);
   return container;
+}
+
+// Builds a single-word Segment[] at the word's location in `line`.
+export function createWordSegment(
+    node: ReadAloudNode, line: string, word: string): Segment[] {
+  const text = node.getText();
+  const lineOffset = text.indexOf(line);
+  assertNotEquals(-1, lineOffset);
+  const wordOffset = line.indexOf(word);
+  assertNotEquals(-1, wordOffset);
+  return [{node, start: lineOffset + wordOffset, length: word.length}];
 }
 
 export function setWindowSize(height: number, width: number) {

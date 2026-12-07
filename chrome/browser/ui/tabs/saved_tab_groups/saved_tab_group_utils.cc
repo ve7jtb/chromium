@@ -8,10 +8,12 @@
 #include <optional>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
 #include "base/notreached.h"
 #include "base/strings/utf_string_conversions.h"
@@ -34,6 +36,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_metrics.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_action_context_desktop.h"
+#include "chrome/browser/ui/tabs/tab_copy_links_helper.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_deletion_dialog_controller.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
@@ -67,6 +70,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "ui/base/base_window.h"
+#include "ui/base/clipboard/clipboard_url_info.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/range/range.h"
@@ -206,7 +210,8 @@ std::optional<ResolvedLocalTabGroup> ResolveOpenLocalTabGroup(
 std::optional<ResolvedLocalTabGroup> ResolveOrOpenLocalTabGroup(
     const tab_groups::EitherGroupID& group_id,
     BrowserWindowInterface* browser,
-    tab_groups::TabGroupSyncService* tab_group_service) {
+    tab_groups::TabGroupSyncService* tab_group_service,
+    bool focus_on_open = false) {
   if (std::optional<ResolvedLocalTabGroup> resolved =
           ResolveOpenLocalTabGroup(group_id, tab_group_service)) {
     return resolved;
@@ -225,7 +230,7 @@ std::optional<ResolvedLocalTabGroup> ResolveOrOpenLocalTabGroup(
   std::optional<tab_groups::LocalTabGroupID> opened_id =
       tab_groups::SavedTabGroupUtils::OpenSavedTabGroup(
           browser, *uuid, tab_groups::OpeningSource::kOpenedFromRevisitUi,
-          tab_group_service);
+          tab_group_service, focus_on_open);
   if (!opened_id.has_value()) {
     return std::nullopt;
   }
@@ -574,7 +579,8 @@ std::optional<tab_groups::LocalTabGroupID>
 SavedTabGroupUtils::OpenSavedTabGroup(BrowserWindowInterface* browser,
                                       const base::Uuid& saved_group_guid,
                                       OpeningSource opening_source,
-                                      TabGroupSyncService* tab_group_service) {
+                                      TabGroupSyncService* tab_group_service,
+                                      bool focus_on_open) {
   if (!tab_group_service) {
     if (!browser) {
       return std::nullopt;
@@ -589,7 +595,7 @@ SavedTabGroupUtils::OpenSavedTabGroup(BrowserWindowInterface* browser,
   std::optional<LocalTabGroupID> opened_group_id =
       tab_group_service->OpenTabGroup(
           saved_group_guid, std::make_unique<TabGroupActionContextDesktop>(
-                                browser, opening_source));
+                                browser, opening_source, focus_on_open));
 
   return opened_group_id;
 }
@@ -1004,7 +1010,8 @@ void SavedTabGroupUtils::PerformTabGroupMenuAction(
     }
     case TabGroupMenuAction::Type::FOCUS_OR_UNFOCUS_GROUP: {
       std::optional<ResolvedLocalTabGroup> resolved =
-          ResolveOrOpenLocalTabGroup(group_id, browser, tab_group_service);
+          ResolveOrOpenLocalTabGroup(group_id, browser, tab_group_service,
+                                     /*focus_on_open=*/true);
       if (!resolved) {
         break;
       }
@@ -1046,6 +1053,24 @@ void SavedTabGroupUtils::PerformTabGroupMenuAction(
       SavedTabGroupUtils::LeaveSharedGroup(browser,
                                            std::get<base::Uuid>(group_id));
       break;
+    case TabGroupMenuAction::Type::COPY_LINKS: {
+      CHECK(tab_group_service);
+      std::optional<tab_groups::SavedTabGroup> saved_group =
+          tab_group_service->GetGroup(std::get<base::Uuid>(group_id));
+      if (!saved_group.has_value()) {
+        break;
+      }
+      std::vector<ui::ClipboardUrlInfo> url_infos;
+      url_infos.reserve(saved_group->saved_tabs().size());
+      for (const SavedTabGroupTab& tab : saved_group->saved_tabs()) {
+        url_infos.push_back({.url = tab.url(), .title = tab.title()});
+      }
+      const size_t count = tabs::CopyLinks(browser, url_infos);
+      if (count > 0) {
+        base::UmaHistogramCounts100("TabGroups.CopyLinks.Count", count);
+      }
+      break;
+    }
     case TabGroupMenuAction::Type::OPEN_URL:
     case TabGroupMenuAction::Type::DEFAULT:
       break;

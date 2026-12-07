@@ -19,7 +19,6 @@
 #include "media/base/test_data_util.h"
 #include "media/ffmpeg/ffmpeg_common.h"
 #include "media/ffmpeg/scoped_av_packet.h"
-#include "media/filters/ffmpeg_audio_decoder.h"
 #include "media/filters/in_memory_url_protocol.h"
 #include "media/media_buildflags.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -250,6 +249,19 @@ TEST_F(AudioFileReaderTest, CorruptMP3) {
 TEST_F(AudioFileReaderTest, ReproMinimalMP3) {
   RunTest("repro-minimal.mp3", "-0.84,-0.32,-0.75,-0.41,-0.93,0.29,", 2, 44100,
           base::Microseconds(2220409), 97921, 97391);
+}
+
+// The Matroska track has a DefaultDuration larger than INT64_MAX and uses
+// lacing, which makes FFmpeg emit packets with an AVPacket duration of
+// INT64_MAX. Such durations must be ignored instead of being set on the
+// DecoderBuffer as kInfiniteDuration. See https://crbug.com/588533912.
+TEST_F(AudioFileReaderTest, InfinitePacketDuration) {
+  Initialize("infinite-packet-duration.mka");
+  ASSERT_TRUE(reader_->Open());
+  EXPECT_EQ(1, reader_->channels());
+  EXPECT_EQ(48000, reader_->sample_rate());
+  std::vector<std::unique_ptr<AudioBus>> decoded_audio_packets;
+  EXPECT_EQ(4800u, reader_->Read(&decoded_audio_packets));
 }
 
 #if BUILDFLAG(USE_PROPRIETARY_CODECS)

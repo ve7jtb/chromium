@@ -82,12 +82,12 @@ public class TabSwitcherPane extends TabSwitcherPaneBase implements TabSwitcherD
             new TabGroupObserver() {
                 @Override
                 public void didRemoveTabGroup(
-                        Token oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
+                        TabGroupId oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
                     onDidRemoveTabGroup(oldTabGroupId, removalReason);
                 }
 
                 @Override
-                public void onTabGroupCreated(Token tabGroupId) {
+                public void onTabGroupCreated(TabGroupId tabGroupId) {
                     // Unfortunately it's difficult to wait for a recycler view to finish binding
                     // and fully showing views. So just wait with a short delay.
                     PostTask.postDelayedTask(
@@ -431,11 +431,11 @@ public class TabSwitcherPane extends TabSwitcherPaneBase implements TabSwitcherD
     }
 
     private void onDidRemoveTabGroup(
-            Token oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
+            TabGroupId oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
         if (removalReason != DidRemoveTabGroupReason.CLOSE) return;
 
         TabModel tabModel = mTabModelSupplier.get();
-        if (!tabModel.isTabGroupHiding(TabGroupId.fromOptionalToken(oldTabGroupId))) return;
+        if (!tabModel.isTabGroupHiding(oldTabGroupId)) return;
 
         @Nullable PaneHubController paneHubController = getPaneHubController();
         if (paneHubController == null) return;

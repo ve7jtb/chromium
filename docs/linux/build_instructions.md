@@ -320,7 +320,7 @@ load("@builtin//struct.star", "module")
 def __platform_properties(ctx):
     # fyi: this image is created by
     # https://chromium.googlesource.com/infra/infra/+/refs/heads/main/rbe/images/siso-chromium/linux/Dockerfile
-    container_image = "docker://gcr.io/chops-public-images-prod/rbe/siso-chromium/linux@sha256:e3fdb24ab387b93a720176815634382deabe5eddfdd1eaf6d4c90a24e099294d"
+    container_image = "docker://gcr.io/chops-public-images-prod/rbe/siso-chromium/linux@sha256:bef480b69b891a56617f31c2920152a1c2f36323446a654226e6f438f131133e"
     return {
         "default": {
             # set platform properties for your worker.
@@ -634,8 +634,6 @@ For more information and workarounds, refer to
 ### More links
 
 * Information about [building with Clang](../clang.md).
-* You may want to [use a chroot](using_a_chroot.md) to
-    isolate yourself from versioning or packaging conflicts.
 * Cross-compiling for ARM? See [LinuxChromiumArm](chromium_arm.md).
 * Want to use Eclipse as your IDE? See
     [LinuxEclipseDev](eclipse_dev.md).

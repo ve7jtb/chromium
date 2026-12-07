@@ -160,6 +160,7 @@
 #import "ios/public/provider/chrome/browser/intelligence/classification_metrics_tab_helper_api.h"
 #import "ios/web/common/annotations_utils.h"
 #import "ios/web/common/features.h"
+#import "ios/web/public/proxy/proxy_configuration_provider.h"
 #import "ios/web/public/web_state.h"
 
 void AttachTabHelpers(web::WebState* web_state, TabHelperFilter filter_flags) {
@@ -329,8 +330,8 @@ void AttachTabHelpers(web::WebState* web_state, TabHelperFilter filter_flags) {
       !attacher.IsOffTheRecord());
   attacher.CreateWhen<SupervisedUserErrorContainer>(!attacher.IsOffTheRecord());
 
-  // Must be attached before `AutofillTabHelper` so `ChromeAutofillClientIOS`
-  // can observe `ActorTabHelper` upon construction.
+  // Must be attached before `AutofillBottomSheetTabHelper` and
+  // `AutofillTabHelper` so they can observe `ActorTabHelper` upon construction.
   const bool is_actor_tab_helper_enabled =
       IsActorEnabled() && !attacher.IsForPrerender();
   attacher.CreateWhen<ActorTabHelper>(is_actor_tab_helper_enabled);
@@ -468,14 +469,21 @@ void AttachTabHelpers(web::WebState* web_state, TabHelperFilter filter_flags) {
       .WithFactory<DeviceTrustServiceFactoryIOS>(profile);
 
   // Lets `ProxyServiceController` attribute proxy auth challenges to the
-  // pending navigation. `EnterpriseProxyErrorService` only exists while dynamic
-  // route fetching is enabled. Not needed for prerendering, which is cancelled
-  // on auth challenges, nor in Incognito, where the controller doesn't exist.
+  // pending navigation, and records the results of page loads in tabs with the
+  // proxy configurations that WebKit has, but not in other WebStates, e.g.
+  // Reader mode loads its distilled page without the network.
+  // `EnterpriseProxyErrorService` only exists while dynamic route fetching is
+  // enabled. Not needed for prerendering, which is cancelled on auth
+  // challenges, nor in Incognito, where the controller doesn't exist.
   // LINT.IfChange(EnterpriseProxyTabHelperGating)
   if (!attacher.IsOffTheRecord() && !attacher.IsForPrerender()) {
     if (enterprise_net::EnterpriseProxyErrorService* error_service =
             EnterpriseProxyErrorServiceFactoryIOS::GetForProfile(profile)) {
-      attacher.Create<EnterpriseProxyTabHelper>(error_service);
+      attacher.Create<EnterpriseProxyTabHelper>(
+          error_service,
+          attacher.IsForStandardNavigation()
+              ? &web::ProxyConfigurationProvider::FromBrowserState(profile)
+              : nullptr);
     }
   }
   // LINT.ThenChange(//ios/chrome/browser/main/model/browser_agent_util.mm:EnterpriseProxyBrowserAgentGating)

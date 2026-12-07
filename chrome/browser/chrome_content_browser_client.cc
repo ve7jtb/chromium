@@ -359,6 +359,7 @@
 #include "components/version_info/version_info.h"
 #include "components/web_distiller/core/url_constants.h"
 #include "components/web_distiller/core/web_distiller_switches.h"
+#include "components/webapps/browser/web_contents/web_app_url_loader.h"
 #include "components/webapps/common/web_app_id.h"
 #include "components/webui/chrome_urls/pref_names.h"
 #include "content/public/browser/browser_accessibility_state.h"
@@ -449,6 +450,7 @@
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "services/network/public/mojom/web_transport.mojom.h"
 #include "services/network/public/mojom/websocket.mojom.h"
+#include "services/screen_ai/buildflags/buildflags.h"
 #include "storage/browser/file_system/in_memory_file_system_backend.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/loader/url_loader_throttle.h"
@@ -456,6 +458,7 @@
 #include "third_party/blink/public/common/mime_util/mime_util.h"
 #include "third_party/blink/public/common/navigation/navigation_policy.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
+#include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/common/switches.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom-forward.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom.h"
@@ -491,6 +494,11 @@
 #include "chrome/install_static/install_util.h"
 #include "chrome/installer/util/isolation_support.h"
 #include "chrome/services/util_win/public/mojom/util_win.mojom.h"
+#include "components/app_launch_prefetch/app_launch_prefetch.h"
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+#include "components/startup_metric_utils/common/preread_experiment_group.h"
+#include "components/startup_metric_utils/common/startup_metric_utils.h"
+#endif
 #include "content/public/browser/tracing_service.h"
 #include "sandbox/win/src/sandbox_policy.h"
 #elif BUILDFLAG(IS_MAC)
@@ -562,6 +570,7 @@
 #include "components/crash/content/browser/child_exit_observer_android.h"
 #include "components/payments/content/android/payment_handler_window_android.h"
 #include "components/viz/common/features.h"
+#include "components/web_distiller/core/web_distiller_features.h"
 #include "content/public/browser/android/java_interfaces.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
 #include "ui/base/resource/resource_bundle_android.h"
@@ -582,7 +591,6 @@
 #include "chrome/browser/loader/fetch_keepalive_process_manager.h"
 #include "chrome/browser/metrics/usage_scenario/chrome_responsiveness_calculator_delegate.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
-#include "chrome/browser/screen_ai/screen_ai_install_state.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -628,7 +636,7 @@
 #include "ash/constants/webui_url_constants.h"
 #include "ash/shell.h"
 #include "base/debug/leak_annotations.h"
-#include "chrome/browser/chromeos/policy/dlp/dlp_scoped_file_access_delegate.h"
+#include "chrome/browser/ash/policy/dlp/dlp_scoped_file_access_delegate.h"
 #include "chrome/browser/chromeos/tablet_mode/chrome_content_browser_client_tablet_mode_part.h"
 #include "chrome/browser/file_system_access/cloud_identifier/cloud_identifier_util_ash.h"
 #include "chrome/browser/media/webrtc/multi_capture/multi_capture_session_controller.h"
@@ -823,6 +831,10 @@
 #include "components/on_device_translation/component_manager.h"
 #endif  // BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
 
+#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+#include "chrome/browser/screen_ai/screen_ai_install_state.h"
+#endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+
 #if BUILDFLAG(ENABLE_REQUEST_HEADER_INTEGRITY)
 #include "chrome/common/request_header_integrity/request_header_integrity_url_loader_throttle.h"  // nogncheck crbug.com/40147906
 #endif
@@ -862,6 +874,16 @@ using plugins::ChromeContentBrowserClientPluginsPart;
 
 #if !BUILDFLAG(IS_ANDROID)
 using web_app::ChromeContentBrowserClientIsolatedWebAppsPart;
+#endif
+
+#if BUILDFLAG(IS_WIN)
+namespace features {
+// When enabled, renderer processes loading a separate renderer DLL (either via
+// `SeparateRendererBinary` or Dynamic Patching) use dedicated Windows App
+// Launch PreFetch (ALPF) `/prefetch` buckets instead of sharing buckets with
+// `chrome.dll` renderers.
+BASE_FEATURE(kSeparateRendererAlpfBucket, base::FEATURE_ENABLED_BY_DEFAULT);
+}  // namespace features
 #endif
 
 namespace {
@@ -1080,10 +1102,8 @@ blink::mojom::AutoplayPolicy DetermineWebContentsAutoplayPolicy(
   // as received-video-call rings occurring before the user interacted with the
   // page. If there is no content_settings, we cannot provide autoplay (e.g.
   // System profile).
-  const HostContentSettingsMap* const content_settings =
-      HostContentSettingsMapFactory::GetForProfile(profile);
-  if (content_settings &&
-      base::FeatureList::IsEnabled(media::kAutoplayBypassForMicCamera)) {
+  if (const HostContentSettingsMap* const content_settings =
+          HostContentSettingsMapFactory::GetForProfile(profile)) {
     const GURL& url = web_contents->GetLastCommittedURL();
 
     if (content_settings->GetContentSetting(
@@ -1397,23 +1417,56 @@ void MaybeAppendSecureOriginsAllowlistSwitch(base::CommandLine* cmdline) {
   }
 }
 
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY) && \
+    (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX))
 #if BUILDFLAG(IS_WIN)
-#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY) || \
-    (!defined(COMPONENT_BUILD) && !defined(ADDRESS_SANITIZER))
-// Returns true if the current process was launched from `chrome.exe`.
-bool IsLaunchedFromChromeExe() {
-  base::FilePath exe_path;
-  return base::PathService::Get(base::FILE_EXE, &exe_path) &&
-         exe_path.BaseName().value() == chrome::kBrowserProcessExecutableName;
+bool IsInSeparateRendererPrereadArm() {
+  const startup_metric_utils::PrereadExperimentGroup group =
+      startup_metric_utils::GetCommon().preread_group();
+  return group ==
+             startup_metric_utils::PrereadExperimentGroup::kSeparateParallel ||
+         group ==
+             startup_metric_utils::PrereadExperimentGroup::kSeparateSyncBrowser;
 }
-#endif
+#endif  // BUILDFLAG(IS_WIN)
 
+// Returns true if renderer processes should use the separate renderer binary.
+// On Windows, `PrereadExperimentGroup` controls default enrollment (baseline
+// arms stay on `chrome.dll` unless `SeparateRendererBinary` is overridden on
+// the command line, while separate-renderer arms use `chrome_renderer.dll`
+// unless disabled via Finch or the command line). Check `preread_group()`
+// before `FeatureList::IsEnabled()` so non-separate arms do not activate the
+// `kSeparateRendererBinary` field trial.
+// TODO(crbug.com/592021137): Pass `--enable-features=SeparateRendererBinary` in
+// `tools/pgo/generate_profile.py` when `--separate-renderer-pgo` is enabled so
+// Windows PGO runs do not depend on `MachineGuid` cohort bucketing.
+bool ShouldUseSeparateRendererBinary() {
+#if BUILDFLAG(IS_WIN)
+  base::FeatureList* const feature_list = base::FeatureList::GetInstance();
+  if (feature_list->IsFeatureOverriddenFromCommandLine(
+          features::kSeparateRendererBinary.name)) {
+    return feature_list->IsFeatureOverriddenFromCommandLine(
+        features::kSeparateRendererBinary.name,
+        base::FeatureList::OVERRIDE_ENABLE_FEATURE);
+  }
+  return IsInSeparateRendererPrereadArm() &&
+         base::FeatureList::IsEnabled(features::kSeparateRendererBinary);
+#else
+  return base::FeatureList::IsEnabled(features::kSeparateRendererBinary);
+#endif
+}
+#endif  // BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY) &&
+        // (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX))
+
+#if BUILDFLAG(IS_WIN)
 // Selects the renderer module for `process` (recording any staged dynamic
 // patch on `ChildModuleManager` once per launch) and appends the switches
-// instructing `chrome.exe` which renderer DLL to load. `process` may be null.
+// instructing `MainDllLoader` which renderer DLL to load. `process` may be
+// null.
 void SelectAndAppendRendererModuleSwitches(
     base::CommandLine& command_line,
-    content::RenderProcessHost* process) {
+    content::RenderProcessHost* process,
+    [[maybe_unused]] bool launched_from_main_dll_loader) {
   if (process) {
     if (child_module::ChildModuleManager* child_module_manager =
             g_browser_process->GetFeatures()->child_module_manager()) {
@@ -1433,11 +1486,18 @@ void SelectAndAppendRendererModuleSwitches(
     }
   }
 #if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
-  if (IsLaunchedFromChromeExe() &&
-      base::FeatureList::IsEnabled(features::kSeparateRendererBinary)) {
+  if (launched_from_main_dll_loader && ShouldUseSeparateRendererBinary()) {
     command_line.AppendSwitch(switches::kSeparateRendererBinary);
   }
 #endif
+}
+
+bool HasSeparateRendererModuleSwitches(const base::CommandLine& command_line) {
+  return command_line.HasSwitch(switches::kChildModuleVersion)
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+         || command_line.HasSwitch(switches::kSeparateRendererBinary)
+#endif
+      ;
 }
 
 #if !defined(COMPONENT_BUILD) && !defined(ADDRESS_SANITIZER)
@@ -1638,7 +1698,16 @@ ChromeContentBrowserClient::GetPopupNavigationDelegateFactoryForTesting() {
   return g_popup_navigation_delegate_factory;
 }
 
+#if BUILDFLAG(IS_WIN)
+ChromeContentBrowserClient::ChromeContentBrowserClient()
+    : ChromeContentBrowserClient(/*launched_from_main_dll_loader=*/false) {}
+
+ChromeContentBrowserClient::ChromeContentBrowserClient(
+    bool launched_from_main_dll_loader)
+    : launched_from_main_dll_loader_(launched_from_main_dll_loader) {
+#else
 ChromeContentBrowserClient::ChromeContentBrowserClient() {
+#endif
 #if BUILDFLAG(ENABLE_PLUGINS)
   extra_parts_.push_back(
       std::make_unique<ChromeContentBrowserClientPluginsPart>());
@@ -1996,29 +2065,38 @@ std::optional<GURL> ChromeContentBrowserClient::GetEffectiveURL(
 void ChromeContentBrowserClient::OnRendererProcessLockedStateUpdated(
     content::RenderProcessHost* host,
     const GURL& site_url) {
+  Profile* profile = Profile::FromBrowserContext(host->GetBrowserContext());
+
 #if BUILDFLAG(ENABLE_WEBUI_NTP)
   // If the feature `kInstantUsesSpareRenderer` is not enabled, we continue
   // relying on the `kInstantProcess` command line switch to handle instant
   // process related logic.
-  if (!base::FeatureList::IsEnabled(features::kInstantUsesSpareRenderer)) {
-    return;
+  if (base::FeatureList::IsEnabled(features::kInstantUsesSpareRenderer)) {
+    const bool is_instant_process =
+        search::ShouldAssignURLToInstantRenderer(site_url, profile);
+    if (is_instant_process) {
+      // Grant commit scheme access to chrome-search for instant processes.
+      // Browser-side enforcement ensures non-instant processes cannot access
+      // chrome-search URLs.
+      content::ChildProcessSecurityPolicy::GetInstance()->GrantCommitScheme(
+          host->GetDeprecatedID(), chrome::kChromeSearchScheme);
+    }
+    chrome::mojom::StaticParamsPtr params = chrome::mojom::StaticParams::New();
+    params->is_instant_process = is_instant_process;
+    auto renderer_configuration = GetRendererConfiguration(host);
+    renderer_configuration->SetConfigurationOnProcessLockUpdate(
+        std::move(params));
   }
-  Profile* profile = Profile::FromBrowserContext(host->GetBrowserContext());
-  const bool is_instant_process =
-      search::ShouldAssignURLToInstantRenderer(site_url, profile);
-  if (is_instant_process) {
-    // Grant commit scheme access to chrome-search for instant processes.
-    // Browser-side enforcement ensures non-instant processes cannot access
-    // chrome-search URLs.
-    content::ChildProcessSecurityPolicy::GetInstance()->GrantCommitScheme(
-        host->GetDeprecatedID(), chrome::kChromeSearchScheme);
-  }
-  chrome::mojom::StaticParamsPtr params = chrome::mojom::StaticParams::New();
-  params->is_instant_process = is_instant_process;
-  auto renderer_configuration = GetRendererConfiguration(host);
-  renderer_configuration->SetConfigurationOnProcessLockUpdate(
-      std::move(params));
 #endif
+
+  if (RendererUpdater* service =
+          RendererUpdaterFactory::GetForProfile(profile)) {
+    service->OnRendererProcessLockedStateUpdated(host);
+  }
+
+  for (auto& part : extra_parts_) {
+    part->OnRendererProcessLockedStateUpdated(host, site_url);
+  }
 }
 
 bool ChromeContentBrowserClient::
@@ -2650,9 +2728,7 @@ void ChromeContentBrowserClient::SiteInstanceGotProcessAndSite(
     return;
   }
 
-  const GURL& site_url =
-      site_instance->GetSecurityPrincipal().GetDeprecatedSiteURL();
-  if (search::IsNTPURL(site_url)) {
+  if (search::IsNTPSecurityPrincipal(site_instance->GetSecurityPrincipal())) {
     site_instance->GetProcess()->SetUserData(search::kIsNTPProcessKey,
                                              std::make_unique<NTPUserData>());
   }
@@ -3212,7 +3288,8 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
 #endif
 
 #if BUILDFLAG(IS_WIN)
-    SelectAndAppendRendererModuleSwitches(*command_line, process);
+    SelectAndAppendRendererModuleSwitches(*command_line, process,
+                                          launched_from_main_dll_loader_);
 #endif
 
     MaybeCopyDisableWebRtcEncryptionSwitch(command_line, browser_command_line,
@@ -3250,8 +3327,12 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
                                                 command_line);
 
 #if BUILDFLAG(IS_ANDROID)
-    // If the platform is Android, force the distillability service on.
-    command_line->AppendSwitch(switches::kEnableDistillabilityService);
+    // If the platform is Android, force the distillability service on, unless
+    // browser-side eligibility checks replace it.
+    if (!base::FeatureList::IsEnabled(
+            web_distiller::kReaderModeEligibilityDecider)) {
+      command_line->AppendSwitch(switches::kEnableDistillabilityService);
+    }
 #endif
 
     // Please keep this in alphabetical order.
@@ -3343,7 +3424,16 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
 #endif
 
 #if BUILDFLAG(IS_WIN)
-  if (!performance_manager::ShouldPreReadDllInChild()) {
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+  const bool suppress_child_preread_during_startup =
+      process_type == switches::kRendererProcess &&
+      command_line->HasSwitch(switches::kSeparateRendererBinary) &&
+      IsInSeparateRendererPrereadArm();
+#else
+  constexpr bool suppress_child_preread_during_startup = false;
+#endif
+  if (!performance_manager::ShouldPreReadDllInChild(
+          suppress_child_preread_during_startup)) {
     command_line->AppendSwitch(switches::kNoPreReadMainDll);
   }
 #endif
@@ -4332,10 +4422,10 @@ base::OnceClosure ChromeContentBrowserClient::SelectClientCertificate(
       enterprise_util::GetRequestingUrl(cert_request_info->host_and_port);
   DCHECK(requesting_url.is_valid()) << "Invalid URL string: " << requesting_url;
 
-  net::ClientCertIdentityList matching_certificates, nonmatching_certificates;
-  enterprise_util::AutoSelectCertificates(
-      profile, requesting_url, std::move(client_certs), &matching_certificates,
-      &nonmatching_certificates);
+  auto [/*matching_client_certs=*/matching_certificates,
+        /*nonmatching_client_certs=*/nonmatching_certificates] =
+      enterprise_util::AutoSelectCertificates(profile, requesting_url,
+                                              std::move(client_certs));
 
   if (matching_certificates.size() == 1 ||
       (matching_certificates.size() > 1 &&
@@ -4554,6 +4644,12 @@ bool ChromeContentBrowserClient::CanCreateWindow(
       privileged->HandleWindowCreation(opener, target_url, disposition,
                                        features);
     }
+    return false;
+  }
+
+  // Background WebContents governed by WebAppUrlLoader's persistent navigation
+  // policy must not open popups or related windows (e.g. via window.open()).
+  if (webapps::WebAppUrlLoader::HasPersistentNavigationPolicy(web_contents)) {
     return false;
   }
 
@@ -5617,8 +5713,9 @@ bool ChromeContentBrowserClient::PreSpawnChild(
     return true;
   }
 
-  // Only enable signing mitigation if launching from chrome.exe.
-  if (!IsLaunchedFromChromeExe()) {
+  // Only enable signing mitigation if launched via `MainDllLoader` (where
+  // `chrome.dll` and `chrome_elf.dll` exist as separate DLLs).
+  if (!launched_from_main_dll_loader_) {
     return true;
   }
 
@@ -5656,7 +5753,7 @@ ChromeContentBrowserClient::GetRendererSandboxPolicyExtension(
 #if defined(COMPONENT_BUILD) || defined(ADDRESS_SANITIZER)
   return std::nullopt;
 #else
-  if (!IsLaunchedFromChromeExe()) {
+  if (!launched_from_main_dll_loader_) {
     return std::nullopt;
   }
   if (child_module::ChildModuleManager* child_module_manager =
@@ -5679,7 +5776,7 @@ ChromeContentBrowserClient::GetRendererSandboxPolicyExtension(
   }
 
 #if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
-  if (base::FeatureList::IsEnabled(features::kSeparateRendererBinary)) {
+  if (ShouldUseSeparateRendererBinary()) {
     return RendererSandboxPolicyExtension{
         .extra_dll = GetModulePath(chrome::kRendererDll),
     };
@@ -5689,6 +5786,24 @@ ChromeContentBrowserClient::GetRendererSandboxPolicyExtension(
       .extra_dll = GetModulePath(chrome::kBrowserResourcesDll),
   };
 #endif  // defined(COMPONENT_BUILD) || defined(ADDRESS_SANITIZER)
+}
+
+app_launch_prefetch::SubprocessType
+ChromeContentBrowserClient::GetRendererSubprocessType(
+    const base::CommandLine& command_line) {
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  const bool is_extension =
+      command_line.HasSwitch(extensions::switches::kExtensionProcess);
+#else
+  constexpr bool is_extension = false;
+#endif
+  using app_launch_prefetch::SubprocessType;
+  if (HasSeparateRendererModuleSwitches(command_line) &&
+      base::FeatureList::IsEnabled(features::kSeparateRendererAlpfBucket)) {
+    return is_extension ? SubprocessType::kExtensionChildModule
+                        : SubprocessType::kRendererChildModule;
+  }
+  return is_extension ? SubprocessType::kExtension : SubprocessType::kRenderer;
 }
 
 // Note: Only use sparingly to add Chrome specific sandbox functionality here.
@@ -6388,12 +6503,9 @@ ChromeContentBrowserClient::CreateURLLoaderThrottles(
       request.is_outermost_main_frame) {
     if (auto* pvt_service =
             PrivateVerificationTokensServiceFactory::GetForProfile(profile)) {
-      auto url_loader_factory = profile->GetDefaultStoragePartition()
-                                    ->GetURLLoaderFactoryForBrowserProcess();
       if (auto pvt_throttle =
               PrivateVerificationTokensURLLoaderThrottle::Create(
-                  pvt_service, profile->GetWeakPtr(),
-                  std::move(url_loader_factory))) {
+                  pvt_service, profile->GetWeakPtr())) {
         result.push_back(std::move(pvt_throttle));
       }
     }
@@ -8275,16 +8387,26 @@ void ChromeContentBrowserClient::GetMediaDeviceIDSalt(
     const net::SiteForCookies& site_for_cookies,
     const blink::StorageKey& storage_key,
     base::OnceCallback<void(bool, const std::string&)> callback) {
+  base::WeakPtr<content::BrowserContext> browser_context =
+      rfh->GetBrowserContext()->GetWeakPtr();
+  const std::string ephemeral_salt = browser_context->UniqueId();
+  if (browser_context->ShutdownStarted()) {
+    // Use a per-document ephemeral salt while shutting down.
+    std::move(callback).Run(/*are_persistent_device_ids_allowed=*/false,
+                            ephemeral_salt);
+    return;
+  }
+
   GURL url = rfh->GetLastCommittedURL();
   url::Origin top_frame_origin = rfh->GetMainFrame()->GetLastCommittedOrigin();
-  content::BrowserContext* browser_context = rfh->GetBrowserContext();
+  const blink::StorageKey rfh_storage_key = rfh->GetStorageKey();
 
   // Persistent MediaDevice IDs are allowed iff cookies are allowed. A browser
   // context without cookie settings, e.g. TopChromeWebUIProfile, gets an
   // ephemeral salt.
   scoped_refptr<content_settings::CookieSettings> cookie_settings =
       CookieSettingsFactory::GetForProfile(
-          Profile::FromBrowserContext(browser_context));
+          Profile::FromBrowserContext(browser_context.get()));
   bool allowed = cookie_settings && cookie_settings->IsFullCookieAccessAllowed(
                                         url, site_for_cookies, top_frame_origin,
                                         net::CookieSettingOverrides(),
@@ -8292,16 +8414,28 @@ void ChromeContentBrowserClient::GetMediaDeviceIDSalt(
   ChromeBrowsingDataModelDelegate::BrowsingDataAccessed(
       rfh, storage_key,
       ChromeBrowsingDataModelDelegate::StorageType::kMediaDeviceSalt, !allowed);
-  media_device_salt::MediaDeviceSaltService* salt_service =
-      MediaDeviceSaltServiceFactory::GetInstance()->GetForBrowserContext(
-          browser_context);
-  if (!allowed || !salt_service) {
-    // Use ephemeral salt.
-    std::move(callback).Run(allowed, browser_context->UniqueId());
+  // `rfh` (and `storage_key` if it references `rfh`) as well as
+  // `browser_context` may have been destroyed (or started shutting down)
+  // during `BrowsingDataAccessed()`.
+  if (!allowed || !browser_context || browser_context->ShutdownStarted()) {
+    // Use a per-document ephemeral salt.
+    std::move(callback).Run(/*are_persistent_device_ids_allowed=*/false,
+                            ephemeral_salt);
     return;
   }
 
-  salt_service->GetSalt(rfh->GetStorageKey(),
+  media_device_salt::MediaDeviceSaltService* salt_service =
+      MediaDeviceSaltServiceFactory::GetForBrowserContext(
+          browser_context.get());
+  if (!salt_service) {
+    // Use a session-scoped ephemeral salt when there is no salt service
+    // (e.g. off-the-record profiles).
+    std::move(callback).Run(/*are_persistent_device_ids_allowed=*/true,
+                            ephemeral_salt);
+    return;
+  }
+
+  salt_service->GetSalt(rfh_storage_key,
                         base::BindOnce(std::move(callback), allowed));
 }
 
@@ -8868,6 +9002,7 @@ bool ChromeContentBrowserClient::SetupEmbedderSandboxParameters(
                                    soda_language_pack_path.value()));
     return true;
   }
+#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
   if (sandbox_type == sandbox::mojom::Sandbox::kScreenAI) {
     // ScreenAI service needs read access to ScreenAI component binary path to
     // load it.
@@ -8882,6 +9017,8 @@ bool ChromeContentBrowserClient::SetupEmbedderSandboxParameters(
         sandbox::policy::kParamScreenAiComponentPath,
         screen_ai_binary_path.value());
   }
+#endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+#if BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
   if (sandbox_type == sandbox::mojom::Sandbox::kOnDeviceTranslation) {
     auto translatekit_binary_path =
         on_device_translation::ComponentManager::GetInstance()
@@ -8894,6 +9031,7 @@ bool ChromeContentBrowserClient::SetupEmbedderSandboxParameters(
         sandbox::policy::kParamTranslatekitComponentPath,
         translatekit_binary_path.value());
   }
+#endif  // BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
 
   return false;
 }
@@ -9255,7 +9393,7 @@ base::FilePath ChromeContentBrowserClient::GetChildProcessPath(
       }
     }
 #if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
-    if (base::FeatureList::IsEnabled(features::kSeparateRendererBinary)) {
+    if (ShouldUseSeparateRendererBinary()) {
       CHECK(no_zygote)
           << "--no-zygote is required when running separate renderer binary";
       base::FilePath child_path;
@@ -9469,17 +9607,35 @@ ChromeContentBrowserClient::GetContainerPolicyOverrideForCommit(
   if (!commit_origin) {
     return std::nullopt;
   }
+  // `GetOutermostMimeHandlerExtensionFrame()` only identifies the extension
+  // frame slot, not the document committing into it. Only apply the override to
+  // the initial commit of the registered handler extension's URL and origin;
+  // otherwise a non-handler or subsequent document in this frame could use
+  // permissions granted to the embedder.
+  content::RenderFrameHost* parent_host = rfh->GetParent();
+  content::FrameTreeNodeId frame_tree_node_id = rfh->GetFrameTreeNodeId();
+  auto* manager =
+      extensions::mime_handler::MimeHandlerStreamManager::FromRenderFrameHost(
+          rfh);
+  CHECK(manager);
+  if (manager->DidExtensionFrameFinishNavigation(parent_host) ||
+      !manager->IsExtensionFrameTreeNodeIdForUrl(
+          parent_host, frame_tree_node_id, navigation_handle.GetURL()) ||
+      !manager->IsExtensionFrameTreeNodeIdForUrl(
+          parent_host, frame_tree_node_id, commit_origin->GetURL())) {
+    return std::nullopt;
+  }
   // The MIME handler extension RFH is a cross-origin iframe of the
   // embedder, so `EnableForSelf` features (the schema default for most
   // of the catalog) would be blocked without an explicit `allow`
-  // attribute. Grant every feature so the extension document has the
-  // same starting set as a top-level extension context, and can
-  // delegate to its own cross-origin children via `allow="..."`.
+  // attribute. Scope every feature to `*commit_origin` so the extension
+  // document has the same starting set as a top-level extension context
+  // and can delegate to its own cross-origin children via `allow="..."`.
   network::ParsedPermissionsPolicy policy;
   for (const auto& [feature, _] :
        network::GetPermissionsPolicyFeatureList(*commit_origin)) {
     network::ParsedPermissionsPolicyDeclaration decl(feature);
-    decl.matches_all_origins = true;
+    decl.self_if_matches = *commit_origin;
     policy.push_back(std::move(decl));
   }
   return policy;

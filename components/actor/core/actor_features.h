@@ -123,6 +123,48 @@ BASE_DECLARE_FEATURE(kGlicActorLoadAndExtractContentTool);
 extern const base::FeatureParam<base::TimeDelta>
     kGlicActorLoadAndExtractContentToolTimeout;
 
+// Enables the get_pointer tool, which tells the model what the user pointed at
+// in a tab, so that it can answer "what is this?". The tool's client, TTC
+// (chrome/browser/ttc), tracks the pointer, builds the tool's request and
+// marks the spot, so the client reads the params below, not the tool.
+// Design: go/ttc-get-pointer.
+BASE_DECLARE_FEATURE(kActorGetPointerTool);
+// How the client decides where the user pointed during their turn. Pointer
+// positions within this distance of each other, in DIPs, are one spot.
+extern const base::FeatureParam<double> kActorGetPointerToolDwellRadiusDip;
+// The pointer must rest on a spot for at least this long to count as pointing
+// at it.
+extern const base::FeatureParam<base::TimeDelta>
+    kActorGetPointerToolMinDwellDuration;
+// People often point just before they speak, so the window in which pointing
+// counts opens this long before the user's turn.
+extern const base::FeatureParam<base::TimeDelta>
+    kActorGetPointerToolPreTurnLookback;
+// A pointer that had not moved for this long when that window opened is
+// parked, not pointing.
+extern const base::FeatureParam<base::TimeDelta> kActorGetPointerToolIdleLimit;
+// The most locations get_pointer reports; more than one serves "compare this
+// with that".
+extern const base::FeatureParam<int> kActorGetPointerToolMaxResults;
+// How long get_pointer waits for the page to be captured before it gives up.
+extern const base::FeatureParam<base::TimeDelta>
+    kActorGetPointerToolCaptureTimeout;
+// Whether get_pointer answers with the text the user has selected when they
+// are not pointing at anything, e.g. on a tablet, where there is no pointer.
+extern const base::FeatureParam<bool> kActorGetPointerToolUseSelection;
+// Whether the client briefly marks, on the page, where get_pointer took the
+// user to be pointing, so that they can see what the answer is about. Does
+// nothing on Android yet.
+extern const base::FeatureParam<bool> kActorGetPointerToolShowMark;
+// Whether the client listens on-device for deictic words ("this", "that", etc.)
+// and captures where the user pointed when each word was spoken.
+extern const base::FeatureParam<bool> kActorGetPointerToolSpeechCapture;
+// Look-back subtracted from a hypothesis's arrival time when the speech source
+// does not report audio timing (for example, Android's recognizer).
+extern const base::FeatureParam<base::TimeDelta> kActorGetPointerToolSpeechLag;
+// Maximum number of speech-triggered snapshots kept per turn.
+extern const base::FeatureParam<int> kActorGetPointerToolMaxSnapshots;
+
 // Enables the file upload tool, which lets the actor fulfill a page's file
 // chooser request with files downloaded from model-provided URLs instead of
 // showing the native file picker.
@@ -135,10 +177,17 @@ extern const base::FeatureParam<base::TimeDelta>
     kGlicActorFileUploadToolTimeout;
 // Comma-separated list of hosts whose files are downloaded with the user's
 // credentials (cookies). These hosts only serve a file to the user who uploaded
-// it, so an anonymous request is rejected. Files on any other host are
-// downloaded without credentials.
+// it, so an anonymous request is rejected. Files on any other host are only
+// accepted if kGlicActorFileUploadToolCredentialedHostsOnly is disabled, and
+// are then downloaded without credentials.
+// TODO(b/591338666): Move the hardcoded list of hosts to a service that can be
+// updated without Finch.
 extern const base::FeatureParam<std::string>
     kGlicActorFileUploadToolCredentialedHosts;
+// Restricts the file upload tool to files on the hosts listed in
+// kGlicActorFileUploadToolCredentialedHosts. Enabled by default; disabling it
+// also lets files on any other host be uploaded.
+BASE_DECLARE_FEATURE(kGlicActorFileUploadToolCredentialedHostsOnly);
 
 BASE_DECLARE_FEATURE(kGlicActorTransientTasks);
 extern const base::FeatureParam<bool> kGlicActorTransientTasksForceTransient;
@@ -169,6 +218,10 @@ BASE_DECLARE_FEATURE(kActorExecuteJsTool);
 // on the action result.
 BASE_DECLARE_FEATURE(kActorInterceptJavaScriptDialogs);
 
+// When enabled, the isolated world that `ExecuteJsTool` runs scripts in gets a
+// restrictive Content Security Policy. Checked in the renderer.
+BASE_DECLARE_FEATURE(kActorExecuteJsIsolatedWorldCsp);
+
 // Guards the new Actor Task invocation source completion metrics.
 BASE_DECLARE_FEATURE(kActorRecordInvocationSourceCompletionMetrics);
 
@@ -194,6 +247,7 @@ extern const base::FeatureParam<base::TimeDelta>
 BASE_DECLARE_FEATURE(kActorStabilizeOncePerBundle);
 extern const base::FeatureParam<bool>
     kActorBundleSameDocumentNavigationIsBoundary;
+extern const base::FeatureParam<base::TimeDelta> kActorBundleInterActionDelay;
 
 // Tool execution delay and timeout parameters for Actor.
 BASE_DECLARE_FEATURE(kActorPageToolTimeout);

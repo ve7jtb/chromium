@@ -4,17 +4,49 @@
 
 import 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
+import type {HelpBubbleClientRemote, HelpBubbleHandlerInterface} from 'chrome://resources/cr_components/help_bubble/help_bubble.mojom-webui.js';
+import {MenuSourceType} from 'chrome://resources/mojo/ui/base/mojom/menu_source_type.mojom-webui.js';
+import type {TrackedElementIdentifier} from 'chrome://resources/mojo/ui/webui/resources/js/tracked_element/tracked_element.mojom-webui.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {AnimationTracker, BrowserProxyImpl, FlatEdge, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import {AnimationTracker, BrowserProxyImpl, FlatEdge, helpBubbleBrowserProxyFactory, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import type {ExtensionActionId, ExtensionActionInfo, ExtensionsElement} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+
+class TestHelpBubbleHandler extends TestBrowserProxy implements
+    HelpBubbleHandlerInterface {
+  constructor() {
+    super([
+      'bindTrackedElementHandler',
+      'helpBubbleButtonPressed',
+      'helpBubbleClosed',
+    ]);
+  }
+
+  bindTrackedElementHandler() {
+    this.methodCalled('bindTrackedElementHandler');
+  }
+
+  helpBubbleButtonPressed(id: TrackedElementIdentifier, button: number) {
+    this.methodCalled('helpBubbleButtonPressed', id, button);
+  }
+
+  helpBubbleClosed(id: TrackedElementIdentifier, reason: number) {
+    this.methodCalled('helpBubbleClosed', id, reason);
+  }
+}
 
 suite('Extensions', function() {
   let container: ExtensionsElement;
+  let helpBubbleRemote: HelpBubbleClientRemote;
   let executeCalls: ExtensionActionId[] = [];
-  let contextMenuCalls: ExtensionActionId[] = [];
+  let contextMenuCalls: Array<{id: ExtensionActionId, source: MenuSourceType}> =
+      [];
   let moveCalls: Array<{extensionId: string, index: number}> = [];
   let moveByCalls: Array<{extensionId: string, delta: number}> = [];
+  let startTrackingCalls:
+      Array<[HTMLElement, string, {secondaryId?: string} | undefined]> = [];
+  let stopTrackingCalls: HTMLElement[] = [];
 
   let originalBroadcastChannel: typeof BroadcastChannel;
   let channels: any[] = [];
@@ -57,14 +89,17 @@ suite('Extensions', function() {
     contextMenuCalls = [];
     moveCalls = [];
     moveByCalls = [];
+    startTrackingCalls = [];
+    stopTrackingCalls = [];
 
     const mockHandler = {
       executeExtensionAction: (id: ExtensionActionId) => {
         executeCalls.push(id);
       },
-      showExtensionContextMenu: (id: ExtensionActionId) => {
-        contextMenuCalls.push(id);
-      },
+      showExtensionContextMenu:
+          (id: ExtensionActionId, source: MenuSourceType) => {
+            contextMenuCalls.push({id, source});
+          },
       moveExtensionAction: (extensionId: string, index: number) => {
         moveCalls.push({extensionId, index});
       },
@@ -74,9 +109,20 @@ suite('Extensions', function() {
     };
     BrowserProxyImpl.setInstance({toolbarUIHandler: mockHandler} as any);
 
+    const {instance, remote} = helpBubbleBrowserProxyFactory.createForTest(
+        new TestHelpBubbleHandler());
+    helpBubbleBrowserProxyFactory.setInstance(instance);
+    helpBubbleRemote = remote;
+
     const mockTrackedElementManager = {
-      startTracking: () => {},
-      stopTracking: () => {},
+      startTracking:
+          (el: HTMLElement, nativeId: string,
+           options?: {secondaryId?: string}) => {
+            startTrackingCalls.push([el, nativeId, options]);
+          },
+      stopTracking: (el: HTMLElement) => {
+        stopTrackingCalls.push(el);
+      },
       notifyElementActivated: () => {},
     };
     TrackedElementManager.setInstance(mockTrackedElementManager as any);
@@ -130,7 +176,9 @@ suite('Extensions', function() {
   });
 
   teardown(() => {
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
     AnimationTracker.resetForTesting();
+    TrackedElementManager.setInstance(undefined);
   });
 
   test('Keyboard reorder retains focus', async () => {
@@ -1468,6 +1516,72 @@ suite('Extensions', function() {
     button.click();
     assertEquals(1, executeCalls.length);
     assertEquals(1, executeCalls[0]!.requestAccessButton);
+
+    // Arrow keys do not open a context menu or activate the request access
+    // button.
+    for (const key of ['ArrowDown', 'ArrowUp']) {
+      const event = new KeyboardEvent(
+          'keydown', {key, bubbles: true, cancelable: true, composed: true});
+      button.dispatchEvent(event);
+      assertFalse(event.defaultPrevented);
+    }
+    assertEquals(0, contextMenuCalls.length);
+    assertEquals(1, executeCalls.length);
+  });
+
+  test(
+      'ArrowDown opens context menu and ArrowUp activates extension action',
+      () => {
+        const actionElements =
+            container.shadowRoot.querySelectorAll('webui-toolbar-extension');
+        assertEquals(3, actionElements.length);
+        const firstAction = actionElements[0]!;
+        const button =
+            firstAction.shadowRoot.querySelector('toolbar-chip-button')!;
+
+        const downEvent = new KeyboardEvent('keydown', {
+          key: 'ArrowDown',
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        });
+        button.dispatchEvent(downEvent);
+        assertTrue(downEvent.defaultPrevented);
+        assertEquals(1, contextMenuCalls.length);
+        assertEquals('action-1', contextMenuCalls[0]!.id.extensionId);
+        assertEquals(MenuSourceType.kKeyboard, contextMenuCalls[0]!.source);
+        assertEquals(0, executeCalls.length);
+
+        const upEvent = new KeyboardEvent('keydown', {
+          key: 'ArrowUp',
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        });
+        button.dispatchEvent(upEvent);
+        assertTrue(upEvent.defaultPrevented);
+        assertEquals(1, contextMenuCalls.length);
+        assertEquals(1, executeCalls.length);
+        assertEquals('action-1', executeCalls[0]!.extensionId);
+      });
+
+  test('ArrowUp and ArrowDown open extensions menu on menu button', () => {
+    const actionElements =
+        container.shadowRoot.querySelectorAll('webui-toolbar-extension');
+    assertEquals(3, actionElements.length);
+    const menuButton = actionElements[2]!;
+    const button = menuButton.shadowRoot.querySelector('toolbar-chip-button')!;
+
+    for (const key of ['ArrowDown', 'ArrowUp']) {
+      const event = new KeyboardEvent(
+          'keydown', {key, bubbles: true, cancelable: true, composed: true});
+      button.dispatchEvent(event);
+      assertTrue(event.defaultPrevented);
+    }
+    assertEquals(2, executeCalls.length);
+    assertTrue(executeCalls[0]!.extensionsMenuButton !== undefined);
+    assertTrue(executeCalls[1]!.extensionsMenuButton !== undefined);
+    assertEquals(0, contextMenuCalls.length);
   });
 
   function createExtensionsStates(): ExtensionActionInfo[] {
@@ -1529,4 +1643,113 @@ suite('Extensions', function() {
     assertTrue(newContainer.keyedStates.every(s => s.animateIn));
     assertFalse(newContainer.classList.contains('initial-load'));
   });
+
+  test(
+      'Pinned by default IPH anchor re-registers on reconnect and ' +
+          'resets highlight',
+      async () => {
+        const iphId = 'kExtensionsPinnedByDefaultElementId';
+        const firstAction =
+            container.shadowRoot.querySelector('webui-toolbar-extension')!;
+        startTrackingCalls = [];
+        stopTrackingCalls = [];
+
+        container.states = [
+          {
+            ...container.states[0]!,
+            isPinnedByDefaultIphAnchor: true,
+          },
+          ...container.states.slice(1),
+        ];
+        await microtasksFinished();
+
+        const iphCalls = startTrackingCalls.filter(([, id]) => id === iphId);
+        assertEquals(1, iphCalls.length);
+        assertEquals(firstAction.$.button, iphCalls[0]![0]);
+        assertEquals('ext:action-1', iphCalls[0]![2]?.secondaryId);
+
+        helpBubbleRemote.externalHelpBubbleUpdated(
+            {nativeIdentifier: iphId, secondaryIdentifier: 'ext:action-1'},
+            true);
+        await microtasksFinished();
+        assertTrue(firstAction.hasHelpBubble);
+        assertTrue(firstAction.classList.contains('help-anchor-highlight'));
+        assertTrue(
+            firstAction.$.button.classList.contains('help-anchor-highlight'));
+
+        // Disconnecting clears bubble and highlight state; reattaching
+        // re-registers the inner button anchor once.
+        container.remove();
+        assertFalse(firstAction.hasHelpBubble);
+        assertFalse(firstAction.classList.contains('help-anchor-highlight'));
+        assertFalse(
+            firstAction.$.button.classList.contains('help-anchor-highlight'));
+        assertEquals(
+            1,
+            stopTrackingCalls.filter(el => el === firstAction.$.button).length);
+
+        startTrackingCalls = [];
+        document.body.appendChild(container);
+        await microtasksFinished();
+
+        const reattachedIphCalls =
+            startTrackingCalls.filter(([, id]) => id === iphId);
+        assertEquals(1, reattachedIphCalls.length);
+        assertEquals(firstAction.$.button, reattachedIphCalls[0]![0]);
+      });
+
+  test(
+      'Unregistering pinned by default IPH anchor preserves primary ' +
+          'bubble state',
+      async () => {
+        const iphId = 'kExtensionsPinnedByDefaultElementId';
+        const firstAction =
+            container.shadowRoot.querySelector('webui-toolbar-extension')!;
+        container.states = [
+          {
+            ...container.states[0]!,
+            isPinnedByDefaultIphAnchor: true,
+          },
+          ...container.states.slice(1),
+        ];
+        await microtasksFinished();
+
+        helpBubbleRemote.externalHelpBubbleUpdated(
+            {
+              nativeIdentifier: 'kToolbarActionViewElementId',
+              secondaryIdentifier: 'ext:action-1',
+            },
+            true);
+        await microtasksFinished();
+        assertTrue(firstAction.isHelpBubbleShowing());
+        assertTrue(firstAction.hasHelpBubble);
+
+        startTrackingCalls = [];
+        stopTrackingCalls = [];
+        container.states = [
+          {
+            ...container.states[0]!,
+            isPinnedByDefaultIphAnchor: false,
+          },
+          ...container.states.slice(1),
+        ];
+        await microtasksFinished();
+
+        assertEquals(
+            0, startTrackingCalls.filter(([, id]) => id === iphId).length);
+        assertEquals(
+            1,
+            stopTrackingCalls.filter(el => el === firstAction.$.button).length);
+        assertTrue(firstAction.hasHelpBubble);
+        assertTrue(firstAction.classList.contains('help-anchor-highlight'));
+
+        helpBubbleRemote.externalHelpBubbleUpdated(
+            {
+              nativeIdentifier: 'kToolbarActionViewElementId',
+              secondaryIdentifier: 'ext:action-1',
+            },
+            false);
+        await microtasksFinished();
+        assertFalse(firstAction.hasHelpBubble);
+      });
 });

@@ -532,6 +532,9 @@ gfx::Rect WebElement::BoundsInWidget() const {
 
 gfx::Rect WebElement::VisibleBoundsInWidget() const {
   const Element* element = ConstUnwrap<Element>();
+  // Computing the bounds requires up-to-date layout, e.g. for inline elements.
+  element->GetDocument().UpdateStyleAndLayoutForNode(
+      element, DocumentUpdateReason::kUnknown);
   LocalFrame* frame = element->GetDocument().GetFrame();
   if (!frame || !frame->View()) {
     return gfx::Rect();
@@ -902,7 +905,7 @@ class PartialOcclusionHitTestHelper
       // interested in evaluating nodes that visually occlude the target, as
       // seen by the user.
       case HitNodeOcclusion::kZeroOpacity:
-      case HitNodeOcclusion::kNotPainted:
+      case HitNodeOcclusion::kSeeThrough:
         return kContinueHitTesting;
       case HitNodeOcclusion::kOccluding:
       case HitNodeOcclusion::kInUserAgentShadowTree:

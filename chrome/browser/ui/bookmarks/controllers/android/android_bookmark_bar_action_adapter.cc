@@ -104,16 +104,16 @@ void SetBookmarkId(int64_t bookmark_id, content::NavigationHandle& handle) {
   }
 }
 
-// Android can't save to disk or open split view, among others.
-bool IsSupportedDisposition(WindowOpenDisposition disposition) {
+// Android can't save a bookmark to disk or open it in a split view yet. Until
+// it can, open as if Alt weren't held, like the Java bookmark bar does.
+WindowOpenDisposition IgnoreAltDisposition(WindowOpenDisposition disposition) {
   switch (disposition) {
-    case WindowOpenDisposition::kCurrentTab:
-    case WindowOpenDisposition::kNewForegroundTab:
-    case WindowOpenDisposition::kNewBackgroundTab:
-    case WindowOpenDisposition::kNewWindow:
-      return true;
+    case WindowOpenDisposition::kSaveToDisk:
+      return WindowOpenDisposition::kCurrentTab;
+    case WindowOpenDisposition::kNewSplitView:
+      return WindowOpenDisposition::kNewBackgroundTab;
     default:
-      return false;
+      return disposition;
   }
 }
 
@@ -135,9 +135,7 @@ void AndroidBookmarkBarActionAdapter::OpenAppsPage(
 void AndroidBookmarkBarActionAdapter::OpenBookmark(
     const bookmarks::BookmarkNode* node,
     ui::mojom::WindowOpenDisposition disposition) {
-  if (!IsSupportedDisposition(disposition)) {
-    return;
-  }
+  disposition = IgnoreAltDisposition(disposition);
   if (node->url().SchemeIs(url::kJavaScriptScheme)) {
     // Only passed with kCurrentTab. It runs without a navigation, so it can't
     // go through `OpenURL()`.

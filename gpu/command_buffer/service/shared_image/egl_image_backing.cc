@@ -207,7 +207,9 @@ EGLImageBacking::EGLImageBacking(
                                       estimated_size,
                                       true /*is_thread_safe*/),
       format_info_(format_info),
-      use_passthrough_(use_passthrough) {
+      use_passthrough_(use_passthrough),
+      check_graphics_reset_status_after_readback_(
+          workarounds.check_graphics_reset_status_after_readback) {
   created_on_context_ = gl::g_current_gl_context;
   // On some GPUs (NVidia) keeping reference to egl image itself is not enough,
   // we must keep reference to at least one sibling. Note that this workaround
@@ -424,7 +426,7 @@ gl::ScopedEGLImage EGLImageBacking::GenEGLImageSibling(
   // required to create EGLImage.
   if (format_info.supports_storage && IsTexStorage2DAvailable()) {
     api->glTexStorage2DEXTFn(target, 1,
-                             format_info.adjusted_storage_internal_format,
+                             format_info.desc.storage_internal_format,
                              plane_size.width(), plane_size.height());
 
     if (!pixel_data.empty()) {
@@ -432,20 +434,21 @@ gl::ScopedEGLImage EGLImageBacking::GenEGLImageSibling(
       ScopedUnpackState scoped_unpack_state(
           /*uploading_data=*/true);
       api->glTexSubImage2DFn(target, 0, 0, 0, plane_size.width(),
-                             plane_size.height(), format_info.adjusted_format,
-                             format_info.gl_type, pixel_data.data());
+                             plane_size.height(), format_info.desc.data_format,
+                             format_info.desc.data_type, pixel_data.data());
     }
   } else if (format_info.is_compressed) {
     ScopedUnpackState scoped_unpack_state(!pixel_data.empty());
-    api->glCompressedTexImage2DFn(target, 0, format_info.image_internal_format,
-                                  plane_size.width(), plane_size.height(), 0,
-                                  pixel_data.size(), pixel_data.data());
+    api->glCompressedTexImage2DFn(
+        target, 0, format_info.desc.image_internal_format, plane_size.width(),
+        plane_size.height(), 0, pixel_data.size(), pixel_data.data());
   } else {
     ScopedUnpackState scoped_unpack_state(!pixel_data.empty());
     const void* data = pixel_data.empty() ? nullptr : pixel_data.data();
-    api->glTexImage2DFn(target, 0, format_info.image_internal_format,
+    api->glTexImage2DFn(target, 0, format_info.desc.image_internal_format,
                         plane_size.width(), plane_size.height(), 0,
-                        format_info.adjusted_format, format_info.gl_type, data);
+                        format_info.desc.data_format,
+                        format_info.desc.data_type, data);
   }
 
   // The storage allocation of the sibling texture allocates undefined-content
@@ -553,16 +556,10 @@ EGLImageBacking::GenEGLImageSiblings(base::span<const uint8_t> pixel_data) {
   texture_holders.reserve(num_planes);
   for (int plane = 0; plane < num_planes; plane++) {
     auto holder = base::MakeRefCounted<GLTextureHolder>(
-        format(), plane, size(), use_passthrough_, nullptr);
+        format(), plane, size(), use_passthrough_, nullptr,
+        check_graphics_reset_status_after_readback_);
 
-    GLFormatDesc format_desc;
-    format_desc.target = GL_TEXTURE_2D;
-    format_desc.data_format = format_info_[plane].gl_format;
-    format_desc.data_type = format_info_[plane].gl_type;
-    format_desc.image_internal_format =
-        format_info_[plane].image_internal_format;
-    format_desc.storage_internal_format =
-        format_info_[plane].storage_internal_format;
+    GLFormatDesc format_desc = format_info_[plane].desc;
 
     if (use_passthrough_) {
       auto texture_passthrough =
@@ -581,10 +578,10 @@ EGLImageBacking::GenEGLImageSiblings(base::span<const uint8_t> pixel_data) {
       }
 
       // Set the level info.
-      texture->SetLevelInfo(GL_TEXTURE_2D, 0, format_info_[plane].gl_format,
+      texture->SetLevelInfo(GL_TEXTURE_2D, 0, format_desc.data_format,
                             plane_size.width(), plane_size.height(), 1, 0,
-                            format_info_[plane].gl_format,
-                            format_info_[plane].gl_type, cleared_rect);
+                            format_desc.data_format, format_desc.data_type,
+                            cleared_rect);
 
       texture->SetImmutable(/*immutable=*/true, /*immutable_storage=*/false);
       holder->InitializeWithTexture(format_desc, texture);

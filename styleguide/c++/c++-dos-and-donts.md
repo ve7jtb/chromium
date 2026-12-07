@@ -244,16 +244,40 @@ return base::MakeRefCounted<T>(1, 2, 3);
    ```
 2. `base::WrapUnique(new Foo)` and `base::WrapUnique(new Foo())` mean something
    different if `Foo` does not have a user-defined constructor. Don't make
-   future maintainers guess whether you left off the '()' on purpose. Use
-   `std::make_unique<Foo>()` instead. If you're intentionally leaving off the
-   "()" as an optimization, please leave a comment.
+   future maintainers guess whether you left off the `()` on purpose. Use
+   `std::make_unique<Foo>()` instead, or `std::make_unique_for_overwrite` when
+   intentionally skipping zero-initialization. For arrays, prefer
+   `base::HeapArray<Foo>::Uninit(size)`.
 
    ```cpp
-   auto a = base::WrapUnique(new A); // BAD: "()" omitted intentionally?
-   auto a = std::make_unique<A>();   // GOOD
-   // "()" intentionally omitted to avoid unnecessary zero-initialization.
-   // base::WrapUnique() does the wrong thing for array pointers.
-   auto array = std::unique_ptr<A[]>(new A[size]);
+   // BAD: "()" omitted intentionally?
+   auto a = base::WrapUnique(new A);
+   // GOOD
+   auto a = std::make_unique<A>();
+   // GOOD: intentionally skips zero-initialization.
+   auto a = std::make_unique_for_overwrite<A>();
+   // GOOD: uninitialized array (tracks size).
+   auto array = base::HeapArray<A>::Uninit(size);
+   // GOOD: uninitialized array when std::unique_ptr is needed.
+   auto array = std::make_unique_for_overwrite<A[]>(size);
+   ```
+3. Use `base::WrapUnique(new Foo{...})` when allocating an aggregate with
+   designated initializers, which `std::make_unique` doesn't support directly.
+   Writing `std::make_unique<Foo>(Foo{...})` repeats the type name, doesn't
+   work for non-movable types, and constructs and moves a temporary.
+
+   ```cpp
+   struct Foo {
+     std::string a;
+     int b = 0;
+   };
+
+   // BAD: repeats the type name, requires movability, and moves a temporary.
+   auto foo = std::make_unique<Foo>(Foo{.a = "hello"});
+   // OK: positional args work, but can't name fields or skip earlier defaults.
+   auto foo = std::make_unique<Foo>("hello", 1);
+   // GOOD
+   auto foo = base::WrapUnique(new Foo{.a = "hello"});
    ```
 
 See also [TOTW 126](https://abseil.io/tips/126).

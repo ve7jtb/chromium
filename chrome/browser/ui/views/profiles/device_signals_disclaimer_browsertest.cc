@@ -231,7 +231,6 @@ class DeviceSignalsDisclaimerProfilePickerPixelTest
       : ProfilesPixelTestBaseT<UiBrowserTest>(GetParam().pixel_test_param) {
     scoped_feature_list_.InitWithFeatureStates(
         {{policy::features::kDeviceSignalsBackfillDisclaimer, true},
-         {switches::kEnforceManagementDisclaimer, true},
          {switches::kFirstRunDesktopRefresh, GetParam().use_refreshed_ui},
          {switches::kEnterpriseSigninDialogsRefresh,
           GetParam().use_refreshed_ui}});
@@ -245,9 +244,8 @@ class DeviceSignalsDisclaimerProfilePickerPixelTest
     SignInWithAccount(AccountManagementStatus::kManaged);
 
     auto* view = new TestStepTestView(
-        ProfilePicker::Params::ForTesting(
-            ProfilePicker::EntryPoint::kOnStartupNoProfile,
-            browser()->GetProfile()->GetPath()),
+        ProfilePicker::Params::FromEntryPoint(
+            ProfilePicker::EntryPoint::kOnStartupNoProfile),
         ProfileManagementFlowController::Step::kDeviceSignalsDisclaimer,
         /*step_controller_factory=*/
         base::BindRepeating(
@@ -318,7 +316,6 @@ class DeviceSignalsDisclaimerInteractiveTest
   DeviceSignalsDisclaimerInteractiveTest() {
     scoped_feature_list_.InitWithFeatureStates(
         {{policy::features::kDeviceSignalsBackfillDisclaimer, true},
-         {switches::kEnforceManagementDisclaimer, true},
          {switches::kFirstRunDesktopRefresh, use_refreshed_ui()},
          {switches::kEnterpriseSigninDialogsRefresh, use_refreshed_ui()}});
   }

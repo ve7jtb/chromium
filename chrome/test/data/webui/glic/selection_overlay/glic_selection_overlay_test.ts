@@ -7,8 +7,8 @@ import type {BigBuffer} from '//resources/mojo/mojo/public/mojom/base/big_buffer
 import {GenericAssociatedInterface, GenericAssociatedInterfaceRemote} from '//resources/mojo/mojo/public/mojom/base/generic_pending_associated_receiver.mojom-webui.js';
 import type {BitmapMappedFromTrustedProcess} from '//resources/mojo/skia/public/mojom/bitmap.mojom-webui.js';
 import type {RectF} from '//resources/mojo/ui/gfx/geometry/mojom/geometry.mojom-webui.js';
-import {browserProxyFactory, PromptEndpointId, ScreenshotBitmapBrowserProxyImpl, SelectionOverlayBaseHandler, SelectionOverlayBaseHandlerImpl, SelectionOverlayPageHandlerRemote, SuggestedActionIcon} from 'chrome-untrusted://glic/selection_overlay.js';
-import type {GlicSelectionOverlayElement, InlineFulfillmentHostElement, PromptEndpointInfo, SelectionOverlayPageRemote, SuggestedAction, SuggestedActionsListenerRemote} from 'chrome-untrusted://glic/selection_overlay.js';
+import {browserProxyFactory, PromptEndpointId, ScreenshotBitmapBrowserProxyImpl, SelectionOverlayBaseHandler, SelectionOverlayBaseHandlerImpl, SelectionOverlayPageHandlerRemote, SuggestedActionIcon, VoiceInputSessionCallbackRouter} from 'chrome-untrusted://glic/selection_overlay.js';
+import type {GlicSelectionOverlayElement, InlineFulfillmentHostElement, PromptEndpointInfo, SelectionOverlayPageRemote, SuggestedAction, SuggestedActionsListenerRemote, VoiceInputClientRemote, VoiceInputSessionPendingReceiver} from 'chrome-untrusted://glic/selection_overlay.js';
 import {assertEquals, assertFalse, assertLE, assertNotEquals, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
 import {flushTasks, waitAfterNextRender} from 'chrome-untrusted://webui-test/polymer_test_util.js';
 import {TestMock} from 'chrome-untrusted://webui-test/test_mock.js';
@@ -28,7 +28,17 @@ suite('GlicSelectionOverlay', () => {
       SelectionOverlayPageHandlerRemote;
   let page: SelectionOverlayPageRemote;
 
+  interface TestVoiceInputSession {
+    router: VoiceInputSessionCallbackRouter;
+    client: VoiceInputClientRemote;
+    stopCount: number;
+    disconnected: boolean;
+  }
+
+  let voiceSessions: TestVoiceInputSession[];
+
   setup(async () => {
+    voiceSessions = [];
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     loadTimeData.overrideValues({
       enableSelectionOverlayPromptBox: true,
@@ -37,6 +47,26 @@ suite('GlicSelectionOverlay', () => {
     });
 
     handler = TestMock.fromClass(SelectionOverlayPageHandlerRemote);
+    handler.setResultMapperFor(
+        'startVoiceInput',
+        (sessionReceiver: VoiceInputSessionPendingReceiver,
+         client: VoiceInputClientRemote) => {
+          const router = new VoiceInputSessionCallbackRouter();
+          const testSession: TestVoiceInputSession = {
+            router,
+            client,
+            stopCount: 0,
+            disconnected: false,
+          };
+          router.stop.addListener(() => {
+            testSession.stopCount++;
+          });
+          router.onConnectionError.addListener(() => {
+            testSession.disconnected = true;
+          });
+          router.$.bindHandle(sessionReceiver.handle);
+          voiceSessions.push(testSession);
+        });
     const {instance, remote} = browserProxyFactory.createForTest(handler);
     browserProxyFactory.setInstance(instance);
     page = remote;
@@ -1036,6 +1066,601 @@ suite('GlicSelectionOverlay', () => {
     assertEquals('Tab Shift+Tab', input.getAttribute('aria-keyshortcuts'));
   });
 
+  async function setSelection() {
+    page.setPostRegionSelections([{
+      id: REGION_ID,
+      shape: {rect: {x: 0.2, y: 0.2, width: 0.2, height: 0.2}},
+    }]);
+    await page.$.flushForTesting();
+    await overlay.updateComplete;
+  }
+
+  async function setVoiceInputAvailable(available: boolean) {
+    if (available && !overlay.activeSelection) {
+      await setSelection();
+    }
+    page.setVoiceInputAvailable(available);
+    await page.$.flushForTesting();
+    await overlay.updateComplete;
+  }
+
+  function lastVoiceSession(): TestVoiceInputSession {
+    assertTrue(voiceSessions.length > 0);
+    return voiceSessions[voiceSessions.length - 1]!;
+  }
+
+  async function sendVoiceTranscript(
+      transcript: string, session: TestVoiceInputSession = lastVoiceSession()) {
+    session.client.onTranscribed(transcript);
+    await flushTasks();
+    await overlay.updateComplete;
+  }
+
+  async function sendVoiceCancelled(
+      session: TestVoiceInputSession = lastVoiceSession()) {
+    session.client.onCancelled();
+    await flushTasks();
+    await overlay.updateComplete;
+  }
+
+  test('VoiceInputButtonVisibility', async () => {
+    assertEquals(null, overlay.shadowRoot.querySelector('#voiceInputButton'));
+    assertEquals(
+        null, overlay.shadowRoot.querySelector('#stopVoiceInputButton'));
+
+    await setVoiceInputAvailable(true);
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+    assertTrue(!!voiceButton);
+    assertTrue(!!stopButton);
+    assertFalse(voiceButton.hidden);
+    assertTrue(stopButton.hidden);
+
+    await setVoiceInputAvailable(false);
+    assertEquals(null, overlay.shadowRoot.querySelector('#voiceInputButton'));
+    assertEquals(
+        null, overlay.shadowRoot.querySelector('#stopVoiceInputButton'));
+  });
+
+  test('VoiceInputStopInsertsTranscriptWithoutSubmitting', async () => {
+    await receivePageContext();
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+    const submitButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#submitPromptButton')!;
+
+    voiceButton.click();
+    await overlay.updateComplete;
+
+    assertEquals(1, handler.getCallCount('startVoiceInput'));
+    assertTrue(voiceButton.hidden);
+    assertFalse(stopButton.hidden);
+    assertFalse(submitButton.hidden);
+    assertTrue(input.readOnly);
+    assertEquals(
+        loadTimeData.getString('voiceInputListening'), input.placeholder);
+
+    stopButton.click();
+    await flushTasks();
+    await overlay.updateComplete;
+    assertEquals(1, lastVoiceSession().stopCount);
+    assertTrue(stopButton.hasAttribute('disabled'));
+    assertTrue(submitButton.hasAttribute('disabled'));
+
+    await sendVoiceTranscript('Explain this chart');
+
+    assertFalse(voiceButton.hidden);
+    assertTrue(stopButton.hidden);
+    assertFalse(input.readOnly);
+    assertEquals('Explain this chart', input.value);
+    assertEquals(0, handler.getCallCount('submitPrompt'));
+
+    // Starting and stopping again appends cleanly to existing input text.
+    voiceButton.click();
+    await overlay.updateComplete;
+    stopButton.click();
+    await flushTasks();
+    await overlay.updateComplete;
+    assertEquals(1, lastVoiceSession().stopCount);
+    await sendVoiceTranscript('in detail');
+
+    assertEquals('Explain this chart in detail', input.value);
+    assertEquals(0, handler.getCallCount('submitPrompt'));
+  });
+
+  test('VoiceInputEnterSubmitsWithoutInsertingIntoInput', async () => {
+    await receivePageContext();
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    stopButton.focus();
+
+    stopButton.dispatchEvent(new KeyboardEvent(
+        'keydown', {key: 'Enter', bubbles: true, composed: true}));
+    await flushTasks();
+    await waitAfterNextRender(overlay);
+
+    assertEquals(1, lastVoiceSession().stopCount);
+    await sendVoiceTranscript('What is shown here');
+
+    assertEquals('', input.value);
+    assertEquals(1, handler.getCallCount('submitPrompt'));
+    assertEquals('What is shown here', handler.getArgs('submitPrompt')[0]);
+    assertFalse(voiceButton.hidden);
+    assertTrue(stopButton.hidden);
+  });
+
+  test('VoiceInputSubmitButtonSubmitsWithoutInsertingIntoInput', async () => {
+    await receivePageContext();
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const submitButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#submitPromptButton')!;
+
+    voiceButton.click();
+    await overlay.updateComplete;
+
+    submitButton.click();
+    await flushTasks();
+    await overlay.updateComplete;
+    assertEquals(1, lastVoiceSession().stopCount);
+
+    await sendVoiceTranscript('Summarize this section');
+
+    assertEquals('', input.value);
+    assertEquals(1, handler.getCallCount('submitPrompt'));
+    assertEquals('Summarize this section', handler.getArgs('submitPrompt')[0]);
+  });
+
+  test('VoiceInputSubmitDisabledUntilPageContextReceived', async () => {
+    await setVoiceInputAvailable(true);
+
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const submitButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#submitPromptButton')!;
+
+    voiceButton.click();
+    await overlay.updateComplete;
+
+    assertFalse(submitButton.hidden);
+    assertTrue(submitButton.hasAttribute('disabled'));
+    submitButton.click();
+    document.dispatchEvent(new KeyboardEvent(
+        'keydown', {key: 'Enter', bubbles: true, composed: true}));
+    await flushTasks();
+    assertEquals(0, lastVoiceSession().stopCount);
+
+    await receivePageContext();
+    assertFalse(submitButton.hasAttribute('disabled'));
+    document.dispatchEvent(new KeyboardEvent(
+        'keydown', {key: 'Enter', bubbles: true, composed: true}));
+    await flushTasks();
+    assertEquals(1, lastVoiceSession().stopCount);
+  });
+
+  test('VoiceInputEscapeCancelsWithoutDismissingOverlay', async () => {
+    await receivePageContext();
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+
+    voiceButton.click();
+    await overlay.updateComplete;
+    const firstSession = lastVoiceSession();
+
+    input.dispatchEvent(new KeyboardEvent(
+        'keydown', {key: 'Escape', bubbles: true, composed: true}));
+    await flushTasks();
+    await overlay.updateComplete;
+
+    assertTrue(firstSession.disconnected);
+    assertEquals(0, handler.getCallCount('dismissOverlay'));
+    assertFalse(voiceButton.hidden);
+    assertTrue(stopButton.hidden);
+    assertEquals('', input.value);
+
+    // Pressing Escape while finalizing also disconnects the session without
+    // inserting or submitting, even if a stale transcription arrives
+    // afterwards.
+    voiceButton.click();
+    await overlay.updateComplete;
+    const secondSession = lastVoiceSession();
+    stopButton.click();
+    await flushTasks();
+    await overlay.updateComplete;
+
+    document.dispatchEvent(new KeyboardEvent(
+        'keydown', {key: 'Escape', bubbles: true, composed: true}));
+    await flushTasks();
+    await overlay.updateComplete;
+    assertTrue(secondSession.disconnected);
+    assertEquals(0, handler.getCallCount('dismissOverlay'));
+
+    await sendVoiceTranscript('Should be ignored', secondSession);
+    assertEquals('', input.value);
+    assertEquals(0, handler.getCallCount('submitPrompt'));
+  });
+
+  test('VoiceInputCancelledFromBrowserExitsVoiceMode', async () => {
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+
+    voiceButton.click();
+    await overlay.updateComplete;
+    assertTrue(voiceButton.hidden);
+
+    await sendVoiceCancelled();
+
+    assertFalse(voiceButton.hidden);
+    assertTrue(stopButton.hidden);
+    assertFalse(input.readOnly);
+    assertEquals('', input.value);
+    assertEquals(0, handler.getCallCount('submitPrompt'));
+  });
+
+  test('VoiceInputIgnoresStaleCallbacksFromSupersededSession', async () => {
+    await receivePageContext();
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+
+    // Start session 1, finalize it, then cancel via Escape.
+    voiceButton.click();
+    await overlay.updateComplete;
+    const firstSession = lastVoiceSession();
+    stopButton.click();
+    await flushTasks();
+    await overlay.updateComplete;
+    assertEquals(1, firstSession.stopCount);
+    document.dispatchEvent(new KeyboardEvent(
+        'keydown', {key: 'Escape', bubbles: true, composed: true}));
+    await flushTasks();
+    await overlay.updateComplete;
+    assertTrue(firstSession.disconnected);
+
+    // Immediately start session 2 with its own Mojo pipes.
+    voiceButton.click();
+    await overlay.updateComplete;
+    const secondSession = lastVoiceSession();
+    assertNotEquals(firstSession, secondSession);
+    assertTrue(voiceButton.hidden);
+    assertFalse(stopButton.hidden);
+
+    // Stale cancellation and transcript callbacks on session 1's client pipe
+    // must not reset or mutate active session 2.
+    await sendVoiceCancelled(firstSession);
+    assertTrue(voiceButton.hidden);
+    assertFalse(stopButton.hidden);
+
+    await sendVoiceTranscript('stale transcript', firstSession);
+    assertTrue(voiceButton.hidden);
+    assertFalse(stopButton.hidden);
+    assertEquals('', input.value);
+
+    // Stopping and completing session 2 applies normally.
+    stopButton.click();
+    await flushTasks();
+    await overlay.updateComplete;
+    assertEquals(1, secondSession.stopCount);
+    await sendVoiceTranscript('fresh transcript', secondSession);
+    assertFalse(voiceButton.hidden);
+    assertTrue(stopButton.hidden);
+    assertEquals('fresh transcript', input.value);
+  });
+
+  test('VoiceInputEmptyOrUnreadySubmitRestoresFocusToPromptInput', async () => {
+    await receivePageContext();
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const submitButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#submitPromptButton')!;
+
+    // Empty transcript on SUBMIT returns focus to `#promptInput`.
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    submitButton.focus();
+    submitButton.click();
+    await flushTasks();
+    await waitAfterNextRender(overlay);
+    await sendVoiceTranscript('   ');
+
+    assertEquals(0, handler.getCallCount('submitPrompt'));
+    assertFalse(voiceButton.hidden);
+    assertEquals(input, overlay.shadowRoot.activeElement);
+
+    // Losing pageContextReceived before SUBMIT finishes also restores focus.
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    submitButton.focus();
+    submitButton.click();
+    await flushTasks();
+    await waitAfterNextRender(overlay);
+    overlay.pageContextReceived = false;
+    await overlay.updateComplete;
+    await sendVoiceTranscript('spoken prompt');
+
+    assertEquals(0, handler.getCallCount('submitPrompt'));
+    assertFalse(voiceButton.hidden);
+    assertEquals(input, overlay.shadowRoot.activeElement);
+  });
+
+  test('VoiceInputCancelledWhenSuggestedActionClicked', async () => {
+    await receivePageContext();
+    await setVoiceInputAvailable(true);
+
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+
+    // Clicking a handoff chip resets voice input UI and leaves session-pipe
+    // teardown to `executeSuggestedAction()` on the browser side.
+    overlay.suggestedActions = [createSuggestedAction('1', 'Ask Gemini')];
+    await overlay.updateComplete;
+
+    voiceButton.click();
+    await overlay.updateComplete;
+    const handoffSession = lastVoiceSession();
+    assertTrue(voiceButton.hidden);
+
+    overlay.shadowRoot.querySelector<HTMLElement>('.action-chip')!.click();
+    await flushTasks();
+    await overlay.updateComplete;
+
+    assertFalse(voiceButton.hidden);
+    assertTrue(stopButton.hidden);
+    assertEquals(1, handler.getCallCount('executeSuggestedAction'));
+    assertFalse(handoffSession.disconnected);
+
+    // Clicking an inline-fulfillment chip immediately disconnects the voice
+    // session pipe before async card loading completes.
+    const fakeCard = 'fake_card.js';
+    let resolveCard!: () => void;
+    const host = overlay.shadowRoot.querySelector<InlineFulfillmentHostElement>(
+        '#inlineFulfillmentHost')!;
+    host.loaders = new Map([[
+      fakeCard,
+      () => new Promise(resolve => {
+        resolveCard = () => resolve({
+          create: () => ({
+            element: document.createElement('div'),
+            interfaceName: GenericAssociatedInterface.$interfaceName,
+            remote: new GenericAssociatedInterfaceRemote(),
+          }),
+        });
+      }),
+    ]]);
+    overlay.suggestedActions = [{
+      id: '2',
+      title: 'Explain',
+      icon: SuggestedActionIcon.kNone,
+      action: {inlineFulfillment: {resourceName: fakeCard}},
+    }];
+    await overlay.updateComplete;
+
+    voiceButton.click();
+    await overlay.updateComplete;
+    const inlineSession = lastVoiceSession();
+    assertTrue(voiceButton.hidden);
+
+    overlay.shadowRoot.querySelector<HTMLElement>('.action-chip')!.click();
+    await flushTasks();
+    await overlay.updateComplete;
+
+    assertFalse(voiceButton.hidden);
+    assertTrue(stopButton.hidden);
+    assertTrue(inlineSession.disconnected);
+    assertEquals(1, handler.getCallCount('executeSuggestedAction'));
+
+    resolveCard();
+    await flushTasks();
+    assertEquals(2, handler.getCallCount('executeSuggestedAction'));
+  });
+
+  test('VoiceInputClientDisconnectResetsVoiceMode', async () => {
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    assertTrue(voiceButton.hidden);
+    assertEquals(stopButton, overlay.shadowRoot.activeElement);
+
+    // Dropping the browser-side `VoiceInputClient` pipe without calling
+    // `onCancelled()` still resets the WebUI and restores prompt focus.
+    lastVoiceSession().client.$.close();
+    await flushTasks();
+    await overlay.updateComplete;
+
+    assertFalse(voiceButton.hidden);
+    assertTrue(stopButton.hidden);
+    assertFalse(input.readOnly);
+    assertEquals(input, overlay.shadowRoot.activeElement);
+  });
+
+  test('VoiceInputFocusMovesToStopButtonAndRestoresOnCancel', async () => {
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+
+    voiceButton.focus();
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    assertEquals(stopButton, overlay.shadowRoot.activeElement);
+
+    // Cancelling via Escape while `#stopVoiceInputButton` is focused restores
+    // focus to `#promptInput`.
+    stopButton.dispatchEvent(new KeyboardEvent(
+        'keydown', {key: 'Escape', bubbles: true, composed: true}));
+    await flushTasks();
+    await overlay.updateComplete;
+    assertEquals(input, overlay.shadowRoot.activeElement);
+
+    // Cancelling from the browser while `#stopVoiceInputButton` is focused also
+    // restores focus to `#promptInput`.
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    assertEquals(stopButton, overlay.shadowRoot.activeElement);
+    await sendVoiceCancelled();
+    assertEquals(input, overlay.shadowRoot.activeElement);
+  });
+
+  test('VoiceInputFocusMovesToPromptOnFinish', async () => {
+    await receivePageContext();
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+    const submitButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#submitPromptButton')!;
+
+    // Clicking `#stopVoiceInputButton` while focused moves focus to
+    // `#promptInput` before the button becomes disabled in FINALIZING.
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    assertEquals(stopButton, overlay.shadowRoot.activeElement);
+    stopButton.click();
+    await overlay.updateComplete;
+    assertEquals(input, overlay.shadowRoot.activeElement);
+    await sendVoiceCancelled();
+
+    // Clicking `#submitPromptButton` while focused also moves focus to
+    // `#promptInput` before the button becomes disabled in FINALIZING.
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    submitButton.focus();
+    assertEquals(submitButton, overlay.shadowRoot.activeElement);
+    submitButton.click();
+    await overlay.updateComplete;
+    assertEquals(input, overlay.shadowRoot.activeElement);
+    await sendVoiceCancelled();
+  });
+
+  test('VoiceInputUnavailableMidSessionResetsAndHidesButton', async () => {
+    await setVoiceInputAvailable(true);
+
+    const input =
+        overlay.shadowRoot.querySelector<HTMLInputElement>('#promptInput')!;
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const stopButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#stopVoiceInputButton')!;
+
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    const session = lastVoiceSession();
+    assertTrue(voiceButton.hidden);
+    assertFalse(stopButton.hidden);
+    assertTrue(input.readOnly);
+    assertEquals(stopButton, overlay.shadowRoot.activeElement);
+
+    await setVoiceInputAvailable(false);
+    await flushTasks();
+    await overlay.updateComplete;
+
+    assertTrue(session.disconnected);
+    assertEquals(null, overlay.shadowRoot.querySelector('#voiceInputButton'));
+    assertEquals(
+        null, overlay.shadowRoot.querySelector('#stopVoiceInputButton'));
+    assertFalse(input.readOnly);
+    assertEquals(input, overlay.shadowRoot.activeElement);
+  });
+
+  test('VoiceInputEnterIgnoredOnOtherControlsAndWithModifiers', async () => {
+    await receivePageContext();
+    await setVoiceInputAvailable(true);
+    overlay.suggestedActions = [createSuggestedAction('1', 'Ask Gemini')];
+    await overlay.updateComplete;
+
+    const voiceButton =
+        overlay.shadowRoot.querySelector<HTMLElement>('#voiceInputButton')!;
+    const chip = overlay.shadowRoot.querySelector<HTMLElement>('.action-chip')!;
+
+    voiceButton.click();
+    await waitAfterNextRender(overlay);
+    const session = lastVoiceSession();
+
+    // Modified Enter presses (e.g. Ctrl+Enter) must be ignored.
+    const modifiedEnter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    document.dispatchEvent(modifiedEnter);
+    await flushTasks();
+    assertFalse(modifiedEnter.defaultPrevented);
+    assertEquals(0, session.stopCount);
+
+    // Pressing Enter on another interactive control (e.g. an action chip) must
+    // activate that control rather than stopping/submitting voice dictation.
+    chip.focus();
+    const chipEnter = new KeyboardEvent(
+        'keydown',
+        {key: 'Enter', bubbles: true, cancelable: true, composed: true});
+    chip.dispatchEvent(chipEnter);
+    await flushTasks();
+    assertEquals(0, session.stopCount);
+    assertEquals(1, handler.getCallCount('executeSuggestedAction'));
+  });
+
   test('SuggestionsOrderBelowAndAboveInputBox', async () => {
     overlay.suggestedActions = [
       createSuggestedAction('1', 'First suggestion'),
@@ -1153,15 +1778,18 @@ const LEFT_BUTTON = 0;
 const RIGHT_BUTTON = 2;
 
 function pointerEvent(
-    type: string, x: number, y: number, button: number): PointerEvent {
+    type: string, x: number, y: number, button: number,
+    pointerType: string = 'mouse', pointerId: number = 1,
+    isPrimary: boolean = true): PointerEvent {
   return new PointerEvent(type, {
-    pointerId: 1,
+    pointerId,
+    pointerType,
     bubbles: true,
     composed: true,
     button,
     clientX: x,
     clientY: y,
-    isPrimary: true,
+    isPrimary,
   });
 }
 
@@ -1189,17 +1817,30 @@ suite('GlicSelectionOverlayClick', () => {
     await flushTasks();
   }
 
+  async function dragPath(
+      points: Array<{x: number, y: number}>, button: number = LEFT_BUTTON,
+      pointerType: string = 'mouse') {
+    assertTrue(points.length >= 2);
+    const first = toClient(points[0]!.x, points[0]!.y);
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', first.x, first.y, button, pointerType));
+    let last = first;
+    for (let i = 1; i < points.length; i++) {
+      last = toClient(points[i]!.x, points[i]!.y);
+      overlay.dispatchEvent(
+          pointerEvent('pointermove', last.x, last.y, button, pointerType));
+      // Pointer moves are handled once per frame.
+      await waitAfterNextRender(overlay);
+    }
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', last.x, last.y, button, pointerType));
+    await flushTasks();
+  }
+
   async function drag(
       fromX: number, fromY: number, toX: number, toY: number,
       button: number = LEFT_BUTTON) {
-    const from = toClient(fromX, fromY);
-    const to = toClient(toX, toY);
-    overlay.dispatchEvent(pointerEvent('pointerdown', from.x, from.y, button));
-    overlay.dispatchEvent(pointerEvent('pointermove', to.x, to.y, button));
-    // Pointer moves are handled once per frame.
-    await waitAfterNextRender(overlay);
-    overlay.dispatchEvent(pointerEvent('pointerup', to.x, to.y, button));
-    await flushTasks();
+    await dragPath([{x: fromX, y: fromY}, {x: toX, y: toY}], button);
   }
 
   // Answers as the browser does once it holds the regions with `ids`.
@@ -1217,10 +1858,14 @@ suite('GlicSelectionOverlayClick', () => {
     await setRegions([id]);
   }
 
-  async function showOverlay(enablePromptBox: boolean) {
+  async function showOverlay(
+      enablePromptBox: boolean,
+      {lineSelection = false, lineSelectionForTouch = false} = {}) {
     loadTimeData.overrideValues({
       enableSelectionOverlayPromptBox: enablePromptBox,
       enableShimmer: false,
+      lineSelection,
+      lineSelectionForTouch,
       pageScrollbarWidth: 0,
     });
     overlay = document.createElement('glic-selection-overlay');
@@ -1462,6 +2107,648 @@ suite('GlicSelectionOverlayClick', () => {
     await setRegion(REGION_ID);
 
     assertEquals(fetches + 1, handler.getCallCount('getSuggestedActions'));
+  });
+
+  test('TouchAndPenDragSelectPolylineWhenEnabled', async () => {
+    await showOverlay(
+        /*enablePromptBox=*/ true,
+        {lineSelection: false, lineSelectionForTouch: true});
+    page.setSidePanelOpen(true);
+    await page.$.flushForTesting();
+    await overlay.updateComplete;
+
+    assertEquals(
+        'none', getComputedStyle(overlay.$.selectionOverlay).touchAction);
+
+    const path = [
+      {x: 0.1, y: 0.1},
+      {x: 0.2, y: 0.25},
+      {x: 0.35, y: 0.3},
+      {x: 0.4, y: 0.15},
+    ];
+
+    // Touch drag produces a polyline.
+    await dragPath(path, LEFT_BUTTON, 'touch');
+    assertEquals(1, handler.getCallCount('adjustRegion'));
+    const touchTarget = handler.getArgs('adjustRegion')[0][0];
+    assertTrue(!!touchTarget.shape.polyline);
+    assertTrue(touchTarget.shape.polyline.length > 2);
+    assertFalse(!!touchTarget.shape.rect);
+
+    // Pen drag produces a polyline.
+    await dragPath(path, LEFT_BUTTON, 'pen');
+    assertEquals(2, handler.getCallCount('adjustRegion'));
+    const penTarget = handler.getArgs('adjustRegion')[1][0];
+    assertTrue(!!penTarget.shape.polyline);
+    assertTrue(penTarget.shape.polyline.length > 2);
+    assertFalse(!!penTarget.shape.rect);
+
+    // Mouse drag on the same overlay still produces a rectangle.
+    await dragPath(path, LEFT_BUTTON, 'mouse');
+    assertEquals(3, handler.getCallCount('adjustRegion'));
+    const mouseTarget = handler.getArgs('adjustRegion')[2][0];
+    assertTrue(!!mouseTarget.shape.rect);
+    assertFalse(!!mouseTarget.shape.polyline);
+  });
+
+  test('TouchDragSelectsRectWhenFlagDisabled', async () => {
+    await showOverlay(
+        /*enablePromptBox=*/ true,
+        {lineSelection: false, lineSelectionForTouch: false});
+
+    await dragPath(
+        [
+          {x: 0.1, y: 0.1},
+          {x: 0.2, y: 0.25},
+          {x: 0.35, y: 0.3},
+          {x: 0.4, y: 0.15},
+        ],
+        LEFT_BUTTON, 'touch');
+
+    assertEquals(1, handler.getCallCount('adjustRegion'));
+    const target = handler.getArgs('adjustRegion')[0][0];
+    assertTrue(!!target.shape.rect);
+    assertFalse(!!target.shape.polyline);
+  });
+
+  test('TouchTapAndShortDragCancelWithoutPromptBox', async () => {
+    await showOverlay(
+        /*enablePromptBox=*/ false,
+        {lineSelection: false, lineSelectionForTouch: true});
+
+    // Touch tap cancels instead of creating a rectangular tap region.
+    const tap = toClient(0.5, 0.5);
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', tap.x, tap.y, LEFT_BUTTON, 'touch'));
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', tap.x, tap.y, LEFT_BUTTON, 'touch'));
+    await flushTasks();
+    assertEquals(0, handler.getCallCount('adjustRegion'));
+
+    // Short touch drag with <= 2 recorded points cancels instead of falling
+    // back to a rectangle.
+    await dragPath([{x: 0.2, y: 0.2}, {x: 0.3, y: 0.3}], LEFT_BUTTON, 'touch');
+    assertEquals(0, handler.getCallCount('adjustRegion'));
+
+    // Mouse click still creates a rectangular tap region.
+    await click(0.5, 0.5);
+    assertEquals(1, handler.getCallCount('adjustRegion'));
+    const target = handler.getArgs('adjustRegion')[0][0];
+    assertTrue(!!target.shape.rect);
+    assertFalse(!!target.shape.polyline);
+  });
+
+  test('MultiPointerEventsDoNotCorruptOrCancelActivePolyline', async () => {
+    await showOverlay(
+        /*enablePromptBox=*/ true,
+        {lineSelection: false, lineSelectionForTouch: true});
+    page.setSidePanelOpen(true);
+    await page.$.flushForTesting();
+    await overlay.updateComplete;
+
+    // 1. Two-finger touch: secondary touch moves and lifts during finger 1's
+    // drag without injecting points or prematurely committing the polyline.
+    const p0 = toClient(0.1, 0.1);
+    const p1 = toClient(0.2, 0.2);
+    const p2 = toClient(0.3, 0.25);
+    const p3 = toClient(0.35, 0.15);
+    const far = toClient(0.9, 0.9);
+
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'touch', 1, true));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'touch', 1, true));
+    await waitAfterNextRender(overlay);
+
+    // Interleave a secondary finger (pointerId 2, isPrimary false).
+    overlay.dispatchEvent(pointerEvent(
+        'pointerdown', far.x, far.y, LEFT_BUTTON, 'touch', 2, false));
+    overlay.dispatchEvent(pointerEvent(
+        'pointermove', far.x, far.y, LEFT_BUTTON, 'touch', 2, false));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(pointerEvent(
+        'pointerup', far.x, far.y, LEFT_BUTTON, 'touch', 2, false));
+    await flushTasks();
+    assertEquals(0, handler.getCallCount('adjustRegion'));
+
+    // Complete finger 1's polyline drag.
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p2.x, p2.y, LEFT_BUTTON, 'touch', 1, true));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p3.x, p3.y, LEFT_BUTTON, 'touch', 1, true));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', p3.x, p3.y, LEFT_BUTTON, 'touch', 1, true));
+    await flushTasks();
+
+    assertEquals(1, handler.getCallCount('adjustRegion'));
+    const touchPolyline = handler.getArgs('adjustRegion')[0][0].shape.polyline;
+    assertTrue(!!touchPolyline);
+    assertTrue(touchPolyline.length > 2);
+    assertFalse(touchPolyline.some((pt: {x: number, y: number}) => pt.x > 0.8));
+
+    // 2. Pen drag + resting palm (both have isPrimary = true per pointerType):
+    // palm pointerdown and palm-rejection pointercancel must not throw or
+    // cancel the active pen stroke.
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'pen', 1, true));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'pen', 1, true));
+    await waitAfterNextRender(overlay);
+    // Queue a pen rAF, then fire palm pointerdown + pointercancel in the same
+    // frame before the rAF runs.
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p2.x, p2.y, LEFT_BUTTON, 'pen', 1, true));
+    overlay.dispatchEvent(pointerEvent(
+        'pointerdown', far.x, far.y, LEFT_BUTTON, 'touch', 2, true));
+    overlay.dispatchEvent(pointerEvent(
+        'pointercancel', far.x, far.y, LEFT_BUTTON, 'touch', 2, true));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p3.x, p3.y, LEFT_BUTTON, 'pen', 1, true));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', p3.x, p3.y, LEFT_BUTTON, 'pen', 1, true));
+    await flushTasks();
+
+    assertEquals(2, handler.getCallCount('adjustRegion'));
+    const penPolyline = handler.getArgs('adjustRegion')[1][0].shape.polyline;
+    assertTrue(!!penPolyline);
+    assertTrue(penPolyline.length > 2);
+    assertFalse(penPolyline.some((pt: {x: number, y: number}) => pt.x > 0.8));
+  });
+
+  test('TouchHidesFloatingCursorAndMouseRestoresIt', async () => {
+    await showOverlay(
+        /*enablePromptBox=*/ true,
+        {lineSelection: false, lineSelectionForTouch: true});
+    page.setSidePanelOpen(true);
+    await page.$.flushForTesting();
+    await overlay.updateComplete;
+
+    // Mouse enter shows the floating cursor.
+    overlay.$.selectionOverlay.dispatchEvent(
+        new PointerEvent('pointerenter', {pointerType: 'mouse'}));
+    await overlay.updateComplete;
+    assertEquals('visible', getComputedStyle(overlay.$.cursor).visibility);
+
+    // Touch enter, down, drag, and up keep the floating cursor hidden.
+    overlay.$.selectionOverlay.dispatchEvent(
+        new PointerEvent('pointerenter', {pointerType: 'touch'}));
+    await overlay.updateComplete;
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
+
+    const p0 = toClient(0.1, 0.1);
+    const p1 = toClient(0.25, 0.25);
+    const p2 = toClient(0.35, 0.15);
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'touch'));
+    await overlay.updateComplete;
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
+
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'touch'));
+    await overlay.updateComplete;
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
+
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', p2.x, p2.y, LEFT_BUTTON, 'touch'));
+    await overlay.updateComplete;
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
+
+    // Touch pointerleave does not clear mouse hover state; moving the mouse
+    // restores the cursor immediately.
+    overlay.$.selectionOverlay.dispatchEvent(
+        new PointerEvent('pointerleave', {pointerType: 'touch'}));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'mouse'));
+    await overlay.updateComplete;
+    assertEquals('visible', getComputedStyle(overlay.$.cursor).visibility);
+
+    // Touch hides the cursor again, and pen pointerenter restores it directly
+    // from touch-suppressed state.
+    overlay.$.selectionOverlay.dispatchEvent(
+        new PointerEvent('pointerenter', {pointerType: 'touch'}));
+    await overlay.updateComplete;
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
+
+    overlay.$.selectionOverlay.dispatchEvent(
+        new PointerEvent('pointerenter', {pointerType: 'pen'}));
+    await overlay.updateComplete;
+    assertEquals('visible', getComputedStyle(overlay.$.cursor).visibility);
+
+    // Resting palm touch enter/move during an active pen drag does not hide
+    // the pen cursor.
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'pen', 1, true));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'pen', 1, true));
+    overlay.$.selectionOverlay.dispatchEvent(new PointerEvent(
+        'pointerenter', {pointerType: 'touch', pointerId: 2, isPrimary: true}));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p2.x, p2.y, LEFT_BUTTON, 'touch', 2, true));
+    await overlay.updateComplete;
+    assertEquals('visible', getComputedStyle(overlay.$.cursor).visibility);
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', p2.x, p2.y, LEFT_BUTTON, 'pen', 1, true));
+    await flushTasks();
+
+    // Incidental mouse pointerenter/move during an active touch drag does not
+    // unhide the cursor during or immediately after touch-up.
+    overlay.$.selectionOverlay.dispatchEvent(
+        new PointerEvent('pointerenter', {pointerType: 'touch'}));
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'touch', 1, true));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'touch', 1, true));
+    overlay.$.selectionOverlay.dispatchEvent(new PointerEvent(
+        'pointerenter', {pointerType: 'mouse', pointerId: 2, isPrimary: true}));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p2.x, p2.y, LEFT_BUTTON, 'mouse', 2, true));
+    await overlay.updateComplete;
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', p2.x, p2.y, LEFT_BUTTON, 'touch', 1, true));
+    await overlay.updateComplete;
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
+
+    // Tapping inside `#floatingPromptContainer` (where `onPromptPointerdown`
+    // stops propagation) after a mouse hover still switches to touch modality
+    // and hides the floating cursor.
+    await setRegion(REGION_ID);
+    await overlay.updateComplete;
+    assertTrue(overlay.showFloatingPrompt);
+    overlay.$.selectionOverlay.dispatchEvent(
+        new PointerEvent('pointerenter', {pointerType: 'mouse'}));
+    await overlay.updateComplete;
+    assertEquals('visible', getComputedStyle(overlay.$.cursor).visibility);
+
+    const pill =
+        overlay.shadowRoot.querySelector<HTMLElement>('.searchbox-pill')!;
+    pill.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'touch', 1, true));
+    await overlay.updateComplete;
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
+  });
+
+  test(
+      'FastSingleFrameTouchStrokeAndCoalescedEventsSelectPolyline',
+      async () => {
+        await showOverlay(
+            /*enablePromptBox=*/ true,
+            {lineSelection: false, lineSelectionForTouch: true});
+        page.setSidePanelOpen(true);
+        await page.$.flushForTesting();
+        await overlay.updateComplete;
+
+        const assertPointNear =
+            (actual: {x: number, y: number}, expectedX: number,
+             expectedY: number) => {
+              assertTrue(Math.abs(actual.x - expectedX) < 0.01);
+              assertTrue(Math.abs(actual.y - expectedY) < 0.01);
+            };
+
+        // 1. Multiple pointermoves + pointerup within a single animation frame
+        // preserve every intermediate point in order.
+        const p0 = toClient(0.1, 0.1);
+        const p1 = toClient(0.2, 0.25);
+        const p2 = toClient(0.35, 0.3);
+        const p3 = toClient(0.4, 0.15);
+        overlay.dispatchEvent(
+            pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'touch'));
+        overlay.dispatchEvent(
+            pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'touch'));
+        overlay.dispatchEvent(
+            pointerEvent('pointermove', p2.x, p2.y, LEFT_BUTTON, 'touch'));
+        overlay.dispatchEvent(
+            pointerEvent('pointerup', p3.x, p3.y, LEFT_BUTTON, 'touch'));
+        await flushTasks();
+
+        assertEquals(1, handler.getCallCount('adjustRegion'));
+        const fastPolyline =
+            handler.getArgs('adjustRegion')[0][0].shape.polyline;
+        assertTrue(!!fastPolyline);
+        assertEquals(4, fastPolyline.length);
+        assertPointNear(fastPolyline[0], 0.1, 0.1);
+        assertPointNear(fastPolyline[1], 0.2, 0.25);
+        assertPointNear(fastPolyline[2], 0.35, 0.3);
+        assertPointNear(fastPolyline[3], 0.4, 0.15);
+
+        // 2. Cancelled drag clears buffered points so they do not leak into
+        // the next stroke.
+        const stale = toClient(0.9, 0.9);
+        overlay.dispatchEvent(pointerEvent(
+            'pointerdown', stale.x, stale.y, LEFT_BUTTON, 'touch'));
+        overlay.dispatchEvent(
+            pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'touch'));
+        overlay.dispatchEvent(
+            pointerEvent('pointercancel', p1.x, p1.y, LEFT_BUTTON, 'touch'));
+        await flushTasks();
+
+        // 3. A single pointermove with coalesced events over an existing
+        // selection preserves ordered samples while decimating subpixel jitter.
+        await setRegion(REGION_ID);
+        const moveEvent =
+            pointerEvent('pointermove', p3.x, p3.y, LEFT_BUTTON, 'touch');
+        Object.defineProperty(moveEvent, 'getCoalescedEvents', {
+          value: () =>
+              [pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'touch'),
+               pointerEvent(
+                   'pointermove', p1.x + 0.5, p1.y + 0.5, LEFT_BUTTON, 'touch'),
+               pointerEvent('pointermove', p2.x, p2.y, LEFT_BUTTON, 'touch'),
+               pointerEvent('pointermove', p3.x, p3.y, LEFT_BUTTON, 'touch'),
+        ],
+        });
+        overlay.dispatchEvent(
+            pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'touch'));
+        overlay.dispatchEvent(moveEvent);
+        overlay.dispatchEvent(
+            pointerEvent('pointerup', p3.x, p3.y, LEFT_BUTTON, 'touch'));
+        await flushTasks();
+
+        assertEquals(2, handler.getCallCount('adjustRegion'));
+        const coalescedPolyline =
+            handler.getArgs('adjustRegion')[1][0].shape.polyline;
+        assertTrue(!!coalescedPolyline);
+        assertEquals(4, coalescedPolyline.length);
+        assertPointNear(coalescedPolyline[0], 0.1, 0.1);
+        assertPointNear(coalescedPolyline[1], 0.2, 0.25);
+        assertPointNear(coalescedPolyline[2], 0.35, 0.3);
+        assertPointNear(coalescedPolyline[3], 0.4, 0.15);
+      });
+
+  test('PalmActivateRegionDuringPenDragDoesNotHijackActiveRegion', async () => {
+    await showOverlay(
+        /*enablePromptBox=*/ false,
+        {lineSelection: false, lineSelectionForTouch: true});
+    page.setSidePanelOpen(true);
+    await setRegions([REGION_ID, REGION_ID_2]);
+    assertEquals(REGION_ID, overlay.activeRegionId);
+
+    const p0 = toClient(0.1, 0.1);
+    const p1 = toClient(0.2, 0.2);
+    const p2 = toClient(0.3, 0.25);
+    const p3 = toClient(0.35, 0.15);
+
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'pen', 1, true));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'pen', 1, true));
+    await waitAfterNextRender(overlay);
+
+    // Simulate a palm touch on a static region firing `activate-region` while
+    // the pen drag is in flight.
+    const postSelectionRenderer =
+        overlay.shadowRoot.querySelector('post-selection-renderer')!;
+    postSelectionRenderer.dispatchEvent(new CustomEvent(
+        'activate-region',
+        {bubbles: true, composed: true, detail: {id: REGION_ID_2}}));
+    await overlay.updateComplete;
+    assertNotEquals(REGION_ID_2, overlay.activeRegionId);
+
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p2.x, p2.y, LEFT_BUTTON, 'pen', 1, true));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', p3.x, p3.y, LEFT_BUTTON, 'pen', 1, true));
+    await flushTasks();
+
+    assertEquals(1, handler.getCallCount('adjustRegion'));
+    const target = handler.getArgs('adjustRegion')[0][0];
+    assertNotEquals(REGION_ID_2, target.id);
+    assertTrue(!!target.shape.polyline);
+  });
+
+  test(
+      'TouchAndPenInInactiveStaticRegion_TapActivatesAndDragDraws',
+      async () => {
+        loadTimeData.overrideValues({enableMultiRegionSelection: true});
+        await showOverlay(
+            /*enablePromptBox=*/ false,
+            {lineSelection: false, lineSelectionForTouch: true});
+        page.setSidePanelOpen(true);
+        await page.$.flushForTesting();
+        await overlay.updateComplete;
+
+        // Create two regions: REGION_ID active (left) and REGION_ID_2 large
+        // inactive static region (right).
+        page.setPostRegionSelections([
+          {
+            id: REGION_ID,
+            shape: {rect: {x: 0.15, y: 0.2, width: 0.2, height: 0.2}},
+          },
+          {
+            id: REGION_ID_2,
+            shape: {rect: {x: 0.65, y: 0.5, width: 0.5, height: 0.6}},
+          },
+        ]);
+        await page.$.flushForTesting();
+        await overlay.updateComplete;
+        await waitAfterNextRender(overlay);
+        assertEquals(REGION_ID, overlay.activeRegionId);
+
+        const renderer = overlay.$.postSelectionRenderer;
+        const staticRegion = renderer.shadowRoot!.querySelector<HTMLElement>(
+            `.static-region[data-id="${REGION_ID_2}"]`);
+        assertTrue(!!staticRegion);
+
+        // 1. Starting a touch drag inside the large inactive static region must
+        // not be swallowed and should draw a new polyline selection.
+        const d0 = toClient(0.5, 0.35);
+        const d1 = toClient(0.6, 0.5);
+        const d2 = toClient(0.75, 0.55);
+        const d3 = toClient(0.8, 0.4);
+        staticRegion.dispatchEvent(
+            pointerEvent('pointerdown', d0.x, d0.y, LEFT_BUTTON, 'touch'));
+        overlay.dispatchEvent(
+            pointerEvent('pointermove', d1.x, d1.y, LEFT_BUTTON, 'touch'));
+        await waitAfterNextRender(overlay);
+        overlay.dispatchEvent(
+            pointerEvent('pointermove', d2.x, d2.y, LEFT_BUTTON, 'touch'));
+        await waitAfterNextRender(overlay);
+        overlay.dispatchEvent(
+            pointerEvent('pointerup', d3.x, d3.y, LEFT_BUTTON, 'touch'));
+        await flushTasks();
+
+        assertEquals(1, handler.getCallCount('adjustRegion'));
+        assertTrue(!!handler.getArgs('adjustRegion')[0][0].shape.polyline);
+        assertEquals(0, handler.getCallCount('dismissOverlay'));
+
+        // 2. Starting a pen drag inside the large inactive static region also
+        // draws a new polyline selection.
+        overlay.activeRegionId = REGION_ID;
+        await overlay.updateComplete;
+        await waitAfterNextRender(overlay);
+        const penStaticRegion = renderer.shadowRoot!.querySelector<HTMLElement>(
+            `.static-region[data-id="${REGION_ID_2}"]`);
+        assertTrue(!!penStaticRegion);
+        penStaticRegion.dispatchEvent(
+            pointerEvent('pointerdown', d0.x, d0.y, LEFT_BUTTON, 'pen'));
+        overlay.dispatchEvent(
+            pointerEvent('pointermove', d1.x, d1.y, LEFT_BUTTON, 'pen'));
+        await waitAfterNextRender(overlay);
+        overlay.dispatchEvent(
+            pointerEvent('pointermove', d2.x, d2.y, LEFT_BUTTON, 'pen'));
+        await waitAfterNextRender(overlay);
+        overlay.dispatchEvent(
+            pointerEvent('pointerup', d3.x, d3.y, LEFT_BUTTON, 'pen'));
+        await flushTasks();
+
+        assertEquals(2, handler.getCallCount('adjustRegion'));
+        assertTrue(!!handler.getArgs('adjustRegion')[1][0].shape.polyline);
+
+        // 3. Tapping (without dragging) inside the inactive static region
+        // activates it without creating a region or dismissing the overlay,
+        // even when the side panel is closed.
+        page.setSidePanelOpen(false);
+        await page.$.flushForTesting();
+        overlay.activeRegionId = REGION_ID;
+        await overlay.updateComplete;
+        await waitAfterNextRender(overlay);
+        const tapStaticRegion = renderer.shadowRoot!.querySelector<HTMLElement>(
+            `.static-region[data-id="${REGION_ID_2}"]`);
+        assertTrue(!!tapStaticRegion);
+        const tapPoint = toClient(0.65, 0.5);
+        tapStaticRegion.dispatchEvent(pointerEvent(
+            'pointerdown', tapPoint.x, tapPoint.y, LEFT_BUTTON, 'touch'));
+        overlay.dispatchEvent(pointerEvent(
+            'pointerup', tapPoint.x, tapPoint.y, LEFT_BUTTON, 'touch'));
+        await flushTasks();
+        await overlay.updateComplete;
+
+        assertEquals(REGION_ID_2, overlay.activeRegionId);
+        assertEquals(2, handler.getCallCount('adjustRegion'));
+        assertEquals(0, handler.getCallCount('dismissOverlay'));
+      });
+
+  test('TouchDragDecimatesAcrossFramesAndCancelsSubpixelLiftSlip', async () => {
+    await showOverlay(
+        /*enablePromptBox=*/ true,
+        {lineSelection: false, lineSelectionForTouch: true});
+    page.setSidePanelOpen(true);
+    await page.$.flushForTesting();
+    await overlay.updateComplete;
+
+    // 1. Short single-move slip past DRAG_THRESHOLD (5px) with subpixel
+    // lift jitter must decimate the lift sample and cancel instead of
+    // committing a 3-point degenerate polyline.
+    const p0 = toClient(0.2, 0.2);
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'touch'));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p0.x + 8, p0.y, LEFT_BUTTON, 'touch'));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', p0.x + 8.5, p0.y, LEFT_BUTTON, 'touch'));
+    await flushTasks();
+    assertEquals(0, handler.getCallCount('adjustRegion'));
+
+    // 2. Subpixel moves across consecutive animation frames and on the
+    // first coalesced sample near startX/startY are decimated against
+    // `lastDragPoint`.
+    const p1 = toClient(0.35, 0.3);
+    const p2 = toClient(0.5, 0.2);
+    const firstMove =
+        pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'touch');
+    Object.defineProperty(firstMove, 'getCoalescedEvents', {
+      value: () =>
+          [pointerEvent(
+               'pointermove', p0.x + 0.5, p0.y + 0.5, LEFT_BUTTON, 'touch'),
+           pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'touch')],
+    });
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'touch'));
+    overlay.dispatchEvent(firstMove);
+    await waitAfterNextRender(overlay);
+    // Three separate frames of subpixel jitter (< 2px from p1).
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x + 0.5, p1.y, LEFT_BUTTON, 'touch'));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x + 1.0, p1.y, LEFT_BUTTON, 'touch'));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x + 1.5, p1.y, LEFT_BUTTON, 'touch'));
+    await waitAfterNextRender(overlay);
+    // Real movement to p2, followed by subpixel lift jitter on pointerup.
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p2.x, p2.y, LEFT_BUTTON, 'touch'));
+    await waitAfterNextRender(overlay);
+    overlay.dispatchEvent(
+        pointerEvent('pointerup', p2.x + 0.5, p2.y, LEFT_BUTTON, 'touch'));
+    await flushTasks();
+
+    assertEquals(1, handler.getCallCount('adjustRegion'));
+    const polyline = handler.getArgs('adjustRegion')[0][0].shape.polyline;
+    assertTrue(!!polyline);
+    assertEquals(3, polyline.length);
+  });
+
+  test('OverlayClosingResetsCursorWhenDraggingAndSkipsIdleCancel', async () => {
+    const CLOSING_LISTENER_ID = 9999;
+    let closingCallback: (() => void)|null = null;
+    class ClosingTestHandler extends SelectionOverlayBaseHandlerImpl {
+      override addNotifyOverlayClosingListener(callback: () => void): number {
+        closingCallback = callback;
+        return CLOSING_LISTENER_ID;
+      }
+      override removeListener(id: number): boolean {
+        if (id === CLOSING_LISTENER_ID) {
+          closingCallback = null;
+          return true;
+        }
+        return super.removeListener(id);
+      }
+    }
+    SelectionOverlayBaseHandler.setInstance(new ClosingTestHandler());
+
+    await showOverlay(
+        /*enablePromptBox=*/ true,
+        {lineSelection: false, lineSelectionForTouch: true});
+    assertTrue(closingCallback !== null);
+
+    let cancelCalls = 0;
+    const origCancel = overlay.$.regionSelectionLayer.cancelGesture.bind(
+        overlay.$.regionSelectionLayer);
+    overlay.$.regionSelectionLayer.cancelGesture = () => {
+      cancelCalls++;
+      origCancel();
+    };
+
+    // Idle close does not call cancelGesture() needlessly.
+    (closingCallback as () => void)();
+    assertEquals(0, cancelCalls);
+
+    // Re-create overlay for mid-drag close verification.
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    SelectionOverlayBaseHandler.setInstance(new ClosingTestHandler());
+    await showOverlay(
+        /*enablePromptBox=*/ true,
+        {lineSelection: false, lineSelectionForTouch: true});
+    assertTrue(closingCallback !== null);
+
+    cancelCalls = 0;
+    const origCancel2 = overlay.$.regionSelectionLayer.cancelGesture.bind(
+        overlay.$.regionSelectionLayer);
+    overlay.$.regionSelectionLayer.cancelGesture = () => {
+      cancelCalls++;
+      origCancel2();
+    };
+
+    const p0 = toClient(0.1, 0.1);
+    const p1 = toClient(0.3, 0.3);
+    overlay.dispatchEvent(
+        pointerEvent('pointerdown', p0.x, p0.y, LEFT_BUTTON, 'mouse'));
+    overlay.dispatchEvent(
+        pointerEvent('pointermove', p1.x, p1.y, LEFT_BUTTON, 'mouse'));
+    await waitAfterNextRender(overlay);
+    assertEquals('crosshair', document.body.style.cursor);
+
+    // Mid-drag close cancels the gesture and resets the body cursor.
+    (closingCallback as () => void)();
+    assertEquals(1, cancelCalls);
+    assertNotEquals('crosshair', document.body.style.cursor);
   });
 });
 
@@ -2218,6 +3505,50 @@ suite('GlicSelectionOverlayLayout', () => {
       assertEquals('none', getComputedStyle(corners).backgroundImage);
       assertEquals(4, boxes.length);
       assertTrue(boxes.every(box => getComputedStyle(box).display === 'none'));
+    });
+
+    test('HideHandlesUsesSixPxCutoutRadiusAndPrimaryGlow', async () => {
+      await showOverlay({});
+      await select(regionFromPx(200, 100, 80, 28));
+
+      const shadow = overlay.$.postSelectionRenderer.shadowRoot!
+                         .querySelector<HTMLElement>('#activeRegionShadow');
+      const postSelection = overlay.$.postSelectionRenderer.$.postSelection;
+      const canvas = overlay.$.postSelectionRenderer.$.backgroundImageCanvas;
+      assertTrue(!!shadow);
+
+      // With handles shown, a 1-line-height region (<= 36px) uses Lens's 0px
+      // cutout radius and default glow.
+      const defaultShadow = getComputedStyle(shadow).boxShadow;
+      const defaultClipPath = getComputedStyle(canvas).clipPath;
+      assertEquals('0px', getComputedStyle(shadow).borderRadius);
+      assertEquals('0px', getComputedStyle(postSelection).borderRadius);
+      assertFalse(defaultClipPath.includes('round 6px'));
+
+      page.setInteractionOptions({
+        hideHandles: true,
+        skipIntroAnimation: true,
+      });
+      await page.$.flushForTesting();
+      await overlay.updateComplete;
+
+      assertEquals('6px', getComputedStyle(shadow).borderRadius);
+      assertEquals('6px', getComputedStyle(postSelection).borderRadius);
+      assertTrue(getComputedStyle(canvas).clipPath.includes('round 6px'));
+      assertNotEquals('none', getComputedStyle(shadow).boxShadow);
+      assertNotEquals(defaultShadow, getComputedStyle(shadow).boxShadow);
+
+      page.setInteractionOptions({
+        hideHandles: false,
+        skipIntroAnimation: true,
+      });
+      await page.$.flushForTesting();
+      await overlay.updateComplete;
+
+      assertEquals('0px', getComputedStyle(shadow).borderRadius);
+      assertEquals('0px', getComputedStyle(postSelection).borderRadius);
+      assertEquals(defaultClipPath, getComputedStyle(canvas).clipPath);
+      assertEquals(defaultShadow, getComputedStyle(shadow).boxShadow);
     });
   });
 });

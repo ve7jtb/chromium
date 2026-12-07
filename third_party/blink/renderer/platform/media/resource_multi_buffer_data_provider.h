@@ -54,6 +54,10 @@ class PLATFORM_EXPORT ResourceMultiBufferDataProvider
     // True if any redirect hop in the current request crossed origins.
     bool has_cross_origin_redirect = false;
 
+    // True if any redirect hop in the current request was served by a Service
+    // Worker when `media::kDisallowMixedOpaqueMediaResponses` is enabled.
+    bool had_service_worker_redirect = false;
+
     // Service worker bypass mode for retargeted follow-up range requests.
     // Matching `blink::ResourceLoader::WillFollowRedirect`, any redirect hop
     // not synthesized by a Service Worker latches `kSkip` when
@@ -127,10 +131,12 @@ class PLATFORM_EXPORT ResourceMultiBufferDataProvider
                              uint64_t* bytes_to_discard) const;
 
   // Validates a 200 OK response's `content_length` against any existing length
-  // on `url_data_` and `destination_url_data`, rejecting mid-resource opaque
+  // (or encoded wire `Content-Length` when `has_content_encoding` is true) on
+  // `url_data_` and `destination_url_data`, rejecting mid-resource opaque
   // service worker 200 OK responses.
   bool VerifyOkResponse(const UrlData& destination_url_data,
                         int64_t content_length,
+                        bool has_content_encoding,
                         bool is_cors_cross_origin,
                         bool was_fetched_via_service_worker) const;
 

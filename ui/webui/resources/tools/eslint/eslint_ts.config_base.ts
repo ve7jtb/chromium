@@ -53,6 +53,7 @@ export const defaultConfig = [
       '@webui-eslint/no-re-exports': 'error',
       '@webui-eslint/polymer-property-declare': 'error',
       '@webui-eslint/polymer-property-class-member': 'error',
+      '@webui-eslint/use-assert-not-reached-case': 'error',
     },
   },
   {

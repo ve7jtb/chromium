@@ -496,6 +496,26 @@ void LayerTreeImpl::InvalidateRasterInducingScrolls(
   }
 }
 
+void LayerTreeImpl::InvalidateDeferredValues(
+    const base::flat_set<DeferredPropertyKey>& keys_to_invalidate) {
+  DCHECK(IsSyncTree());
+  if (keys_to_invalidate.empty()) {
+    return;
+  }
+
+  // Invalidate tiles on each picture layer that paints any changed key.
+  bool invalidated = false;
+  for (PictureLayerImpl* picture_layer : picture_layers()) {
+    invalidated |= picture_layer->InvalidateDeferredValues(keys_to_invalidate);
+  }
+
+  // PrepareTiles() skips work when tile priorities are clean, so mark them
+  // dirty to make sure the invalidated tiles get rasterized.
+  if (invalidated && !is_in_resourceless_software_draw_mode()) {
+    DidModifyTilePriorities(/*pending_update_tiles=*/false);
+  }
+}
+
 void LayerTreeImpl::UpdateViewportContainerSizes() {
   auto* inner_viewport_scroll_node = InnerViewportScrollNode();
   auto* outer_viewport_scroll_node = OuterViewportScrollNode();
@@ -2365,17 +2385,17 @@ void LayerTreeImpl::QueuePinnedSwapPromise(
 
 void LayerTreeImpl::PassSwapPromises(
     std::vector<std::unique_ptr<SwapPromise>> new_swap_promises) {
+  std::vector<std::unique_ptr<SwapPromise>> previous_swap_promises =
+      std::exchange(swap_promise_list_, std::move(new_swap_promises));
   base::TimeTicks timestamp = base::TimeTicks::Now();
-  for (auto& swap_promise : swap_promise_list_) {
+  for (auto& swap_promise : previous_swap_promises) {
     if (swap_promise->DidNotSwap(SwapPromise::SWAP_FAILS, timestamp) ==
         SwapPromise::DidNotSwapAction::KEEP_ACTIVE) {
-      // |swap_promise| must remain active, so place it in |new_swap_promises|
+      // `swap_promise` must remain active, so keep it in `swap_promise_list_`
       // in order to keep it alive and active.
-      new_swap_promises.push_back(std::move(swap_promise));
+      swap_promise_list_.push_back(std::move(swap_promise));
     }
   }
-  swap_promise_list_.clear();
-  swap_promise_list_.swap(new_swap_promises);
 }
 
 void LayerTreeImpl::AppendSwapPromises(
@@ -2393,39 +2413,43 @@ void LayerTreeImpl::FinishSwapPromises(viz::CompositorFrameMetadata* metadata) {
 }
 
 void LayerTreeImpl::ClearSwapPromises() {
-  for (const auto& swap_promise : swap_promise_list_)
+  std::vector<std::unique_ptr<SwapPromise>> swap_promises =
+      std::exchange(swap_promise_list_, {});
+  std::vector<std::unique_ptr<SwapPromise>> pinned_swap_promises =
+      std::exchange(pinned_swap_promise_list_, {});
+
+  for (const auto& swap_promise : swap_promises) {
     swap_promise->DidSwap();
-  swap_promise_list_.clear();
-  for (const auto& swap_promise : pinned_swap_promise_list_)
+  }
+  swap_promises.clear();
+
+  for (const auto& swap_promise : pinned_swap_promises) {
     swap_promise->DidSwap();
-  pinned_swap_promise_list_.clear();
+  }
 }
 
 void LayerTreeImpl::BreakSwapPromises(SwapPromise::DidNotSwapReason reason) {
   base::TimeTicks invocation_timestamp = base::TimeTicks::Now();
-  {
-    std::vector<std::unique_ptr<SwapPromise>> persistent_swap_promises;
-    for (auto& swap_promise : swap_promise_list_) {
-      if (swap_promise->DidNotSwap(reason, invocation_timestamp) ==
-          SwapPromise::DidNotSwapAction::KEEP_ACTIVE) {
-        persistent_swap_promises.push_back(std::move(swap_promise));
-      }
+  std::vector<std::unique_ptr<SwapPromise>> current_swap_promises =
+      std::exchange(swap_promise_list_, {});
+  std::vector<std::unique_ptr<SwapPromise>> current_pinned_swap_promises =
+      std::exchange(pinned_swap_promise_list_, {});
+
+  for (auto& swap_promise : current_swap_promises) {
+    if (swap_promise->DidNotSwap(reason, invocation_timestamp) ==
+        SwapPromise::DidNotSwapAction::KEEP_ACTIVE) {
+      // Persistent swap promises must remain active even when swap fails.
+      swap_promise_list_.push_back(std::move(swap_promise));
     }
-    // |persistent_swap_promises| must remain active even when swap fails.
-    swap_promise_list_ = std::move(persistent_swap_promises);
   }
+  current_swap_promises.clear();
 
-  {
-    std::vector<std::unique_ptr<SwapPromise>> persistent_swap_promises;
-    for (auto& swap_promise : pinned_swap_promise_list_) {
-      if (swap_promise->DidNotSwap(reason, invocation_timestamp) ==
-          SwapPromise::DidNotSwapAction::KEEP_ACTIVE) {
-        persistent_swap_promises.push_back(std::move(swap_promise));
-      }
+  for (auto& swap_promise : current_pinned_swap_promises) {
+    if (swap_promise->DidNotSwap(reason, invocation_timestamp) ==
+        SwapPromise::DidNotSwapAction::KEEP_ACTIVE) {
+      // Persistent swap promises must remain active even when swap fails.
+      pinned_swap_promise_list_.push_back(std::move(swap_promise));
     }
-
-    // |persistent_swap_promises| must remain active even when swap fails.
-    pinned_swap_promise_list_ = std::move(persistent_swap_promises);
   }
 }
 

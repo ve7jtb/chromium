@@ -13,6 +13,10 @@
 #include "base/memory/scoped_refptr.h"
 #include "chrome/browser/ui/android/layouts/scene_layer.h"
 
+namespace viz {
+class OffsetTag;
+}  // namespace viz
+
 namespace android {
 
 class ContentLayer;
@@ -21,6 +25,10 @@ class TabContentManager;
 // A SceneLayer to render a static tab.
 class StaticTabSceneLayer : public SceneLayer {
  public:
+  // `can_use_thumbnail` controls whether cached static thumbnails may be used
+  // when a live layer is expected (`can_use_live_layer == true` in
+  // `UpdateTabLayer`). When `can_use_live_layer` is false (e.g., native or sad
+  // pages), cached static thumbnails are still used as fallback.
   StaticTabSceneLayer(JNIEnv* env,
                       const base::android::JavaRef<jobject>& jobj,
                       bool can_use_thumbnail);
@@ -34,17 +42,14 @@ class StaticTabSceneLayer : public SceneLayer {
   SkColor GetBackgroundColor() override;
 
   // Update StaticTabSceneLayer with the new parameters.
-  void UpdateTabLayer(JNIEnv* env,
-                      int32_t id,
+  void UpdateTabLayer(int32_t id,
                       bool can_use_live_layer,
                       int32_t default_background_color,
                       float x,
                       float y,
-                      const base::android::JavaRef<jobject>& joffset_tag);
+                      const viz::OffsetTag& offset_tag);
 
-  void SetTabContentManager(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& jtab_content_manager);
+  void SetTabContentManager(TabContentManager* tab_content_manager);
 
  private:
   scoped_refptr<android::ContentLayer> content_layer_;

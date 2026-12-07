@@ -43,7 +43,7 @@ if (media_use_symphonia_demuxer) {
     cxx_bindings = [ "symphonia_demuxer_bridge.rs" ]
     visibility = [ ":*" ]
     deps = [ "//third_party/rust/symphonia/v0_6:lib" ]
-    public_deps = [ ":symphonia_source_bridge" ]
+    cxx_public_deps = [ ":symphonia_source_bridge" ]
   }
 }
 
@@ -160,8 +160,6 @@ source_set("filters") {
       "audio_video_metadata_extractor.h",
       "blocking_url_protocol.cc",
       "blocking_url_protocol.h",
-      "ffmpeg_audio_decoder.cc",
-      "ffmpeg_audio_decoder.h",
       "ffmpeg_bitstream_converter.h",
       "ffmpeg_demuxer.cc",
       "ffmpeg_demuxer.h",
@@ -248,6 +246,13 @@ source_set("filters") {
           "ffmpeg_h265_to_annex_b_bitstream_converter.h",
         ]
       }
+    }
+
+    if (enable_ffmpeg_audio_decoders) {
+      sources += [
+        "ffmpeg_audio_decoder.cc",
+        "ffmpeg_audio_decoder.h",
+      ]
     }
 
     if (enable_ffmpeg_video_decoders) {
@@ -346,7 +351,7 @@ source_set("filters") {
 
 source_set("perftests") {
   testonly = true
-  sources = []
+  sources = [ "audio_renderer_algorithm_perftest.cc" ]
 
   if (media_use_ffmpeg) {
     sources += [ "demuxer_perftest.cc" ]
@@ -356,6 +361,7 @@ source_set("perftests") {
   deps = [
     "//base",
     "//base/test:test_support",
+    "//media",
     "//media:test_support",
     "//testing/gmock",
     "//testing/gtest",

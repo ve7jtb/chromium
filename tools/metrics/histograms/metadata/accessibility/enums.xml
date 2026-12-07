@@ -1246,20 +1246,6 @@ Unknown properties are collapsed to zero. -->
 
 <!-- LINT.ThenChange(//ash/public/cpp/accessibility_controller_enums.h:AutoclickEventType) -->
 
-<!-- LINT.IfChange(AXTreeFixingClientScreenAIRequestType) -->
-
-<enum name="AXTreeFixingClientScreenAIRequestType">
-  <summary>
-    The various types of requests that an AXTreeFixing client can make to
-    ScreenAI.
-  </summary>
-  <int value="0" label="Invalid tree (contains kMain)"/>
-  <int value="1" label="Request before service initialized"/>
-  <int value="2" label="Valid"/>
-</enum>
-
-<!-- LINT.ThenChange(//chrome/browser/accessibility/tree_fixing/internal/ax_tree_fixing_screen_ai_service.cc:AXTreeFixingClientScreenAIRequestType) -->
-
 <!-- LINT.IfChange(AXTreeSnapshotErrorReason) -->
 
 <enum name="AXTreeSnapshotErrorReason">
@@ -1686,7 +1672,7 @@ Unknown properties are collapsed to zero. -->
              desktop version of the site."/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/reader_mode/ReaderModeManager.java:DistillationResult) -->
+<!-- LINT.ThenChange(//chrome/browser/reader_mode/android/java/src/org/chromium/chrome/browser/reader_mode/ReaderModeManager.java:DistillationResult) -->
 
 <!-- LINT.IfChange(ReaderModeEntryPoint)-->
 
@@ -1699,7 +1685,7 @@ Unknown properties are collapsed to zero. -->
   <int value="4" label="Through the context menu"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/reader_mode/ReaderModeManager.java:ReaderModeEntryPoint) -->
+<!-- LINT.ThenChange(//chrome/browser/reader_mode/android/java/src/org/chromium/chrome/browser/reader_mode/ReaderModeManager.java:ReaderModeEntryPoint) -->
 
 <!-- LINT.IfChange(JAWSMajorVersion)-->
 
@@ -2108,16 +2094,6 @@ Unknown properties are collapsed to zero. -->
 
 <!-- LINT.ThenChange(//chrome/services/speech/soda/soda_client.h:LoadSodaResult) -->
 
-<!-- LINT.IfChange(MainNodeAnnotationResult) -->
-
-<enum name="MainNodeAnnotationResult">
-  <int value="0" label="Main node successfully identified"/>
-  <int value="1" label="Invalid node returned"/>
-  <int value="2" label="Main node was already set"/>
-</enum>
-
-<!-- LINT.ThenChange(//content/renderer/accessibility/annotations/ax_main_node_annotator.cc:MainNodeAnnotationResult) -->
-
 <!-- LINT.IfChange(NVDAMajorVersion)-->
 
 <enum name="NVDAMajorVersion">
@@ -2239,7 +2215,7 @@ Unknown properties are collapsed to zero. -->
   <int value="8" label="Low contrast dark"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/common/read_anything/read_anything.mojom:Colors) -->
+<!-- LINT.ThenChange(//chrome/common/read_anything/read_anything_webui_enums.mojom:Colors) -->
 
 <!-- LINT.IfChange(ReadAnythingDistillationQualityEvaluationStatus) -->
 
@@ -2340,7 +2316,7 @@ Unknown properties are collapsed to zero. -->
   <int value="4" label="Hihglight sentence"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/resources/side_panel/read_anything/shared/metrics_browser_proxy.ts:ReadAloudHighlightGranularity) -->
+<!-- LINT.ThenChange(//chrome/common/read_anything/read_anything_webui_enums.mojom:HighlightGranularity) -->
 
 <!-- LINT.IfChange(ReadAnythingLetterSpacing) -->
 
@@ -2351,7 +2327,7 @@ Unknown properties are collapsed to zero. -->
   <int value="3" label="Very Wide"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/common/read_anything/read_anything.mojom:LetterSpacing) -->
+<!-- LINT.ThenChange(//chrome/common/read_anything/read_anything_webui_enums.mojom:LetterSpacing) -->
 
 <!-- LINT.IfChange(ReadAnythingLineFocus) -->
 
@@ -2370,7 +2346,7 @@ Unknown properties are collapsed to zero. -->
   <int value="11" label="Large Cursor Window"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/common/read_anything/read_anything.mojom:LineFocus) -->
+<!-- LINT.ThenChange(//chrome/common/read_anything/read_anything_webui_enums.mojom:LineFocus) -->
 
 <!-- LINT.IfChange(ReadAnythingLineSpacing) -->
 
@@ -2381,7 +2357,7 @@ Unknown properties are collapsed to zero. -->
   <int value="3" label="Very Loose"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/common/read_anything/read_anything.mojom:LineSpacing) -->
+<!-- LINT.ThenChange(//chrome/common/read_anything/read_anything_webui_enums.mojom:LineSpacing) -->
 
 <!-- LINT.IfChange(ReadAnythingMathMlDistillationStatus) -->
 
@@ -2417,6 +2393,7 @@ Unknown properties are collapsed to zero. -->
   <int value="7" label="Not shown on a short PDF"/>
   <int value="8"
       label="Not shown on a PDF with too many non-alphabetic characters"/>
+  <int value="9" label="Not shown because optimization guide was unknown"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/ui/read_anything/read_anything_enums.h:ReadAnythingOmniboxChipDecision) -->
@@ -2552,15 +2529,14 @@ Unknown properties are collapsed to zero. -->
   <int value="0" label="Unknown action"/>
   <int value="1" label="The page was not eligible for Reader Mode"/>
   <int value="2" label="The page was eligible for Reader Mode"/>
-  <int value="3"
-      label="The action was suppressed from showing due to inactivity"/>
+  <int value="3" label="The action was suppressed from showing"/>
   <int value="4" label="The action was shown"/>
   <int value="5"
       label="The action timed out and reverted back to the default action"/>
   <int value="6" label="The action was clicked"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/reader_mode/ReaderModeMetrics.java:ReaderModeContextualPageActionEvent) -->
+<!-- LINT.ThenChange(//chrome/browser/reader_mode/android/java/src/org/chromium/chrome/browser/reader_mode/ReaderModeMetrics.java:ReaderModeContextualPageActionEvent) -->
 
 <!-- LINT.IfChange(ReaderModePrefsFontFamily) -->
 

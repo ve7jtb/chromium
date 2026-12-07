@@ -8,6 +8,7 @@
 
 #include <atomic>
 
+#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/compiler_specific.h"
@@ -152,13 +153,19 @@ static std::string JNI_Benchmark_RunNativeToJavaParamSizesBenchmark(
   return benchmark_log.str();
 }
 
+namespace {
+NOINLINE void AttachCurrentThreadForBenchmark() {
+  DoNotOptimize(AttachCurrentThread());
+}
+}  // namespace
+
 static std::string JNI_Benchmark_RunAttachCurrentThreadBenchmark(
     JNIEnv* unused) {
   std::stringstream benchmark_log;
   const int kNumTries = 10000;
   base::ElapsedTimer timer;
   for (int tries = 0; tries < kNumTries; tries++) {
-    AttachCurrentThread();
+    AttachCurrentThreadForBenchmark();
   }
   double elapsed_us = timer.Elapsed().InMicrosecondsF();
   benchmark_log << "Calling AttachCurrentThread (" << kNumTries
@@ -530,3 +537,8 @@ static void JNI_Benchmark_SendJniPtr(JNIEnv* env, NativeBenchmarkObject* ptr) {
 }  // namespace jni_zero::benchmark
 
 DEFINE_JNI(Benchmark)
+
+JNI_ZERO_BOUNDARY_EXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {
+  base::android::InitVM(vm);
+  return JNI_VERSION_1_4;
+}

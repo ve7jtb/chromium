@@ -13,8 +13,9 @@ import androidx.annotation.ColorInt;
 import androidx.annotation.IntDef;
 import androidx.annotation.VisibleForTesting;
 
+import com.google.errorprone.annotations.RestrictedApi;
+
 import org.chromium.base.Callback;
-import org.chromium.base.Token;
 import org.chromium.base.UserDataHost;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
@@ -24,6 +25,7 @@ import org.chromium.chrome.browser.tabmodel.TabModelType;
 import org.chromium.chrome.browser.ui.native_page.NativePage;
 import org.chromium.components.embedder_support.view.ContentView;
 import org.chromium.components.split_tabs.SplitTabId;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tabs.DetachReason;
 import org.chromium.components.tabs.TabAlert;
 import org.chromium.content_public.browser.LoadUrlParams;
@@ -464,15 +466,15 @@ public interface Tab extends TabLifecycle {
     void setRootId(@TabId int rootId);
 
     /** Returns the tab group ID of the {@link Tab} or null if not part of a group. */
-    @Nullable Token getTabGroupId();
+    @Nullable TabGroupId getTabGroupId();
 
     /**
      * Sets the tab group ID of the {@link Tab}.
      *
-     * @param tabGroupId The {@link Token} to use as the tab group ID or null if not part of a tab
-     *     group.
+     * @param tabGroupId The {@link TabGroupId} to use as the tab group ID or null if not part of a
+     *     tab group.
      */
-    void setTabGroupId(@Nullable Token tabGroupId);
+    void setTabGroupId(@Nullable TabGroupId tabGroupId);
 
     /**
      * Returns the {@link SplitTabId} of the Split View this tab belongs to, or {@code null} if this
@@ -571,6 +573,28 @@ public interface Tab extends TabLifecycle {
     /** Called when the tab is removed from a tab model. */
     void onRemovedFromTabModel(
             LookAheadObservableSupplier<Tab> currentTabSupplier, @DetachReason int detachReason);
+
+    /**
+     * Called when this tab's {@link SplitTabId} has changed.
+     *
+     * <p>Unlike single-tab properties such as pinned state or tab group ID, creating or removing a
+     * Split View updates multiple tabs together. Native {@code TabCollection} property sync updates
+     * each tab's cached {@link SplitTabId} one tab at a time, so {@code TabCollectionTabModelImpl}
+     * calls this method only after the Split View has been completely created or removed, {@code
+     * TabModel} caches are up to date, and {@code TabModelObserver} has been notified. This avoids
+     * exposing partially updated Split View state to {@link TabObserver}s and native {@code
+     * TabInterface::RegisterSplitChanged} callbacks.
+     *
+     * <p>No-op if the tab is destroyed. Otherwise, {@link #getSplitTabId()} must already match
+     * {@code splitTabId}.
+     *
+     * @param splitTabId The expected new {@link SplitTabId}, or {@code null} if no longer in a
+     *     Split View.
+     */
+    @RestrictedApi(
+            explanation = "Should only be called by TabCollectionTabModelImpl.",
+            allowedOnPath = ".*/TabCollectionTabModelImpl\\.java$")
+    void onSplitTabIdChanged(@Nullable SplitTabId splitTabId);
 
     /**
      * Returns whether the tab is in the multi-selection set (which implicitly includes the

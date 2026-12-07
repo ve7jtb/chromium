@@ -25,10 +25,10 @@
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere_service.h"
 #include "chrome/browser/ui/webui/cr_components/searchbox/searchbox_omnibox_client.h"
+#include "chrome/browser/ui/webui/cr_components/searchbox/searchbox_utils.h"
 #include "chrome/browser/ui/webui/metrics_reporter/metrics_reporter.h"
 #include "chrome/browser/ui/webui/omnibox_everywhere/omnibox_everywhere_hotkey_bubble_view.h"
 #include "chrome/browser/ui/webui/omnibox_everywhere/omnibox_everywhere_ui.h"
-#include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_handler.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
@@ -192,6 +192,7 @@ OmniboxEverywhereHandler::OmniboxEverywhereHandler(
   }
   PushFreState();
   PushSearchEngineInfo();
+  PushProfileInfo();
 
   // Explicitly initialize the `InputStateModel` for the standalone Omnibox
   // Everywhere searchbox. This ensures that dynamic context menu items and
@@ -236,23 +237,27 @@ void OmniboxEverywhereHandler::OnDriveUploadClicked(
 void OmniboxEverywhereHandler::StartScreenshare(
     bool prefer_entire_screen,
     StartScreenshareCallback callback) {
-  if (!service_ ||
-      !omnibox_everywhere::prefs::IsScreenshotDisclosureAccepted(profile_)) {
-    std::move(callback).Run(std::nullopt);
-    return;
+  if (auto* omnibox_everywhere_ui =
+          OmniboxContextMenuController::GetOmniboxEverywhereUI(web_contents_)) {
+    omnibox_everywhere_ui->ExecuteScreenshotOption(
+        prefer_entire_screen ? OmniboxEverywhereUI::kScreenshotEntireScreen
+                             : OmniboxEverywhereUI::kScreenshotWindow,
+        screenshare_controller_ ? screenshare_controller_->GetWeakPtr()
+                                : nullptr);
   }
-  ContextualSearchboxHandler::StartScreenshare(prefer_entire_screen,
-                                               std::move(callback));
+  std::move(callback).Run(std::nullopt);
 }
 
 void OmniboxEverywhereHandler::CaptureRegionScreenshot(
     CaptureRegionScreenshotCallback callback) {
-  if (!service_ ||
-      !omnibox_everywhere::prefs::IsScreenshotDisclosureAccepted(profile_)) {
-    std::move(callback).Run(std::nullopt);
-    return;
+  if (auto* omnibox_everywhere_ui =
+          OmniboxContextMenuController::GetOmniboxEverywhereUI(web_contents_)) {
+    omnibox_everywhere_ui->ExecuteScreenshotOption(
+        OmniboxEverywhereUI::kScreenshotRegion,
+        screenshare_controller_ ? screenshare_controller_->GetWeakPtr()
+                                : nullptr);
   }
-  ContextualSearchboxHandler::CaptureRegionScreenshot(std::move(callback));
+  std::move(callback).Run(std::nullopt);
 }
 
 void OmniboxEverywhereHandler::CleanupDrivePicker() {
@@ -546,8 +551,6 @@ OmniboxEverywhereHandler::GetSearchEngineInfo(
   auto info = searchbox::mojom::SearchEngineInfo::New();
   info->placeholder_text = l10n_util::GetStringFUTF8(
       IDS_OMNIBOX_PLACEHOLDER_TEXT, default_provider->short_name());
-  // TODO(crbug.com/588549745): Move GetDefaultSearchProviderIcon() to a shared
-  // component so omnibox_everywhere does not depend on omnibox_popup.
   info->icon_path = GetDefaultSearchProviderIcon(template_url_service,
                                                  /*is_dark_mode=*/false);
   info->dark_mode_icon_path =

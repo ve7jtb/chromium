@@ -177,8 +177,6 @@ class ClientSideDetectionHost
    public:
     virtual ~Delegate() = default;
 
-    // Returns whether there is a SafeBrowsingUserInteractionObserver available.
-    virtual bool HasSafeBrowsingUserInteractionObserver() = 0;
     virtual scoped_refptr<SafeBrowsingDatabaseManager>
     GetSafeBrowsingDBManager() = 0;
     virtual scoped_refptr<BaseUIManager> GetSafeBrowsingUIManager() = 0;
@@ -441,6 +439,7 @@ class ClientSideDetectionHost
   void ShowBlockingPage(
       GURL phishing_url,
       ClientSideDetectionType request_type,
+      std::optional<ClientSideDetectionType> cached_request_type,
       std::optional<IntelligentScanVerdict> intelligent_scan_verdict,
       bool is_phishing,
       bool should_show_scam_warning) override;

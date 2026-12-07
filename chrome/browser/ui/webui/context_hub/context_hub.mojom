@@ -39,18 +39,10 @@ feature kMemoryBanksSearchPalette {
   const bool default_state = false;
 };
 
-enum AutoTodoStatus {
-  kActive,
-  kCompleted,
-  kDismissed,
-};
-
-enum AutoTodoGroup {
-  kNoMatch,
-  kNudgeToClose,
-  kReadingList,
-  kUnfinishedAction,
-  kShoppingCart,
+// Enables Project Resume in Context Hub.
+feature kProjectResume {
+  const string name = "ProjectResume";
+  const bool default_state = false;
 };
 
 struct GmailReference {
@@ -73,8 +65,8 @@ struct ChromeHistoryEntry {
   mojo_base.mojom.Time visit_timestamp;
 };
 
-// A query from the user's Google Search history that a first-party Auto Todo
-// was generated from.
+// A query from the user's Google Search history that a Smart Search result
+// was derived from.
 struct SearchQuery {
   // The query text as typed by the user. The WebUI renders it verbatim as the
   // label of a link to `search_url`; it is never interpreted as a URL or as
@@ -88,13 +80,9 @@ struct SearchQuery {
   mojo_base.mojom.Time timestamp;
 };
 
-// A piece of first-party user data that an Auto Todo or a Smart Search result
-// was derived from. The WebUI renders each reference as a link back to the
-// source. Sent browser -> WebUI inside AutoTodoItem (PageHandler.GetAutoTodos,
-// Page.OnAutoTodosChanged) and SmartSearchResult
-// (PageHandler.ExecuteSmartSearch), and round-tripped WebUI -> browser
-// unchanged inside AutoTodoItem on PageHandler.UpdateAutoTodo, where the item
-// is persisted to the Auto Todos store.
+// A piece of first-party user data that a Smart Search result was derived
+// from. The WebUI renders each reference as a link back to the source. Sent
+// browser -> WebUI inside SmartSearchResult (PageHandler.ExecuteSmartSearch).
 union SourceReference {
   // A Gmail message.
   GmailReference gmail;
@@ -106,91 +94,6 @@ union SourceReference {
   ChromeHistoryEntry chrome_history_entry;
   // A query from the user's Google Search history.
   SearchQuery search_query;
-};
-
-// Data for first-party AutoTodos.
-struct FirstPartyData {
-  // Source references where the AutoTodo was generated from.
-  array<SourceReference> source_references;
-  // The URL to navigate to when the user clicks to start the item. Null if
-  // using source references instead.
-  url.mojom.Url? actionable_url;
-};
-
-// Data for Browser tab-based AutoTodos.
-struct ThirdPartyData {
-  // Associated tab Session ID.
-  int64 tab_id;
-  // Timestamp when the associated tab was last active.
-  mojo_base.mojom.Time last_active_timestamp;
-  // The group that this Tab-Todo belongs to.
-  AutoTodoGroup group_type;
-};
-
-union AutoTodoData {
-  // Data for Gmail-based AutoTodos.
-  FirstPartyData first_party;
-  // Data for Browser tab-based AutoTodos.
-  ThirdPartyData third_party;
-};
-
-// Represents an item in the Auto Todo list.
-// TODO(b/586296808): Phase out `AutoTodoItem` in favor of `LaunchpadTask`.
-// Kept separate from `LaunchpadTask` during the migration so that updates to
-// `LaunchpadTask` do not require updating `ContextHubService` or callers of
-// `AutoTodoItem`.
-struct AutoTodoItem {
-  string id;
-  string title;
-  string description;
-  // Status of the item.
-  AutoTodoStatus status;
-  // Importance score between 0 and 1 for the item.
-  float score;
-  // Type-specific data for the item.
-  AutoTodoData data;
-};
-
-// Metadata regarding the generation of Auto Todos.
-struct AutoTodosGenerationMetadata {
-  // Timestamp of the last successful generation.
-  mojo_base.mojom.Time last_generation_time;
-  // Whether the last generation attempt failed.
-  bool has_error;
-};
-
-// Metadata describing Launchpad task generation state and last completion.
-struct TasksGenerationMetadata {
-  // Whether a Launchpad task generation request is currently in flight.
-  bool is_generating;
-  // Timestamp of the last successful generation, or null if none yet.
-  mojo_base.mojom.Time? last_generation_time;
-  // Whether the last generation attempt failed.
-  bool has_error;
-};
-
-// Represents a task in Launchpad, sent browser -> WebUI via
-// `PageHandler.GenerateTasks` and `PageHandler.GetTasks`. Values are fetched
-// from CMS, but may be derived from untrusted third-party content (that will
-// undergo a series of security and privacy checks).
-//
-// WARNING: All string fields must only be rendered as text (e.g. inside text
-// bindings or `textContent`), never interpreted as HTML markup.
-struct LaunchpadTask {
-  string id;
-  string title;
-  string description;
-  // Status of the task.
-  AutoTodoStatus status;
-  // Importance score between 0 and 1 for the task.
-  float score;
-  // Source references from which the task was generated.
-  array<SourceReference> source_references;
-  // The URL to navigate to when the user clicks to start the task. Null if
-  // using source references instead.
-  // TODO(crbug.com/586294506): Remove this in favor of structured actions
-  // once supported server-side.
-  url.mojom.Url? actionable_url;
 };
 
 enum EntryType {
@@ -565,18 +468,6 @@ enum PreferencesChangeSource {
 // Interface for the browser process to push updates to the WebUI page.
 // Implemented in the renderer process (the Context Hub WebUI).
 interface Page {
-  // Notifies the WebUI when the list of Auto Todos in the cache changes.
-  [RuntimeFeature=kAutoTodos]
-  OnAutoTodosChanged(array<AutoTodoItem> todos);
-
-  // Notifies the WebUI when First Party Auto Todos generation state changes.
-  [RuntimeFeature=kAutoTodos]
-  OnFirstPartyAutoTodosGenerationStateChanged(bool is_generating);
-
-  // Notifies the WebUI when Third Party Auto Todos generation state changes.
-  [RuntimeFeature=kAutoTodos]
-  OnThirdPartyAutoTodosGenerationStateChanged(bool is_generating);
-
   // Notifies the WebUI when an entry is saved to the memory bank. If an entry
   // with the same ID is already displayed, it should be replaced by `entry`.
   OnMemoryBankEntryAdded(MemoryBankEntry entry);
@@ -589,10 +480,8 @@ interface Page {
   // contain IDs that did not match an existing entry, which should be ignored.
   OnMemoryBankEntriesDeleted(array<int64> ids);
 
-  // Notifies all Context Hub WebUI pages in the profile (including those that
-  // didn't start the recording) when speech recognition via
-  // `SkillRecordingService` produces a transcript segment while a recording is
-  // active.
+  // Notifies the WebUI when speech recognition via `SkillRecordingService`
+  // produces a transcript segment while a recording is active.
   // `text` contains the transcribed speech content.
   // `timestamp` is the elapsed time since the recording session started.
   // `is_final` is true if the segment has been finalized, or false if it is
@@ -600,6 +489,21 @@ interface Page {
   [RuntimeFeature=kRecordReplay]
   OnTranscriptUpdate(
       string text, mojo_base.mojom.TimeDelta timestamp, bool is_final);
+
+  // Notifies the WebUI when a skill recording session starts.
+  [RuntimeFeature=kRecordReplay]
+  OnSkillRecordingStarted();
+
+  // Notifies the WebUI when the recorded action at 0-based `action_index` is
+  // captured or updated (e.g. when its screenshot finishes capturing or
+  // fails).
+  [RuntimeFeature=kRecordReplay]
+  OnSkillRecordingActionUpdated(uint32 action_index,
+                                SkillRecordingAction action);
+
+  // Notifies the WebUI when a skill recording session is stopped.
+  [RuntimeFeature=kRecordReplay]
+  OnSkillRecordingStopped(SkillRecordingSessionData data);
 
   // Notifies the WebUI whenever the effective Auto Tab Groups preferences
   // change: a save or reset from any Context Hub page, or a model refinement.
@@ -609,19 +513,6 @@ interface Page {
   [RuntimeFeature=kAutoTabGroups]
   OnAutoTabGroupsPreferencesChanged(string text,
                                     PreferencesChangeSource source);
-
-  // Notifies the WebUI when Launchpad tasks in the cache change. Currently
-  // only emitted when task generation finishes with updated tasks.
-  // Guarded by `launchpad::features::kLaunchpad` flag as the LaunchpadService
-  // is not available otherwise.
-  // TODO(crbug.com/587521550): Add kLaunchpad flag to mojom features and guard.
-  OnTasksChanged(array<LaunchpadTask> tasks);
-
-  // Notifies the WebUI when Launchpad task generation metadata changes.
-  // Guarded by `launchpad::features::kLaunchpad` flag as the LaunchpadService
-  // is not available otherwise.
-  // TODO(crbug.com/587521550): Add kLaunchpad flag to mojom features and guard.
-  OnTasksGenerationStateChanged(TasksGenerationMetadata metadata);
 };
 
 // Types of user actions that can be recorded during a skill recording session.
@@ -654,12 +545,45 @@ struct SkillRecordingAction {
   // did not complete before the session ended (`url.mojom.Url` is typemapped to
   // `string` in WebUI TypeScript via `url/mojom/BUILD.gn`).
   url.mojom.Url? screenshot_data_url;
+  // True while an asynchronous viewport screenshot capture is in flight for
+  // this action during an active recording session.
+  bool is_loading_screenshot;
+};
+
+// Represents a finalized speech transcript segment captured during a skill
+// recording session.
+struct SkillRecordingTranscript {
+  // Transcribed speech content.
+  string text;
+  // Time elapsed since the start of the recording session.
+  mojo_base.mojom.TimeDelta timestamp;
 };
 
 // Represents all in-memory data captured during a skill recording session.
 struct SkillRecordingSessionData {
   // Recorded user actions in chronological order.
   array<SkillRecordingAction> actions;
+  // Finalized speech transcripts in chronological order.
+  array<SkillRecordingTranscript> transcripts;
+  // Text preview of the prompt sent to MES for this session, built by the
+  // browser from the sanitized recorded actions and finalized transcripts.
+  string compiled_prompt_preview;
+};
+
+// Snapshot of the active or most recently stopped in-memory skill recording
+// session.
+struct SkillRecordingState {
+  // True if a recording session is currently active.
+  bool is_recording;
+  // Recorded user actions in chronological order (empty if no session has
+  // recorded actions).
+  array<SkillRecordingAction> actions;
+  // Finalized speech transcripts in chronological order (empty if no session
+  // has recorded finalized transcripts).
+  array<SkillRecordingTranscript> transcripts;
+  // Text preview of the prompt sent to MES for the most recently stopped
+  // session (empty while recording or when no artifacts exist).
+  string compiled_prompt_preview;
 };
 
 // Factory used by the WebUI page (caller) to create a PageHandler in the
@@ -709,36 +633,6 @@ enum MemoryBanksShortcutStatus {
 // The WebUI page (caller) uses this to interact with the browser
 // process (callee).
 interface PageHandler {
-  // Generates and saves 1P Auto Todos to the cache. Gated by kAutoTodos flag.
-  [RuntimeFeature=kAutoTodos]
-  GenerateFirstPartyAutoTodos() => (bool success);
-
-  // Returns stored Auto Todos from the cache, differentiated by whether they
-  // are first party or third party, along with generation metadata for each.
-  [RuntimeFeature=kAutoTodos]
-  GetAutoTodos() => (array<AutoTodoItem> first_party_todos,
-                     array<AutoTodoItem> third_party_todos,
-                     AutoTodosGenerationMetadata first_party_metadata,
-                     AutoTodosGenerationMetadata third_party_metadata);
-
-  // Updates an existing Auto Todo item in the cache, returns true if
-  // successful.
-  [RuntimeFeature=kAutoTodos]
-  UpdateAutoTodo(AutoTodoItem todo) => (bool success);
-
-  // Generates Tab-based Todos and stores them in the cache. Gated by kAutoTodos
-  // flag.
-  [RuntimeFeature=kAutoTodos]
-  GenerateTabBasedTodos() => (bool success);
-
-  // Clears all first-party (Workspace) Auto Todos from the cache.
-  [RuntimeFeature=kAutoTodos]
-  ClearFirstPartyAutoTodos() => (bool success);
-
-  // Clears all third-party (Browser) Auto Todos from the cache.
-  [RuntimeFeature=kAutoTodos]
-  ClearThirdPartyAutoTodos() => (bool success);
-
   // Stores or updates feedback on an Auto Todo item in the cache.
   [RuntimeFeature=kAutoTodos]
   SetTodoFeedback(AutoTodoItemFeedback feedback) => ();
@@ -958,11 +852,6 @@ interface PageHandler {
   GenerateTopicsFeedbackBundle(TopicsFeedbackExportOptions options)
       => (string json_bundle);
 
-  // Invokes Glic with auto-submit in actuation (AutoBrowse) mode to execute
-  // `prompt`.
-  [RuntimeFeature=kAutoTodos]
-  RunTodoTask(string prompt) => (bool success);
-
   // Opens the Context Hub debug UI (chrome://context-hub).
   [RuntimeFeature=kMemoryBanksSearchPalette]
   OpenContextHubPage() => ();
@@ -1006,9 +895,10 @@ interface PageHandler {
   [RuntimeFeature=kRecordReplay]
   StartSkillRecording();
 
-  // Stops a skill recording session and returns the recorded data.
+  // Stops a skill recording session. When a recording session was active,
+  // finalized session data is delivered via `Page.OnSkillRecordingStopped()`.
   [RuntimeFeature=kRecordReplay]
-  StopSkillRecording() => (SkillRecordingSessionData data);
+  StopSkillRecording();
 
   // Generates skill instructions from the most recently stopped recording
   // session via MES. Requires that no recording session is currently active and
@@ -1020,16 +910,15 @@ interface PageHandler {
   [RuntimeFeature=kRecordReplay]
   GenerateSkillFromRecording() => (string skill_instructions);
 
-  // Generates Launchpad tasks and returns them, or null on failure.
-  // Guarded by `launchpad::features::kLaunchpad` flag as the LaunchpadService
-  // is not available otherwise.
-  // TODO(crbug.com/587521550): Add kLaunchpad flag to mojom features and guard.
-  GenerateTasks() => (array<LaunchpadTask>? tasks);
+  // Returns the active or most recently stopped skill recording state (actions,
+  // finalized transcripts, and compiled prompt preview) so Record & Replay
+  // views can rehydrate on mount or SPA view switch without pushing snapshots
+  // to unrelated Context Hub pages.
+  [RuntimeFeature=kRecordReplay]
+  GetSkillRecordingState() => (SkillRecordingState state);
 
-  // Returns stored Launchpad tasks from the cache along with generation
-  // state and completion metadata.
-  // Guarded by `launchpad::features::kLaunchpad` flag as the LaunchpadService
-  // is not available otherwise.
-  // TODO(crbug.com/587521550): Add kLaunchpad flag to mojom features and guard.
-  GetTasks() => (array<LaunchpadTask> tasks, TasksGenerationMetadata metadata);
+  // Closes the Record & Replay side panel if it is currently showing in the
+  // embedding browser window.
+  [RuntimeFeature=kRecordReplay]
+  CloseRecordReplaySidePanel();
 };

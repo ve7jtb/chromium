@@ -37,9 +37,10 @@ class FakeSmartCardDeviceService
   void Connect(const std::string& reader,
                device::mojom::SmartCardShareMode share_mode,
                device::mojom::SmartCardProtocolsPtr preferred_protocols,
-               mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher>
-                   connection_watcher,
                ConnectCallback callback) override;
+  void Release(
+      mojo::PendingRemote<device::mojom::SmartCardContextReleaseObserver>
+          observer) override;
 
   void TryResolvePendingStatusChanges();
   bool TryResolve(PendingStatusChange& pending_status_change);

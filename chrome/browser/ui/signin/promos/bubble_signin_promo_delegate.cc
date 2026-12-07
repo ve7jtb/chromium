@@ -6,25 +6,22 @@
 
 #include "base/metrics/histogram_functions.h"
 #include "base/task/single_thread_task_runner.h"
-#include "chrome/browser/extensions/sync/account_extension_tracker.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_promo_util.h"
 #include "chrome/browser/signin/signin_ui_util.h"
-#include "chrome/browser/signin/signin_util.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/signin/promos/signin_promo_tab_helper.h"
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/base/signin_switches.h"
+#include "components/signin/public/identity_manager/identity_utils.h"
 #include "components/sync/base/data_type.h"
-#include "components/sync/base/features.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_user_settings.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
-#include "extensions/common/extension_id.h"
 
 namespace {
 
@@ -92,10 +89,10 @@ void BubbleSignInPromoDelegate::RegisterPostSignInCallback(
     return;
   }
 
-  signin_util::SignedInState signed_in_state =
-      signin_util::GetSignedInState(identity_manager);
-  if (signed_in_state == signin_util::SignedInState::kSignedIn ||
-      signed_in_state == signin_util::SignedInState::kSyncing) {
+  signin::SignedInState signed_in_state =
+      signin::GetSignedInState(identity_manager);
+  if (signed_in_state == signin::SignedInState::kSignedIn ||
+      signed_in_state == signin::SignedInState::kSyncing) {
     // Post a task to execute the callback so it occurs after the active
     // promo bubble is fully closed and destroyed.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
@@ -141,20 +138,8 @@ void BubbleSignInPromoForSyncableDataTypeDelegate::OnSignInPromoAccepted(
 
 void BubbleSignInPromoForSyncableDataTypeDelegate::
     MaybeHandleSyncableDataTypeAfterSignIn(Profile* profile) {
-  if (!base::FeatureList::IsEnabled(syncer::kUnoPhase2FollowUp) &&
-      access_point_ == signin_metrics::AccessPoint::kExtensionInstallBubble) {
-    // Make sure the `data_id_` is of the correct type.
-    CHECK(std::holds_alternative<extensions::ExtensionId>(data_id_));
-    const extensions::ExtensionId extension_id =
-        std::move(std::get<extensions::ExtensionId>(data_id_));
-
-    extensions::AccountExtensionTracker::Get(profile)
-        ->OnSignInInitiatedFromExtensionPromo(extension_id);
-    return;
-  }
-
-  signin_util::SignedInState signed_in_state = signin_util::GetSignedInState(
-      IdentityManagerFactory::GetForProfile(profile));
+  signin::SignedInState signed_in_state =
+      signin::GetSignedInState(IdentityManagerFactory::GetForProfile(profile));
 
   auto maybe_move_data = base::BindOnce(
       [](Profile* profile, syncer::DataType data_type,
@@ -166,15 +151,15 @@ void BubbleSignInPromoForSyncableDataTypeDelegate::
       profile, GetDataTypeFromAccessPoint(access_point_), std::move(data_id_));
 
   // If the sign in was already successful, move the data directly.
-  if (signed_in_state == signin_util::SignedInState::kSignedIn) {
+  if (signed_in_state == signin::SignedInState::kSignedIn) {
     std::move(maybe_move_data).Run();
     return;
   }
 
   // These states requires a sign in tab to be displayed. A tab helper attached
   // to the tab will take care of the move operation once signed in.
-  if (signed_in_state != signin_util::SignedInState::kSignedOut &&
-      signed_in_state != signin_util::SignedInState::kSignInPending) {
+  if (signed_in_state != signin::SignedInState::kSignedOut &&
+      signed_in_state != signin::SignedInState::kSignInPending) {
     return;
   }
 
@@ -200,7 +185,7 @@ void BubbleSignInPromoForSyncableDataTypeDelegate::
   // If the data type was not enabled before, do so directly when the promo
   // is clicked in sign in pending state, rather than waiting for a reauth
   // event for it to be enabled.
-  if (signed_in_state == signin_util::SignedInState::kSignInPending &&
+  if (signed_in_state == signin::SignedInState::kSignInPending &&
       !sync_user_settings->GetSelectedTypes().Has(
           user_selectable_type.value())) {
     sync_user_settings->SetSelectedType(user_selectable_type.value(), true);

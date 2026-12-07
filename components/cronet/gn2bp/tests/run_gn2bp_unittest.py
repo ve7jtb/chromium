@@ -1189,6 +1189,389 @@ class TestRunGN2BPUnitTest(unittest.TestCase):
             ["-O2", "-fno-exceptions", "-Wno-unsequenced-volatile"],
         )
 
+    def test_gn_run_binary_sanitizer_resolves_tool_and_copy_inputs(self):
+        android_tc = "//build/toolchain/android:android_clang_arm64"
+        host_tc = "//build/toolchain/linux:clang_x64"
+        tld_label = f"//net/tools/tld_cleanup:tld_cleanup({host_tc})"
+        copy_icudata_label = f"//third_party/icu:copy_icudata({host_tc})"
+        gn_desc = {
+            "//net/base/registry_controlled_domains:generate_effective_tld_names_gperf": {
+                "type": "action",
+                "script": "//build/gn_run_binary.py",
+                "toolchain": android_tc,
+                "inputs": [
+                    "//net/base/registry_controlled_domains/effective_tld_names.dat",
+                    "//out/Release/clang_x64/icudtl.dat",
+                    "//out/Release/clang_x64/tld_cleanup",
+                ],
+                "outputs": [
+                    "//out/Release/gen/net/base/registry_controlled_domains/effective_tld_names.gperf",
+                ],
+                "args": [
+                    "clang_x64/tld_cleanup",
+                    "--icu-data-file=clang_x64/icudtl.dat",
+                    "../../net/base/registry_controlled_domains/effective_tld_names.dat",
+                    "gen/net/base/registry_controlled_domains/effective_tld_names.gperf",
+                ],
+                "deps": [tld_label],
+            },
+            tld_label: {
+                "type": "executable",
+                "toolchain": host_tc,
+                "sources": ["//net/tools/tld_cleanup/tld_cleanup.cc"],
+                "deps": [copy_icudata_label],
+            },
+            copy_icudata_label: {
+                "type": "copy",
+                "toolchain": host_tc,
+                "sources": ["//third_party/icu/common/icudtl.dat"],
+                "outputs": ["//out/Release/clang_x64/icudtl.dat"],
+                "deps": [],
+            },
+        }
+        gn = gn_utils.GnParser({}, {})
+        target_label = "//net/base/registry_controlled_domains:generate_effective_tld_names_gperf"
+        gn.parse_gn_desc(gn_desc, target_label, is_test_target=False)
+        gn.parse_gn_desc(gn_desc, target_label, is_test_target=True)
+        gn.propagate_properties()
+
+        ctx = gen_android_bp.translation_context.TranslationContext("tot")
+        bp = gen_android_bp.soong_ast.Blueprint()
+
+        for is_test, suffix in ((False, ""), (True, "__testing")):
+            (mod,) = gen_android_bp.translators.create_modules_from_target(
+                bp,
+                gn,
+                target_label + suffix,
+                parent_gn_type=None,
+                is_test_target=is_test,
+                context=ctx,
+            )
+            expected_tool = (
+                "tot_cronet_net_tools_tld_cleanup_tld_cleanup"
+                f"__toolchain_clang{suffix}"
+            )
+            self.assertEqual(mod.tools, {expected_tool})
+            self.assertEqual(
+                mod.tool_files,
+                {
+                    "build/gn_run_binary.py",
+                    "net/base/registry_controlled_domains/effective_tld_names.dat",
+                    "third_party/icu/common/icudtl.dat",
+                },
+            )
+            self.assertEqual(mod.genrule_headers, set())
+            self.assertEqual(
+                mod.cmd,
+                [
+                    "mkdir -p $(genDir)/net/base/registry_controlled_domains && ",
+                    f"'$(location {expected_tool})'",
+                    "'--icu-data-file=$(location third_party/icu/common/icudtl.dat)'",
+                    "'$(location net/base/registry_controlled_domains/effective_tld_names.dat)'",
+                    "'$(location net/base/registry_controlled_domains/effective_tld_names.gperf)'",
+                ],
+            )
+
+    def test_make_dafsa_sanitizer_consumes_generated_gperf_dep(self):
+        android_tc = "//build/toolchain/android:android_clang_arm64"
+        host_tc = "//build/toolchain/linux:clang_x64"
+        tld_label = f"//net/tools/tld_cleanup:tld_cleanup({host_tc})"
+        gperf_label = "//net/base/registry_controlled_domains:generate_effective_tld_names_gperf"
+        dafsa_gen_label = "//net/base/registry_controlled_domains:generate_effective_tld_names_reversed_dafsa"
+        dafsa_src_label = "//net/base/registry_controlled_domains:generate_effective_tld_names_unittest1_reversed_dafsa"
+        gn_desc = {
+            "//net:net": {
+                "type": "static_library",
+                "toolchain": android_tc,
+                "sources": [
+                    "//net/base/registry_controlled_domains/registry_controlled_domain.cc"
+                ],
+                "deps": [dafsa_gen_label, dafsa_src_label],
+            },
+            dafsa_gen_label: {
+                "type": "action",
+                "script": "//net/tools/dafsa/make_dafsa.py",
+                "toolchain": android_tc,
+                "sources": [
+                    "//out/Release/gen/net/base/registry_controlled_domains/effective_tld_names.gperf",
+                ],
+                "outputs": [
+                    "//out/Release/gen/net/base/registry_controlled_domains/effective_tld_names-reversed-inc.cc",
+                ],
+                "args": [
+                    "--reverse",
+                    "--namespace=net::registry_controlled_domains",
+                    "gen/net/base/registry_controlled_domains/effective_tld_names.gperf",
+                    "gen/net/base/registry_controlled_domains/effective_tld_names-reversed-inc.cc",
+                ],
+                "deps": [gperf_label],
+            },
+            dafsa_src_label: {
+                "type": "action",
+                "script": "//net/tools/dafsa/make_dafsa.py",
+                "toolchain": android_tc,
+                "sources": [
+                    "//net/base/registry_controlled_domains/effective_tld_names_unittest1.gperf",
+                ],
+                "outputs": [
+                    "//out/Release/gen/net/base/registry_controlled_domains/effective_tld_names_unittest1-reversed-inc.cc",
+                ],
+                "args": [
+                    "--reverse",
+                    "--namespace=net::test1",
+                    "../../net/base/registry_controlled_domains/effective_tld_names_unittest1.gperf",
+                    "gen/net/base/registry_controlled_domains/effective_tld_names_unittest1-reversed-inc.cc",
+                ],
+                "deps": [],
+            },
+            gperf_label: {
+                "type": "action",
+                "script": "//build/gn_run_binary.py",
+                "toolchain": android_tc,
+                "inputs": [
+                    "//net/base/registry_controlled_domains/effective_tld_names.dat",
+                    "//out/Release/clang_x64/tld_cleanup",
+                ],
+                "outputs": [
+                    "//out/Release/gen/net/base/registry_controlled_domains/effective_tld_names.gperf",
+                ],
+                "args": [
+                    "clang_x64/tld_cleanup",
+                    "../../net/base/registry_controlled_domains/effective_tld_names.dat",
+                    "gen/net/base/registry_controlled_domains/effective_tld_names.gperf",
+                ],
+                "deps": [tld_label],
+            },
+            tld_label: {
+                "type": "executable",
+                "toolchain": host_tc,
+                "sources": ["//net/tools/tld_cleanup/tld_cleanup.cc"],
+                "deps": [],
+            },
+        }
+        gn = gn_utils.GnParser({}, {})
+        gn.parse_gn_desc(gn_desc, "//net:net")
+        gn.propagate_properties()
+
+        ctx = gen_android_bp.translation_context.TranslationContext("tot")
+        bp = gen_android_bp.soong_ast.Blueprint()
+        (net_mod,) = gen_android_bp.translators.create_modules_from_target(
+            bp,
+            gn,
+            "//net:net",
+            parent_gn_type=None,
+            is_test_target=False,
+            context=ctx,
+        )
+
+        gperf_mod_name = "tot_cronet_net_base_registry_controlled_domains_generate_effective_tld_names_gperf"
+        dafsa_gen_mod_name = "tot_cronet_net_base_registry_controlled_domains_generate_effective_tld_names_reversed_dafsa"
+        dafsa_src_mod_name = "tot_cronet_net_base_registry_controlled_domains_generate_effective_tld_names_unittest1_reversed_dafsa"
+
+        dafsa_gen_mod = bp.modules[dafsa_gen_mod_name]
+        self.assertEqual(dafsa_gen_mod.srcs, {f":{gperf_mod_name}"})
+        self.assertEqual(
+            dafsa_gen_mod.tool_files, {"net/tools/dafsa/make_dafsa.py"}
+        )
+        self.assertIn(f"'$(location :{gperf_mod_name})'", dafsa_gen_mod.cmd)
+        self.assertIn(
+            "'$(genDir)/net/base/registry_controlled_domains/effective_tld_names-reversed-inc.cc'",
+            dafsa_gen_mod.cmd,
+        )
+        self.assertEqual(dafsa_gen_mod.genrule_headers, {dafsa_gen_mod_name})
+        self.assertEqual(
+            net_mod.generated_headers, {dafsa_gen_mod_name, dafsa_src_mod_name}
+        )
+
+        dafsa_src_mod = bp.modules[dafsa_src_mod_name]
+        self.assertEqual(dafsa_src_mod.srcs, set())
+        self.assertEqual(
+            dafsa_src_mod.tool_files,
+            {
+                "net/base/registry_controlled_domains/effective_tld_names_unittest1.gperf",
+                "net/tools/dafsa/make_dafsa.py",
+            },
+        )
+        self.assertIn(
+            "'$(location net/base/registry_controlled_domains/effective_tld_names_unittest1.gperf)'",
+            dafsa_src_mod.cmd,
+        )
+
+    def test_crubit_module_ignores_non_crubit_cpp_and_replace_deps(self):
+        # Graph under test:
+        #   //base:base -> cpp_api -> rust_logger -> rust_logger_cxx_generated
+        #     -> base_headers -> {boringssl, some_cc_lib, zlib (arm64 only)}
+        #   cpp_api also depends on crubit_cpp_deps, dep_cpp_api, and
+        #   some_shared_lib; rust_logger also depends on dep_rs.
+        tc_arm64 = "//build/toolchain/android:android_clang_arm64"
+        tc_x64 = "//build/toolchain/android:android_clang_x64"
+        crubit_cpp_deps = (
+            "//build/rust/crubit:cpp_api_from_rust_bindings_cpp_deps"
+        )
+
+        def make_desc(tc, extra_base_header_deps):
+            def cc_target(target_type, source, deps=()):
+                return {
+                    "type": target_type,
+                    "toolchain": tc,
+                    "sources": [source],
+                    "deps": list(deps),
+                }
+
+            def rust_target(crate_name, root, deps=()):
+                return {
+                    "type": "rust_library",
+                    "toolchain": tc,
+                    "crate_name": crate_name,
+                    "crate_root": root,
+                    "sources": [root],
+                    "rustenv": ["CARGO_PKG_VERSION=0.1.0"],
+                    "deps": list(deps),
+                }
+
+            return {
+                "//base:base": cc_target(
+                    "static_library",
+                    "//base/logging.cc",
+                    ["//base/logging/rust_logger:cpp_api"],
+                ),
+                "//base/logging/rust_logger:cpp_api": {
+                    "type": "source_set",
+                    "toolchain": tc,
+                    "metadata": {
+                        "crate_header": [
+                            "base/logging/rust_logger/rust_logger.h"
+                        ],
+                        "crate_namespace": ["logging::internal"],
+                        "rust_target": [
+                            "//base/logging/rust_logger:rust_logger"
+                        ],
+                    },
+                    "deps": [
+                        "//base/logging/rust_logger:cpp_api_crubit_action",
+                        "//base/logging/rust_logger:cpp_api_crubit_impl",
+                        crubit_cpp_deps,
+                        "//foo:dep_cpp_api",
+                        "//zz:some_shared_lib",
+                    ],
+                },
+                "//base/logging/rust_logger:rust_logger": rust_target(
+                    "rust_logger",
+                    "//base/logging/rust_logger/lib.rs",
+                    [
+                        "//base/logging/rust_logger:rust_logger_cxx_generated",
+                        "//foo:dep_rs",
+                    ],
+                ),
+                "//base/logging/rust_logger:rust_logger_cxx_generated": (
+                    cc_target(
+                        "static_library",
+                        "//base/logging/rust_logger/print.cc",
+                        ["//base:base_headers"],
+                    )
+                ),
+                "//base:base_headers": cc_target(
+                    "source_set",
+                    "//base/logging.h",
+                    [
+                        "//foo:some_cc_lib",
+                        "//third_party/boringssl:boringssl",
+                        *extra_base_header_deps,
+                    ],
+                ),
+                "//third_party/boringssl:boringssl": cc_target(
+                    "static_library",
+                    "//third_party/boringssl/src/crypto/crypto.c",
+                ),
+                "//third_party/zlib:zlib": cc_target(
+                    "static_library", "//third_party/zlib/adler32.c"
+                ),
+                "//foo:some_cc_lib": cc_target(
+                    "static_library", "//foo/some.cc"
+                ),
+                "//zz:some_shared_lib": cc_target(
+                    "shared_library", "//zz/shared.cc"
+                ),
+                "//foo:dep_rs": rust_target("dep_rs", "//foo/dep.rs"),
+                "//foo:dep_cpp_api": {
+                    "type": "source_set",
+                    "toolchain": tc,
+                    "metadata": {
+                        "crate_header": ["foo/dep_rs.h"],
+                        "rust_target": ["//foo:dep_rs"],
+                    },
+                    "deps": [],
+                },
+                crubit_cpp_deps: {
+                    "type": "group",
+                    "toolchain": tc,
+                    "deps": [],
+                },
+                gn_utils.CRUBIT_REPRESENTATIVE_SOURCE_SET: {
+                    "type": "source_set",
+                    "toolchain": tc,
+                    "cflags": [],
+                    "cflags_cc": [],
+                    "defines": [],
+                    "include_dirs": [],
+                    "deps": [],
+                },
+            }
+
+        gn = gn_utils.GnParser(
+            gen_android_bp.translation_config.builtin_deps, {}
+        )
+        # Put //third_party/zlib:zlib only on arm64 so we cover both `common`
+        # (boringssl) and arch-specific (`android_arm64`, zlib) paths.
+        gn.parse_gn_desc(
+            make_desc(tc_arm64, ["//third_party/zlib:zlib"]), "//base:base"
+        )
+        gn.parse_gn_desc(make_desc(tc_x64, []), "//base:base")
+        gn.propagate_properties()
+
+        ctx = gen_android_bp.translation_context.TranslationContext("tot")
+        bp = gen_android_bp.soong_ast.Blueprint()
+        (base_mod,) = gen_android_bp.translators.create_modules_from_target(
+            bp, gn, "//base:base", None, False, ctx
+        )
+
+        def module_for(gn_target):
+            matches = [
+                m for m in bp.modules.values() if m.gn_target == gn_target
+            ]
+            self.assertEqual(len(matches), 1, gn_target)
+            return matches[0]
+
+        crubit_mod = module_for("//base/logging/rust_logger:cpp_api")
+        self.assertEqual(crubit_mod.type, "crubit_cpp_from_rust")
+        self.assertEqual(
+            crubit_mod.rust_library,
+            module_for("//base/logging/rust_logger:rust_logger").name,
+        )
+        self.assertEqual(
+            crubit_mod.rustlibs,
+            {
+                module_for("//foo:dep_rs").name,
+                module_for("//foo:dep_cpp_api").name,
+            },
+        )
+        self.assertEqual(
+            crubit_mod.static_libs,
+            {module_for(gn_utils.CRUBIT_CPP_SUPPORT_TARGET).name},
+        )
+        for arch_target in crubit_mod.target.values():
+            self.assertEqual(arch_target.rustlibs, set())
+            self.assertEqual(arch_target.static_libs, set())
+            self.assertFalse(hasattr(arch_target, "shared_libs"))
+
+        # Downstream C++ targets must still receive the bubbled C++ deps.
+        self.assertIn(crubit_mod.name, base_mod.static_libs)
+        self.assertIn(f"{ctx.module_prefix}ssl_and_pki", base_mod.static_libs)
+        self.assertIn(
+            f"{ctx.module_prefix}libcrypto_unstripped", base_mod.shared_libs
+        )
+        self.assertIn("libz", base_mod.target["android_arm64"].shared_libs)
+
 
 if __name__ == '__main__':
     # This allows you to run the file directly

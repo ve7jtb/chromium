@@ -78,6 +78,7 @@ source_set("impl") {
     deps += [
       "//chrome/browser:primitives",
       "//chrome/browser/glic/browser_ui",
+      "//chrome/browser/glic/common",
       "//chrome/browser/ui/browser_window",
       "//components/keep_alive_registry",
     ]
@@ -137,6 +138,7 @@ if (!is_android) {
       "//chrome/browser:global_features",
       "//chrome/browser/glic",
       "//chrome/browser/glic/test_support",
+      "//chrome/browser/lifetime",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles:profile_test_util",
       "//chrome/browser/profiles/keep_alive",

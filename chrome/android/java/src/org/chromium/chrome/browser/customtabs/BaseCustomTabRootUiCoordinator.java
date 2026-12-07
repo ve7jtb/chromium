@@ -541,11 +541,6 @@ public class BaseCustomTabRootUiCoordinator extends RootUiCoordinator {
             googleBottomBarCoordinator.initDefaultSearchEngine(
                     currentlySelectedProfile.getOriginalProfile());
         }
-
-        BrowserServicesIntentDataProvider intentDataProvider =
-                assumeNonNull(mIntentDataProvider.get());
-        CustomTabsConnection.getInstance()
-                .updateAppAccountForAccountPreview(currentlySelectedProfile, intentDataProvider);
     }
 
     public @Nullable CustomTabHistoryIphController getHistoryIphController() {
@@ -1067,6 +1062,9 @@ public class BaseCustomTabRootUiCoordinator extends RootUiCoordinator {
      * @param finishRunnable Runnable finishing the activity after the animation.
      */
     void handleCloseAnimation(Runnable finishRunnable) {
+        if (mBrandingController != null) {
+            mBrandingController.suppressToast();
+        }
         assumeNonNull(mCustomTabHeightStrategy);
         mCustomTabHeightStrategy.handleCloseAnimation(finishRunnable);
     }
@@ -1112,6 +1110,11 @@ public class BaseCustomTabRootUiCoordinator extends RootUiCoordinator {
                                                 mAppMenuCoordinator.getAppMenuHandler(),
                                                 /* isBrowserApp= */ false);
                             }
+
+                            BrowserServicesIntentDataProvider intentDataProvider =
+                                    assumeNonNull(mIntentDataProvider.get());
+                            CustomTabsConnection.getInstance()
+                                    .updateAppAccountForAccountPreview(profile, intentDataProvider);
                         }));
     }
 

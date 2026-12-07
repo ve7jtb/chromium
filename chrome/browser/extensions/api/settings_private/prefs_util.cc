@@ -1334,21 +1334,25 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
       settings_api::PrefType::kNumber;
 
   // AI settings.
-  (*s_allowlist)[optimization_guide::prefs::GetSettingEnabledPrefName(
-      optimization_guide::UserVisibleFeatureKey::kCompose)] =
+  (*s_allowlist)[std::string(
+      optimization_guide::prefs::GetSettingEnabledPrefName(
+          optimization_guide::UserVisibleFeatureKey::kCompose))] =
       settings_api::PrefType::kNumber;
-  (*s_allowlist)[optimization_guide::prefs::GetSettingEnabledPrefName(
-      optimization_guide::UserVisibleFeatureKey::kWallpaperSearch)] =
+  (*s_allowlist)[std::string(
+      optimization_guide::prefs::GetSettingEnabledPrefName(
+          optimization_guide::UserVisibleFeatureKey::kWallpaperSearch))] =
       settings_api::PrefType::kNumber;
-  (*s_allowlist)[optimization_guide::prefs::GetSettingEnabledPrefName(
-      optimization_guide::UserVisibleFeatureKey::kPasswordChangeSubmission)] =
-      settings_api::PrefType::kNumber;
+  (*s_allowlist)[std::string(
+      optimization_guide::prefs::GetSettingEnabledPrefName(
+          optimization_guide::UserVisibleFeatureKey::
+              kPasswordChangeSubmission))] = settings_api::PrefType::kNumber;
   (*s_allowlist)[contextual_tasks::kContextualTasksShareOpenTabsEveryThread] =
       settings_api::PrefType::kBoolean;
   (*s_allowlist)[contextual_tasks::kContextualTasksSiteExclusions] =
       settings_api::PrefType::kDictionary;
-  (*s_allowlist)[optimization_guide::prefs::GetSettingEnabledPrefName(
-      optimization_guide::UserVisibleFeatureKey::kContextualCueing)] =
+  (*s_allowlist)[std::string(
+      optimization_guide::prefs::GetSettingEnabledPrefName(
+          optimization_guide::UserVisibleFeatureKey::kContextualCueing))] =
       settings_api::PrefType::kNumber;
 
   (*s_allowlist)[skills::prefs::kChromeSkillsEnabled] =
@@ -1408,6 +1412,8 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
   (*s_allowlist)[prefs::kVoiceTypingHotkey] = settings_api::PrefType::kString;
   (*s_allowlist)[prefs::kVoiceTypingPressAndHoldHotkey] =
       settings_api::PrefType::kString;
+  (*s_allowlist)[prefs::kVoiceTypingOnDeviceEnabled] =
+      settings_api::PrefType::kBoolean;
 
   return *s_allowlist;
 }
@@ -1608,6 +1614,9 @@ settings_private::SetPrefResult PrefsUtil::SetPref(const std::string& pref_name,
     case base::Value::Type::BOOLEAN:
     case base::Value::Type::LIST:
     case base::Value::Type::DICT:
+      if (value->type() != pref->GetType()) {
+        return settings_private::SetPrefResult::PREF_TYPE_MISMATCH;
+      }
       pref_service->Set(pref_name, *value);
       break;
     case base::Value::Type::DOUBLE:

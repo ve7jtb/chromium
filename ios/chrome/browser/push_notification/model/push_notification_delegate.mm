@@ -7,10 +7,12 @@
 #import "base/apple/foundation_util.h"
 #import "base/check.h"
 #import "base/check_is_test.h"
+#import "base/check_op.h"
 #import "base/files/file_path.h"
 #import "base/functional/callback_helpers.h"
 #import "base/memory/raw_ptr.h"
 #import "base/metrics/histogram_functions.h"
+#import "base/not_fatal_until.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/time/time.h"
 #import "base/timer/timer.h"
@@ -235,7 +237,9 @@ std::string GetProfileNameFromUserInfo(NSDictionary* user_info) {
     return "";
   }
 
-  NSString* profile_name_ns = user_info[kOriginatingProfileNameKey];
+  // A wrong-typed Profile name is ignored, falling back to the Gaia ID lookup.
+  NSString* profile_name_ns =
+      base::apple::ObjCCast<NSString>(user_info[kOriginatingProfileNameKey]);
 
   if (profile_name_ns) {
     if (profile_name_ns.length == 0) {
@@ -263,11 +267,13 @@ std::string GetProfileNameFromUserInfo(NSDictionary* user_info) {
     return profile_name;
   }
 
-  NSString* gaia_id_ns = user_info[kOriginatingGaiaIDKey];
+  NSString* gaia_id_ns =
+      base::apple::ObjCCast<NSString>(user_info[kOriginatingGaiaIDKey]);
   // TODO(crbug.com/524713899): Rely on this Chime payload key for all Chime
   // notifications, not just Content Push Notifications.
   if (!gaia_id_ns.length && IsContentPushNotificationsEnabled()) {
-    NSDictionary* chime_payload = user_info[kSerializedChimePayloadKey];
+    NSDictionary* chime_payload = base::apple::ObjCCast<NSDictionary>(
+        user_info[kSerializedChimePayloadKey]);
     if (chime_payload) {
       id user_id_obj = chime_payload[kChimeNotificationGaiaIDKey];
       if (user_id_obj) {
@@ -497,6 +503,18 @@ void ProcessIncomingNotification(
   GetClientManagerForUserInfo(user_info, std::move(manager_ready_callback));
 }
 
+// Returns true if `scene_state` has a loaded profile and is ready to handle
+// foreground notification work.
+bool IsSceneReady(SceneState* scene_state) {
+  if (!scene_state) {
+    return false;
+  }
+  ProfileState* profile_state = scene_state.profileState;
+  return profile_state.profile &&
+         scene_state.activationLevel >= SceneActivationLevelForegroundActive &&
+         profile_state.initStage >= ProfileInitStage::kFinal;
+}
+
 }  // anonymous namespace
 
 @interface PushNotificationDelegate () <AppStateObserver,
@@ -575,19 +593,8 @@ void ProcessIncomingNotification(
 - (void)userNotificationCenter:(UNUserNotificationCenter*)center
     openSettingsForNotification:(UNNotification*)notification {
   __weak __typeof(self) weakSelf = self;
-  std::string profileName =
-      GetProfileNameFromUserInfo(notification.request.content.userInfo);
-  if (!profileName.empty()) {
-    [self executeWhenForeground:^{
-      [weakSelf openSettingsForNotification:notification
-                                profileName:profileName];
-    }];
-    return;
-  }
   [self executeWhenForeground:^{
-    [weakSelf openSettingsForNotification:notification
-                                    scene:weakSelf.foregroundActiveScene
-                               completion:base::DoNothing()];
+    [weakSelf handleOpenSettingsForNotification:notification];
   }];
 }
 
@@ -597,6 +604,20 @@ void ProcessIncomingNotification(
                                   fetchCompletionHandler:
                                       (void (^)(UIBackgroundFetchResult result))
                                           completionHandler {
+  // `ApplicationContext` is created during
+  // `AppInitStage::kBrowserObjectsForBackgroundHandlers`, leaving a window
+  // before `startChromeMain` finishes. Complete immediately with `NoData`
+  // rather than queueing, since early startup (e.g. safe mode) may never
+  // advance and iOS expects prompt completion.
+  if (_appState.initStage <
+          AppInitStage::kBrowserObjectsForBackgroundHandlers ||
+      !GetApplicationContext()) {
+    if (completionHandler) {
+      completionHandler(UIBackgroundFetchResultNoData);
+    }
+    return;
+  }
+
   [self recordLifeCycleEvent:PushNotificationLifecycleEvent::
                                  kNotificationReception];
 
@@ -838,8 +859,8 @@ void ProcessIncomingNotification(
                                    (void (^)(UNNotificationPresentationOptions
                                                  options))completionHandler {
   if (completionHandler) {
-    BOOL isSendTab = ([userInfo[kPushNotificationClientIdKey] intValue] ==
-                      static_cast<int>(PushNotificationClientId::kSendTab));
+    BOOL isSendTab = (push_notification::GetClientIdFromPayload(userInfo) ==
+                      PushNotificationClientId::kSendTab);
     BOOL isForeground = (self.foregroundActiveScene != nil);
 
     UNNotificationPresentationOptions presentationOptions =
@@ -859,14 +880,19 @@ void ProcessIncomingNotification(
 // profile-specific `PushNotificationClientManager` for the given `sceneState`
 // upon readiness.
 - (void)handleQueuedBlocksWithSceneState:(SceneState*)sceneState {
-  NSMutableArray<ProceduralBlock>* blocks = _runAfterForeground;
-  _runAfterForeground = nil;
-
-  for (ProceduralBlock block in blocks) {
+  while (_runAfterForeground.count > 0) {
+    if (!IsSceneReady(sceneState)) {
+      return;
+    }
+    ProceduralBlock block = _runAfterForeground.firstObject;
+    [_runAfterForeground removeObjectAtIndex:0];
     block();
   }
+  _runAfterForeground = nil;
 
-  if (!sceneState || !sceneState.profileState.profile) {
+  // Re-check readiness in case running a queued block switched profiles or
+  // deactivated `sceneState` (or if no blocks were queued).
+  if (!IsSceneReady(sceneState)) {
     return;
   }
 
@@ -1116,11 +1142,38 @@ void ProcessIncomingNotification(
             continuation:CreateNotificationInteractionContinuation(response)];
 }
 
-// Shows the app's notification settings, switching to the given `profileName`
-// profile if needed.
-- (void)openSettingsForNotification:(UNNotification*)notification
-                        profileName:(std::string_view)profileName {
+// Opens notification settings once the app has a foreground active scene,
+// switching to `notification`'s originating profile if one can be resolved.
+// `notification` may be `nil`, in which case settings are opened on the
+// current foreground active scene without switching profiles.
+- (void)handleOpenSettingsForNotification:(UNNotification*)notification {
   SceneState* sceneState = self.foregroundActiveScene;
+  if (!sceneState) {
+    return;
+  }
+  CHECK(GetApplicationContext());
+
+  if (notification) {
+    std::string profileName =
+        GetProfileNameFromUserInfo(notification.request.content.userInfo);
+    if (!profileName.empty()) {
+      [self openSettingsForNotification:notification
+                            profileName:profileName
+                                  scene:sceneState];
+      return;
+    }
+  }
+
+  [self openSettingsForNotification:notification
+                              scene:sceneState
+                         completion:base::DoNothing()];
+}
+
+// Shows the app's notification settings in `sceneState`, switching to the given
+// `profileName` profile if needed.
+- (void)openSettingsForNotification:(UNNotification*)notification
+                        profileName:(std::string_view)profileName
+                              scene:(SceneState*)sceneState {
   CHECK(sceneState);
   id<ChangeProfileCommands> handler =
       HandlerForProtocol(_appState.appCommandDispatcher, ChangeProfileCommands);

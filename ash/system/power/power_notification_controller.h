@@ -15,6 +15,7 @@
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "chromeos/dbus/power/power_manager_client.h"
 
 namespace message_center {
@@ -109,7 +110,7 @@ class ASH_EXPORT PowerNotificationController
   void OnPowerStatusChanged() override;
 
   // Overridden from PowerManagerClient::Observer:
-  void SuspendImminent(power_manager::SuspendImminent::Reason reason) override;
+  void SuspendImminent(power_manager::SuspendImminent_Reason reason) override;
   void ShutdownRequested(power_manager::RequestShutdownReason reason) override;
   void RestartRequested(power_manager::RequestRestartReason reason) override;
 

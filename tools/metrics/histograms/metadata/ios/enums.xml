@@ -290,12 +290,12 @@ chromium-metrics-reviews@google.com.
   <int value="0" label="Address is valid for Long Press"/>
   <int value="1" label="Address is valid for One Tap"/>
   <int value="2" label="Address has no component"/>
-  <int value="3" label="Address is low confidence"/>
-  <int value="4" label="Address has too many sections"/>
+  <int value="3" label="(Obsolete) Address is low confidence"/>
+  <int value="4" label="(Obsolete) Address has too many sections"/>
   <int value="5" label="Address is too short"/>
   <int value="6" label="Address has too many symbols"/>
-  <int value="7" label="Address has no long word"/>
-  <int value="8" label="Address is not validated by NSDataDetector"/>
+  <int value="7" label="(Obsolete) Address has no long word"/>
+  <int value="8" label="(Obsolete) Address is not validated by NSDataDetector"/>
 </enum>
 
 <!-- LINT.IfChange(IOSAIHubAction) -->
@@ -389,7 +389,7 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="Enhanced Safe Browsing Item Tapped"/>
   <int value="3" label="Locked Incognito Tabs Item Tapped"/>
   <int value="4" label="Save Autofill Passwords Item Tapped"/>
-  <int value="5" label="Tab Groups Tapped"/>
+  <int value="5" label="(Obsolete) Tab Groups Tapped"/>
   <int value="6" label="(Obsolete) Price Tracking Tapped"/>
   <int value="7" label="Passwords In Other Apps Item Tapped"/>
   <int value="8" label="Share Passwords Item Tapped"/>
@@ -420,6 +420,16 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//ios/components/enterprise/data_controls/clipboard_enums.h:ClipboardSource) -->
+
+<!-- LINT.IfChange(IOSContextualCueCategory) -->
+
+<enum name="IOSContextualCueCategory">
+  <int value="0" label="Unknown"/>
+  <int value="1" label="Education"/>
+  <int value="2" label="Shopping"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h:IOSContextualCueCategory) -->
 
 <enum name="iOSCredentialIdentityStoreErrorForReporting">
   <int value="0" label="Unknown Error"/>
@@ -661,6 +671,20 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(/ios/chrome/browser/default_browser/default_status/model/default_status_types.h:DefaultStatusRetention) -->
 
+<!-- LINT.IfChange(IOSDeferredFirstRunScreenRemovedReason) -->
+
+<enum name="IOSDeferredFirstRunScreenRemovedReason">
+  <int value="0" label="History Sync: Not signed in"/>
+  <int value="1" label="History Sync: Already opted in"/>
+  <int value="2" label="History Sync: Forbidden by policies"/>
+  <int value="3" label="History Sync: Declined too often"/>
+  <int value="4" label="Default Browser: Already default browser"/>
+  <int value="5" label="Lens Promo: Feature disabled"/>
+  <int value="6" label="Lens Promo: Lens already opened"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/first_run/model/first_run_metrics.h:IOSDeferredFirstRunScreenRemovedReason) -->
+
 <enum name="IOSDeleteAllSavedCredentialsActions">
   <int value="0" label="User confirmed delete all saved credentials"/>
   <int value="1" label="User cancelled delete all saved credentials"/>
@@ -817,6 +841,7 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="The user was not signed in"/>
   <int value="5" label="The feature was disabled by an enterprise policy"/>
   <int value="6" label="The Drive service is not supported"/>
+  <int value="7" label="Sign-in is disabled"/>
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/drive/model/drive_availability.mm:FilePickerDriveDisplayed) -->
@@ -1033,6 +1058,7 @@ chromium-metrics-reviews@google.com.
   <int value="14" label="AtMemory Search Unsupported Query"/>
   <int value="15" label="Contextual Cue Chip"/>
   <int value="16" label="Contextual Cue Infobar"/>
+  <int value="17" label="Contextual Cue Edit Prompt"/>
   <int value="100" label="Unknown"/>
 </enum>
 
@@ -1083,6 +1109,7 @@ chromium-metrics-reviews@google.com.
   <int value="26" label="Onboarding: Keep Learning"/>
   <int value="27" label="App Switcher Summarize"/>
   <int value="28" label="Live Prompt"/>
+  <int value="29" label="Contextual Cue"/>
 </enum>
 
 <!-- LINT.ThenChange(
@@ -1277,6 +1304,15 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(/ios/chrome/browser/settings/ui_bundled/bwg/utils/gemini_settings_metrics.h:IOSGeminiSettingsItem) -->
+
+<!-- LINT.IfChange(IOSGeminiSuggestionsSettingsEntryPoint) -->
+
+<enum name="IOSGeminiSuggestionsSettingsEntryPoint">
+  <int value="0" label="Gemini Settings"/>
+  <int value="1" label="Contextual Cue Sheet"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/settings/ui_bundled/bwg/utils/gemini_settings_metrics.h:IOSGeminiSuggestionsSettingsEntryPoint) -->
 
 <!-- LINT.IfChange(IOSGeminiViewStateTransition) -->
 
@@ -1770,6 +1806,8 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Blocked by parental controls (no prompt)"/>
   <int value="4" label="Denied in background (no prompt)"/>
   <int value="5" label="Denied during actor actuation (no prompt)"/>
+  <int value="6"
+      label="Denied: origin doesn't match the committed document (no prompt)"/>
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/permissions/model/permissions_metrics.h:IOSPermissionRequestResolution) -->
@@ -1917,6 +1955,7 @@ chromium-metrics-reviews@google.com.
   <int value="23" label="LevelUp"/>
   <int value="24" label="Ephemeral theme promo"/>
   <int value="25" label="Smart account switching fullscreen promo"/>
+  <int value="26" label="Deferred first run"/>
 </enum>
 
 <!-- LINT.ThenChange(/ios/chrome/browser/promos_manager/model/constants.h:Promo) -->
@@ -1937,6 +1976,34 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="Not Android Switcher"/>
   <int value="6" label="Success"/>
 </enum>
+
+<!-- LINT.IfChange(IOSRemoteActorPreconditionFailure) -->
+
+<enum name="IOSRemoteActorPreconditionFailure">
+  <int value="0" label="First Run incomplete"/>
+  <int value="1" label="Not signed in"/>
+  <int value="2" label="Profile mismatch"/>
+</enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/passwords/model/remote_actor/remote_actor_metrics.h:IOSRemoteActorPreconditionFailure) -->
+
+<!-- LINT.IfChange(IOSRemoteActorRequestParsingResult) -->
+
+<enum name="IOSRemoteActorRequestParsingResult">
+  <int value="0" label="Success"/>
+  <int value="1" label="Missing query parameters"/>
+  <int value="2" label="Payload too large"/>
+  <int value="3" label="Nonce too large"/>
+  <int value="4" label="Invalid base64 payload"/>
+  <int value="5" label="Invalid base64 nonce"/>
+  <int value="6" label="Missing key in Keychain"/>
+  <int value="7" label="Invalid key length"/>
+  <int value="8" label="Decryption failed"/>
+  <int value="9" label="Invalid protobuf"/>
+  <int value="10" label="Missing required field"/>
+</enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/passwords/model/remote_actor/remote_actor_metrics.h:IOSRemoteActorRequestParsingResult) -->
 
 <enum name="IOSSafetyCheckHiddenReason">
   <int value="0" label="Manually disabled"/>
@@ -2128,6 +2195,40 @@ chromium-metrics-reviews@google.com.
   <int value="9" label="Incognito text search item"/>
 </enum>
 
+<!-- LINT.IfChange(IOSSicBottomSheetDetent) -->
+
+<enum name="IOSSicBottomSheetDetent">
+  <int value="0" label="Minimized"/>
+  <int value="1" label="Medium"/>
+  <int value="2" label="Large"/>
+</enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/cobrowse/shared/metrics/assistant_aim_metrics_constants.h:AssistantAimDetent) -->
+
+<!-- LINT.IfChange(IOSSicBottomSheetDismissalReason) -->
+
+<enum name="IOSSicBottomSheetDismissalReason">
+  <int value="0" label="Unknown"/>
+  <int value="1" label="Close button"/>
+  <int value="2" label="Webpage navigation"/>
+  <int value="3" label="Webpage reload"/>
+  <int value="4" label="Sheet link click"/>
+  <int value="5" label="Sheet menu link click"/>
+  <int value="6" label="Tab switch"/>
+  <int value="7" label="New tab"/>
+  <int value="8" label="Tab closed"/>
+  <int value="9" label="Tab Grid"/>
+  <int value="10" label="Start Surface timeout"/>
+  <int value="11" label="Eligibility revoked"/>
+  <int value="12" label="New session started"/>
+  <int value="13" label="Container dismissal request"/>
+  <int value="14" label="Gemini session started"/>
+  <int value="15" label="Modal or presented views dismissed"/>
+  <int value="16" label="Scene teardown"/>
+</enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/cobrowse/shared/metrics/assistant_aim_metrics_constants.h:AssistantAimDismissalReason) -->
+
 <!-- LINT.IfChange(IOSSicBottomSheetEntrypoint) -->
 
 <enum name="IOSSicBottomSheetEntrypoint">
@@ -2140,6 +2241,16 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(/ios/chrome/browser/cobrowse/shared/metrics/assistant_aim_metrics_constants.h:AssistantAimEntrypoint) -->
+
+<!-- LINT.IfChange(IOSSicBottomSheetEphemeralPreservedEvent) -->
+
+<enum name="IOSSicBottomSheetEphemeralPreservedEvent">
+  <int value="0" label="Same-document navigation"/>
+  <int value="1" label="Redirect"/>
+  <int value="2" label="App backgrounded"/>
+</enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/cobrowse/shared/metrics/assistant_aim_metrics_constants.h:AssistantAimEphemeralPreservedEvent) -->
 
 <!-- LINT.IfChange(IOSSicBottomSheetFRENoticeAction) -->
 

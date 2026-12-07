@@ -204,10 +204,10 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 @end
 
 @implementation SharedPasswordController {
-  raw_ptr<PasswordManagerInterface, DanglingUntriaged> _passwordManager;
+  raw_ptr<PasswordManagerInterface> _passwordManager;
 
   // The WebState this instance is observing. Will be null after
-  // -webStateDestroyed: has been called.
+  // `-disconnect` or `-webStateDestroyed:` has been called.
   raw_ptr<web::WebState> _webState;
 
   PasswordControllerDriverHelper* _driverHelper;
@@ -528,19 +528,28 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                                    driver->field_data_manager());
 }
 
-- (void)webStateDestroyed:(web::WebState*)webState {
-  DCHECK_EQ(_webState, webState);
-  if (_webState) {
-    _webState->RemoveObserver(_webStateObserverBridge.get());
-    _webStateObserverBridge.reset();
-    web::WebFramesManager* framesManager = [self webFramesManager];
-    framesManager->RemoveObserver(_webFramesManagerObserverBridge.get());
-    _webFramesManagerObserverBridge.reset();
-    _formActivityObserverBridge.reset();
-    _webState = nullptr;
+- (void)disconnect {
+  if (!_webState) {
+    return;
   }
+  _webState->RemoveObserver(_webStateObserverBridge.get());
+  _webStateObserverBridge.reset();
+  if (web::WebFramesManager* framesManager = [self webFramesManager]) {
+    framesManager->RemoveObserver(_webFramesManagerObserverBridge.get());
+  }
+  _webFramesManagerObserverBridge.reset();
+  _autofillManagerObservation.reset();
+  _autofillManagerObserverBridge.reset();
+  _formActivityObserverBridge.reset();
+  // Clear the agent's reference to `_agentDelegate` before resetting it.
+  if (auto* agent = autofill::PasswordAutofillAgent::FromWebState(_webState)) {
+    agent->WebStateDestroyed(_webState);
+  }
+  _webState = nullptr;
+  self.formHelper.delegate = nil;
+  [self.suggestionHelper disconnect];
   _formGenerationData.clear();
-  _isPasswordGenerated = NO;
+  self.isPasswordGenerated = NO;
   _lastTypedfieldIdentifier = FieldRendererId();
   _lastTypedValue = nil;
   _lastFocusedFormIdentifier = FormRendererId();
@@ -550,6 +559,14 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   _passwordManager = nullptr;
   _lastSubmittedPasswordManagerDriver = nullptr;
   _agentDelegate.reset();
+}
+
+- (void)webStateDestroyed:(web::WebState*)webState {
+  if (!_webState) {
+    return;
+  }
+  DCHECK_EQ(_webState, webState);
+  [self disconnect];
 }
 
 #pragma mark - AutofillManagerObserver
@@ -620,7 +637,10 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                           self.passwordGeneratedIdentifier.renderer_id.value());
 
   DCHECK_EQ(_webState, webState);
-  if (!webState->GetLastCommittedURLIfTrusted()) {
+  // Rich-text `kContentEditable` hosts never use password autofill or input
+  // state tracking; return early to avoid password form JS scans.
+  if (!webState->GetLastCommittedURLIfTrusted() ||
+      formQuery.fieldType == FieldType::kContentEditable) {
     completion(NO);
     return;
   }
@@ -702,7 +722,8 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                           webState:(web::WebState*)webState
                  completionHandler:(SuggestionsReadyCompletion)completion {
   DCHECK_EQ(_webState, webState);
-  if (!webState->GetLastCommittedURLIfTrusted()) {
+  if (!webState->GetLastCommittedURLIfTrusted() ||
+      formQuery.fieldType == FieldType::kContentEditable) {
     completion({}, self);
     return;
   }
@@ -1454,7 +1475,11 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   DCHECK_EQ(_webState, webState);
 
   std::optional<GURL> pageURL = webState->GetLastCommittedURLIfTrusted();
-  if (!pageURL || !frame || params.input_missing) {
+  // Reset `_lastFocused*` and return early on `kContentEditable` activity so
+  // prior password fields do not remain targeted and submission tracking is
+  // not updated.
+  if (!pageURL || !frame || params.input_missing ||
+      params.field_type == FieldType::kContentEditable) {
     _lastFocusedFormIdentifier = FormRendererId();
     _lastFocusedFieldIdentifier = FieldRendererId();
     _lastFocusedFrame = nullptr;

@@ -601,7 +601,6 @@ public class FuseboxMediatorUnitTest {
                         .addFile(eq(title), any(), any());
                 attachment =
                         FuseboxAttachment.forFile(
-                                null,
                                 title,
                                 "image/",
                                 new byte[0],
@@ -639,7 +638,6 @@ public class FuseboxMediatorUnitTest {
                         .addFile(eq(title), any(), any());
                 attachment =
                         FuseboxAttachment.forPdf(
-                                /* thumbnail= */ null,
                                 title,
                                 "application/pdf",
                                 new byte[0],
@@ -695,10 +693,12 @@ public class FuseboxMediatorUnitTest {
     }
 
     private void recreateMediatorWithDriveAndPdfAllowed() {
-        doReturn(true).when(mComposeboxQueryControllerBridge).isPdfUploadEligible();
         recreateMediator();
         setInputState(
-                new InputStateBuilder().withAllowedInputTypes(InputType.INPUT_TYPE_DRIVE).build());
+                new InputStateBuilder()
+                        .withAllowedInputTypes(
+                                InputType.INPUT_TYPE_LENS_FILE, InputType.INPUT_TYPE_DRIVE)
+                        .build());
     }
 
     private static InputTypeConfig createLabelConfig(@InputSource int source, String label) {
@@ -708,7 +708,8 @@ public class FuseboxMediatorUnitTest {
     private void setCustomAttachmentLabelsInputState() {
         setInputState(
                 new InputStateBuilder()
-                        .withAllowedInputTypes(InputType.INPUT_TYPE_DRIVE)
+                        .withAllowedInputTypes(
+                                InputType.INPUT_TYPE_LENS_FILE, InputType.INPUT_TYPE_DRIVE)
                         .withInputTypeConfigs(
                                 createLabelConfig(InputSource.INPUT_SOURCE_CAMERA, "Snap photo"),
                                 createLabelConfig(InputSource.INPUT_SOURCE_GALLERY, "Photos"),
@@ -1727,7 +1728,6 @@ public class FuseboxMediatorUnitTest {
         byte[] byteArray = new byte[] {1, 2, 3};
         FuseboxAttachment attachment =
                 FuseboxAttachment.forFile(
-                        /* thumbnail= */ null,
                         "title",
                         "image",
                         byteArray,
@@ -1746,7 +1746,6 @@ public class FuseboxMediatorUnitTest {
         byte[] byteArray = new byte[] {1, 2, 3};
         FuseboxAttachment attachment =
                 FuseboxAttachment.forFile(
-                        /* thumbnail= */ null,
                         "title",
                         "image",
                         byteArray,
@@ -1855,16 +1854,20 @@ public class FuseboxMediatorUnitTest {
     }
 
     @Test
-    public void onPlusButtonClicked_pdfUploadEligible_showsFileButton() {
-        doReturn(true).when(mComposeboxQueryControllerBridge).isPdfUploadEligible();
-        recreateMediator();
+    public void onPlusButtonClicked_fileInputAllowed_showsFileButton() {
+        setInputState(
+                createDefaultInputStateBuilder()
+                        .withAllowedInputTypes(InputType.INPUT_TYPE_LENS_FILE));
+        mMediator.onPlusButtonClicked();
         assertTrue(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
     }
 
     @Test
-    public void onPlusButtonClicked_pdfUploadNotEligible_hidesFileButton() {
-        doReturn(false).when(mComposeboxQueryControllerBridge).isPdfUploadEligible();
-        recreateMediator();
+    public void onPlusButtonClicked_fileInputNotAllowed_hidesFileButton() {
+        setInputState(
+                createDefaultInputStateBuilder()
+                        .withAllowedInputTypes(InputType.INPUT_TYPE_LENS_IMAGE));
+        mMediator.onPlusButtonClicked();
         assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
     }
 
@@ -2323,7 +2326,6 @@ public class FuseboxMediatorUnitTest {
         // Create attachment without token
         FuseboxAttachment attachment =
                 FuseboxAttachment.forFile(
-                        null,
                         "integration-test.txt",
                         "text/plain",
                         "integration content".getBytes(),
@@ -2424,6 +2426,35 @@ public class FuseboxMediatorUnitTest {
         var watcher = watchEffectiveDuration(".SingleTab", ".MultipleTabs");
 
         notifyUploadSuccessful(102);
+
+        watcher.assertExpected();
+    }
+
+    @Test
+    public void updateCurrentlyAttachedTabs_recordsNewlyAttachedTabCount() {
+        // Verifies only the 2 newly attached tabs are counted, excluding the pre-attached tab.
+        addTabAttachment(mockTab(101, /* webContentsReady= */ true));
+        mockTab(102, /* webContentsReady= */ true);
+        mockTab(103, /* webContentsReady= */ true);
+        var watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        FuseboxMetrics.TAB_PICKER_TABS_ATTACHED_HISTOGRAM, 2);
+
+        mMediator.updateCurrentlyAttachedTabs(Set.of(101, 102, 103));
+
+        watcher.assertExpected();
+    }
+
+    @Test
+    public void updateCurrentlyAttachedTabs_noNewTabs_doesNotRecordTabsAttached() {
+        // Verifies TabPickerTabsAttached is not recorded when no new tabs are attached.
+        addTabAttachment(mockTab(101, /* webContentsReady= */ true));
+        var watcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords(FuseboxMetrics.TAB_PICKER_TABS_ATTACHED_HISTOGRAM)
+                        .build();
+
+        mMediator.updateCurrentlyAttachedTabs(Set.of());
 
         watcher.assertExpected();
     }
@@ -3012,6 +3043,40 @@ public class FuseboxMediatorUnitTest {
         assertTrue(mModel.get(FuseboxProperties.POPUP_ATTACH_GALLERY_ENABLED));
         assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_ENABLED));
         assertTrue(mModel.get(FuseboxProperties.POPUP_ATTACH_DRIVE_ENABLED));
+    }
+
+    @Test
+    public void onInputStateChange_updatesFileButton() {
+        setInputState(new InputStateBuilder().build());
+        mMediator.onPlusButtonClicked();
+        assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
+
+        setInputState(
+                createDefaultInputStateBuilder()
+                        .withAllowedInputTypes(InputType.INPUT_TYPE_LENS_FILE)
+                        .withDisabledInputTypes(InputType.INPUT_TYPE_LENS_FILE));
+        assertTrue(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
+        assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_ENABLED));
+
+        setInputState(
+                createDefaultInputStateBuilder()
+                        .withAllowedInputTypes(InputType.INPUT_TYPE_LENS_IMAGE));
+        assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
+        assertTrue(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_ENABLED));
+    }
+
+    @Test
+    public void onInputStateChange_beforePopupOpen_updatesFileButtonVisibility() {
+        setInputState(new InputStateBuilder().build());
+        recreateMediator();
+        assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
+
+        setInputState(
+                createDefaultInputStateBuilder()
+                        .withAllowedInputTypes(InputType.INPUT_TYPE_LENS_FILE));
+        mMediator.onPlusButtonClicked();
+
+        assertTrue(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
     }
 
     @Test
@@ -3886,7 +3951,9 @@ public class FuseboxMediatorUnitTest {
         HistogramWatcher watcher =
                 HistogramWatcher.newSingleRecordWatcher(
                         "Omnibox.MobileFusebox.ToolButtonSelected", ToolMode.TOOL_MODE_GEMINI_PRO);
-        mModel.get(FuseboxProperties.POPUP_PINNED_TOOL_BUTTON_DATA_LIST).get(1).onClicked.run();
+        PopupButtonData ptmButton =
+                mModel.get(FuseboxProperties.POPUP_PINNED_TOOL_BUTTON_DATA_LIST).get(1);
+        ptmButton.onClicked.run();
 
         watcher.assertExpected();
         assertEquals(AutocompleteRequestType.PTM, mInput.getRequestType());
@@ -3947,7 +4014,6 @@ public class FuseboxMediatorUnitTest {
                 IconResourceIds.TRAVEL_EXPLORE,
                 mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID));
         assertEquals("Deep Search Chip", mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_TEXT));
-        assertTrue(mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_SHOULD_TINT_ICON));
     }
 
     @Test
@@ -3973,7 +4039,6 @@ public class FuseboxMediatorUnitTest {
         assertEquals(
                 IconResourceIds.BANANA, mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID));
         assertEquals("Create Image Chip", mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_TEXT));
-        assertFalse(mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_SHOULD_TINT_ICON));
     }
 
     @Test
@@ -4000,25 +4065,6 @@ public class FuseboxMediatorUnitTest {
                 IconResourceIds.IMAGE_CREATE,
                 mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID));
         assertEquals("Create Image Chip", mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_TEXT));
-        assertTrue(mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_SHOULD_TINT_ICON));
-    }
-
-    @Test
-    @DisableFeatures(OmniboxFeatureList.OMNIBOX_FUSEBOX_POPUP_VARIATIONS)
-    public void testPopupToolButton_hasColor() {
-        setInputState(
-                createDefaultInputStateBuilder()
-                        .withAllowedTools(
-                                ToolMode.TOOL_MODE_IMAGE_GEN, ToolMode.TOOL_MODE_IMAGE_GEN_UPLOAD));
-        mMediator.onPlusButtonClicked();
-
-        List<PopupButtonData> tools = mModel.get(FuseboxProperties.POPUP_TOOL_BUTTON_DATA_LIST);
-        assertEquals(3, tools.size());
-        assertFalse(tools.get(0).hasColor);
-        assertTrue(tools.get(1).hasColor);
-        assertEquals(IconResourceIds.BANANA, tools.get(1).iconId);
-        assertFalse(tools.get(2).hasColor);
-        assertEquals(IconResourceIds.IMAGE_CREATE, tools.get(2).iconId);
     }
 
     @Test
@@ -4036,7 +4082,6 @@ public class FuseboxMediatorUnitTest {
                 IconResourceIds.SEARCH_LOUPE_WITH_SPARKLE,
                 mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID));
         assertEquals("AI Mode", mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_TEXT));
-        assertTrue(mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_SHOULD_TINT_ICON));
     }
 
     @Test
@@ -4067,7 +4112,6 @@ public class FuseboxMediatorUnitTest {
         assertEquals(
                 IconResourceIds.SEARCH_LOUPE_WITH_SPARKLE,
                 mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_ICON_ID));
-        assertTrue(mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_SHOULD_TINT_ICON));
     }
 
     @Test
@@ -4126,8 +4170,6 @@ public class FuseboxMediatorUnitTest {
 
     @Test
     public void attachmentLabels_usesInputStateConfigs() {
-        doReturn(true).when(mComposeboxQueryControllerBridge).isPdfUploadEligible();
-        recreateMediator();
         setInputState(
                 createDefaultInputStateBuilder()
                         .withAllowedInputTypes(
@@ -4174,8 +4216,13 @@ public class FuseboxMediatorUnitTest {
 
     @Test
     public void attachmentLabels_sessionSwapUpdatesFileVisibilityBeforeFallback() {
-        recreateMediatorWithDriveAndPdfAllowed();
-        setInputState(
+        setCustomAttachmentLabelsInputState();
+        mModel.get(FuseboxProperties.PLUS_BUTTON_CLICKED).run();
+        assertTrue(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
+
+        SettableMonotonicObservableSupplier<InputState> newInputStateSupplier =
+                ObservableSuppliers.createMonotonic();
+        newInputStateSupplier.set(
                 new InputStateBuilder()
                         .withAllowedInputTypes(InputType.INPUT_TYPE_DRIVE)
                         .withInputTypeConfigs(
@@ -4183,9 +4230,9 @@ public class FuseboxMediatorUnitTest {
                                 createLabelConfig(InputSource.INPUT_SOURCE_GALLERY, "Photos"),
                                 createLabelConfig(InputSource.INPUT_SOURCE_DRIVE, "Cloud Drive"))
                         .build());
-        mModel.get(FuseboxProperties.PLUS_BUTTON_CLICKED).run();
-
-        doReturn(false).when(mComposeboxQueryControllerBridge).isPdfUploadEligible();
+        doReturn(newInputStateSupplier)
+                .when(mComposeboxQueryControllerBridge)
+                .getInputStateSupplier();
         HistogramWatcher watcher =
                 HistogramWatcher.newBuilder()
                         .expectNoRecords(FuseboxMetrics.ATTACHMENT_LABEL_FALLBACK_HISTOGRAM)
@@ -4229,7 +4276,6 @@ public class FuseboxMediatorUnitTest {
 
     @Test
     public void attachmentLabels_nullInputStateAfterSessionSwapResetsToDefaults() {
-        recreateMediatorWithDriveAndPdfAllowed();
         setCustomAttachmentLabelsInputState();
         mModel.get(FuseboxProperties.PLUS_BUTTON_CLICKED).run();
         swapToFreshSessionWithNullInputState();
@@ -4238,12 +4284,12 @@ public class FuseboxMediatorUnitTest {
                         .expectIntRecords(
                                 FuseboxMetrics.ATTACHMENT_LABEL_FALLBACK_HISTOGRAM,
                                 InputSource.INPUT_SOURCE_CAMERA,
-                                InputSource.INPUT_SOURCE_GALLERY,
-                                InputSource.INPUT_SOURCE_FILE_PICKER)
+                                InputSource.INPUT_SOURCE_GALLERY)
                         .build();
 
         mModel.get(FuseboxProperties.PLUS_BUTTON_CLICKED).run();
 
+        assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
         assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_DRIVE_VISIBLE));
         assertTrue(mModel.get(FuseboxProperties.POPUP_TOOL_BUTTON_DATA_LIST).isEmpty());
         assertDefaultPhoneAttachmentLabels();
@@ -4288,8 +4334,6 @@ public class FuseboxMediatorUnitTest {
 
     @Test
     public void attachmentIcons_usesInputStateConfigs() {
-        doReturn(true).when(mComposeboxQueryControllerBridge).isPdfUploadEligible();
-        recreateMediator();
         setCustomAttachmentIconsInputState();
         HistogramWatcher watcher =
                 HistogramWatcher.newBuilder()
@@ -4344,7 +4388,6 @@ public class FuseboxMediatorUnitTest {
 
     @Test
     public void attachmentIcons_nullInputStateAfterSessionSwapResetsToDefaults() {
-        recreateMediatorWithDriveAndPdfAllowed();
         setCustomAttachmentIconsInputState();
         mModel.get(FuseboxProperties.PLUS_BUTTON_CLICKED).run();
         swapToFreshSessionWithNullInputState();
@@ -4353,12 +4396,12 @@ public class FuseboxMediatorUnitTest {
                         .expectIntRecords(
                                 FuseboxMetrics.ATTACHMENT_ICON_FALLBACK_HISTOGRAM,
                                 InputSource.INPUT_SOURCE_CAMERA,
-                                InputSource.INPUT_SOURCE_GALLERY,
-                                InputSource.INPUT_SOURCE_FILE_PICKER)
+                                InputSource.INPUT_SOURCE_GALLERY)
                         .build();
 
         mModel.get(FuseboxProperties.PLUS_BUTTON_CLICKED).run();
 
+        assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_FILE_VISIBLE));
         assertFalse(mModel.get(FuseboxProperties.POPUP_ATTACH_DRIVE_VISIBLE));
         assertDefaultAttachmentIcons();
         watcher.assertExpected();
@@ -4498,5 +4541,18 @@ public class FuseboxMediatorUnitTest {
         mMediator.onPlusButtonClicked();
 
         assertFalse(isAiModeHighlighted());
+    }
+
+    @Test
+    public void testToolChipRemoved_viaRequestTypeButton_recordsToolChipRemovedByUser() {
+        mInput.setRequestType(AutocompleteRequestType.IMAGE_GENERATION);
+        var watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        FuseboxMetrics.CHIP_REMOVED_BY_USER_HISTOGRAM,
+                        FuseboxMetrics.MobileFuseboxChipType.TOOL);
+
+        mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_CLICKED).run();
+
+        watcher.assertExpected();
     }
 }

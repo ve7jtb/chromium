@@ -8,6 +8,7 @@
 
 #include "base/check_deref.h"
 #include "base/feature_list.h"
+#include "base/numerics/safe_conversions.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/renderer/core/dom/dom_node_ids.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
@@ -20,6 +21,7 @@
 #include "third_party/blink/renderer/core/page/chrome_client.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/paint/timing/effective_visual_size_result.h"
+#include "third_party/blink/renderer/core/paint/timing/element_timing_utils.h"
 #include "third_party/blink/renderer/core/paint/timing/largest_contentful_paint_calculator.h"
 #include "third_party/blink/renderer/core/paint/timing/largest_contentful_paint_manager.h"
 #include "third_party/blink/renderer/core/paint/timing/paint_timing.h"
@@ -54,6 +56,24 @@ bool IsSufficientlyLoadedForReporting(const MediaTiming& media_timing) {
     return true;
   }
   return false;
+}
+
+// Only container timing reads an image record's intersection rect, so skip the
+// geometry mapping until a container root has created it.
+//
+// TODO(crbug.com/535432431): Always set it once element timing uses
+// `ImageRecord`s.
+void MaybeSetIntersectionRect(
+    PaintTiming& paint_timing,
+    ImageRecord& record,
+    const LayoutObject& image_layout_object,
+    const gfx::Rect& image_border,
+    const PropertyTreeStateOrAlias& paint_chunk_properties) {
+  if (!paint_timing.GetContainerTiming()) {
+    return;
+  }
+  record.SetIntersectionRect(element_timing_utils::ComputeIntersectionRect(
+      image_layout_object.GetFrame(), image_border, paint_chunk_properties));
 }
 
 }  // namespace
@@ -194,10 +214,22 @@ void ImagePaintTimingDetector::RecordImage(
   //   will end up being ignored.
   if (!record || ignore_paint_depth > 0) {
     // Compute the effective visual size for LCP and ICP.
-    EffectiveVisualSizeResult effective_visual_size_result =
-        LargestContentfulPaintCalculator::ComputeEffectiveVisualSize(
-            image_layout_object, media_timing, image_border, mapped_visual_rect,
-            intrinsic_size, ViewportSize(), *paint_timing_detector_);
+    EffectiveVisualSizeResult effective_visual_size_result;
+    if (!mapped_visual_rect.IsEmpty()) {
+      // `client_content_rect` is the LCP spec's "client content rect": the
+      // image content rect with transforms applied, in DIPs, without clipping.
+      // It determines the upscaling adjustment.
+      const gfx::RectF client_content_rect =
+          RuntimeEnabledFeatures::LcpImageUpscalingEnabled()
+              ? paint_timing_detector_->CalculateTransformedRect(
+                    image_border, current_paint_chunk_properties)
+              : paint_timing_detector_->BlinkSpaceToDIPs(
+                    gfx::RectF(image_border));
+      effective_visual_size_result =
+          LargestContentfulPaintCalculator::ComputeEffectiveVisualSize(
+              media_timing, mapped_visual_rect, client_content_rect,
+              intrinsic_size, ViewportSize());
+    }
 
     // Don't process the image yet if it is invisible, as it may later become
     // visible, potentially making it eligible to be an LCP candidate.
@@ -214,8 +246,13 @@ void ImagePaintTimingDetector::RecordImage(
         mapped_visual_rect, record_id.GetHash(), effective_visual_size_result);
 
     if (ignore_paint_depth > 0) {
-      if (auto* manager = GetLargestContentfulPaintManager()) {
-        manager->MaybeUpdateLargestIgnoredImage(record);
+      auto* manager = GetLargestContentfulPaintManager();
+      if (manager && manager->MaybeUpdateLargestIgnoredImage(record)) {
+        // The largest ignored image can be reported later, without another
+        // RecordImage() call.
+        MaybeSetIntersectionRect(paint_timing_detector_->GetPaintTiming(),
+                                 *record, image_layout_object, image_border,
+                                 current_paint_chunk_properties);
       }
       return;
     }
@@ -264,6 +301,9 @@ void ImagePaintTimingDetector::RecordImage(
   // Mark the image as sufficiently loaded first since clients may depend on
   // that for filtering.
   record->SetIsSufficientlyLoadedForReporting();
+  MaybeSetIntersectionRect(paint_timing_detector_->GetPaintTiming(), *record,
+                           image_layout_object, image_border,
+                           current_paint_chunk_properties);
 
   if (!is_video) {
     record->SetLoadTime(style_image ? LoadTime(*style_image)
@@ -358,7 +398,15 @@ uint64_t ImagePaintTimingDetector::ViewportSize() {
       page->GetVisualViewport().VisibleContentRect(kExcludeScrollbars);
   gfx::RectF viewport =
       paint_timing_detector_->BlinkSpaceToDIPs(gfx::RectF(viewport_int_rect));
-  viewport_size_ = viewport.size().GetArea();
+  if (RuntimeEnabledFeatures::LcpImageUpscalingEnabled()) {
+    // Round the viewport dimensions up too, to stay consistent with the
+    // rounded intersection size used for the `is_viewport_covered` check at
+    // fractional device scale factors.
+    viewport_size_ = base::ClampCeil<uint64_t>(viewport.width()) *
+                     base::ClampCeil<uint64_t>(viewport.height());
+  } else {
+    viewport_size_ = viewport.size().GetArea();
+  }
   return *viewport_size_;
 }
 

@@ -28,6 +28,7 @@ ExtensionsMenuCoordinator::ExtensionsMenuCoordinator(
       extensions_container_(CHECK_DEREF(extensions_container)) {}
 
 ExtensionsMenuCoordinator::~ExtensionsMenuCoordinator() {
+  dismissal_tracker_.Reset();
   if (views::View* const bubble_contents =
           bubble_view_observation_.GetSource()) {
     if (views::Widget* const menu = bubble_contents->GetWidget()) {
@@ -40,18 +41,22 @@ ExtensionsMenuCoordinator::~ExtensionsMenuCoordinator() {
 
 void ExtensionsMenuCoordinator::Show(
     views::BubbleAnchor anchor,
-    ExtensionsContainerViews* extensions_container_views) {
+    ExtensionsContainerViews* extensions_container_views,
+    base::RepeatingClosure on_back_button_clicked) {
   CHECK(base::FeatureList::IsEnabled(
             extensions_features::kExtensionsMenuAccessControl),
         base::NotFatalUntil::M162);
   std::unique_ptr<views::BubbleDialogDelegate> bubble_delegate =
-      CreateExtensionsMenuBubbleDialogDelegate(anchor,
-                                               extensions_container_views);
+      CreateExtensionsMenuBubbleDialogDelegate(
+          anchor, extensions_container_views,
+          std::move(on_back_button_clicked));
 
-  views::BubbleDialogDelegate::CreateBubbleDeprecated(
-      std::move(bubble_delegate),
-      views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET)
-      ->Show();
+  views::Widget* const widget =
+      views::BubbleDialogDelegate::CreateBubbleDeprecated(
+          std::move(bubble_delegate),
+          views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET);
+  dismissal_tracker_.Observe(widget);
+  widget->Show();
 }
 
 void ExtensionsMenuCoordinator::Hide() {
@@ -89,7 +94,8 @@ ExtensionsMenuCoordinator::CreateExtensionsMenuBubbleDialogDelegateForTesting(
 std::unique_ptr<views::BubbleDialogDelegate>
 ExtensionsMenuCoordinator::CreateExtensionsMenuBubbleDialogDelegate(
     views::BubbleAnchor anchor,
-    ExtensionsContainerViews* extensions_container_views) {
+    ExtensionsContainerViews* extensions_container_views,
+    base::RepeatingClosure on_back_button_clicked) {
   CHECK(base::FeatureList::IsEnabled(
             extensions_features::kExtensionsMenuAccessControl),
         base::NotFatalUntil::M162);
@@ -132,7 +138,7 @@ ExtensionsMenuCoordinator::CreateExtensionsMenuBubbleDialogDelegate(
 
   menu_delegate_ = std::make_unique<ExtensionsMenuDelegateDesktop>(
       browser_, &extensions_container_.get(), extensions_container_views,
-      bubble_contents);
+      bubble_contents, std::move(on_back_button_clicked));
   menu_delegate_->OpenMainPage();
 
   return bubble_delegate;

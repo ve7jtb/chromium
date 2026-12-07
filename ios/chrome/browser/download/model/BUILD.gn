@@ -19,8 +19,6 @@ source_set("model") {
     "document_download_tab_helper.mm",
     "document_download_tab_helper_metrics.h",
     "document_download_tab_helper_metrics.mm",
-    "download_directory_util.h",
-    "download_directory_util.mm",
     "download_file_service.h",
     "download_file_service.mm",
     "download_file_service_factory.h",
@@ -49,6 +47,8 @@ source_set("model") {
     "download_record_service_impl.mm",
     "download_record_store.h",
     "download_record_store.mm",
+    "download_task_util.h",
+    "download_task_util.mm",
     "external_app_util.h",
     "external_app_util.mm",
     "installation_notifier+Testing.h",
@@ -65,7 +65,10 @@ source_set("model") {
     "vcard_tab_helper_delegate.h",
   ]
 
-  public_deps = [ ":mime_types" ]
+  public_deps = [
+    ":download_directory_util",
+    ":mime_types",
+  ]
 
   deps = [
     "//base",
@@ -122,6 +125,18 @@ source_set("model") {
   ]
 }
 
+source_set("download_directory_util") {
+  sources = [
+    "download_directory_util.h",
+    "download_directory_util.mm",
+  ]
+
+  deps = [
+    "//base",
+    "//ios/web/common",
+  ]
+}
+
 source_set("mime_types") {
   sources = [
     "download_mimetype_util.cc",
@@ -149,6 +164,8 @@ source_set("unit_tests") {
     "download_record_database_unittest.mm",
     "download_record_service_impl_unittest.mm",
     "download_record_store_unittest.mm",
+    "download_tab_helper_test_util.h",
+    "download_tab_helper_test_util.mm",
     "google_drive_app_util_unittest.mm",
     "installation_notifier_unittest.mm",
     "pass_kit_tab_helper_unittest.mm",

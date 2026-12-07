@@ -11,17 +11,18 @@
 #include <vector>
 
 #include "base/memory/weak_ptr.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/tools/tool.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
 #include "chrome/browser/actor/tools/tool_request.h"
 #include "chrome/common/actor.mojom-forward.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle_user_data.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 
 namespace content {
+class NavigationEntry;
 class NavigationHandle;
 }  // namespace content
 
@@ -86,7 +87,7 @@ class HistoryTool : public Tool, content::WebContentsObserver {
 
   bool IsInvokeInProgress() const;
 
-  int GetTargetOffset() const;
+  content::NavigationEntry* GetTargetEntry() const;
 
   // Whether the navigation is backwards or forwards in session history.
   Direction direction_;

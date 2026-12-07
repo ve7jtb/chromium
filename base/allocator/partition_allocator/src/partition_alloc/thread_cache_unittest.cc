@@ -327,6 +327,11 @@ TEST_P(PartitionAllocThreadCacheTest, LargeAllocationsAreNotCached) {
   DeltaCounter cache_fill_counter{tcache->stats_for_testing().cache_fill_count};
   DeltaCounter cache_fill_misses_counter{
       tcache->stats_for_testing().cache_fill_misses};
+#if PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
+  const size_t large_bucket_index = SizeToIndex(100 * 1024);
+  DeltaCounter allocs_per_bucket_counter{
+      tcache->stats_for_testing().allocs_per_bucket_[large_bucket_index]};
+#endif  // PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
 
   FillThreadCacheAndReturnIndex(100 * 1024);
   tcache = root()->thread_cache_for_testing();
@@ -334,13 +339,70 @@ TEST_P(PartitionAllocThreadCacheTest, LargeAllocationsAreNotCached) {
   EXPECT_EQ(1u, alloc_miss_too_large_counter.Delta());
   EXPECT_EQ(1u, cache_fill_counter.Delta());
   EXPECT_EQ(1u, cache_fill_misses_counter.Delta());
+#if PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
+  EXPECT_EQ(1u, allocs_per_bucket_counter.Delta());
+#endif  // PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
 }
 #endif  // PA_CONFIG(THREAD_CACHE_ENABLE_STATISTICS)
 
 TEST_P(PartitionAllocThreadCacheTest, DirectMappedAllocationsAreNotCached) {
-  FillThreadCacheAndReturnIndex(1024 * 1024);
-  // The line above would crash due to out of bounds access if this wasn't
-  // properly handled.
+  auto* tcache = root()->thread_cache_for_testing();
+  ASSERT_TRUE(tcache);
+  tcache->Purge();
+  ASSERT_EQ(0u, tcache->CachedMemory());
+
+#if PA_CONFIG(THREAD_CACHE_ENABLE_STATISTICS)
+  DeltaCounter alloc_counter{tcache->stats_for_testing().alloc_count};
+  DeltaCounter alloc_miss_counter{tcache->stats_for_testing().alloc_misses};
+  DeltaCounter alloc_miss_too_large_counter{
+      tcache->stats_for_testing().alloc_miss_too_large};
+  DeltaCounter cache_fill_counter{tcache->stats_for_testing().cache_fill_count};
+  DeltaCounter cache_fill_misses_counter{
+      tcache->stats_for_testing().cache_fill_misses};
+#if PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
+  DeltaCounter direct_mapped_bucket_allocs{
+      tcache->stats_for_testing()
+          .allocs_per_bucket_[BucketIndexLookup::kNumBuckets]};
+#endif  // PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
+#endif  // PA_CONFIG(THREAD_CACHE_ENABLE_STATISTICS)
+
+  // Allocate and free direct-mapped sizes (> `kMaxBucketSize`) in batches so
+  // multiple distinct `PartitionDirectMapMetadata` addresses are exercised
+  // while the thread cache is active. None of these slots may enter any
+  // thread-cache bucket or invoke `MaybePutInCache()`.
+  constexpr size_t kBatches = 8;
+  constexpr size_t kBatchSize = 8;
+  constexpr size_t kTotalAllocs = kBatches * kBatchSize;
+  const size_t page_size = internal::SystemPageSize();
+
+  for (size_t batch = 0; batch < kBatches; ++batch) {
+    std::array<void*, kBatchSize> ptrs = {};
+    for (size_t i = 0; i < kBatchSize; ++i) {
+      const size_t size = BucketIndexLookup::kMaxBucketSize + 1 +
+                          ((batch + i) % 16) * page_size;
+      ptrs[i] = root()->Alloc(size, "");
+      ASSERT_TRUE(ptrs[i]);
+    }
+    for (void* ptr : ptrs) {
+      root()->Free(ptr);
+    }
+  }
+
+  EXPECT_EQ(0u, tcache->CachedMemory());
+  for (size_t i = 0; i < ThreadCache::kBucketCount; ++i) {
+    EXPECT_EQ(0u, tcache->bucket_count_for_testing(i));
+  }
+
+#if PA_CONFIG(THREAD_CACHE_ENABLE_STATISTICS)
+  EXPECT_EQ(kTotalAllocs, alloc_counter.Delta());
+  EXPECT_EQ(kTotalAllocs, alloc_miss_counter.Delta());
+  EXPECT_EQ(kTotalAllocs, alloc_miss_too_large_counter.Delta());
+  EXPECT_EQ(0u, cache_fill_counter.Delta());
+  EXPECT_EQ(0u, cache_fill_misses_counter.Delta());
+#if PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
+  EXPECT_EQ(kTotalAllocs, direct_mapped_bucket_allocs.Delta());
+#endif  // PA_CONFIG(THREAD_CACHE_ALLOC_STATS)
+#endif  // PA_CONFIG(THREAD_CACHE_ENABLE_STATISTICS)
 }
 
 // This tests that Realloc properly handles bookkeeping, specifically the path
@@ -518,6 +580,15 @@ class ThreadDelegateForPartitionTlsRegistry
     // Touch TLS on this thread.
     PartitionTls* tls = internal::GetTls();
     EXPECT_NE(tls, nullptr);
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(tls) % 64, 0u);
+#if PA_CONFIG(PARTITION_TLS_USE_STATIC_THREAD_LOCAL)
+    // Static `g_tls` registers lazily in `ThreadCache::Create()` rather than
+    // on `DLL_THREAD_ATTACH`. Explicitly register here to exercise cross-thread
+    // registry walks over a registered `PartitionTls` whose `ThreadCache` has
+    // not been initialized yet, and verify unregistration on thread exit.
+    EXPECT_FALSE(PartitionTlsRegistry::Instance().IsRegisteredForTesting(tls));
+    PartitionTlsRegistry::Instance().Register(tls);
+#endif
     EXPECT_TRUE(PartitionTlsRegistry::Instance().IsRegisteredForTesting(tls));
     tls_ = tls;
 
@@ -578,6 +649,19 @@ TEST_P(PartitionAllocThreadCacheTest, PartitionTlsRegistry) {
   EXPECT_FALSE(PartitionTlsRegistry::Instance().IsRegisteredForTesting(
       other_thread_tls));
 #endif
+}
+
+TEST_P(PartitionAllocThreadCacheTest, PartitionTlsLayoutAndAlignment) {
+  static_assert(alignof(PartitionTls) == 64);
+  static_assert(offsetof(PartitionTls, thread_cache_storage) == 0);
+  static_assert(offsetof(PartitionTls, next_) % 64 == 0);
+
+  PartitionTls* tls = internal::GetTls();
+  ASSERT_NE(tls, nullptr);
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(tls) % 64, 0u);
+  EXPECT_EQ(reinterpret_cast<void*>(tls),
+            reinterpret_cast<void*>(
+                tls->GetThreadCache(internal::kDefaultRootThreadCacheIndex)));
 }
 
 #if PA_CONFIG(THREAD_CACHE_ENABLE_STATISTICS)
@@ -1500,6 +1584,34 @@ TEST_P(PartitionAllocThreadCacheTest, AllocationRecordingRealloc) {
   EXPECT_EQ(tcache->thread_alloc_stats().alloc_total_size,
             tcache->thread_alloc_stats().dealloc_total_size);
 }
+
+#if PA_BUILDFLAG(DCHECKS_ARE_ON)
+TEST_P(PartitionAllocThreadCacheTest, ZeroTagLoadsOnThreadCachePaths) {
+  auto* tcache = root()->thread_cache_for_testing();
+  ASSERT_TRUE(tcache);
+  tcache->Purge();
+
+  tagging::ResetTagLoadCountForTesting();
+
+  // Batch-fill (`FillBucket()`), hit in cache (`GetFromCache()`), insert into
+  // cache (`MaybePutInCache()`), overflow (`ClearBucket()` -> `FreeAfter()`),
+  // and full `Purge()` must all execute with zero `LoadTagFromMemory()` calls.
+  std::array<void*, 64> ptrs{};
+  const size_t usable_size = root()->AdjustSizeForExtrasSubtract(kSmallSize);
+  for (void*& p : ptrs) {
+    p = root()->Alloc(usable_size, "");
+  }
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+
+  for (void* p : ptrs) {
+    root()->Free(p);
+  }
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+
+  tcache->Purge();
+  EXPECT_EQ(0u, tagging::GetTagLoadCountForTesting());
+}
+#endif  // PA_BUILDFLAG(DCHECKS_ARE_ON)
 
 }  // namespace partition_alloc::internal
 

@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
+#include "cc/input/android/offset_tag_android.h"
 #include "cc/slim/layer.h"
 #include "cc/slim/layer_tree.h"
 #include "cc/slim/nine_patch_layer.h"
@@ -27,9 +28,10 @@
 #include "chrome/browser/profiles/profile.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/viz/common/frame_timing_details.h"
+#include "components/viz/common/quads/offset_tag.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/resources/nine_patch_resource.h"
-#include "ui/android/resources/resource_manager_impl.h"
+#include "ui/android/resources/resource_manager.h"
 #include "ui/base/l10n/l10n_util_android.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/transform.h"
@@ -293,9 +295,7 @@ void TabStripSceneLayer::SetProfile(Profile* profile) {
   static_cast<TabStripRootLayer*>(layer().get())->SetProfile(profile);
 }
 
-void TabStripSceneLayer::SetContentTree(JNIEnv* env,
-                                        const JavaRef<jobject>& jcontent_tree) {
-  SceneLayer* content_tree = FromJavaObject(env, jcontent_tree);
+void TabStripSceneLayer::SetContentTree(SceneLayer* content_tree) {
   if (content_tree_ &&
       (!content_tree_->layer()->parent() ||
        content_tree_->layer()->parent()->id() != layer()->id())) {
@@ -317,14 +317,13 @@ void TabStripSceneLayer::SetContentTree(JNIEnv* env,
 
 void TabStripSceneLayer::BeginBuildingFrame(
     bool visible,
-    const JavaRef<jobject>& jresource_manager,
-    const JavaRef<jobject>& jlayer_title_cache) {
+    ui::ResourceManager* resource_manager,
+    LayerTitleCache* layer_title_cache) {
   write_index_ = 0;
   group_write_index_ = 0;
   background_layer_->SetHideLayerAndSubtree(!visible);
-  resource_manager_ =
-      ui::ResourceManagerImpl::FromJavaObject(jresource_manager);
-  layer_title_cache_ = LayerTitleCache::FromJavaObject(jlayer_title_cache);
+  resource_manager_ = resource_manager;
+  layer_title_cache_ = layer_title_cache;
 }
 
 void TabStripSceneLayer::FinishBuildingFrame() {
@@ -347,10 +346,8 @@ void TabStripSceneLayer::FinishBuildingFrame() {
                             group_title_layers_.end());
 }
 
-void TabStripSceneLayer::UpdateOffsetTag(JNIEnv* env,
-                                         const JavaRef<jobject>& joffset_tag) {
-  viz::OffsetTag tag = cc::android::FromJavaOffsetTag(env, joffset_tag);
-  layer()->SetOffsetTag(tag);
+void TabStripSceneLayer::UpdateOffsetTag(const viz::OffsetTag& offset_tag) {
+  layer()->SetOffsetTag(offset_tag);
 }
 
 void TabStripSceneLayer::UpdateTabStripLayer(int32_t width,
@@ -1068,12 +1065,11 @@ void TabStripSceneLayer::PutStripTabLayer(
 }
 
 void TabStripSceneLayer::PutGroupIndicatorLayer(
-    JNIEnv* env,
     bool incognito,
     bool foreground,
     bool collapsed,
     bool show_bubble,
-    const base::android::JavaRef<jobject>& jgroup_token,
+    const base::Token& group_token,
     int32_t tint,
     int32_t reorder_background_tint,
     int32_t bubble_tint,
@@ -1112,10 +1108,9 @@ void TabStripSceneLayer::PutGroupIndicatorLayer(
     }
   }
 
-  const tab_groups::TabGroupId& group_token =
-      tab_groups::TabGroupId::FromRawToken(
-          base::android::TokenAndroid::FromJavaToken(env, jgroup_token));
-  layer->SetProperties(group_token, tint, reorder_background_tint, bubble_tint,
+  const tab_groups::TabGroupId& group_id =
+      tab_groups::TabGroupId::FromRawToken(group_token);
+  layer->SetProperties(group_id, tint, reorder_background_tint, bubble_tint,
                        incognito, foreground, collapsed, show_bubble, x, y,
                        width, height, title_start_padding, title_end_padding,
                        corner_radius, bottom_indicator_width,

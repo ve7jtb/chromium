@@ -363,13 +363,6 @@ class ClientSideDetectionHost::ShouldClassifyUrlRequest {
           PreClassificationCheckResult::NO_CLASSIFY_ALLOWLISTED_BY_POLICY);
     }
 
-    // If the tab has a delayed warning, ignore this second verdict. We don't
-    // want to immediately undelay a page that's already blocked as phishy.
-    if (host_ && host_->delegate_->HasSafeBrowsingUserInteractionObserver()) {
-      DontClassifyForPhishing(
-          PreClassificationCheckResult::NO_CLASSIFY_HAS_DELAYED_WARNING);
-    }
-
     // We lookup the csd-allowlist before we lookup the cache because
     // a URL may have recently been allowlisted.  If the URL matches
     // the csd-allowlist we won't start phishing classification.
@@ -603,15 +596,17 @@ class ClientSideDetectionHost::ShouldClassifyUrlRequest {
     // classification again. In that case we're just trying to show the warning.
     // If we're dumping features for debugging, ignore the cache.
     bool is_phishing;
+    std::optional<ClientSideDetectionType> cached_request_type;
     if (phishing_detection_request_type_ ==
             ClientSideDetectionType::TRIGGER_MODELS &&
         !HasDebugFeatureDirectory() && host_ && csd_service_ &&
-        csd_service_->GetValidCachedResult(url_, &is_phishing)) {
+        csd_service_->GetValidCachedResult(url_, &is_phishing,
+                                           &cached_request_type)) {
       // Since we are already on the UI thread, this is safe.
       host_->MaybeShowPhishingWarning(
           /*is_from_cache=*/true, ClientSideDetectionType::TRIGGER_MODELS,
-          did_match_high_confidence_allowlist_, url_, is_phishing,
-          /*response_code=*/std::nullopt,
+          cached_request_type, did_match_high_confidence_allowlist_, url_,
+          is_phishing, /*response_code=*/std::nullopt,
           /*intelligent_scan_verdict=*/std::nullopt);
       DontClassifyForPhishing(
           PreClassificationCheckResult::NO_CLASSIFY_RESULT_FROM_CACHE);
@@ -1783,6 +1778,7 @@ void ClientSideDetectionHost::PhishingImageEmbeddingDone(
 void ClientSideDetectionHost::ShowBlockingPage(
     GURL phishing_url,
     ClientSideDetectionType request_type,
+    std::optional<ClientSideDetectionType> cached_request_type,
     std::optional<IntelligentScanVerdict> intelligent_scan_verdict,
     bool is_phishing,
     bool should_show_scam_warning) {
@@ -1796,6 +1792,9 @@ void ClientSideDetectionHost::ShowBlockingPage(
     resource.url = phishing_url;
     resource.original_url = phishing_url;
     resource.threat_source = safe_browsing::ThreatSource::CLIENT_SIDE_DETECTION;
+    resource.is_from_notification_permission_prompt =
+        cached_request_type.value_or(request_type) ==
+        ClientSideDetectionType::NOTIFICATION_PERMISSION_PROMPT;
     resource.navigation_id = current_navigation_id_;
     // When we present a scam warning, we want to add separate interstitial
     // metrics to track specifics.

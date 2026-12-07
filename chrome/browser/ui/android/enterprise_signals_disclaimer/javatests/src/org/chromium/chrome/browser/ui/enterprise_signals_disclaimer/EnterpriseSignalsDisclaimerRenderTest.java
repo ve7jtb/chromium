@@ -8,7 +8,6 @@ import static androidx.test.espresso.matcher.ViewMatchers.withId;
 
 import static org.chromium.base.test.transit.ViewFinder.waitForView;
 import static org.chromium.build.NullUtil.assumeNonNull;
-import static org.chromium.ui.test.util.ViewUtils.waitForStableView;
 
 import android.app.Activity;
 import android.view.View;
@@ -80,8 +79,8 @@ public class EnterpriseSignalsDisclaimerRenderTest {
     public final ChromeRenderTestRule mRenderTestRule =
             new ChromeRenderTestRule.Builder()
                     .setCorpus(ChromeRenderTestRule.Corpus.ANDROID_RENDER_TESTS_PUBLIC)
-                    .setRevision(4)
-                    .setDescription("Ligatures and contextual alternates disabled in UI text")
+                    .setRevision(5)
+                    .setDescription("Increased mobile bottom sheet handlebar top padding by 4dp")
                     .setBugComponent(RenderTestRule.Component.ENTERPRISE)
                     .build();
 
@@ -184,7 +183,6 @@ public class EnterpriseSignalsDisclaimerRenderTest {
                 });
         waitForView(withId(R.id.disclaimer_footer));
         if (isLoading) hideLoadingSpinner();
-        waitForStableView(mContainer);
         ChromeRenderTestRule.sanitize(mContainer);
         mRenderTestRule.render(mContainer, goldenId);
     }
@@ -208,7 +206,7 @@ public class EnterpriseSignalsDisclaimerRenderTest {
                 new EnterpriseSignalsDisclaimerCoordinator(
                         activity,
                         mAccountManagerTestRule.getIdentityManager(),
-                        mAccountInfo,
+                        mAccountInfo.getId(),
                         presentationMode,
                         new EnterpriseSignalsDisclaimerCoordinator.Delegate() {
                             @Override
@@ -258,7 +256,6 @@ public class EnterpriseSignalsDisclaimerRenderTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> new BottomSheetTestSupport(bottomSheetController).endAllAnimations());
         waitForView(withId(R.id.disclaimer_container));
-        waitForStableView(mContainer);
         ChromeRenderTestRule.sanitize(mContainer);
         mRenderTestRule.render(mContainer, "bottom_sheet");
     }
@@ -295,7 +292,6 @@ public class EnterpriseSignalsDisclaimerRenderTest {
                             return presenter.getDialogForTesting().getWindow().getDecorView();
                         });
         waitForView(withId(R.id.disclaimer_container));
-        waitForStableView(dialogDecorView);
         ChromeRenderTestRule.sanitize(dialogDecorView);
         mRenderTestRule.render(dialogDecorView, "modal_dialog");
     }

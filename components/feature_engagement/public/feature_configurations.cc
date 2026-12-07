@@ -747,6 +747,32 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
 #if BUILDFLAG(IS_ANDROID)
   // CONFIGURATION_ANDROID_START
+  if (kIPHAccountSettingsAvatarCustomization.name == feature->name) {
+    // "You can now easily update your profile picture", anchored to the avatar
+    // of the Account settings, which opens the Google Account profile picture
+    // picker.
+    // * At most 3 times in its lifetime, with a 7-day cooldown.
+    // * Never once the user has tapped the avatar.
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+    config.session_rate = Comparator(EQUAL, 0);
+    config.trigger =
+        EventConfig("account_settings_avatar_customization_trigger",
+                    Comparator(LESS_THAN, 3),
+                    /*window=*/k10YearsInDays,
+                    /*storage=*/k10YearsInDays);
+    config.event_configs.insert(
+        EventConfig("account_settings_avatar_customization_trigger",
+                    Comparator(EQUAL, 0), /*window=*/7,
+                    /*storage=*/k10YearsInDays));
+    config.used = EventConfig("account_settings_avatar_customization_used",
+                              Comparator(EQUAL, 0),
+                              /*window=*/k10YearsInDays,
+                              /*storage=*/k10YearsInDays);
+    return config;
+  }
+
   if (kIPHAndroidBottomBarAddressBar.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
@@ -1551,9 +1577,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHNtpFuseboxAnimationFeature.name == feature->name) {
     // A config for the NTP Fusebox animation that animates the (+) button and
     // cycles the search box hint text.
-    // Triggers up to 5 times lifetime without blocking, being blocked by, or
-    // impacting other IPH features. Once-per-session gating is enforced
-    // client-side in SearchBoxMediator so other IPHs do not suppress it.
+    // Triggers at most once per day and up to 5 times lifetime without
+    // blocking, being blocked by, or impacting other IPH features.
     FeatureConfig config;
     config.valid = true;
     config.availability = kAlwaysAvailable;
@@ -1564,6 +1589,9 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.trigger =
         EventConfig("ntp_fusebox_animation_triggered", Comparator(LESS_THAN, 5),
                     /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);
+    config.event_configs.insert(
+        EventConfig("ntp_fusebox_animation_triggered", Comparator(EQUAL, 0),
+                    /*window=*/1, /*storage=*/k10YearsInDays));
     config.used = EventConfig("ntp_fusebox_animation_used", kAlwaysTrue,
                               /*window=*/0, /*storage=*/0);
     return config;
@@ -2296,13 +2324,19 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   }
 
   if (kIPHDefaultBrowserPromoMagicStackFeature.name == feature->name) {
-    // A config that allows the default browser promo Magic Stack to be shown:
-    // * Up to 3 times
-    // * Neither Magic Stack, Messages, nor the settings card has been triggered
-    // in the last 7 days.
+    // Allows the default browser promo Magic Stack card to be shown:
+    // * Up to 3 times total.
+    // * Without per-session IPH rate or blocking limits. Magic Stack handles
+    //   card ranking and session frequency separately.
+    // * Only when no default browser promo in the shared group was triggered
+    //   in the last 7 days.
     FeatureConfig config;
     config.valid = true;
     config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
+    config.session_rate_impact.type = SessionRateImpact::Type::NONE;
+    config.blocked_by.type = BlockedBy::Type::NONE;
+    config.blocking.type = Blocking::Type::NONE;
     config.trigger = EventConfig(
         "default_browser_promo_magic_stack_trigger", Comparator(LESS_THAN, 3),
         /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);
@@ -2319,6 +2353,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     FeatureConfig config;
     config.valid = true;
     config.availability = kAlwaysAvailable;
+    config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig(
         "default_browser_promo_messages_trigger", Comparator(LESS_THAN, 2),
         /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);
@@ -2339,6 +2374,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     FeatureConfig config;
     config.valid = true;
     config.availability = kAlwaysAvailable;
+    config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig(
         "default_browser_promo_setting_card_trigger", Comparator(LESS_THAN, 4),
         /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);

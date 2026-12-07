@@ -9,9 +9,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -28,9 +25,6 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.mockito.Mock;
-import org.mockito.junit.MockitoJUnit;
-import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.FakeTimeTestRule;
 import org.chromium.base.TimeUtils;
@@ -63,15 +57,11 @@ public class NtpThemeDailyRefreshManagerUnitTest {
     private static final String COLLECTION_ID = "id";
     private static final String DAILY_REFRESH_COLLECTION_ID = "id_daily";
     private static final String FILE_ID_HASH = "fileIdHash";
-    // The rotated image URL. Its file name ("page2") is used as the file ID hash.
     private static final GURL ROTATED_IMAGE_URL = JUnitTestGURLs.BLUE_2;
     // The timestamp a daily refresh under test was applied at.
     private static final long APPLIED_DAILY_REFRESH_TIMESTAMP = 100;
 
-    @Rule public MockitoRule mMockitoJUnit = MockitoJUnit.rule();
     @Rule public FakeTimeTestRule mFakeTime = new FakeTimeTestRule();
-
-    @Mock private Runnable mOnDailyRefreshThemeCollectionApplied;
 
     private Context mContext;
     private NtpThemeDailyRefreshManager mManager;
@@ -187,7 +177,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
     public void testMaybeSaveDailyRefreshAndReset_forChromeColor() {
         long timeStamp = 100;
         mManager.setDailyUpdateStatusForChromeColor(NtpThemeColorId.NTP_COLORS_AQUA, timeStamp);
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
 
         assertEquals(100, NtpCustomizationUtils.getDailyRefreshTimestampToSharedPreference());
         assertEquals(
@@ -197,7 +187,6 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         assertNull(mManager.getLastDailyUpdateTimestampForTesting());
         assertNull(mManager.getNtpThemeColorIdForTesting());
         assertFalse(mManager.getIsDailyUpdateAppliedForTesting());
-        verify(mOnDailyRefreshThemeCollectionApplied, never()).run();
     }
 
     @Test
@@ -217,7 +206,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         mManager.setDailyUpdateStatusForChromeColor(
                 NtpThemeColorId.NTP_COLORS_AQUA, APPLIED_DAILY_REFRESH_TIMESTAMP);
 
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
 
         assertEquals(
                 NtpThemeColorId.NTP_COLORS_AQUA,
@@ -245,7 +234,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         mManager.setDailyUpdateStatusForChromeColor(
                 NtpThemeColorId.NTP_COLORS_AQUA, APPLIED_DAILY_REFRESH_TIMESTAMP);
 
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
 
         NtpBackgroundDataGroup group =
                 mDataManager.getBackgroundDataGroupFromSharedPreference(PlatformType.ANDROID);
@@ -261,7 +250,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         mManager.setDailyUpdateStatusForChromeColor(
                 NtpThemeColorId.NTP_COLORS_AQUA, APPLIED_DAILY_REFRESH_TIMESTAMP);
 
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
 
         assertEquals(
                 NtpThemeColorId.NTP_COLORS_AQUA,
@@ -283,7 +272,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         mManager.setDailyUpdateStatusForChromeColor(
                 NtpThemeColorId.NTP_COLORS_AQUA, APPLIED_DAILY_REFRESH_TIMESTAMP);
 
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
 
         assertEquals(
                 NtpThemeColorId.NTP_COLORS_AQUA,
@@ -307,7 +296,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         // The getter falls back to the persisted color, and nothing is left to save.
         assertEquals(
                 NtpThemeColorId.NTP_COLORS_BLUE, mManager.getNtpThemeColorIdForChromeColorTheme());
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
         assertEquals(
                 NtpThemeColorId.NTP_COLORS_BLUE,
                 NtpCustomizationUtils.getNtpThemeColorIdFromSharedPreference());
@@ -324,7 +313,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
 
         mManager.discardPendingDailyRefresh();
 
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
         assertPendingDailyRefreshDropped();
     }
 
@@ -498,7 +487,9 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         NtpCustomizationUtils.setDailyRefreshCustomizedPrimaryColorToSharedPreference(Color.BLUE);
         File dailyRefreshFile = NtpCustomizationUtils.createDailyRefreshBackgroundImageFile();
         NtpCustomizationUtils.saveBitmapImageToFile(
-                Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888), dailyRefreshFile);
+                Bitmap.createBitmap(/* width= */ 1, /* height= */ 1, Bitmap.Config.ARGB_8888),
+                dailyRefreshFile,
+                /* useJpeg= */ false);
         RobolectricUtil.runAllBackgroundAndUi(); // Wait for async file operations.
         assertTrue(dailyRefreshFile.exists());
 
@@ -507,7 +498,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         mManager.setDailyUpdateStatusForThemeCollection(timeStamp, /* shouldApply= */ true);
 
         // 4. Call the method.
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
         RobolectricUtil.runAllBackgroundAndUi(); // Wait for rename.
 
         // 5. Verify results.
@@ -521,8 +512,6 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         // Verify file was moved.
         assertTrue(NtpCustomizationUtils.createBackgroundImageFile().exists());
         assertFalse(dailyRefreshFile.exists());
-
-        verify(mOnDailyRefreshThemeCollectionApplied).run();
 
         // Verify manager state is reset.
         assertNull(mManager.getLastDailyUpdateTimestampForTesting());
@@ -542,7 +531,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
                         /* isUploadedImage= */ false,
                         /* isDailyRefreshEnabled= */ true);
         NtpCustomizationUtils.setCustomBackgroundInfoToSharedPreference(previousInfo);
-        String previousHash = NtpCustomizationUtils.getFileName(JUnitTestGURLs.BLUE_1.getPath());
+        String previousHash = NtpCustomizationUtils.getFileIdHashFromUrl(JUnitTestGURLs.BLUE_1);
         File previousFile =
                 NtpCustomizationUtils.createThemeCollectionImageFileInDirForTesting(previousHash);
         saveBitmapToFile(previousFile);
@@ -568,7 +557,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         mManager.setDailyUpdateStatusForThemeCollection(
                 APPLIED_DAILY_REFRESH_TIMESTAMP, /* shouldApply= */ true);
 
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
         RobolectricUtil.runAllBackgroundAndUi();
 
         // History points to the rotated image and the unreferenced previous file is deleted.
@@ -579,7 +568,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
                 (NtpBackgroundDataThemeCollection) localHistory.get(0);
         assertEquals(ROTATED_IMAGE_URL, entry.getCustomBackgroundInfo().backgroundUrl);
         assertEquals(
-                NtpCustomizationUtils.getFileName(ROTATED_IMAGE_URL.getPath()),
+                NtpCustomizationUtils.getFileIdHashFromUrl(ROTATED_IMAGE_URL),
                 entry.getFileIdHash());
         assertEquals(Integer.valueOf(Color.BLUE), entry.getPrimaryColor());
         assertTrue(entry.isBitmapSaved());
@@ -594,7 +583,9 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         NtpCustomizationUtils.setCustomizedPrimaryColorToSharedPreference(Color.RED);
         // A stale daily refresh image file without the daily refresh info.
         NtpCustomizationUtils.saveBitmapImageToFile(
-                Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888), dailyRefreshFile);
+                Bitmap.createBitmap(/* width= */ 1, /* height= */ 1, Bitmap.Config.ARGB_8888),
+                dailyRefreshFile,
+                /* useJpeg= */ false);
         RobolectricUtil.runAllBackgroundAndUi(); // Wait for async file operations.
         assertTrue(dailyRefreshFile.exists());
         assertFalse(mainFile.exists());
@@ -603,11 +594,9 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         long now = TimeUtils.currentTimeMillis();
 
         mManager.maybeApplyDailyRefreshForThemeCollection();
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
         RobolectricUtil.runAllBackgroundAndUi(); // Wait for a possible rename.
 
-        // The next image is fetched again.
-        verify(mOnDailyRefreshThemeCollectionApplied).run();
         assertEquals(now, NtpCustomizationUtils.getDailyRefreshTimestampToSharedPreference());
         // Nothing is committed: the current theme is kept and the stale file isn't renamed.
         assertEquals(
@@ -625,8 +614,8 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         assertFalse(mManager.getShouldSkipDailyRefreshForThemeCollectionForTesting());
 
         // A second call is a no-op.
-        mManager.maybeSaveDailyRefreshAndReset(mContext, mOnDailyRefreshThemeCollectionApplied);
-        verify(mOnDailyRefreshThemeCollectionApplied, times(1)).run();
+        mManager.maybeSaveDailyRefreshAndReset(mContext);
+        assertEquals(now, NtpCustomizationUtils.getDailyRefreshTimestampToSharedPreference());
     }
 
     @Test
@@ -652,7 +641,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
                 APPLIED_DAILY_REFRESH_TIMESTAMP, /* shouldApply= */ true);
         // The saved path still points to the old image until the rotation is committed.
         assertEquals(
-                NtpCustomizationUtils.getFileName(ROTATED_IMAGE_URL.getPath()),
+                NtpCustomizationUtils.getFileIdHashFromUrl(ROTATED_IMAGE_URL),
                 getFileIdHashForThemeCollection());
     }
 
@@ -673,7 +662,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
                 isDailyUpdateApplied
                         ? NtpCustomizationUtils.createDailyRefreshBackgroundImageFile()
                         : new File(filePath);
-        NtpCustomizationUtils.saveBitmapImageToFile(bitmap, targetFile);
+        NtpCustomizationUtils.saveBitmapImageToFile(bitmap, targetFile, /* useJpeg= */ false);
         RobolectricUtil.runAllBackgroundAndUi();
 
         if (isDailyUpdateApplied) {
@@ -731,7 +720,8 @@ public class NtpThemeDailyRefreshManagerUnitTest {
     private static void saveBitmapToFile(File file) {
         NtpCustomizationUtils.saveBitmapImageToFile(
                 Bitmap.createBitmap(/* width= */ 1, /* height= */ 1, Bitmap.Config.ARGB_8888),
-                file);
+                file,
+                /* useJpeg= */ false);
         RobolectricUtil.runAllBackgroundAndUi();
         assertTrue(file.exists());
     }
@@ -755,11 +745,10 @@ public class NtpThemeDailyRefreshManagerUnitTest {
     }
 
     /**
-     * Asserts that the pending daily refresh was dropped: nothing was persisted or re-fetched, and
-     * the manager state is reset.
+     * Asserts that the pending daily refresh was dropped: nothing was persisted, and the manager
+     * state is reset.
      */
     private void assertPendingDailyRefreshDropped() {
-        verify(mOnDailyRefreshThemeCollectionApplied, never()).run();
         assertFalse(
                 ChromeSharedPreferences.getInstance()
                         .contains(

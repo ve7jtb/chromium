@@ -142,11 +142,6 @@ class PaymentsDataManager : public AutofillWebDataServiceObserverOnUISequence,
   // with the specified `guid`.
   const Iban* GetIbanByGUID(const std::string& guid) const;
 
-  // Returns the `AutofillOfferData` with the specified `offer_id`, or nullptr
-  // if there is no promo code with the specified `offer_id`.
-  const AutofillOfferData* GetMerchantPromoCodeByOfferId(
-      std::string_view offer_id) const;
-
   // Returns the IBAN if any cached IBAN in `server_ibans_` has the same
   // `instrument_id` as the given `instrument_id`, otherwise returns nullptr.
   const Iban* GetIbanByInstrumentId(int64_t instrument_id) const;
@@ -259,6 +254,13 @@ class PaymentsDataManager : public AutofillWebDataServiceObserverOnUISequence,
   // the given `origin`, in the same order.
   std::vector<const AutofillOfferData*>
   GetActiveAutofillPromoCodeOffersForOrigin(GURL origin) const;
+
+  // Returns all offers stored on the client, including expired ones and ones
+  // that `GetActiveAutofillPromoCodeOffers()` doesn't return, e.g. because
+  // filling is disabled or the locale or country is not supported, so that
+  // users can see all of them. Use this only to show the user's offers in
+  // settings, never to fill or suggest them.
+  std::vector<const AutofillOfferData*> GetAutofillOffersForSettings() const;
 
   AutofillImageFetcherBase* GetImageFetcher() { return image_fetcher_; }
 

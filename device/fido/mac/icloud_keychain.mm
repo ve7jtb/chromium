@@ -811,8 +811,7 @@ bool IsSupported() {
   return false;
 }
 
-std::unique_ptr<FidoDiscoveryBase> NewDiscovery(
-    base::apple::WeakNSWindow ns_window) {
+std::unique_ptr<FidoDiscoveryBase> NewDiscovery(ui::WeakNSWindow ns_window) {
   if (@available(macOS 13.5, *)) {
     return std::make_unique<Discovery>(ns_window.Get());
   }
@@ -836,6 +835,9 @@ std::optional<bool> HasPermission() {
 
 API_AVAILABLE(macos(26.2))
 bool IsConfiguredForPasskeys() {
+  if (!IsSupported()) {
+    return false;
+  }
   return GetSystemInterface()->IsConfiguredForPasskeys();
 }
 

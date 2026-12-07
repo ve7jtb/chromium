@@ -188,6 +188,12 @@ COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kChromeOsUseConsentLevelSigninForNewUsers);
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
+// Clears the prefs registered with
+// `user_prefs::PrefRegistrySyncable::CLEAR_ON_SIGNOUT` when the primary account
+// is removed or replaced. Enabled by default; kept as a kill switch.
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+BASE_DECLARE_FEATURE(kClearPrefsOnSignout);
+
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 // Feature flag to enable cross-device sign-in.
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
@@ -420,6 +426,11 @@ enum class AccountPreviewSwitchingAccountDesktopArm {
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE_PARAM(AccountPreviewSwitchingAccountDesktopArm,
                            kAccountPreviewSwitchingAccountDesktopArm);
+// Delay after profile startup before `AccountSwitchingManager` starts
+// evaluating and potentially triggers the cold-startup account switching promo.
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
+                           kAccountPreviewSwitchingAccountStartupDelay);
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 #if BUILDFLAG(IS_ANDROID)
@@ -541,14 +552,6 @@ extern const base::FeatureParam<base::TimeDelta> kSearchAIModePromoFrequency;
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kEnableWebSigninLoadingDialog);
 #endif  // BUILDFLAG(IS_ANDROID)
-
-#if BUILDFLAG(ENABLE_DICE_SUPPORT)
-COMPONENT_EXPORT(SIGNIN_SWITCHES)
-BASE_DECLARE_FEATURE(kEnforceManagementDisclaimer);
-COMPONENT_EXPORT(SIGNIN_SWITCHES)
-extern const base::FeatureParam<base::TimeDelta>
-    kPolicyDisclaimerRegistrationRetryDelay;
-#endif
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // This feature controls showing the visually refreshed enterprise signin
@@ -851,8 +854,8 @@ BASE_DECLARE_FEATURE(kRecordChromeLastSigninTime);
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 // Replaces the chrome://settings/manageProfile page with the profile
-// customization dialog in the entry points outside of Settings. Do not check
-// this feature directly, use `IsManageProfileDialogEnabled()`.
+// customization dialog. Do not check this feature directly, use
+// `IsManageProfileDialogEnabled()`.
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kReplaceManageProfileWithDialog);
 // Returns whether the profile customization dialog replaces the

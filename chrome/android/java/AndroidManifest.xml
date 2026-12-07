@@ -124,6 +124,10 @@ by a child template that "extends" this file.
     <!-- Permission for using android.hardware.hid.HidManager on Android 17+ -->
     <uses-permission android:name="android.permission.ACCESS_HID"/>
 
+    <!-- Allows sensitive activities (e.g., ManageSpaceActivity) to hide non-system overlay windows
+         on Android 12+ to mitigate tapjacking. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
+
     <!-- Needed for allowing cross-app and cross-profile communication over the loopback interface. -->
     <uses-permission android:name="android.permission.USE_LOOPBACK_INTERFACE"/>
 
@@ -163,6 +167,9 @@ by a child template that "extends" this file.
         android:protectionLevel="signature" />
     <permission android:name="{{ manifest_package }}.permission.DEBUG"
                 android:label="Debug web pages"
+                android:protectionLevel="signature" />
+    <!-- Restricts HandoffIntentDispatcher to system_server and Chrome-signed callers. -->
+    <permission android:name="{{ manifest_package }}.permission.HANDOFF"
                 android:protectionLevel="signature" />
 
     <uses-permission android:name="{{ manifest_package }}.permission.C2D_MESSAGE" />
@@ -259,6 +266,13 @@ by a child template that "extends" this file.
             android:excludeFromRecents="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|mcc|mnc|screenLayout|smallestScreenSize|uiMode|density">
         </activity>
+        <!-- Exported Handoff entry point gated by a signature-level permission so
+             Android's HandoffActivityStarter can deliver sensitive Handoff extras while
+             third-party local apps cannot launch it. -->
+        <activity-alias android:name="org.chromium.chrome.browser.handoff.HandoffIntentDispatcher"
+            android:targetActivity="org.chromium.chrome.browser.document.ChromeLauncherActivity"
+            android:permission="{{ manifest_package }}.permission.HANDOFF"
+            android:exported="true" />
         <activity-alias android:name="com.google.android.apps.chrome.IntentDispatcher"
             android:targetActivity="org.chromium.chrome.browser.document.ChromeLauncherActivity"
             android:exported="true">
@@ -1045,9 +1059,14 @@ by a child template that "extends" this file.
         <service android:name="org.chromium.chrome.browser.bookmarkswidget.BookmarkWidgetService"
             android:permission="android.permission.BIND_REMOTEVIEWS"
             android:exported="false" />
+        <!-- Cold-start http(s) validation stays alive past onResume() to avoid background activity
+             launch blocks, which forbids Theme.BrowserUI.NoDisplay on API 23+. singleTask routes
+             rapid cold-start taps through onNewIntent() instead of stacking translucent proxies. -->
         <activity
             android:name="org.chromium.chrome.browser.bookmarkswidget.BookmarkWidgetProxy"
-            android:theme="@style/Theme.BrowserUI.NoDisplay"
+            android:theme="@style/Theme.BrowserUI.Translucent.NoTitleBar"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|mcc|mnc|screenLayout|smallestScreenSize"
             android:noHistory="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""

@@ -300,7 +300,6 @@ source_set("impl") {
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/tabs/saved_tab_groups",
     "//chrome/browser/ui/toasts",
-    "//chrome/browser/ui/toasts/api:toasts",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
     "//chrome/browser/ui/views/side_panel",
     "//chrome/browser/ui/views/tabs/organizer",
@@ -508,7 +507,6 @@ source_set("browser_tests") {
     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
     "//chrome/browser/ui/signin",
     "//chrome/browser/ui/tabs:tab_strip",
-    "//chrome/browser/ui/toasts",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
     "//chrome/browser/ui/webui/settings/search/mojom",
     "//chrome/common",
@@ -619,10 +617,14 @@ if (!is_android) {
       "//chrome/browser/extensions:test_support",
       "//chrome/browser/file_system_access",
       "//chrome/browser/first_run",
+      "//chrome/browser/glic/public:features",
+      "//chrome/browser/glic/test_support",
       "//chrome/browser/google",
       "//chrome/browser/hid",
       "//chrome/browser/history",
       "//chrome/browser/infobars",
+      "//chrome/browser/optimization_guide",
+      "//chrome/browser/optimization_guide:test_support",
       "//chrome/browser/password_manager",
       "//chrome/browser/password_manager:test_support",
       "//chrome/browser/password_manager/factories",
@@ -686,6 +688,7 @@ if (!is_android) {
       "//components/media_effects/test:test_support",
       "//components/metrics",
       "//components/metrics:test_support",
+      "//components/optimization_guide/core:ondevice",
       "//components/password_manager/core/browser",
       "//components/password_manager/core/browser/password_store:password_store_interface",
       "//components/password_manager/core/browser/password_store:test_support",
@@ -761,10 +764,7 @@ if (!is_android) {
 
     if (is_chrome_branded) {
       sources += [ "on_device_ai_settings_handler_unittest.cc" ]
-      deps += [
-        "//chrome/app:generated_resources",
-        "//components/optimization_guide/core:ondevice",
-      ]
+      deps += [ "//chrome/app:generated_resources" ]
     }
 
     if (toolkit_views && !is_chromeos) {

@@ -249,9 +249,9 @@ AddressFormDataImporter::ExtractAddressProfiles(const FormStructure& form) {
       // Try to extract an address profile from the form fields of this section.
       // Only allow for a prompt if no other complete profile was found so far.
       if (std::optional<ExtractedAddressProfile> profile =
-              ExtractAddressProfileFromSection(fields, form.source_url(),
-                                               form.submission_source(),
-                                               import_log_buffer)) {
+              ExtractAddressProfileFromSection(
+                  fields, form.source_url(), form.main_frame_origin(),
+                  form.submission_source(), import_log_buffer)) {
         extracted_address_profiles.push_back(std::move(*profile));
       }
       // And close the div of the section import log.
@@ -278,21 +278,22 @@ bool AddressFormDataImporter::ProcessExtractedAddressProfiles(
     bool allow_prompt,
     ukm::SourceId ukm_source_id) {
   int imported_profiles = 0;
+  bool prompt_offered = false;
   // `allow_prompt` is true if no credit card or IBAN prompt was shown. If it is
   // true, we know there is no UI currently displaying, so we can display UI to
   // import addresses. If it is false, we should not display UI to import
   // addresses due to a possible dialog or bubble conflict.
   bool allow_only_silent_updates = !allow_prompt;
   for (const ExtractedAddressProfile& candidate : extracted_address_profiles) {
-    address_profile_save_manager_->ImportProfileFromForm(
+    prompt_offered |= address_profile_save_manager_->ImportProfileFromForm(
         candidate.profile, client_->GetAppLocale(), candidate.url,
         ukm_source_id, allow_only_silent_updates, candidate.import_metadata);
     // Limit the number of importable profiles to 2.
     if (!allow_only_silent_updates && ++imported_profiles >= 2) {
-      return true;
+      break;
     }
   }
-  return imported_profiles > 0;
+  return prompt_offered;
 }
 
 base::flat_set<std::string>
@@ -522,6 +523,7 @@ std::optional<AddressFormDataImporter::ExtractedAddressProfile>
 AddressFormDataImporter::ExtractAddressProfileFromSection(
     base::span<const AutofillField* const> section_fields,
     const GURL& source_url,
+    const url::Origin& main_frame_origin,
     mojom::SubmissionSource submission_source,
     LogBuffer& import_log_buffer) {
   // Tracks if the form section contains multiple distinct email addresses.
@@ -532,7 +534,7 @@ AddressFormDataImporter::ExtractAddressProfileFromSection(
 
   // Metadata about the way we construct candidate_profile.
   ProfileImportMetadata import_metadata;
-  import_metadata.origin = url::Origin::Create(source_url);
+  import_metadata.origin = main_frame_origin;
   import_metadata.submission_source = submission_source;
 
   // Tracks if any of the fields belongs to FormType::kAddressForm.

@@ -1480,7 +1480,10 @@ void ChildProcessSecurityPolicyImpl::GrantCommitURL(int child_id,
       return;
     }
 
-    GrantCommitURL(child_id, GURL(origin.Serialize()));
+    if (!origin.opaque()) {
+      GrantCommitURL(child_id, GURL(origin.Serialize()));
+    }
+    return;
   }
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -2900,9 +2903,6 @@ bool ChildProcessSecurityPolicyImpl::PerformJailAndCitadelChecks(
                     actual_process_lock.embedder_isolation_info())
                 .WithSandbox(actual_process_lock.is_sandboxed())
                 .WithUniqueSandboxId(actual_process_lock.unique_sandbox_id())
-                .WithIsAdTaggedForSiteKeying(
-                    actual_process_lock.agent_cluster_key().oac_status() ==
-                    AgentClusterKey::OACStatus::kSiteKeyedByDefault)
                 .WithCrossOriginIsolationKey(
                     actual_process_lock.agent_cluster_key()
                         .GetCrossOriginIsolationKey())));
@@ -3044,7 +3044,7 @@ bool ChildProcessSecurityPolicyImpl::PerformJailAndCitadelChecks(
         if (site_info.IsSandboxed()) {
           out_failure_reason += "sandbox ";
         }
-        if (site_info.is_error_page()) {
+        if (site_info.IsErrorPage()) {
           out_failure_reason += "error ";
         }
         if (site_info.is_pdf()) {

@@ -161,10 +161,6 @@ include_rules = [
   "+components/feedback",
   "+components/file_access",
   "+components/find_in_page",
-  "+components/fingerprinting_protection_filter/browser",
-  "+components/fingerprinting_protection_filter/common",
-  "+components/fingerprinting_protection_filter/interventions/common",
-  "+components/fingerprinting_protection_filter/mojom",
   "+components/gapis",
   "+components/gcm_driver",
   "+components/global_media_controls",
@@ -295,9 +291,6 @@ include_rules = [
   "+components/query_parser",
   "+components/quirks",
   "+components/reading_list/core",
-  "+components/record_replay/content/browser",
-  "+components/record_replay/core/browser",
-  "+components/record_replay/core/common",
   "+components/remote_cocoa/app_shim",
   "+components/regional_capabilities",
   "+components/remote_cocoa/browser",
@@ -458,7 +451,6 @@ include_rules = [
   "+media/media_buildflags.h",
   "+media/audio", # For media audio hang monitor.
   "+media/base",  # For media switches
-  "+media/capabilities", # For InMemoryVideoDecodeStatsDB
   "+media/cdm",
   "+media/gpu/buildflags.h",
   "+media/remoting/device_capability_checker.h",
@@ -510,7 +502,6 @@ include_rules = [
   "+third_party/metrics_proto",
   "+third_party/omnibox_proto",
   "+third_party/search_engines_data",
-  "+third_party/tflite_support",
   "+third_party/widevine/cdm/buildflags.h",
   "+third_party/widevine/cdm/widevine_cdm_common.h",
   "+chrome/services/speech",

@@ -10,6 +10,8 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -25,8 +27,9 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 
+import org.chromium.base.ContextUtils;
 import org.chromium.base.ThreadUtils;
-import org.chromium.base.Token;
+import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
@@ -56,6 +59,7 @@ import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabDelegateFactory;
 import org.chromium.chrome.browser.tab.TabState;
 import org.chromium.chrome.browser.tab.TabTestUtils;
+import org.chromium.chrome.browser.tab.TabWebContentsDelegateAndroid;
 import org.chromium.chrome.browser.tabmodel.TabCreator;
 import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
 import org.chromium.chrome.browser.tabmodel.TabModel;
@@ -68,6 +72,7 @@ import org.chromium.chrome.browser.tabwindow.TabWindowManager;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.ChromeTabbedActivityTestRule;
 import org.chromium.chrome.test.util.ChromeTabUtils;
+import org.chromium.components.embedder_support.contextmenu.ContextMenuPopulatorFactory;
 import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.WindowAndroid;
@@ -107,6 +112,7 @@ public class ActorBackgroundActuationIntegrationTest {
     private ActorForegroundServiceControllerImpl mController;
     private ActorBackgroundActuationManager mBackgroundManager;
     private Tab mTab;
+    private WindowAndroid mSimulatedNewWindow;
 
     @Before
     public void setUp() throws Exception {
@@ -160,6 +166,10 @@ public class ActorBackgroundActuationIntegrationTest {
                             && !mTab.isDestroyed()
                             && mActivityTestRule.getActivity().isFinishing()) {
                         mTab.destroy();
+                    }
+                    if (mSimulatedNewWindow != null) {
+                        mSimulatedNewWindow.destroy();
+                        mSimulatedNewWindow = null;
                     }
                     BackgroundTabPoolManager.resetForTesting();
                     if (mBackgroundManager != null) {
@@ -325,11 +335,15 @@ public class ActorBackgroundActuationIntegrationTest {
                     assertTrue(mTab.getIsOffscreenRenderingSupplier().get());
                 });
 
+        int windowId =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                TabWindowManagerSingleton.getInstance()
+                                        .getWindowIdForSelector(selector));
+        Profile profile = ThreadUtils.runOnUiThreadBlocking(() -> model.getProfile());
+
         // Destroy previous activity while background actuation keeps the task alive.
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    activity.finish();
-                });
+        ApplicationTestUtils.finishActivity(activity);
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
@@ -337,35 +351,7 @@ public class ActorBackgroundActuationIntegrationTest {
                 });
 
         // Restore tab into the newly created / restored activity window.
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    int windowId =
-                            TabWindowManagerSingleton.getInstance()
-                                    .getWindowIdForSelector(selector);
-                    TabModel mockNewModel = mock(TabModel.class);
-                    TabModelSelector mockNewSelector = mock(TabModelSelector.class);
-                    TabCreatorManager mockCreatorManager = mock(TabCreatorManager.class);
-                    TabCreator mockTabCreator = mock(TabCreator.class);
-                    TabDelegateFactory delegateFactory = TabTestUtils.getDelegateFactory(mTab);
-                    WindowAndroid newWindow = activity.getWindowAndroid();
-
-                    TabWindowManager mockWindowManager = mock(TabWindowManager.class);
-                    when(mockWindowManager.getWindowIdForSelector(mockNewSelector))
-                            .thenReturn(windowId);
-                    TabWindowManagerSingleton.setTabWindowManagerForTesting(mockWindowManager);
-
-                    Profile profile = activity.getCurrentTabModel().getProfile();
-                    when(mockNewModel.getProfile()).thenReturn(profile);
-                    when(mockNewSelector.getModel(false)).thenReturn(mockNewModel);
-                    when(mockNewSelector.getTabCreatorManager()).thenReturn(mockCreatorManager);
-                    when(mockCreatorManager.getTabCreator(false)).thenReturn(mockTabCreator);
-                    when(mockTabCreator.createDefaultTabDelegateFactory())
-                            .thenReturn(delegateFactory);
-                    when(mockNewModel.indexOf(mTab)).thenReturn(TabModel.INVALID_TAB_INDEX);
-
-                    mController.restoreActiveWindowBackgroundTabs(
-                            mockNewSelector, newWindow, delegateFactory);
-                });
+        ThreadUtils.runOnUiThreadBlocking(() -> restoreIntoSimulatedNewWindow(windowId, profile));
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
@@ -457,11 +443,15 @@ public class ActorBackgroundActuationIntegrationTest {
                     assertTrue(mTab.getIsOffscreenRenderingSupplier().get());
                 });
 
+        int windowId =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                TabWindowManagerSingleton.getInstance()
+                                        .getWindowIdForSelector(selector));
+        Profile profile = ThreadUtils.runOnUiThreadBlocking(() -> model.getProfile());
+
         // Destroy previous activity while background actuation keeps the task alive.
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    activity.finish();
-                });
+        ApplicationTestUtils.finishActivity(activity);
 
         // Complete the task while no activity is alive.
         ThreadUtils.runOnUiThreadBlocking(
@@ -481,35 +471,7 @@ public class ActorBackgroundActuationIntegrationTest {
                 });
 
         // When a new activity is launched/restored, restore the session into the new window.
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    int windowId =
-                            TabWindowManagerSingleton.getInstance()
-                                    .getWindowIdForSelector(selector);
-                    TabModel mockNewModel = mock(TabModel.class);
-                    TabModelSelector mockNewSelector = mock(TabModelSelector.class);
-                    TabCreatorManager mockCreatorManager = mock(TabCreatorManager.class);
-                    TabCreator mockTabCreator = mock(TabCreator.class);
-                    TabDelegateFactory delegateFactory = TabTestUtils.getDelegateFactory(mTab);
-                    WindowAndroid newWindow = activity.getWindowAndroid();
-
-                    TabWindowManager mockWindowManager = mock(TabWindowManager.class);
-                    when(mockWindowManager.getWindowIdForSelector(mockNewSelector))
-                            .thenReturn(windowId);
-                    TabWindowManagerSingleton.setTabWindowManagerForTesting(mockWindowManager);
-
-                    Profile profile = activity.getCurrentTabModel().getProfile();
-                    when(mockNewModel.getProfile()).thenReturn(profile);
-                    when(mockNewSelector.getModel(false)).thenReturn(mockNewModel);
-                    when(mockNewSelector.getTabCreatorManager()).thenReturn(mockCreatorManager);
-                    when(mockCreatorManager.getTabCreator(false)).thenReturn(mockTabCreator);
-                    when(mockTabCreator.createDefaultTabDelegateFactory())
-                            .thenReturn(delegateFactory);
-                    when(mockNewModel.indexOf(mTab)).thenReturn(TabModel.INVALID_TAB_INDEX);
-
-                    mController.restoreActiveWindowBackgroundTabs(
-                            mockNewSelector, newWindow, delegateFactory);
-                });
+        ThreadUtils.runOnUiThreadBlocking(() -> restoreIntoSimulatedNewWindow(windowId, profile));
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
@@ -606,13 +568,13 @@ public class ActorBackgroundActuationIntegrationTest {
         TabModelSelector selector = activity.getTabModelSelector();
         TabModel model = selector.getModel(/* incognito= */ false);
 
-        Token tabGroupId = Token.createRandom();
+        TabGroupId tabGroupId = TabGroupId.generateNew();
 
         // Set up tab inside a tab group.
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     model.createTabGroupForTabGroupSync(
-                            Collections.singletonList(mTab), TabGroupId.fromRawToken(tabGroupId));
+                            Collections.singletonList(mTab), tabGroupId);
                     assertEquals(tabGroupId, mTab.getTabGroupId());
                     verifyTabInForegroundModel(model, mTab);
                     assertEquals(mTab, TabModelUtils.getCurrentTab(model));
@@ -652,7 +614,7 @@ public class ActorBackgroundActuationIntegrationTest {
                             selector, activity.getLayoutManager(), originalTabId);
 
                     TabState placeholderTabState = new TabState();
-                    placeholderTabState.tabGroupId = tabGroupId;
+                    placeholderTabState.tabGroupId = tabGroupId.getToken();
 
                     Tab restoredTab =
                             BackgroundTabRestorationHelper.maybeRestoreBackgroundTab(
@@ -743,6 +705,42 @@ public class ActorBackgroundActuationIntegrationTest {
                     assertNull(model.getTabById(placeholderTabId));
                     assertFalse(restoredTab.getIsOffscreenRenderingSupplier().get());
                 });
+    }
+
+    private void restoreIntoSimulatedNewWindow(int windowId, Profile profile) {
+        TabModel mockNewModel = mock(TabModel.class);
+        TabModelSelector mockNewSelector = mock(TabModelSelector.class);
+        TabCreatorManager mockCreatorManager = mock(TabCreatorManager.class);
+        TabCreator mockTabCreator = mock(TabCreator.class);
+        TabDelegateFactory mockDelegateFactory = mock(TabDelegateFactory.class);
+        lenient()
+                .when(mockDelegateFactory.createWebContentsDelegate(any()))
+                .thenReturn(mock(TabWebContentsDelegateAndroid.class));
+        lenient()
+                .when(mockDelegateFactory.createContextMenuPopulatorFactory(any()))
+                .thenReturn(mock(ContextMenuPopulatorFactory.class));
+        mSimulatedNewWindow =
+                new WindowAndroid(
+                        ContextUtils.getApplicationContext(),
+                        /* occlusionTrackingAllowed= */ false);
+
+        TabWindowManager mockWindowManager = mock(TabWindowManager.class);
+        lenient()
+                .when(mockWindowManager.getWindowIdForSelector(mockNewSelector))
+                .thenReturn(windowId);
+        TabWindowManagerSingleton.setTabWindowManagerForTesting(mockWindowManager);
+
+        lenient().when(mockNewModel.getProfile()).thenReturn(profile);
+        lenient().when(mockNewSelector.getModel(false)).thenReturn(mockNewModel);
+        lenient().when(mockNewSelector.getTabCreatorManager()).thenReturn(mockCreatorManager);
+        lenient().when(mockCreatorManager.getTabCreator(false)).thenReturn(mockTabCreator);
+        lenient()
+                .when(mockTabCreator.createDefaultTabDelegateFactory())
+                .thenReturn(mockDelegateFactory);
+        lenient().when(mockNewModel.indexOf(mTab)).thenReturn(TabModel.INVALID_TAB_INDEX);
+
+        mController.restoreActiveWindowBackgroundTabs(
+                mockNewSelector, mSimulatedNewWindow, mockDelegateFactory);
     }
 
     private void verifyTabInForegroundModel(TabModel model, Tab expectedTab) {

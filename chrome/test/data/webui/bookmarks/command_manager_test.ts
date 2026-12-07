@@ -3,9 +3,11 @@
 // found in the LICENSE file.
 
 import type {BookmarksFolderNodeElement, BookmarksItemElement, BookmarksListElement, SelectFolderAction, SelectItemsAction} from 'chrome://bookmarks/bookmarks.js';
-import {ACCOUNT_HEADING_NODE_ID, BookmarkManagerApiProxyImpl, BookmarksApiProxyImpl, BookmarksCommandManagerElement, Command, createBookmark, DialogFocusManager, getDefaultSelectedFolder, getDisplayedList, MenuSource, selectFolder, setDebouncerForTesting} from 'chrome://bookmarks/bookmarks.js';
+import {ACCOUNT_HEADING_NODE_ID, BookmarkManagerApiProxyImpl, BookmarksApiProxyImpl, BookmarksCommandManagerElement, BrowserProxyImpl, Command, createBookmark, DialogFocusManager, getDefaultSelectedFolder, getDisplayedList, MenuSource, selectFolder, setDebouncerForTesting} from 'chrome://bookmarks/bookmarks.js';
+import type {CrToastManagerElement} from 'chrome://resources/cr_elements/cr_toast/cr_toast_manager.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {isMac} from 'chrome://resources/js/platform.js';
+import {PromiseResolver} from 'chrome://resources/js/promise_resolver.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {pressAndReleaseKeyOn} from 'chrome://webui-test/keyboard_mock_interactions.js';
 import type {ModifiersParam} from 'chrome://webui-test/keyboard_mock_interactions.js';
@@ -13,6 +15,7 @@ import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.
 
 import {TestBookmarkManagerApiProxy} from './test_bookmark_manager_api_proxy.js';
 import {TestBookmarksApiProxy} from './test_bookmarks_api_proxy.js';
+import {TestBookmarksBrowserProxy} from './test_browser_proxy.js';
 import {TestCommandManager} from './test_command_manager.js';
 import {TestStore} from './test_store.js';
 import {createFolder, createItem, customClick, findFolderNode, normalizeIterable, replaceBody, testTree} from './test_util.js';
@@ -23,12 +26,18 @@ suite('<bookmarks-command-manager>', function() {
   let store: TestStore;
   let bookmarkManagerProxy: TestBookmarkManagerApiProxy;
   let bookmarksProxy: TestBookmarksApiProxy;
+  let browserProxy: TestBookmarksBrowserProxy;
+  let toastManager: CrToastManagerElement;
 
   setup(function() {
     loadTimeData.overrideValues({
       splitViewEnabled: true,
       menuSimplification: false,
       isIsolatedModeEnabled: false,
+      canUseClipboard: true,
+      canOpenInSplitView: true,
+      canSortBookmarks: true,
+      canImportExportBookmarks: true,
     });
 
     const bulkChildren = [];
@@ -83,12 +92,45 @@ suite('<bookmarks-command-manager>', function() {
     bookmarkManagerProxy = new TestBookmarkManagerApiProxy();
     BookmarkManagerApiProxyImpl.setInstance(bookmarkManagerProxy);
 
+    browserProxy = new TestBookmarksBrowserProxy();
+    BrowserProxyImpl.setInstance(browserProxy);
+
     testCommandManager = new TestCommandManager();
     commandManager = testCommandManager.getCommandManager();
     replaceBody(commandManager);
-    document.body.appendChild(document.createElement('cr-toast-manager'));
+    toastManager = document.createElement('cr-toast-manager');
+    document.body.appendChild(toastManager);
     DialogFocusManager.setInstance(null);
   });
+
+  teardown(function() {
+    loadTimeData.overrideValues({
+      menuSimplification: false,
+      isIsolatedModeEnabled: false,
+      canUseClipboard: true,
+      canOpenInSplitView: true,
+      canSortBookmarks: true,
+      canImportExportBookmarks: true,
+    });
+  });
+
+  function getMenuState(): {visible: Command[], dividers: Command[]} {
+    const visible: Command[] = [];
+    const dividers: Command[] = [];
+    commandManager.shadowRoot.querySelectorAll<HTMLElement>('.dropdown-item')
+        .forEach(item => {
+          const command = Number(item.dataset['command']) as Command;
+          if (!item.hidden) {
+            visible.push(command);
+          }
+          const hr = item.nextElementSibling as HTMLElement;
+          assertEquals('HR', hr.tagName);
+          if (!hr.hidden) {
+            dividers.push(command);
+          }
+        });
+    return {visible, dividers};
+  }
 
   test('context menu hides invalid commands', async () => {
     store.data.selection.items = new Set(['11', '13']);
@@ -279,6 +321,71 @@ suite('<bookmarks-command-manager>', function() {
     assertEquals('1', lastPaste);
   });
 
+  test('sidebar context menu refreshes menu state', async () => {
+    // Right-clicking a sidebar folder selects it before opening its menu.
+    store.data.selectedFolder = '11';
+    store.notifyObservers();
+    await microtasksFinished();
+
+    bookmarkManagerProxy.setCanPaste(true);
+    commandManager.openCommandMenuAtPosition(
+        0, 0, MenuSource.TREE, new Set(['11']));
+    await microtasksFinished();
+    assertEquals(1, bookmarkManagerProxy.getCallCount('isActiveTabInSplit'));
+    const pasteItem =
+        commandManager.shadowRoot.querySelector<HTMLButtonElement>(
+            `[data-command='${Command.PASTE}']`);
+    assertTrue(!!pasteItem);
+    assertFalse(pasteItem.disabled);
+
+    // Reopening reflects a clipboard that no longer holds bookmarks.
+    commandManager.closeCommandMenu();
+    bookmarkManagerProxy.setCanPaste(false);
+    commandManager.openCommandMenuAtPosition(
+        0, 0, MenuSource.TREE, new Set(['11']));
+    await microtasksFinished();
+    assertTrue(pasteItem.disabled);
+  });
+
+  test('ignores cancelled or superseded menu state refreshes', async () => {
+    const pendingCanPaste = new PromiseResolver<boolean>();
+    bookmarkManagerProxy.canPaste = () => pendingCanPaste.promise;
+
+    // Closing while state refresh is in flight cancels opening the menu.
+    commandManager.openCommandMenuAtPosition(
+        0, 0, MenuSource.TREE, new Set(['11']));
+    commandManager.closeCommandMenu();
+    pendingCanPaste.resolve(true);
+    await microtasksFinished();
+    assertFalse(!!commandManager.$.dropdown.getIfExists()?.open);
+
+    // An in-flight `canPaste()` from an earlier open does not reopen the menu
+    // or overwrite a newer open's synchronous `!canChangeList_()` false state.
+    const staleCanPaste = new PromiseResolver<boolean>();
+    bookmarkManagerProxy.canPaste = () => staleCanPaste.promise;
+    store.data.selectedFolder = '11';
+    commandManager.openCommandMenuAtPosition(
+        0, 0, MenuSource.TREE, new Set(['11']));
+
+    store.data.selectedFolder = '4';
+    commandManager.openCommandMenuAtPosition(
+        0, 0, MenuSource.TREE, new Set(['4']));
+    await microtasksFinished();
+    assertTrue(commandManager.$.dropdown.getIfExists()!.open);
+    testCommandManager.assertMenuOpenForIds(['4']);
+
+    const pasteItem =
+        commandManager.shadowRoot.querySelector<HTMLButtonElement>(
+            `[data-command='${Command.PASTE}']`);
+    assertTrue(!!pasteItem);
+    assertTrue(pasteItem.disabled);
+
+    staleCanPaste.resolve(true);
+    await microtasksFinished();
+    assertTrue(commandManager.$.dropdown.getIfExists()!.open);
+    assertTrue(pasteItem.disabled);
+  });
+
   test('paste is disabled while searching', async () => {
     store.data.search.term = 'test';
     store.data.search.results = ['11', '13'];
@@ -291,31 +398,64 @@ suite('<bookmarks-command-manager>', function() {
     assertEquals(0, bookmarkManagerProxy.getCallCount('paste'));
   });
 
-  test('undo and redo commands trigger', function() {
+  test('undo and redo commands trigger', async function() {
     const undoModifier = isMac ? 'meta' : 'ctrl';
     const undoKey = 'z';
     const redoModifier: ModifiersParam = isMac ? ['meta', 'shift'] : 'ctrl';
     const redoKey = isMac ? 'Z' : 'y';
 
+    toastManager.show('Test toast');
+    assertTrue(toastManager.isToastOpen);
+
     pressAndReleaseKeyOn(document.body, 0, undoModifier, undoKey);
     testCommandManager.assertLastCommand(Command.UNDO);
+    await browserProxy.whenCalled('undo');
+    assertEquals(1, browserProxy.getCallCount('undo'));
+    assertEquals(0, browserProxy.getCallCount('redo'));
+    assertFalse(toastManager.isToastOpen);
+
+    toastManager.show('Test toast');
+    assertTrue(toastManager.isToastOpen);
 
     pressAndReleaseKeyOn(document.body, 0, redoModifier, redoKey);
     testCommandManager.assertLastCommand(Command.REDO);
+    await browserProxy.whenCalled('redo');
+    assertEquals(1, browserProxy.getCallCount('undo'));
+    assertEquals(1, browserProxy.getCallCount('redo'));
+    // Only Command.UNDO hides the toast; Command.REDO leaves it open.
+    assertTrue(toastManager.isToastOpen);
   });
 
-  test('undo triggered when bookmarks-toolbar element has focus', function() {
-    const element = document.createElement('bookmarks-toolbar');
-    document.body.appendChild(element);
-    pressAndReleaseKeyOn(element, 0, isMac ? 'meta' : 'ctrl', 'z');
+  test('command-undo event triggers undo and hides toast', async function() {
+    toastManager.show('Test toast');
+    assertTrue(toastManager.isToastOpen);
+
+    document.dispatchEvent(new Event('command-undo'));
     testCommandManager.assertLastCommand(Command.UNDO);
+    await browserProxy.whenCalled('undo');
+    assertEquals(1, browserProxy.getCallCount('undo'));
+    assertEquals(0, browserProxy.getCallCount('redo'));
+    assertFalse(toastManager.isToastOpen);
   });
+
+  test(
+      'undo triggered when bookmarks-toolbar element has focus',
+      async function() {
+        const element = document.createElement('bookmarks-toolbar');
+        document.body.appendChild(element);
+        pressAndReleaseKeyOn(element, 0, isMac ? 'meta' : 'ctrl', 'z');
+        testCommandManager.assertLastCommand(Command.UNDO);
+        await browserProxy.whenCalled('undo');
+        assertEquals(1, browserProxy.getCallCount('undo'));
+        assertEquals(0, browserProxy.getCallCount('redo'));
+      });
 
   test('undo not triggered when most other elements have focus', function() {
     const element = document.createElement('div');
     document.body.appendChild(element);
     pressAndReleaseKeyOn(element, 0, isMac ? 'meta' : 'ctrl', 'z');
     testCommandManager.assertLastCommand(null);
+    assertEquals(0, browserProxy.getCallCount('undo'));
   });
 
   test('undo not triggered when toolbar input has focus', function() {
@@ -325,6 +465,7 @@ suite('<bookmarks-command-manager>', function() {
     document.body.appendChild(toolbar);
     pressAndReleaseKeyOn(input, 0, isMac ? 'meta' : 'ctrl', 'z');
     testCommandManager.assertLastCommand(null);
+    assertEquals(0, browserProxy.getCallCount('undo'));
   });
 
   test('Show In Folder is only available during search', async () => {
@@ -656,6 +797,131 @@ suite('<bookmarks-command-manager>', function() {
     store.dispatch(createBookmark(item2.parentId, item2.index, item2));
     assertTrue(commandManager.canExecute(Command.SORT, new Set()));
   });
+
+  test(
+      'disabled clipboard and split view gate commands and dividers',
+      async () => {
+        loadTimeData.overrideValues({
+          canUseClipboard: false,
+          canOpenInSplitView: false,
+          menuSimplification: false,
+        });
+
+        store.data.prefs.canEdit = true;
+        store.data.selection.items = new Set(['13']);
+        store.notifyObservers();
+        await microtasksFinished();
+
+        assertFalse(commandManager.canExecute(Command.COPY, new Set(['13'])));
+        assertFalse(commandManager.canExecute(Command.CUT, new Set(['13'])));
+        assertFalse(commandManager.canExecute(Command.PASTE, new Set()));
+        assertFalse(commandManager.canExecute(
+            Command.OPEN_SPLIT_VIEW, new Set(['13'])));
+
+        // Keyboard shortcuts for disabled clipboard commands do not fire.
+        const modifier = isMac ? 'meta' : 'ctrl';
+        pressAndReleaseKeyOn(document.body, 0, modifier, 'c');
+        pressAndReleaseKeyOn(document.body, 0, modifier, 'x');
+        pressAndReleaseKeyOn(document.body, 0, modifier, 'v');
+        testCommandManager.assertLastCommand(null);
+
+        // Opening via `open-command-menu` skips disabled capability queries.
+        document.dispatchEvent(new CustomEvent('open-command-menu', {
+          bubbles: true,
+          composed: true,
+          detail: {x: 0, y: 0, source: MenuSource.ITEM},
+        }));
+        await microtasksFinished();
+        assertEquals(
+            0, bookmarkManagerProxy.getCallCount('isActiveTabInSplit'));
+        assertEquals(0, bookmarkManagerProxy.getCallCount('canPaste'));
+
+        // Default item menu (canEdit=true): no duplicate divider after PASTE.
+        assertDeepEquals(
+            {
+              visible: [
+                Command.EDIT,
+                Command.DELETE,
+                Command.OPEN_INCOGNITO,
+                Command.OPEN_NEW_GROUP,
+                Command.OPEN_NEW_TAB,
+                Command.OPEN_NEW_WINDOW,
+              ],
+              dividers: [Command.DELETE],
+            },
+            getMenuState());
+
+        // Default item menu (canEdit=false, single bookmark): no leading
+        // orphan divider after hidden PASTE.
+        store.data.prefs.canEdit = false;
+        store.notifyObservers();
+        await microtasksFinished();
+        assertDeepEquals(
+            {
+              visible: [
+                Command.OPEN_INCOGNITO,
+                Command.OPEN_NEW_GROUP,
+                Command.OPEN_NEW_TAB,
+                Command.OPEN_NEW_WINDOW,
+              ],
+              dividers: [],
+            },
+            getMenuState());
+
+        // Simplified item menu (canEdit=true): no divider after hidden PASTE.
+        loadTimeData.overrideValues({menuSimplification: true});
+        store.data.prefs.canEdit = true;
+        store.notifyObservers();
+        commandManager.openCommandMenuAtPosition(0, 0, MenuSource.ITEM);
+        await microtasksFinished();
+        assertDeepEquals(
+            {
+              visible: [
+                Command.EDIT,
+                Command.DELETE,
+                Command.OPEN_NEW_TAB,
+                Command.OPEN_NEW_WINDOW,
+                Command.OPEN_NEW_GROUP,
+                Command.OPEN_INCOGNITO,
+              ],
+              dividers: [Command.EDIT, Command.DELETE],
+            },
+            getMenuState());
+      });
+
+  test(
+      'disabled sort and import/export hide toolbar items and dividers',
+      async () => {
+        loadTimeData.overrideValues({
+          canSortBookmarks: false,
+          canImportExportBookmarks: false,
+        });
+
+        store.data.selectedFolder = '1';
+        store.data.prefs.canEdit = true;
+        store.notifyObservers();
+        await microtasksFinished();
+
+        assertFalse(commandManager.canExecute(Command.SORT, new Set()));
+        assertFalse(commandManager.canExecute(Command.IMPORT, new Set()));
+        assertFalse(commandManager.canExecute(Command.EXPORT, new Set()));
+
+        commandManager.openCommandMenuAtPosition(0, 0, MenuSource.TOOLBAR);
+        await microtasksFinished();
+
+        // Only the divider between ADD_FOLDER and HELP_CENTER is visible;
+        // leading SORT and duplicate EXPORT dividers are suppressed.
+        assertDeepEquals(
+            {
+              visible: [
+                Command.ADD_BOOKMARK,
+                Command.ADD_FOLDER,
+                Command.HELP_CENTER,
+              ],
+              dividers: [Command.ADD_FOLDER],
+            },
+            getMenuState());
+      });
 });
 
 suite('<bookmarks-item> CommandManager integration', function() {
@@ -685,6 +951,7 @@ suite('<bookmarks-item> CommandManager integration', function() {
     store.replaceSingleton();
     bookmarkManagerProxy = new TestBookmarkManagerApiProxy();
     BookmarkManagerApiProxyImpl.setInstance(bookmarkManagerProxy);
+    BrowserProxyImpl.setInstance(new TestBookmarksBrowserProxy());
 
     commandManager = document.createElement('bookmarks-command-manager');
 
@@ -925,6 +1192,7 @@ suite('<bookmarks-command-manager> whole page integration', function() {
     BookmarksApiProxyImpl.setInstance(bookmarksProxy);
     const bookmarkManagerProxy = new BookmarkManagerApiProxyImpl();
     BookmarkManagerApiProxyImpl.setInstance(bookmarkManagerProxy);
+    BrowserProxyImpl.setInstance(new BrowserProxyImpl());
     store = new TestStore({});
     store.replaceSingleton();
     store.setReducersEnabled(true);

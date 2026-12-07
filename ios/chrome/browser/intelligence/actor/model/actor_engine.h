@@ -20,6 +20,8 @@
 #import "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #import "url/origin.h"
 
+class PrefService;
+
 namespace origin_gating {
 class OriginGatingChecker;
 class OriginGatingConfiguration;
@@ -170,7 +172,8 @@ class ActorEngine : public ToolDelegate {
   friend class ActorEngineTest;
 
   // Helper to build the configuration and custom predicates for the checker.
-  static origin_gating::OriginGatingConfiguration CreateOriginGatingConfig();
+  static origin_gating::OriginGatingConfiguration CreateOriginGatingConfig(
+      const PrefService* prefs);
 
   // Executes the next action.
   void ExecuteNextAction();
@@ -229,6 +232,10 @@ class ActorEngine : public ToolDelegate {
   // Uninterrupts the owner task on behalf of a tool. Posted by
   // `UninterruptFromTool()`.
   void DoUninterruptFromTool();
+
+  // Runs `deferred_finish_tool_invoke_` if it is still pending and
+  // `owner_task_` is in `kActing`.
+  void FlushDeferredFinishToolInvoke();
 
   // The current state of the execution engine.
   State state_;

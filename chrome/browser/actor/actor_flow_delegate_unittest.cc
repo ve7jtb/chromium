@@ -4,19 +4,43 @@
 
 #include "chrome/browser/actor/actor_flow_delegate.h"
 
+#include <memory>
+
+#include "base/memory/weak_ptr.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace actor {
 namespace {
 
-TEST(ActorFlowDelegateTest, HidesBrowserUiByDefault) {
-  ActorFlowDelegate flow_delegate;
-  EXPECT_FALSE(flow_delegate.ShouldShowBrowserUi());
+class TestActorFlowDelegate final : public ActorFlowDelegate {
+ public:
+  // ActorFlowDelegate:
+  base::WeakPtr<ActorFlowDelegate> GetWeakPtr() override {
+    return weak_ptr_factory_.GetWeakPtr();
+  }
+
+ private:
+  base::WeakPtrFactory<TestActorFlowDelegate> weak_ptr_factory_{this};
+};
+
+TEST(ActorFlowDelegateTest, ShowsBrowserUiByDefault) {
+  TestActorFlowDelegate flow_delegate;
+  EXPECT_TRUE(flow_delegate.GetUiOptions().show_browser_ui);
 }
 
-TEST(ActorFlowDelegateTest, BrowserUiDelegateShowsBrowserUi) {
-  BrowserUiActorFlowDelegate flow_delegate;
-  EXPECT_TRUE(flow_delegate.ShouldShowBrowserUi());
+TEST(ActorFlowDelegateTest, DisabledUiDelegateHidesBrowserUi) {
+  DisabledUiActorFlowDelegate flow_delegate;
+  EXPECT_FALSE(flow_delegate.GetUiOptions().show_browser_ui);
+}
+
+TEST(ActorFlowDelegateTest,
+     DisabledUiDelegateGetWeakPtrInvalidatedOnDestruction) {
+  auto flow_delegate = std::make_unique<DisabledUiActorFlowDelegate>();
+  base::WeakPtr<ActorFlowDelegate> weak_ptr = flow_delegate->GetWeakPtr();
+  EXPECT_EQ(weak_ptr.get(), flow_delegate.get());
+
+  flow_delegate.reset();
+  EXPECT_FALSE(weak_ptr);
 }
 
 }  // namespace

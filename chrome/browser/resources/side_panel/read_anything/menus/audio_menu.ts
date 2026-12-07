@@ -16,6 +16,7 @@ import type {ShowAtConfigPrefs} from '../content/read_anything_types.js';
 import type {AudioBrowserProxy} from '../read_aloud/audio_browser_proxy.js';
 import {AudioBrowserProxyImpl} from '../read_aloud/audio_browser_proxy.js';
 import {getVoiceDisplayName, getVoiceTitleAndNatureNaming} from '../read_aloud/voice_menu_display.js';
+import {HighlightGranularity} from '../read_anything_webui_enums.mojom-webui.js';
 
 import {getHtml} from './audio_menu.html.js';
 import type {GroupedActionMenuElement} from './grouped_action_menu.js';
@@ -60,7 +61,8 @@ export class AudioMenuElement extends AudioMenuElementBase implements
     };
   }
 
-  accessor highlightGranularity: number = 0;
+  accessor highlightGranularity: HighlightGranularity =
+      HighlightGranularity.kOn;
   accessor nonModal: boolean = false;
   accessor enabledLangs: string[] = [];
   accessor availableVoices: SpeechSynthesisVoice[] = [];
@@ -74,32 +76,32 @@ export class AudioMenuElement extends AudioMenuElementBase implements
   private audioBrowserProxy_: AudioBrowserProxy =
       AudioBrowserProxyImpl.getInstance();
 
-  private highlightOptions_: Array<MenuStateItem<number>> = [
+  private highlightOptions_: Array<MenuStateItem<HighlightGranularity>> = [
     {
       title: loadTimeData.getString('autoHighlightTitle'),
-      data: this.audioBrowserProxy_.getAutoHighlighting(),
+      data: HighlightGranularity.kOn,
     },
     {
       title: loadTimeData.getString('wordHighlightTitle'),
-      data: this.audioBrowserProxy_.getWordHighlighting(),
+      data: HighlightGranularity.kWord,
     },
     // TODO: b/444029483 - Don't show the phrase highlighting option on
     // non-English pages, since phrase highlighting only supports English.
     ...(this.audioBrowserProxy_.isPhraseHighlightingEnabled()?[{
       title: loadTimeData.getString('phraseHighlightTitle'),
-      data: this.audioBrowserProxy_.getPhraseHighlighting(),
+      data: HighlightGranularity.kPhrase,
     }]: []),
     {
       title: loadTimeData.getString('sentenceHighlightTitle'),
-      data: this.audioBrowserProxy_.getSentenceHighlighting(),
+      data: HighlightGranularity.kSentence,
     },
     {
       title: loadTimeData.getString('noHighlightTitle'),
-      data: this.audioBrowserProxy_.getNoHighlighting(),
+      data: HighlightGranularity.kOff,
     },
   ];
 
-  protected accessor groups_: Array<MenuGroup<number|string>> =
+  protected accessor groups_: Array<MenuGroup<HighlightGranularity|string>> =
       this.computeGroups_();
 
   override willUpdate(changedProperties: PropertyValues<this>) {
@@ -111,7 +113,7 @@ export class AudioMenuElement extends AudioMenuElementBase implements
     }
   }
 
-  private computeGroups_(): Array<MenuGroup<number|string>> {
+  private computeGroups_(): Array<MenuGroup<HighlightGranularity|string>> {
     return [
       {
         header: {

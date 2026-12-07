@@ -25,6 +25,7 @@ import org.chromium.base.test.util.CriteriaNotSatisfiedException;
 import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.DoNotBatch;
 import org.chromium.base.test.util.Features.DisableFeatures;
+import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.base.test.util.UrlUtils;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
@@ -40,7 +41,7 @@ import org.chromium.chrome.test.transit.SoftKeyboardFacility;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.transit.HtmlElement;
-import org.chromium.content_public.browser.test.transit.WebPageFacility;
+import org.chromium.content_public.browser.test.transit.WebPage;
 import org.chromium.content_public.browser.test.util.Coordinates;
 import org.chromium.content_public.browser.test.util.JavaScriptUtils;
 import org.chromium.content_public.browser.test.util.TouchCommon;
@@ -57,13 +58,14 @@ import java.util.Locale;
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
 @DoNotBatch(reason = "Keyboard and browser controls state must not leak between tests.")
 @DisableIf.Device(DeviceFormFactor.DESKTOP) // No on-screen keyboard: https://crbug.com/375710620
+@EnableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_LIVE_HEIGHT_ONCE_SETTLED)
 public class VirtualKeyboardVisualViewportTest {
     private static final String TAG = "VKVisualViewport";
     private static final String INPUT_ID = "input";
     private static final long TIMEOUT_MS = 10000;
     private static final int MAX_SCROLL_ATTEMPTS = 5;
 
-    private static class InputPageFacility extends WebPageFacility {
+    private static class InputPage extends WebPage {
         public final HtmlElement input = declareHtmlElement("#" + INPUT_ID);
     }
 
@@ -126,24 +128,24 @@ public class VirtualKeyboardVisualViewportTest {
     }
 
     private void focusInputWithControlsShown() {
-        InputPageFacility pageFacility = new InputPageFacility();
+        InputPage inputPage = new InputPage();
         WebPageStation page =
                 mActivityTestRule.startOnPage(
-                        PAGE, WebPageStation.newBuilder().withFacility(pageFacility));
+                        PAGE, WebPageStation.newBuilder().withState(inputPage));
         ChromeTabbedActivity activity = page.getActivity();
         FullscreenManagerTestUtils.waitForBrowserControlsPosition(activity, 0);
-        focusInput(page, pageFacility);
+        focusInput(page, inputPage);
         assertVisualViewportEndsAtKeyboardTop(activity);
     }
 
     private void focusInputAfterScrollingControlsAway() {
-        InputPageFacility pageFacility = new InputPageFacility();
+        InputPage inputPage = new InputPage();
         WebPageStation page =
                 mActivityTestRule.startOnPage(
-                        PAGE, WebPageStation.newBuilder().withFacility(pageFacility));
+                        PAGE, WebPageStation.newBuilder().withState(inputPage));
         ChromeTabbedActivity activity = page.getActivity();
         scrollBrowserControlsAway(activity);
-        focusInput(page, pageFacility);
+        focusInput(page, inputPage);
         assertVisualViewportEndsAtKeyboardTop(activity);
     }
 
@@ -193,7 +195,7 @@ public class VirtualKeyboardVisualViewportTest {
         }
     }
 
-    private void focusInput(WebPageStation page, InputPageFacility pageFacility) {
+    private void focusInput(WebPageStation page, InputPage inputPage) {
         ChromeTabbedActivity activity = page.getActivity();
         // The keyboard doesn't show for a tap made before the window has input focus, which it may
         // not have yet once the page has loaded. Not Station#bringWindowToFront(), which fails when
@@ -208,11 +210,7 @@ public class VirtualKeyboardVisualViewportTest {
                 () -> activity.hasWindowFocus(),
                 TIMEOUT_MS,
                 CriteriaHelper.DEFAULT_POLLING_INTERVAL);
-        pageFacility
-                .input
-                .clickTo()
-                .withTimeout(TIMEOUT_MS)
-                .enterFacility(new SoftKeyboardFacility());
+        inputPage.input.clickTo().withTimeout(TIMEOUT_MS).enterFacility(new SoftKeyboardFacility());
         // Focusing an editable node locks the browser controls shown.
         FullscreenManagerTestUtils.waitForBrowserControlsPosition(activity, 0);
     }

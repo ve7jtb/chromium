@@ -34,12 +34,8 @@ AppRestoreArcTaskHandlerFactory::AppRestoreArcTaskHandlerFactory()
           "AppRestoreArcTaskHandler",
           ProfileSelections::Builder()
               .WithRegular(ProfileSelection::kOriginalOnly)
-              // TODO(crbug.com/40257657): Check if this service is needed in
-              // Guest mode.
-              .WithGuest(ProfileSelection::kOriginalOnly)
-              // TODO(crbug.com/41488885): Check if this service is needed for
-              // Ash Internals.
-              .WithAshInternals(ProfileSelection::kOriginalOnly)
+              .WithGuest(ProfileSelection::kNone)
+              .WithAshInternals(ProfileSelection::kNone)
               .Build()) {
   DependsOn(ArcAppListPrefsFactory::GetInstance());
   DependsOn(apps::AppServiceProxyFactory::GetInstance());
@@ -50,13 +46,17 @@ AppRestoreArcTaskHandlerFactory::~AppRestoreArcTaskHandlerFactory() = default;
 std::unique_ptr<KeyedService>
 AppRestoreArcTaskHandlerFactory::BuildServiceInstanceForBrowserContext(
     content::BrowserContext* context) const {
-  if (!arc::IsArcAllowedForProfile(Profile::FromBrowserContext(context)))
+  Profile* const profile = Profile::FromBrowserContext(context);
+  if (!arc::IsArcAllowedForProfile(profile)) {
     return nullptr;
+  }
 
-  auto* scheduler_configuration_manager =
-      g_browser_process->platform_part()->scheduler_configuration_manager();
+  // NOTE: Allow g_browser_process here as this class is initialized lazily
+  // with base::NoDestructor.
   return std::make_unique<AppRestoreArcTaskHandler>(
-      Profile::FromBrowserContext(context), scheduler_configuration_manager);
+      g_browser_process->local_state(),
+      g_browser_process->platform_part()->scheduler_configuration_manager(),
+      profile);
 }
 
 }  // namespace ash::app_restore

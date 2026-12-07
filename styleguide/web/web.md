@@ -372,10 +372,38 @@ let items = document.body.querySelectorAll('div');
   coerces its argument to a number before checking, which can lead to unexpected
   results.
 
-* Prefer `assertNotReachedCase()` over `assertNotReached()` in the default
-  branch of a switch statement over an enums that is intended to be exhaustive.
-  This ensures that if a new enum value is added in the future, the compiler or
-  runtime will catch unhandled cases.
+* Prefer `assertNotReachedCase()` over `assertNotReached()` in the `default`
+  branch of a `switch` statement over an enum (enforced at build time via
+  `@webui-eslint/use-assert-not-reached-case`). This ensures that if a new enum
+  value is added in the future, the compiler or runtime will catch unhandled
+  cases. If an enum is exhaustive and only a subset of cases needs special
+  handling, list the remaining cases explicitly (or use an `if` statement)
+  rather than relying on `default` as a catch-all.
+
+  Bypassing this check is appropriate when a TypeScript `enum` is not exhaustive
+  at runtime, for example when it only defines a subset of values from a larger
+  C++ enum, or when values come from a server or external SDK that may emit
+  unrecognized values. In those cases, calling `assertNotReachedCase()` is
+  unsafe because an unknown runtime value would throw instead of falling back to
+  `default`. To bypass the check (rather than adding an ESLint suppression or
+  casting `as never`), widen the type to `number|MyEnum` (or `string|MyEnum` for
+  string enums) with a comment explaining why the enum is not exhaustive:
+
+  ```ts
+  // Numeric status code from C++ (see `MyStatus` for known subset values).
+  // Widened to `number|MyStatus` because unrecognized values can occur at
+  // runtime.
+  function handleStatus(status: number|MyStatus): void {
+    switch (status) {
+      case MyStatus.OK:
+        // Handle known value.
+        break;
+      default:
+        // Gracefully handle unrecognized values.
+        break;
+    }
+  }
+  ```
 
 * `protected` and `private` members may end with an underscore. In either case,
   don't mix and match naming styles within single file, instead pick one style
@@ -637,9 +665,12 @@ elements being added to existing pages, with the following exceptions:
   `chrome/browser/resources/chromeos/`, and `ash/webui/`).
 
 Further guidance on Lit use in Chromium can be found in the
+[WebUI Lit Style Guide](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/webui/webui_lit_style_guide.md)
+(general Lit patterns, style rules, and testing) and
 [Using Lit in Chromium WebUI Development](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/webui/webui_using_lit.md)
-doc and the
-[WebUI Lit Style Guide](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/webui/webui_lit_style_guide.md).
+(Chromium WebUI's `CrLitElement` customizations and build/file conventions). For
+migrating remaining Polymer elements to Lit, see
+[Polymer to Lit Migrations](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/webui/polymer_to_lit_migration.md).
 
 ## Grit processing
 

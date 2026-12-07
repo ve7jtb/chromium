@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import type {AudioBrowserProxy} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {HighlightGranularity} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import {FakeChromeEvent} from 'chrome-untrusted://webui-test/fake_chrome_event.js';
 import {TestBrowserProxy} from 'chrome-untrusted://webui-test/test_browser_proxy.js';
 
@@ -18,12 +19,7 @@ export class TestAudioBrowserProxy extends TestBrowserProxy implements
   updateVoicePackStatus = new FakeChromeEvent();
 
   speechRate: number = 1.0;
-  highlightGranularity: number = 0;
-  autoHighlighting: number = 0;
-  wordHighlighting: number = 1;
-  phraseHighlighting: number = 2;
-  sentenceHighlighting: number = 3;
-  noHighlighting: number = 4;
+  highlightGranularity: HighlightGranularity = HighlightGranularity.kOn;
   isPhraseHighlightingEnabledFlag: boolean = false;
   defaultLanguageForSpeech: string = '';
   baseLanguageForSpeech: string = '';
@@ -44,11 +40,6 @@ export class TestAudioBrowserProxy extends TestBrowserProxy implements
     super([
       'getSpeechRate',
       'getHighlightGranularity',
-      'getAutoHighlighting',
-      'getWordHighlighting',
-      'getPhraseHighlighting',
-      'getSentenceHighlighting',
-      'getNoHighlighting',
       'isPhraseHighlightingEnabled',
       'requestPhraseBoundaries',
       'getDisplayNameForLocale',
@@ -84,34 +75,9 @@ export class TestAudioBrowserProxy extends TestBrowserProxy implements
     return this.speechRate;
   }
 
-  getHighlightGranularity(): number {
+  getHighlightGranularity(): HighlightGranularity {
     this.methodCalled('getHighlightGranularity');
     return this.highlightGranularity;
-  }
-
-  getAutoHighlighting(): number {
-    this.methodCalled('getAutoHighlighting');
-    return this.autoHighlighting;
-  }
-
-  getWordHighlighting(): number {
-    this.methodCalled('getWordHighlighting');
-    return this.wordHighlighting;
-  }
-
-  getPhraseHighlighting(): number {
-    this.methodCalled('getPhraseHighlighting');
-    return this.phraseHighlighting;
-  }
-
-  getSentenceHighlighting(): number {
-    this.methodCalled('getSentenceHighlighting');
-    return this.sentenceHighlighting;
-  }
-
-  getNoHighlighting(): number {
-    this.methodCalled('getNoHighlighting');
-    return this.noHighlighting;
   }
 
   isPhraseHighlightingEnabled(): boolean {
@@ -150,7 +116,7 @@ export class TestAudioBrowserProxy extends TestBrowserProxy implements
 
   isHighlightOn(): boolean {
     this.methodCalled('isHighlightOn');
-    return this.highlightGranularity !== this.noHighlighting;
+    return this.highlightGranularity !== HighlightGranularity.kOff;
   }
 
   onSpeechRateChange(rate: number): void {
@@ -158,7 +124,7 @@ export class TestAudioBrowserProxy extends TestBrowserProxy implements
     this.speechRate = rate;
   }
 
-  onHighlightGranularityChanged(granularity: number): void {
+  onHighlightGranularityChanged(granularity: HighlightGranularity): void {
     this.methodCalled('onHighlightGranularityChanged', granularity);
     this.highlightGranularity = granularity;
   }

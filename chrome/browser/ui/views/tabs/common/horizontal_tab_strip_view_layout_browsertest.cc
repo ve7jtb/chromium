@@ -18,6 +18,7 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/base_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
@@ -45,6 +46,7 @@
 #include "ui/gfx/geometry/transform.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/scroll_view.h"
+#include "ui/views/layout/layout_types.h"
 #include "ui/views/paint_info.h"
 #include "ui/views/view.h"
 #include "ui/views/view_utils.h"
@@ -868,4 +870,84 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabStripViewLayoutBrowserTest,
                 gfx::RectF(pinned_viewport_layer->clip_rect()))),
             tab_strip_view->GetScrollViewUnmaskedBounds(pinned_scroll));
   EXPECT_TRUE(unpinned_viewport_layer->clip_rect().IsEmpty());
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripViewLayoutBrowserTest,
+                       ScrollButtonsReappearAfterSwitchingFromVerticalTabs) {
+  SetWindowWidth(500);
+  AddTabsUntilScrollable();
+
+  auto* tab_strip_view = GetTabStripView();
+  ASSERT_NE(tab_strip_view, nullptr);
+  ASSERT_NE(tab_strip_view->GetScrollButtonContainer(), nullptr);
+  EXPECT_TRUE(tab_strip_view->GetScrollButtonContainer()->GetVisible());
+
+  auto* vertical_tabs_controller =
+      tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_NE(vertical_tabs_controller, nullptr);
+
+  vertical_tabs_controller->SetVerticalTabsEnabled(true);
+  RunScheduledLayouts();
+  EXPECT_EQ(GetTabStripView(), nullptr);
+
+  vertical_tabs_controller->SetVerticalTabsEnabled(false);
+  RunScheduledLayouts();
+
+  tab_strip_view = GetTabStripView();
+  ASSERT_NE(tab_strip_view, nullptr);
+  auto* scroll_buttons = tab_strip_view->GetScrollButtonContainer();
+  ASSERT_NE(scroll_buttons, nullptr);
+  EXPECT_TRUE(scroll_buttons->IsDrawn());
+  EXPECT_TRUE(scroll_buttons->GetVisible());
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripViewLayoutBrowserTest,
+                       SpeculativeSizeQueriesDoNotMutateOverflowIndicators) {
+  AppendPinnedTab();
+  SetWindowWidth(800);
+
+  auto* tab_strip_view = GetTabStripView();
+  ASSERT_NE(tab_strip_view, nullptr);
+  auto* pinned_scroll = tab_strip_view->pinned_tabs_scroll_view();
+  auto* unpinned_scroll = tab_strip_view->unpinned_tabs_scroll_view();
+  ASSERT_NE(pinned_scroll, nullptr);
+  ASSERT_NE(unpinned_scroll, nullptr);
+
+  // Neither container is overflowing at 800px. Speculative size queries at
+  // narrower or zero widths must not enable overflow indicators.
+  ASSERT_FALSE(pinned_scroll->GetDrawOverflowIndicator());
+  ASSERT_FALSE(unpinned_scroll->GetDrawOverflowIndicator());
+
+  tab_strip_view->GetPreferredSize(views::SizeBounds(100, {}));
+  tab_strip_view->GetPreferredSize(views::SizeBounds(0, {}));
+  tab_strip_view->GetMinimumSize();
+  EXPECT_FALSE(pinned_scroll->GetDrawOverflowIndicator());
+  EXPECT_FALSE(unpinned_scroll->GetDrawOverflowIndicator());
+
+  // Make both containers overflow at 500px.
+  SetWindowWidth(500);
+  AddPinnedTabsUntilScrollable();
+  AddTabsUntilScrollable();
+  ASSERT_TRUE(pinned_scroll->GetDrawOverflowIndicator());
+  ASSERT_TRUE(unpinned_scroll->GetDrawOverflowIndicator());
+
+  // Speculative size queries at wider or zero widths must not disable overflow
+  // indicators.
+  tab_strip_view->GetPreferredSize(views::SizeBounds(5000, {}));
+  tab_strip_view->GetPreferredSize(views::SizeBounds(0, {}));
+  tab_strip_view->GetMinimumSize();
+  EXPECT_TRUE(pinned_scroll->GetDrawOverflowIndicator());
+  EXPECT_TRUE(unpinned_scroll->GetDrawOverflowIndicator());
+
+  // Even when a speculative query runs between caching a layout and applying
+  // it, BeforeApplyLayout() must still apply the overflow state for the actual
+  // laid-out bounds.
+  pinned_scroll->SetDrawOverflowIndicator(false);
+  unpinned_scroll->SetDrawOverflowIndicator(false);
+  tab_strip_view->InvalidateLayout();
+  tab_strip_view->GetPreferredSize(views::SizeBounds(tab_strip_view->size()));
+  tab_strip_view->GetPreferredSize(views::SizeBounds(5000, {}));
+  tab_strip_view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_TRUE(pinned_scroll->GetDrawOverflowIndicator());
+  EXPECT_TRUE(unpinned_scroll->GetDrawOverflowIndicator());
 }

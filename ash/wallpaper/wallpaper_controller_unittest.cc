@@ -12,6 +12,8 @@
 #include "ash/constants/ash_paths.h"
 #include "ash/constants/ash_pref_names.h"
 #include "ash/constants/ash_switches.h"
+#include "ash/public/cpp/login_screen.h"
+#include "ash/public/cpp/login_screen_model.h"
 #include "ash/public/cpp/personalization_app/time_of_day_test_utils.h"
 #include "ash/public/cpp/schedule_enums.h"
 #include "ash/public/cpp/session/session_controller.h"
@@ -1545,8 +1547,22 @@ TEST_P(WallpaperControllerTest,
   // Store colors in local prefs simulating cache behavior.
   pref_manager_->CacheCelebiColor(relative_path.value(), kWallpaperColor);
 
-  // Reset to login screen.
-  GetSessionControllerClient()->RequestSignOut();
+  EXPECT_EQ(kWallpaperColor, controller_->GetCachedWallpaperColorForUser(
+                                 kAccountId1, /* use_k_means= */ false));
+}
+
+TEST_P(WallpaperControllerTest,
+       GetCachedWallpaperColorForUser_WithCelebiColorOnLoginScreen) {
+  // Stay on the login screen. The cached colors are stored in local state
+  // (e.g. by a previous session).
+  ASSERT_FALSE(
+      Shell::Get()->session_controller()->IsActiveUserSessionStarted());
+
+  base::FilePath relative_path = PrecacheWallpapers(kAccountId1);
+  WallpaperInfo info = InfoWithType(WallpaperType::kCustomized);
+  info.location = relative_path.value();
+  ASSERT_TRUE(pref_manager_->SetLocalWallpaperInfo(kAccountId1, info));
+  pref_manager_->CacheCelebiColor(relative_path.value(), kWallpaperColor);
 
   // User's wallpaper colors are accessible from login screen.
   EXPECT_EQ(kWallpaperColor, controller_->GetCachedWallpaperColorForUser(
@@ -1567,8 +1583,22 @@ TEST_P(WallpaperControllerTest,
   // Store colors in local prefs simulating cache behavior.
   pref_manager_->CacheKMeanColor(relative_path.value(), kWallpaperColor);
 
-  // Reset to login screen.
-  GetSessionControllerClient()->RequestSignOut();
+  EXPECT_EQ(kWallpaperColor, controller_->GetCachedWallpaperColorForUser(
+                                 kAccountId1, /* use_k_means= */ true));
+}
+
+TEST_P(WallpaperControllerTest,
+       GetCachedWallpaperColorForUser_WithKMeansColorOnLoginScreen) {
+  // Stay on the login screen. The cached colors are stored in local state
+  // (e.g. by a previous session).
+  ASSERT_FALSE(
+      Shell::Get()->session_controller()->IsActiveUserSessionStarted());
+
+  base::FilePath relative_path = PrecacheWallpapers(kAccountId1);
+  WallpaperInfo info = InfoWithType(WallpaperType::kCustomized);
+  info.location = relative_path.value();
+  ASSERT_TRUE(pref_manager_->SetLocalWallpaperInfo(kAccountId1, info));
+  pref_manager_->CacheKMeanColor(relative_path.value(), kWallpaperColor);
 
   // User's wallpaper colors are accessible from login screen.
   EXPECT_EQ(kWallpaperColor, controller_->GetCachedWallpaperColorForUser(
@@ -5666,9 +5696,6 @@ TEST_P(WallpaperControllerTest,
 }
 
 TEST_P(WallpaperControllerTest, WallpaperCustomization_Used) {
-  // Reset to login screen.
-  GetSessionControllerClient()->RequestSignOut();
-
   // Emulate login screen behavior.
   controller_->ShowSigninWallpaper();
   // Let the task queue run so that we run `ShowWallpaperImage()`.

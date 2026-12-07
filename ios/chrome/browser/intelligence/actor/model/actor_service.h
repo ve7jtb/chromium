@@ -12,7 +12,7 @@
 #import <vector>
 
 #import "base/callback_list.h"
-#import "base/functional/callback_forward.h"
+#import "base/functional/callback.h"
 #import "base/memory/raw_ptr.h"
 #import "base/memory/weak_ptr.h"
 #import "base/sequence_checker.h"
@@ -56,8 +56,9 @@ struct TaskSourceInfo;
 // from anywhere on the service's sequence, including from observer and
 // delegate callbacks:
 // - Commands (`PerformActions`, `PauseTask`, `ResumeTask`, `InterruptTask`,
-//   `StopTask`) are enqueued and return immediately. They run in call order,
-//   each as its own task, so task logic never runs on the caller's stack.
+//   `StopTask`, `StopTaskControllingWebState`) are enqueued and return
+//   immediately. They run in call order, each as its own task, so task logic
+//   never runs on the caller's stack.
 // - Task setup (`CreateTask`, `AddControlledWebState`) applies immediately, so
 //   that the task is usable as soon as the call returns.
 // - Replies and notifications are posted, in the order of the effects that
@@ -106,7 +107,10 @@ class ActorService : public KeyedService {
   // `added_writable_mainframe_origins` are added to the task. If the user
   // paused the task since the last reply, it runs with a single
   // `mojom::ActionResultCode::kTaskPaused` result without executing the
-  // actions, once the task resumes.
+  // actions, once the task resumes. If the user pauses the task while the
+  // actions run, while waiting on the user, or while their page loads are
+  // awaited, it also runs with a single `kTaskPaused` result once the task
+  // resumes, dropping the results of actions that completed before the pause.
   // Unless the request is rejected or the task stops, `page_contexts` holds an
   // observation of the task's first live controlled WebState, if any, even if
   // an action failed.
@@ -152,9 +156,23 @@ class ActorService : public KeyedService {
                      InterventionResultCallback<InterruptTaskResult> callback);
 
   // Enqueues a stop of a task. The task remains active, e.g. for getters,
-  // until the command runs. A stop still queued at `Shutdown()` never runs: the
-  // task is then destroyed without `ActorTask::Stop()` nor a stop notification.
-  void StopTask(ActorTaskId task_id, ActorTaskStoppedReason reason);
+  // until the command runs. `callback` runs after the task has stopped and
+  // been destroyed (or after any queued stops finish if the task is already
+  // gone). A stop still queued at `Shutdown()` never runs: the task is then
+  // destroyed without `ActorTask::Stop()` nor a stop notification. `callback`
+  // is destroyed without running if the service shuts down first.
+  // TODO(crbug.com/593071081): Remove `callback` once `CreateTask()` waits for
+  // stopped tasks to be torn down.
+  void StopTask(ActorTaskId task_id,
+                ActorTaskStoppedReason reason,
+                base::OnceClosure callback = {});
+
+  // Enqueues a stop, with `reason`, of the active task controlling
+  // `web_state`. The task is resolved immediately, so `web_state` may be
+  // destroyed before the stop runs. No-op if `web_state` is null or if no
+  // active task controls it.
+  void StopTaskControllingWebState(web::WebState* web_state,
+                                   ActorTaskStoppedReason reason);
 
   // Returns the aggregated journal for this service.
   AggregatedJournal* GetJournal() {
@@ -270,7 +288,9 @@ class ActorService : public KeyedService {
       InterventionResultCallback<InterruptTaskResult> callback);
   void DoPauseTask(ActorTaskId task_id);
   void DoResumeTask(ActorTaskId task_id);
-  void DoStopTask(ActorTaskId task_id, ActorTaskStoppedReason reason);
+  void DoStopTask(ActorTaskId task_id,
+                  ActorTaskStoppedReason reason,
+                  base::OnceClosure callback);
 
   // Starts a PageContext extraction of `web_state` for the task `task_id`.
   // `callback` may run synchronously, and is destroyed without running if the

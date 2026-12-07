@@ -39,6 +39,7 @@ export function getHtml(this: GlicSelectionOverlayElement) {
         .screenshotDataUri="${this.screenshotDataUri}"
         .selectionOverlayRect="${this.selectionOverlayRect}"
         .borderGlowEnabled="${this.enableBorderGlow}"
+        .lineSelectionForTouchEnabled="${this.lineSelectionForTouch}"
         ?skip-scrim-transition="${this.skipIntroAnimation}"
         region-stroke-color1="#FFFFFF" region-stroke-color2="#FFFFFF"
         region-stroke-color3="#FFFFFF" region-stroke-color4="#FFFFFF"
@@ -69,16 +70,33 @@ ${this.enableSelectionOverlayPrompt || this.enableSelectionOverlayPromptBox ?
             </div>
           </div>
           <input id="promptInput" class="prompt-input" type="text"
-              placeholder="${this.getActiveEndpointPlaceholder()}"
+              placeholder="${this.getPromptInputPlaceholder()}"
               aria-label="${this.getActiveEndpointPlaceholder()}"
               aria-description="${this.getEndpointSwitchTitle() || nothing}"
               aria-keyshortcuts="${
                   this.hasMultipleEndpoints() ? 'Tab Shift+Tab' : nothing}"
+              ?readonly="${this.isVoiceInputActive()}"
               @input="${this.onPromptInput}" @keydown="${this.onInputKeydown}"
               autocomplete="off">
+          ${this.voiceInputAvailable ? html`
+            <cr-icon-button id="voiceInputButton" class="voice-input-button"
+                ?hidden="${this.isVoiceInputActive()}"
+                title="$i18n{startVoiceInput}"
+                aria-label="$i18n{startVoiceInput}"
+                @click="${this.onVoiceInputClick}">
+            </cr-icon-button>
+            <cr-icon-button id="stopVoiceInputButton"
+                class="stop-voice-input-button"
+                ?hidden="${!this.isVoiceInputActive()}"
+                ?disabled="${this.isVoiceInputFinalizing()}"
+                title="$i18n{stopVoiceInput}" aria-label="$i18n{stopVoiceInput}"
+                @click="${this.onStopVoiceInputClick}">
+            </cr-icon-button>
+          ` : ''}
           <cr-icon-button id="submitPromptButton" class="submit-prompt-button"
-              ?hidden="${!this.hasPromptText}"
-              ?disabled="${!this.pageContextReceived}"
+              ?hidden="${!this.hasPromptText && !this.isVoiceInputActive()}"
+              ?disabled="${
+                  !this.pageContextReceived || this.isVoiceInputFinalizing()}"
               title="${this.getSubmitPromptTitle()}"
               aria-label="$i18n{submitPrompt}"
               @click="${this.onSubmitPromptClick}">

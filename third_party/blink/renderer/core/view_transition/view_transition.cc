@@ -29,6 +29,7 @@
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
+#include "third_party/blink/renderer/core/html/html_capability_element_base.h"
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h"
 #include "third_party/blink/renderer/core/layout/layout_box.h"
@@ -656,8 +657,11 @@ void ViewTransition::ProcessCurrentState() {
           document_->GetPage()->GetChromeClient().StopDeferringCommits(
               *document_->GetFrame());
         }
-        document_->GetPage()->GetChromeClient().RegisterForCommitObservation(
-            this);
+        // Only the commit of the widget that renders this frame carries the
+        // capture request.
+        if (auto* widget = document_->GetFrame()->GetWidgetForLocalRoot()) {
+          widget->RegisterForCommitObservation(this);
+        }
 
         process_next_state = AdvanceTo(State::kCapturing);
         DCHECK(!process_next_state);
@@ -1372,6 +1376,10 @@ bool ViewTransition::HasIncompatibleStyle() const {
     return false;
   }
 
+  if (IsA<HTMLCapabilityElementBase>(source)) {
+    return true;
+  }
+
   const ComputedStyle* style = source->GetComputedStyle();
   if (!style) {
     return false;
@@ -1400,12 +1408,14 @@ bool ViewTransition::HasIncompatibleStyle() const {
 void ViewTransition::PauseRendering() {
   DCHECK(!rendering_paused_scope_);
 
-  if (!document_->GetPage() || !document_->View()) {
+  if (!document_->GetFrame() || !document_->View()) {
     return;
   }
 
   rendering_paused_scope_.emplace(*document_, has_document_scope_);
-  document_->GetPage()->GetChromeClient().UnregisterFromCommitObservation(this);
+  if (auto* widget = document_->GetFrame()->GetWidgetForLocalRoot()) {
+    widget->UnregisterFromCommitObservation(this);
+  }
 
   if (has_document_scope_ &&
       rendering_paused_scope_->ShouldThrottleRendering() && document_->View()) {
@@ -1440,6 +1450,10 @@ void ViewTransition::OnRenderingPausedTimeout() {
 }
 
 bool ViewTransition::UnsupportedCapture() {
+  if (IsA<HTMLCapabilityElementBase>(Scope())) {
+    return true;
+  }
+
   if (scope_) {
     // Skip if the scope was disconnected, moved documents, or became the
     // document element.

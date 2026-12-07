@@ -7,18 +7,23 @@
 #include <jni.h>
 #include <stddef.h>
 
+#include <optional>
+#include <string>
+
 #include "base/android/jni_string.h"
 #include "base/check_op.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/uuid.h"
 #include "chrome/browser/android/tab_android.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/sync/session_sync_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/android/tab_model/tab_model.h"
+#include "chrome/browser/ui/android/tab_model/tab_model_jni_bridge.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
@@ -101,11 +106,15 @@ static void JNI_ForeignSessionHelper_CopyTabToJava(
   const sessions::SerializedNavigationEntry& current_navigation =
       tab.navigations.at(selected_index);
 
+  std::optional<std::string> saved_tab_guid;
+  if (tab.saved_tab_guid.has_value() && tab.saved_tab_guid->is_valid()) {
+    saved_tab_guid = tab.saved_tab_guid->AsLowercaseString();
+  }
   Java_ForeignSessionHelper_pushTab(
       env, j_window, current_navigation.virtual_url(),
       current_navigation.title(), tab.timestamp.InMillisecondsSinceUnixEpoch(),
       tab.last_active_time.InMillisecondsSinceUnixEpoch(), tab.tab_id.id(),
-      tab.pinned);
+      tab.pinned, saved_tab_guid);
 }
 
 static void JNI_ForeignSessionHelper_CopyWindowToJava(
@@ -192,8 +201,8 @@ bool ForeignSessionHelper::ShouldSkipSession(
   return true;
 }
 
-static jni_zero::JniUniquePtr<ForeignSessionHelper> JNI_ForeignSessionHelper_Init(
-    Profile* profile) {
+static jni_zero::JniUniquePtr<ForeignSessionHelper>
+JNI_ForeignSessionHelper_Init(Profile* profile) {
   return jni_zero::MakeUnique<ForeignSessionHelper>(profile);
 }
 
@@ -393,8 +402,7 @@ std::vector<int32_t>
 ForeignSessionHelper::OpenForeignSessionTabsAsBackgroundTabs(
     TabAndroid* tab_android,
     const std::vector<int32_t>& session_tab_ids,
-    const std::string& session_tag,
-    bool all_in_background) {
+    const std::string& session_tag) {
   std::vector<int32_t> restored_tab_ids(session_tab_ids.size(),
                                         TabAndroid::kInvalidTabId);
   if (session_tab_ids.empty() || !tab_android) {
@@ -413,26 +421,21 @@ ForeignSessionHelper::OpenForeignSessionTabsAsBackgroundTabs(
     return restored_tab_ids;
   }
 
-  // Pick the WebContents that the background tabs restore next to. With
-  // `all_in_background`, that is `tab_android`, which stays in place and keeps
-  // the selection. Otherwise the first tab that restores replaces
-  // `tab_android` with a renderer and anchors the rest.
-  content::WebContents* anchor_web_contents = tab_android->web_contents();
+  // Replace `tab_android` with the first tab that restores, then anchor the
+  // remaining background tabs next to it.
+  content::WebContents* anchor_web_contents = nullptr;
   size_t next_index = 0;
-  if (!all_in_background) {
-    anchor_web_contents = nullptr;
-    for (; next_index < session_tab_ids.size(); ++next_index) {
-      anchor_web_contents = RestoreTabWithRenderer(
-          open_tabs, session_tag, tab_android, session_tab_ids[next_index]);
-      if (anchor_web_contents) {
-        break;
-      }
+  for (; next_index < session_tab_ids.size(); ++next_index) {
+    anchor_web_contents = RestoreTabWithRenderer(
+        open_tabs, session_tag, tab_android, session_tab_ids[next_index]);
+    if (anchor_web_contents) {
+      break;
     }
-    if (!anchor_web_contents) {
-      return restored_tab_ids;
-    }
-    restored_tab_ids[next_index++] = GetAndroidTabId(anchor_web_contents);
   }
+  if (!anchor_web_contents) {
+    return restored_tab_ids;
+  }
+  restored_tab_ids[next_index++] = GetAndroidTabId(anchor_web_contents);
 
   // Restore the remaining tabs as background tabs without a renderer. Stop if
   // the anchor goes away while a tab is created.
@@ -445,6 +448,40 @@ ForeignSessionHelper::OpenForeignSessionTabsAsBackgroundTabs(
     restored_tab_ids[i] = GetAndroidTabId(
         RestoreTabNoRenderer(open_tabs, session_tag, session_tab_ids[i],
                              weak_anchor_web_contents.get()));
+  }
+  return restored_tab_ids;
+}
+
+std::vector<int32_t> ForeignSessionHelper::OpenForeignSessionTabsInBackground(
+    TabModel* tab_model,
+    const std::vector<int32_t>& session_tab_ids,
+    const std::string& session_tag) {
+  std::vector<int32_t> restored_tab_ids(session_tab_ids.size(),
+                                        TabAndroid::kInvalidTabId);
+  if (session_tab_ids.empty() || !tab_model ||
+      !TabModelList::Contains(tab_model) ||
+      tab_model->GetTabModelType() != TabModel::TabModelType::kStandard ||
+      tab_model->GetProfile() != profile_) {
+    return restored_tab_ids;
+  }
+
+  OpenTabsUIDelegate* open_tabs = GetOpenTabsUIDelegate(profile_);
+  if (!open_tabs) {
+    return restored_tab_ids;
+  }
+
+  for (size_t i = 0; i < session_tab_ids.size(); ++i) {
+    const sessions::SessionTab* session_tab =
+        GetForeignSessionTab(open_tabs, session_tag, session_tab_ids[i]);
+    if (!session_tab) {
+      continue;
+    }
+    if (i > 0 && !TabModelList::Contains(tab_model)) {
+      break;
+    }
+    restored_tab_ids[i] =
+        GetAndroidTabId(SessionRestore::RestoreForeignSessionTabInBackground(
+            tab_model, *session_tab));
   }
   return restored_tab_ids;
 }

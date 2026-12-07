@@ -7,6 +7,8 @@
 
 #include <optional>
 
+#include "base/auto_reset.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ui/page_action/page_action_observer.h"
 #include "chrome/browser/ui/read_anything/read_anything_enums.h"
@@ -18,12 +20,25 @@
 
 using read_anything::mojom::ReadAnythingOpenTrigger;
 
+namespace base {
+class TickClock;
+}  // namespace base
+
 // A per-tab class that handles the logic for showing or hiding the omnibox
 // entry point for Reading mode.
 class ReadAnythingOmniboxController : public tabs::ContentsObservingTabFeature,
                                       public page_actions::PageActionObserver,
                                       public ReadAnythingLifecycleObserver {
  public:
+  // Delay before logging whether the user opened RM after seeing the IPH for
+  // the omnibox entrypoint. If they don't open RM within this time, log that
+  // they didn't open it, as it's unlikely the IPH convinced them to open RM.
+  static constexpr base::TimeDelta kIphResponseTimeout = base::Seconds(20);
+
+  // Delay before checking again if to suggest reading mode. Running the check
+  // can be CPU-intensive, so don't overload it.
+  static constexpr base::TimeDelta kDebounceDelay = base::Seconds(1);
+
   explicit ReadAnythingOmniboxController(tabs::TabInterface* tab);
 
   ReadAnythingOmniboxController(const ReadAnythingOmniboxController&) = delete;
@@ -44,8 +59,27 @@ class ReadAnythingOmniboxController : public tabs::ContentsObservingTabFeature,
   void OnWillClose(ReadAnythingCloseReason reason) override;
 
   void SetDwellTimeForTesting(base::TimeTicks test_time) {
+    shown_duration_ = base::TimeDelta();
     entry_point_shown_time_ = test_time;
   }
+
+  // Overrides the debounce delay before checking whether to suggest Reading
+  // Mode for testing and restores the previous delay when the returned
+  // `AutoReset` is destroyed.
+  [[nodiscard]] static base::AutoReset<base::TimeDelta>
+  SetDebounceDelayForTesting(base::TimeDelta delay);
+
+  // Overrides the tick clock used to measure dwell time for testing and
+  // restores the previous clock when the returned `AutoReset` is destroyed.
+  [[nodiscard]] static base::AutoReset<const base::TickClock*>
+  SetTickClockForTesting(const base::TickClock* tick_clock);
+
+  // Returns the timer used to debounce suggestion checks for testing.
+  base::OneShotTimer& GetDebounceTimerForTesting();
+
+  // Returns the timer used to record whether Reading Mode was opened after the
+  // omnibox IPH was shown for testing.
+  base::OneShotTimer& GetIphResponseTimerForTesting();
 
   // tabs::ContentsObservingTabFeature:
   void OnDiscardContents(tabs::TabInterface* tab,
@@ -54,6 +88,8 @@ class ReadAnythingOmniboxController : public tabs::ContentsObservingTabFeature,
 
   // page_actions::PageActionObserver:
   void OnPageActionIconShown(
+      const page_actions::PageActionState& page_action) override;
+  void OnPageActionIconHidden(
       const page_actions::PageActionState& page_action) override;
 
  protected:
@@ -64,16 +100,15 @@ class ReadAnythingOmniboxController : public tabs::ContentsObservingTabFeature,
   virtual void CheckIfShouldSuggestReadingMode();
 
  private:
+  enum class PageCheckState {
+    kNotChecked,
+    kInFlight,
+    kChecked,
+  };
+
   // The amount of time the omnibox entry point must be showing on the previous
   // page before it seems the user is ignoring it.
   static const int kTimeOnPreviousPageBeforeIgnored = 3000;
-  // Delay before logging whether the user opened RM after seeing the IPH for
-  // the omnibox entrypoint. If they don't open RM within this time, log that
-  // they didn't open it, as it's unlikely the IPH convinced them to open RM.
-  static const int kIPHResponseTimeoutSecs = 20;
-  // Delay before checking again if to suggest reading mode. Running the check
-  // can be CPU-intensive, so don't overload it.
-  static const int kDebounceDelaySecs = 1;
 
   void TabWillDetach(tabs::TabInterface* tab,
                      tabs::TabInterface::DetachReason reason);
@@ -103,6 +138,13 @@ class ReadAnythingOmniboxController : public tabs::ContentsObservingTabFeature,
   // Stops any running timers.
   void StopTimers();
 
+  // Accumulates the current visible interval into `shown_duration_` and stops
+  // the dwell timer.
+  void PauseDwellTimer();
+
+  // Clears both `shown_duration_` and `entry_point_shown_time_`.
+  void ResetDwellTime();
+
   // If the omnibox chip is irrelevant now. e.g. because the tab is no longer
   // active or RM is already open.
   bool IsIrrelevant();
@@ -110,15 +152,23 @@ class ReadAnythingOmniboxController : public tabs::ContentsObservingTabFeature,
   // Logs the UKM metrics for the omnibox entry point.
   void LogUkm();
 
-  // When the entry point was last shown on the current page. Null if it hasn't
-  // been shown.
+  // When the entry point was last shown on the current page. Null if it is
+  // currently hidden or hasn't been shown.
   base::TimeTicks entry_point_shown_time_;
+
+  // Cumulative time the entry point has been visible on the current page
+  // before the current `entry_point_shown_time_` interval.
+  base::TimeDelta shown_duration_;
 
   // The cached result of CheckIfShouldSuggestReadingMode.
   bool was_last_checked_page_distillable_ = false;
 
-  // Whether the current page has been already been checked for suggesting RM.
-  bool was_page_checked_ = false;
+  // Progress of the suggestion check for the current page.
+  PageCheckState page_check_state_ = PageCheckState::kNotChecked;
+
+  // Whether a positive check finished while this tab was backgrounded and
+  // should show the entry point when the tab becomes active again.
+  bool pending_show_on_foreground_ = false;
 
   // Whether Omnibox was triggered to open reading mode on the current page.
   bool was_triggered_ = false;
@@ -137,12 +187,15 @@ class ReadAnythingOmniboxController : public tabs::ContentsObservingTabFeature,
   std::optional<ReadAnythingCloseReason> last_close_reason_;
 
   // A timer for logging whether the user opened RM after seeing the IPH.
-  std::unique_ptr<base::OneShotTimer> iph_response_timer_;
-  std::unique_ptr<base::OneShotTimer> check_suggestion_debouncer_;
+  base::OneShotTimer iph_response_timer_;
+  base::OneShotTimer check_suggestion_debouncer_;
 
   raw_ptr<tabs::TabInterface> tab_ = nullptr;
   std::vector<base::CallbackListSubscription> tab_subscriptions_;
 
+  // Invalidated on navigation or contents discard so stale in-flight checks
+  // cannot update the new page.
+  base::WeakPtrFactory<ReadAnythingOmniboxController> check_weak_factory_{this};
   base::WeakPtrFactory<ReadAnythingOmniboxController> weak_factory_{this};
 };
 

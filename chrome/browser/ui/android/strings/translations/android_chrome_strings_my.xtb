@@ -59,6 +59,7 @@
 <translation id="1183189057400844278">သင်၏ Google Account ရှိ စကားဝှက်များကို အချိန်မရွေးသုံးနိုင်ကြောင်း သေချာစေရန် သင်ဖြစ်ကြောင်း အတည်ပြုပါ</translation>
 <translation id="1187810343066461819">ဤကားရှိ လိပ်စာ၊ မှတ်တမ်း စသည်တို့ကိုလည်း ဖျက်ရန်</translation>
 <translation id="1191987227666124897">မပါဝင်ရန် တောင်းဆိုချက်</translation>
+<translation id="119220636935771414">အသုံးမပြုသော တဘ်များ၊ အခြားစက်များမှ အုပ်စုများ</translation>
 <translation id="1193729455103054076">လုံခြုံမှုမြင့်သည့် စကားဝှက်သုံးမလား။</translation>
 <translation id="11947597112837849">အီးမေးလ်လိပ်စာ</translation>
 <translation id="1197267115302279827">မှတ်သားချက်များကို ရွှေ့မည်</translation>
@@ -115,6 +116,7 @@
 သင်၏ Chrome အသုံးပြုမှု ပိုကောင်းစေရန် ဒေတာအသုံးပြုသော နောက်ထပ်ဆက်တင်များအတွက် <ph name="BEGIN_LINK2" />Google ဝန်ဆောင်မှုများ<ph name="END_LINK2" /> သို့သွားပါ။</translation>
 <translation id="1407069428457324124">အမှောင်အပြင်အဆင်</translation>
 <translation id="1407135791313364759">အားလုံး ဖွင့်ရန်</translation>
+<translation id="1408135466133328510">မူရင်းဇူးမ်၊ စာတန်းများ</translation>
 <translation id="1409879593029778104">ဖိုင် ရှိနှင့်နေသောကြောင့် <ph name="FILE_NAME" /> ဒေါင်းလုဒ်လုပ်မှု တားဆီးခံခဲ့ရပါသည်။</translation>
 <translation id="1413446866325418126">သင့် Google Account တွင် ဒေတာသိမ်းခြင်း</translation>
 <translation id="1414919006379339073">လက်ရှိဝင်းဒိုး ပိတ်ရန်</translation>
@@ -166,6 +168,7 @@
 <translation id="1600756129506222718"><ph name="TAB_TITLE" />၊ မျှဝေနေသောတဘ်</translation>
 <translation id="1601378265092360672">ဖွင့်ကြည့်ထားသည့်မှတ်တမ်းဒေတာတွင် သင်၏ ကြည့်ရှုမှုမှတ်တမ်း၊ ကွတ်ကီးနှင့် အခြားဝဘ်ဆိုက် ဒေတာ၊ ကက်ရှ်သိမ်းထားသော ပုံနှင့် ဖိုင်များ၊ ဖွင့်ထားသောတဘ်များ ပါဝင်သည်</translation>
 <translation id="160275202205869636">ဖွင့်ထားချိန်၌ ဒေတာကို သင့် Google Account တွင် သုံးပြီး သိမ်းပါသည်။ ပိတ်ထားချိန်၌ ဒေတာကို ဤစက်တွင်သာ သိမ်းပါသည်။</translation>
+<translation id="1620510694547887537">ကင်မရာ</translation>
 <translation id="1628019612362412531">{NUM_SELECTED,plural, =1{ရွေးချယ်ထားသည့် အကြောင်းအရာ ၁ ခုကို ဖယ်ရှားရန်}other{ရွေးချယ်ထားသည့် အကြောင်းအရာ # ခုကို ဖယ်ရှားရန်}}</translation>
 <translation id="1639239467298939599">တင်ပေးနေ</translation>
 <translation id="1641113438599504367">လုံခြုံစွာ ရှာကြည့်မှု</translation>
@@ -177,6 +180,7 @@
 <translation id="1672586136351118594">နောက်ထပ်မပြပါနှင့်</translation>
 <translation id="1683774088349393383">\u0020<ph name="MONTHS_ARCHIVED" /> လအကြာတွင် ပိတ်သည်</translation>
 <translation id="1689333818294560261">နာမည်ပြောင်</translation>
+<translation id="1692712537475336402">ဖွင့်ကြည့်ထားသည့်မှတ်တမ်းဒေတာ၊ လုံခြုံရေးစစ်ဆေးမှု</translation>
 <translation id="1696555181932908973"><ph name="SITE_ETLD_PLUS_ONE" /> တွင် ရှေ့ဆက်ရန် အခြားနည်းလမ်းများ စမ်းကြည့်နိုင်သည်။</translation>
 <translation id="1702543251015153180">အမှောင်နောက်ခံ ဆက်တင်များကို ပြောင်းမလား။</translation>
 <translation id="1702907158640575240">စီမံထားသော ဘရောင်ဇာ</translation>
@@ -576,6 +580,7 @@
 <translation id="3232754137068452469">ဝဘ် အက်ပ်</translation>
 <translation id="3236059992281584593">၁ မိနစ် ကျန်သည်</translation>
 <translation id="3237087289225714896">ပုံမှန် ကြိုဖွင့်မှု-</translation>
+<translation id="3242123554343253302">Chrome ပရိုဖိုင် ထည့်ရန်</translation>
 <translation id="3243650379537999343">ပုံဆွဲရန်</translation>
 <translation id="3244271242291266297">MM</translation>
 <translation id="3245429137663807393">Chrome အသုံးပြမှုအစီရင်ခံစာများ မျှဝေပါကလည်း ထိုအစီရင်ခံစာများတွင် သင်ဝင်ကြည့်သော URL များ ပါဝင်သည်</translation>
@@ -1400,6 +1405,7 @@
 <translation id="6411219469806822692">အပေါ်သို့ထပ်မြှင့်၍ မရပါ။ စာမျက်နှာ၏ အပေါ်ဘက်ခပ်ဝေးဝေးမှ စကြည့်ပါ။</translation>
 <translation id="6412215853589222273"><ph name="TAB_TITLE" />၊ တစ်ခုထက်ပိုရွေးထားသည့် တဘ်</translation>
 <translation id="641643625718530986">ပရင့်…</translation>
+<translation id="6421842534761702437">ဝဘ်ဆိုက်တစ်ခုက သင့်ဒေတာအား သုံးနိုင်ပုံကို ပြောင်းရန် ဤမီနူးရှိ <ph name="EXTENSION_NAME" /> အောက်တွင် “သင်နှိပ်သောအခါသာ” ကို ရွေးပါ။</translation>
 <translation id="6433501201775827830">သင်၏ ရှာဖွေရေး အင်ဂျင်ကို ရွေးပါ</translation>
 <translation id="6434309073475700221">စွန့်ပစ်ရန်</translation>
 <translation id="6435307030888827407">ထွက်ထားရန်</translation>
@@ -2084,6 +2090,7 @@
 <translation id="8863714995118816041"><ph name="SITE_NAME" /> အတွက် ခွင့်ပြုချက်များ ပြန်ပေးလိုက်သည်</translation>
 <translation id="8864055848767439877"><ph name="TAB_NAME" /> ကို <ph name="APP_NAME" /> သို့ မျှဝေနေသည်</translation>
 <translation id="8865415417596392024">သင့်အကောင့်ရှိ Chrome ဒေတာ</translation>
+<translation id="8866771569205959287">ဦးစားပေး ဘာသာစကားများ၊ ဘာသာပြန်ဆိုချက်များ</translation>
 <translation id="886968456388055613">ကြည့်ရှုသူအလိုက် စစ်ထုတ်ခြင်း</translation>
 <translation id="8872506776304248286">အက်ပ်အတွင်း၌ဖွင့်ရန်</translation>
 <translation id="8876112961028111440">သင့်စက်အားလုံးတွင် ဝဘ်လိပ်စာ၊ စကားဝှက်၊ ‘အော်တိုဖြည့်ခြင်း’ အချက်အလက် စသည်တို့ ရယူရန် လက်မှတ်ထိုးဝင်ပါ။</translation>
@@ -2158,6 +2165,7 @@
 <translation id="9106148373857059373">လိပ်စာသိမ်းရန် လုပ်ငန်းစဉ် ပိတ်ထားသည်</translation>
 <translation id="9108808586816295166">လုံခြုံသော DNS ကို အမြဲမရနိုင်ပါ</translation>
 <translation id="9112483451228487295">ဖွင့်ကြည့်ထားသည့်မှတ်တမ်းဒေတာ အမြန်ဖျက်ရန်</translation>
+<translation id="9114157328827328761">အပြင်အဆင်၊ ပင်မစာမျက်နှာ၊ ကိရိယာဘားဖြတ်လမ်း</translation>
 <translation id="9124978074365039456">ဈေးဝယ်နိုင်သည်၊ ဘာသာပြန်နိုင်သည်၊ ကင်မရာနှင့် ဓာတ်ပုံပြခန်းသုံး၍ မြင်ရသောအရာများကို ဖော်ထုတ်နိုင်သည်</translation>
 <translation id="9130135798965366513">ရှေ့ဆက်ရန် <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> က သင့် <ph name="FIELDS_STRING" /> ကို ဤဝဘ်ဆိုက်နှင့် မျှဝေမည်။ ဤဝဘ်ဆိုက်၏ <ph name="BEGIN_LINK1" />ကိုယ်ရေးအချက်အလက်လုံခြုံမှုဆိုင်ရာ မူဝါဒ<ph name="END_LINK1" /> နှင့် <ph name="BEGIN_LINK2" />ဝန်ဆောင်မှုစည်းမျဉ်းများ<ph name="END_LINK2" /> ကိုကြည့်ပါ။</translation>
 <translation id="9133397713400217035">အော့ဖ်လိုင်းတွင် စူးစမ်းလေ့လာရန်</translation>

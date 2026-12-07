@@ -319,7 +319,7 @@ TEST_F(SavedTabGroupModelTest, UpdateElement) {
   const tab_groups::TabGroupVisualData same_visual_data(same_title, same_color,
                                                         /*is_collapsed*/ false);
   saved_tab_group_model_->UpdateVisualDataLocally(
-      group->local_group_id().value(), &same_visual_data);
+      group->local_group_id().value(), same_visual_data);
   EXPECT_EQ(group->title(), original_title);
   EXPECT_EQ(group->color(), original_color);
 
@@ -330,7 +330,7 @@ TEST_F(SavedTabGroupModelTest, UpdateElement) {
   const tab_groups::TabGroupVisualData new_visual_data(new_title, new_color,
                                                        /*is_collapsed*/ false);
   saved_tab_group_model_->UpdateVisualDataLocally(
-      group->local_group_id().value(), &new_visual_data);
+      group->local_group_id().value(), new_visual_data);
   EXPECT_EQ(group->title(), new_title);
   EXPECT_EQ(group->color(), new_color);
 
@@ -339,7 +339,7 @@ TEST_F(SavedTabGroupModelTest, UpdateElement) {
   const tab_groups::TabGroupVisualData change_title_visual_data(
       random_title, original_color, /*is_collapsed*/ false);
   saved_tab_group_model_->UpdateVisualDataLocally(
-      group->local_group_id().value(), &change_title_visual_data);
+      group->local_group_id().value(), change_title_visual_data);
   EXPECT_EQ(group->title(), random_title);
   EXPECT_EQ(group->color(), original_color);
 
@@ -349,7 +349,7 @@ TEST_F(SavedTabGroupModelTest, UpdateElement) {
   const tab_groups::TabGroupVisualData change_color_visual_data(
       original_title, random_color, /*is_collapsed*/ false);
   saved_tab_group_model_->UpdateVisualDataLocally(
-      group->local_group_id().value(), &change_color_visual_data);
+      group->local_group_id().value(), change_color_visual_data);
   EXPECT_EQ(group->title(), original_title);
   EXPECT_EQ(group->color(), random_color);
 }
@@ -1143,7 +1143,7 @@ TEST_F(SavedTabGroupModelObserverTest, UpdatedElement) {
   const tab_groups::TabGroupVisualData new_visual_data(new_title, new_color,
                                                        /*is_collapsed*/ false);
   saved_tab_group_model_->UpdateVisualDataLocally(
-      group_4.local_group_id().value(), &new_visual_data);
+      group_4.local_group_id().value(), new_visual_data);
 
   const int index = retrieved_group_.size() - 1;
   ASSERT_GE(index, 0);
@@ -1207,7 +1207,7 @@ TEST_F(SavedTabGroupModelObserverTest, UpdatedElementFromSync) {
   const tab_groups::TabGroupVisualData new_visual_data(new_title, new_color,
                                                        /*is_collapsed*/ false);
   saved_tab_group_model_->UpdatedVisualDataFromSync(group_4.saved_guid(),
-                                                    &new_visual_data);
+                                                    new_visual_data);
 
   const int index = retrieved_group_.size() - 1;
   ASSERT_GE(index, 0);
@@ -1285,6 +1285,19 @@ TEST_F(SavedTabGroupModelObserverTest, ReordedTabsUpdatePositions) {
   EXPECT_TRUE(tabs_reodered_called_);
   EXPECT_EQ(0, saved_tab_group_model_->Get(group_id)->GetIndexOfTab(tab2_id));
   EXPECT_EQ(1, saved_tab_group_model_->Get(group_id)->GetIndexOfTab(tab1_id));
+}
+
+TEST_F(SavedTabGroupModelObserverTest, MoveTabInGroupToSameIndexIsNoOp) {
+  SavedTabGroup group = test::CreateTestSavedTabGroup();
+  base::Uuid group_id = group.saved_guid();
+  base::Uuid tab1_id = group.saved_tabs()[0].saved_tab_guid();
+  saved_tab_group_model_->AddedLocally(group);
+  ClearSignals();
+
+  saved_tab_group_model_->MoveTabInGroupTo(group_id, tab1_id, 0);
+
+  EXPECT_FALSE(tabs_reodered_called_);
+  EXPECT_EQ(0, saved_tab_group_model_->Get(group_id)->GetIndexOfTab(tab1_id));
 }
 
 TEST_F(SavedTabGroupModelObserverTest, GetGroupContainingTab) {

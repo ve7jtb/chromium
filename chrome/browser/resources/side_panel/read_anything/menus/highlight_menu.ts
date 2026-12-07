@@ -12,6 +12,7 @@ import type {ShowAtConfigPrefs} from '../content/read_anything_types.js';
 import {ToolbarEvent} from '../content/read_anything_types.js';
 import type {AudioBrowserProxy} from '../read_aloud/audio_browser_proxy.js';
 import {AudioBrowserProxyImpl} from '../read_aloud/audio_browser_proxy.js';
+import {HighlightGranularity} from '../read_anything_webui_enums.mojom-webui.js';
 
 import {getHtml} from './highlight_menu.html.js';
 import type {MenuStateItem, ToolbarMenu} from './menu_util.js';
@@ -44,34 +45,35 @@ export class HighlightMenuElement extends HighlightMenuElementBase implements
     };
   }
 
-  accessor highlightGranularity: number = 0;
+  accessor highlightGranularity: HighlightGranularity =
+      HighlightGranularity.kOn;
   accessor nonModal: boolean = false;
 
   private audioBrowserProxy_: AudioBrowserProxy =
       AudioBrowserProxyImpl.getInstance();
 
-  protected accessor options_: Array<MenuStateItem<number>> = [
+  protected accessor options_: Array<MenuStateItem<HighlightGranularity>> = [
     {
       title: loadTimeData.getString('autoHighlightTitle'),
-      data: this.audioBrowserProxy_.getAutoHighlighting(),
+      data: HighlightGranularity.kOn,
     },
     {
       title: loadTimeData.getString('wordHighlightTitle'),
-      data: this.audioBrowserProxy_.getWordHighlighting(),
+      data: HighlightGranularity.kWord,
     },
     // TODO: b/444029483 - Don't show the phrase highlighting option on
     // non-English pages, since phrase highlighting only supports English.
     ...(this.audioBrowserProxy_.isPhraseHighlightingEnabled()?[{
       title: loadTimeData.getString('phraseHighlightTitle'),
-      data: this.audioBrowserProxy_.getPhraseHighlighting(),
+      data: HighlightGranularity.kPhrase,
     }]: []),
     {
       title: loadTimeData.getString('sentenceHighlightTitle'),
-      data: this.audioBrowserProxy_.getSentenceHighlighting(),
+      data: HighlightGranularity.kSentence,
     },
     {
       title: loadTimeData.getString('noHighlightTitle'),
-      data: this.audioBrowserProxy_.getNoHighlighting(),
+      data: HighlightGranularity.kOff,
     },
   ];
 

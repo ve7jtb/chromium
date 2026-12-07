@@ -25,6 +25,7 @@
 #include "chrome/browser/ui/animation/browser_animation_types.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_prefs.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
@@ -309,6 +310,15 @@ bool OrganizerPanelController::IsOrganizerPanelEmbeddedInVerticalTabStrip()
 void OrganizerPanelController::SetOrganizerVisible(bool visible,
                                                    bool immediate) {
   if (is_visible_ == visible) {
+    if (immediate && !visible) {
+      BrowserAnimationController::From(&*browser_window_)
+          ->Reset(OrganizerPanelAnimations::kOrganizerPanel);
+    }
+    return;
+  }
+
+  if (visible && BrowserWindowFullscreenController::IsLockedFullscreen(
+                     &*browser_window_)) {
     return;
   }
 
@@ -443,6 +453,14 @@ content::WebContents* OrganizerPanelController::EnsureWebContentsCreated() {
   Observe(web_contents_.get());
   AttachEmbedder();
   webui::SetBrowserWindowInterface(web_contents_.get(), &*browser_window_);
+  // If preloaded WebContents finished loading without being hidden (e.g. when
+  // kPreloadTopChromeWebUIHideWhenReady is disabled), hide it before attaching
+  // to the panel view so showing the panel triggers the hidden -> visible
+  // transition in WebUI.
+  if (result.is_ready_to_show &&
+      web_contents_->GetVisibility() != content::Visibility::HIDDEN) {
+    web_contents_->WasHidden();
+  }
   web_contents_->SetSupportsDraggableRegions(true);
   if (site_engagement::SiteEngagementService::IsEnabled()) {
     site_engagement_helper_ =

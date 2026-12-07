@@ -133,7 +133,6 @@
 #include "content/public/test/test_utils.h"
 #include "content/public/test/url_loader_interceptor.h"
 #include "content/shell/browser/shell.h"
-#include "content/shell/common/main_frame_counter_test_impl.h"
 #include "content/shell/common/shell_switches.h"
 #include "content/test/content_browser_test_utils_internal.h"
 #include "content/test/did_commit_navigation_interceptor.h"
@@ -223,15 +222,6 @@ using ::testing::ElementsAre;
 namespace content {
 
 namespace {
-
-void VerifyChildProcessHasMainFrame(
-    mojo::Remote<mojom::MainFrameCounterTest>& main_frame_counter,
-    bool expected_state) {
-  main_frame_counter.FlushForTesting();
-  base::test::TestFuture<bool> has_main_frame_future;
-  main_frame_counter->HasMainFrame(has_main_frame_future.GetCallback());
-  EXPECT_EQ(expected_state, has_main_frame_future.Get());
-}
 
 using CrashVisibility = CrossProcessFrameConnector::CrashVisibility;
 
@@ -758,17 +748,6 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest, CrossSiteIframe) {
         web_contents()->GetRenderWidgetHostViewsInWebContentsTree();
     EXPECT_EQ(2U, views_set.size());
   }
-  mojo::Remote<mojom::MainFrameCounterTest> main_frame_counter;
-  shell()->web_contents()->GetPrimaryMainFrame()->GetProcess()->BindReceiver(
-      main_frame_counter.BindNewPipeAndPassReceiver());
-
-  VerifyChildProcessHasMainFrame(main_frame_counter, true);
-
-  mojo::Remote<mojom::MainFrameCounterTest> main_frame_counter_child;
-  rph->BindReceiver(main_frame_counter_child.BindNewPipeAndPassReceiver());
-
-  VerifyChildProcessHasMainFrame(main_frame_counter_child, false);
-
   RenderFrameProxyHost* proxy_to_parent =
       child->render_manager()->GetProxyToParent();
   EXPECT_TRUE(proxy_to_parent);
@@ -815,7 +794,6 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest, CrossSiteIframe) {
   EXPECT_NE(shell()->web_contents()->GetPrimaryMainFrame()->GetProcess(),
             child->current_frame_host()->GetProcess());
   EXPECT_NE(rph, child->current_frame_host()->GetProcess());
-  VerifyChildProcessHasMainFrame(main_frame_counter, true);
   {
     std::set<RenderWidgetHostViewBase*> views_set =
         web_contents()->GetRenderWidgetHostViewsInWebContentsTree();
@@ -898,61 +876,6 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest, NavigateABCToABD) {
       "      B = http://b.com/\n"
       "      D = http://d.com/",
       DepictFrameTree(root));
-}
-
-// Ensure that processes for iframes correctly track whether or not they have a
-// local main frame.
-IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
-                       CrossSiteIframeMainFrameCount) {
-  GURL main_url(embedded_test_server()->GetURL(
-      "a.com", "/cross_site_iframe_factory.html?a(a,a,a(a,a))"));
-  EXPECT_TRUE(NavigateToURL(shell(), main_url));
-
-  FrameTreeNode* root = web_contents()->GetPrimaryFrameTree().root();
-
-  TestNavigationObserver observer(shell()->web_contents());
-
-  EXPECT_EQ(
-      " Site A\n"
-      "   |--Site A\n"
-      "   |--Site A\n"
-      "   +--Site A\n"
-      "        |--Site A\n"
-      "        +--Site A\n"
-      "Where A = http://a.com/",
-      DepictFrameTree(root));
-
-  mojo::Remote<mojom::MainFrameCounterTest> main_frame_counter;
-  shell()->web_contents()->GetPrimaryMainFrame()->GetProcess()->BindReceiver(
-      main_frame_counter.BindNewPipeAndPassReceiver());
-  VerifyChildProcessHasMainFrame(main_frame_counter, true);
-
-  GURL url = embedded_test_server()->GetURL(
-      "b.com", "/cross_site_iframe_factory.html?b(a,a)");
-  {
-    RenderFrameDeletedObserver deleted_observer(
-        root->child_at(2)->current_frame_host());
-    EXPECT_TRUE(NavigateToURLFromRenderer(root->child_at(2), url));
-    deleted_observer.WaitUntilDeleted();
-  }
-
-  EXPECT_EQ(
-      " Site A ------------ proxies for B\n"
-      "   |--Site A ------- proxies for B\n"
-      "   |--Site A ------- proxies for B\n"
-      "   +--Site B ------- proxies for A\n"
-      "        |--Site A -- proxies for B\n"
-      "        +--Site A -- proxies for B\n"
-      "Where A = http://a.com/\n"
-      "      B = http://b.com/",
-      DepictFrameTree(root));
-
-  VerifyChildProcessHasMainFrame(main_frame_counter, true);
-
-  mojo::Remote<mojom::MainFrameCounterTest> main_frame_counter_child;
-  root->child_at(2)->current_frame_host()->GetProcess()->BindReceiver(
-      main_frame_counter_child.BindNewPipeAndPassReceiver());
-  VerifyChildProcessHasMainFrame(main_frame_counter_child, false);
 }
 
 // Ensure that title updates affect the correct NavigationEntry after a new
@@ -6391,6 +6314,26 @@ class NewPopupWidgetCreatedObserver {
   base::OnceCallback<void(int32_t pending_widget_routing_id)> test_callback_;
 };
 
+// Drops LocalFrameHost::DidFocusFrame() calls from a frame, so that the
+// browser doesn't learn that the frame got focus.
+class DropDidFocusFrameInterceptor
+    : public blink::mojom::LocalFrameHostInterceptorForTesting {
+ public:
+  explicit DropDidFocusFrameInterceptor(RenderFrameHostImpl* frame_host)
+      : swapped_impl_(frame_host->local_frame_host_receiver_for_testing(),
+                      this) {}
+
+  blink::mojom::LocalFrameHost* GetForwardingInterface() override {
+    return swapped_impl_.old_impl();
+  }
+
+  void DidFocusFrame() override {}
+
+ private:
+  mojo::test::ScopedSwapImplForTesting<blink::mojom::LocalFrameHost>
+      swapped_impl_;
+};
+
 // Test for https://crbug.com/612276.  Similar to
 // TwoSubframesOpenWindowsSimultaneously, but use popup menu widgets instead of
 // windows.
@@ -6430,8 +6373,8 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
 
   // Open both <select> menus by focusing each item and sending a space key
   // at the focused node. This creates a popup widget in both processes.
-  // Wait for and then drop the ViewHostMsg_ShowWidget messages, so that both
-  // widgets are left in pending-but-not-shown state.
+  // Wait for and then drop the ShowPopup messages, so that both widgets are
+  // left in pending-but-not-shown state.
   input::NativeWebKeyboardEvent event(
       blink::WebKeyboardEvent::Type::kChar, blink::WebInputEvent::kNoModifiers,
       blink::WebInputEvent::GetStaticTimeStampForTests());
@@ -6459,6 +6402,11 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
       static_cast<RenderWidgetHostImpl*>(
           web_contents()->pending_widgets_[first_popup_global_id]));
 
+  // Don't let the browser learn that the second subframe got focus, since that
+  // would close the first subframe's pending popup.
+  DropDidFocusFrameInterceptor drop_focus_interceptor(
+      child2->current_frame_host());
+
   base::RunLoop run_loop2;
   int32_t routing_id2;
   NewPopupWidgetCreatedObserver interceptor2(
@@ -6482,13 +6430,23 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
   // pending widgets map in the original bug).
   EXPECT_EQ(routing_id1, routing_id2);
 
-  // Now simulate both widgets being shown.
+  // Now simulate both widgets being shown. Each ShowPopup should find its own
+  // widget despite the matching routing IDs. Only the first subframe's popup
+  // should be shown, since the browser still considers the first subframe to
+  // be the focused frame.
   interceptor1.ResumeShowPopupWidget();
   interceptor2.ResumeShowPopupWidget();
   EXPECT_FALSE(web_contents()->pending_widgets_.contains(
       GlobalRoutingID(process1->GetID(), routing_id1)));
   EXPECT_FALSE(web_contents()->pending_widgets_.contains(
       GlobalRoutingID(process2->GetID(), routing_id2)));
+
+  std::vector<RenderWidgetHostView*> popups = web_contents()->GetPopupWidgets();
+  ASSERT_EQ(1u, popups.size());
+  EXPECT_EQ(process1, popups[0]->GetRenderWidgetHost()->GetProcess());
+  EXPECT_TRUE(popups[0]->IsShowing());
+  EXPECT_FALSE(
+      RenderWidgetHostImpl::FromID(process2->GetDeprecatedID(), routing_id2));
 
   // There are posted tasks that must be run before the test shuts down, lest
   // they access deleted state.

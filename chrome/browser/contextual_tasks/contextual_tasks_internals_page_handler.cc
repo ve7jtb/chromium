@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -139,16 +140,16 @@ BuildInputStateDebugState(const contextual_search::InputStateModel& model) {
       omnibox::GetToolModeString(input_state.active_tool);
   input_debug->active_model =
       omnibox::GetModelModeString(input_state.active_model);
-  for (omnibox::ToolMode tool : input_state.allowed_tools) {
+  for (omnibox::ToolKey tool : input_state.allowed_tools) {
     input_debug->allowed_tools.push_back(omnibox::GetToolModeString(tool));
   }
-  for (omnibox::ToolMode tool : input_state.disabled_tools) {
+  for (omnibox::ToolKey tool : input_state.disabled_tools) {
     input_debug->disabled_tools.push_back(omnibox::GetToolModeString(tool));
   }
-  for (omnibox::ModelMode m : input_state.allowed_models) {
+  for (omnibox::ModelKey m : input_state.allowed_models) {
     input_debug->allowed_models.push_back(omnibox::GetModelModeString(m));
   }
-  for (omnibox::ModelMode m : input_state.disabled_models) {
+  for (omnibox::ModelKey m : input_state.disabled_models) {
     input_debug->disabled_models.push_back(omnibox::GetModelModeString(m));
   }
   for (omnibox::InputType input_type : input_state.allowed_input_types) {
@@ -690,6 +691,47 @@ void ContextualTasksInternalsPageHandler::GetForcedEmbeddedPageHost(
     std::move(callback).Run(GURL(base::StrCat(
         {url::kHttpsScheme, url::kStandardSchemeSeparator, host->ToString()})));
   }
+}
+
+void ContextualTasksInternalsPageHandler::SetForcedEmbeddedPageParams(
+    std::vector<contextual_tasks_internals::mojom::QueryParamPtr> params) {
+  if (!profile_ || profile_->IsOffTheRecord() || profile_->IsGuestSession()) {
+    return;
+  }
+
+  base::flat_map<std::string, std::string> param_map;
+  for (const auto& param : params) {
+    if (contextual_tasks::IsValidForcedEmbeddedPageParam(param->key,
+                                                         param->value)) {
+      param_map.insert_or_assign(param->key, param->value);
+    }
+  }
+
+  contextual_tasks::ContextualTasksUiService::
+      SetForcedEmbeddedPageParamsOverrideForProfile(profile_,
+                                                    std::move(param_map));
+}
+
+void ContextualTasksInternalsPageHandler::ResetForcedEmbeddedPageParams() {
+  if (!profile_ || profile_->IsOffTheRecord() || profile_->IsGuestSession()) {
+    return;
+  }
+
+  contextual_tasks::ContextualTasksUiService::
+      SetForcedEmbeddedPageParamsOverrideForProfile(profile_, std::nullopt);
+}
+
+void ContextualTasksInternalsPageHandler::GetForcedEmbeddedPageParams(
+    GetForcedEmbeddedPageParamsCallback callback) {
+  base::flat_map<std::string, std::string> params = contextual_tasks::
+      ContextualTasksUiService::GetForcedEmbeddedPageParamsForProfile(profile_);
+  std::vector<contextual_tasks_internals::mojom::QueryParamPtr> result;
+  result.reserve(params.size());
+  for (auto& [key, value] : params) {
+    result.push_back(contextual_tasks_internals::mojom::QueryParam::New(
+        std::move(key), std::move(value)));
+  }
+  std::move(callback).Run(std::move(result));
 }
 
 void ContextualTasksInternalsPageHandler::GetEligibilityState(

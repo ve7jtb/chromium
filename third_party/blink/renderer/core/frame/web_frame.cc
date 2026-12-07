@@ -11,6 +11,7 @@
 #include "third_party/blink/public/mojom/frame/tree_scope_type.mojom-blink.h"
 #include "third_party/blink/public/mojom/scroll/scrollbar_mode.mojom-blink.h"
 #include "third_party/blink/public/mojom/security_context/insecure_request_policy.mojom-blink.h"
+#include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_window.h"
 #include "third_party/blink/renderer/bindings/core/v8/window_proxy_manager.h"
@@ -68,6 +69,12 @@ WebSecurityOrigin WebFrame::GetSecurityOrigin() const {
       ToCoreFrame(*this)->GetSecurityContext()->GetSecurityOrigin());
 }
 
+WebSecurityOrigin WebFrame::GetGeneratedDocumentOwnerOrigin() const {
+  return WebSecurityOrigin(ToCoreFrame(*this)
+                               ->GetSecurityContext()
+                               ->GetGeneratedDocumentOwnerOrigin());
+}
+
 mojom::blink::InsecureRequestPolicy WebFrame::GetInsecureRequestPolicy() const {
   return ToCoreFrame(*this)->GetSecurityContext()->GetInsecureRequestPolicy();
 }
@@ -76,6 +83,12 @@ std::vector<unsigned> WebFrame::GetInsecureRequestToUpgrade() const {
   const SecurityContext::InsecureNavigationsSet& set =
       ToCoreFrame(*this)->GetSecurityContext()->InsecureNavigationsToUpgrade();
   return base::ToVector(SecurityContext::SerializeInsecureNavigationSet(set));
+}
+
+WebString WebFrame::UniqueName() const {
+  Frame* core_frame = ToCoreFrame(*this);
+  CHECK(core_frame);
+  return core_frame->UniqueName();
 }
 
 WebFrame* WebFrame::Opener() const {

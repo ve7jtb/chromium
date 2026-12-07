@@ -2,17 +2,22 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <string_view>
 #include <tuple>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
+#include "base/strings/strcat.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_clock.h"
 #include "base/time/time.h"
 #include "chrome/browser/apps/link_capturing/link_capturing_feature_test_support.h"
+#include "chrome/browser/prefs/incognito_mode_prefs.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -22,6 +27,7 @@
 #include "chrome/browser/web_applications/isolated_web_apps/test/isolated_web_app_builder.h"
 #include "chrome/browser/web_applications/isolated_web_apps/test/isolated_web_app_test_update_server.h"
 #include "chrome/browser/web_applications/isolated_web_apps/update/isolated_web_app_update_manager.h"
+#include "chrome/browser/web_applications/navigation_capturing_metrics.h"
 #include "chrome/browser/web_applications/scope_extension_info.h"
 #include "chrome/browser/web_applications/test/web_app_test_observers.h"
 #include "chrome/browser/web_applications/web_app_command_manager.h"
@@ -33,6 +39,7 @@
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/services/app_service/public/cpp/app_launch_util.h"
 #include "components/web_package/signed_web_bundles/signed_web_bundle_id.h"
@@ -44,6 +51,9 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/hit_test_region_observer.h"
+#include "net/test/embedded_test_server/controllable_http_response.h"
+#include "net/test/embedded_test_server/embedded_test_server.h"
+#include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/mojom/manifest/manifest_launch_handler.mojom-shared.h"
@@ -665,6 +675,49 @@ IN_PROC_BROWSER_TEST_F(IsolatedWebAppLinkCapturingDefaultBehaviorBrowserTest,
               testing::ElementsAre(destination_url));
 }
 
+IN_PROC_BROWSER_TEST_F(IsolatedWebAppLinkCapturingDefaultBehaviorBrowserTest,
+                       RedirectStaysInTabWhenAppWindowCannotOpen) {
+  const GURL destination = GetCapturableUrlWithQuery();
+  SetFakeOriginAssociationFetcherData(url::Origin::Create(destination),
+                                      GetBundleId());
+  InstallIsolatedWebApp(ManifestLaunchHandler_ClientMode::kNavigateNew);
+
+  constexpr char kRedirectPath[] = "/redirect-to-iwa-scope";
+  net::test_server::ControllableHttpResponse redirect(embedded_test_server(),
+                                                      kRedirectPath);
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/simple.html")));
+  CreateLinkInTab(GetBrowserTab(),
+                  embedded_test_server()->GetURL(kRedirectPath), "redirect",
+                  "_blank");
+  ui_test_utils::TabAddedWaiter tab_added(browser());
+  ASSERT_TRUE(content::ExecJs(GetBrowserTab(),
+                              "document.getElementById('redirect').click();"));
+  content::WebContents* tab = tab_added.Wait();
+  ASSERT_TRUE(tab);
+
+  redirect.WaitForRequest();
+  base::HistogramTester histograms;
+  IncognitoModePrefs::SetAvailability(
+      profile()->GetPrefs(), policy::IncognitoModeAvailability::kForced);
+  redirect.Send(base::StrCat(
+      {"HTTP/1.1 302 Found\r\nLocation: ", destination.spec(), "\r\n\r\n"}));
+  redirect.Done();
+  ASSERT_TRUE(content::WaitForLoadStop(tab));
+  provider().command_manager().AwaitAllCommandsCompleteForTesting();
+
+  ASSERT_EQ(tab, browser()->tab_strip_model()->GetActiveWebContents());
+  EXPECT_EQ(destination, tab->GetLastCommittedURL());
+  histograms.ExpectUniqueSample(
+      "Webapp.NavigationCapturing.Result",
+      NavigationCapturingInitialResult::kNewTabRedirectionEligible, 1);
+  histograms.ExpectUniqueSample(
+      "Webapp.NavigationCapturing.Redirection.FinalResult",
+      NavigationCapturingRedirectionResult::kNotHandled, 1);
+  histograms.ExpectTotalCount("WebApp.LaunchSource", 0);
+}
+
 // Ensure that links are captured if Isolated Web App
 // was installed without scope extensions and then updated with
 // scope extensions.
@@ -812,6 +865,236 @@ IN_PROC_BROWSER_TEST_F(IsolatedWebAppLinkCapturingAddValidatedOriginBrowserTest,
   EXPECT_THAT(apps::test::GetLaunchParamUrlsInContents(
                   new_contents, "launchParamsTargetUrls"),
               testing::ElementsAre(destination_url));
+}
+
+// Tests that a sandboxed popup from a sandboxed iframe inside an IWA still
+// opens in an app popup, and that a sandboxed new tab is canceled: it opens
+// no window and sends no launch params.
+IN_PROC_BROWSER_TEST_F(IsolatedWebAppLinkCapturingDefaultBehaviorBrowserTest,
+                       SandboxedPopupInsideIwaIsNotCaptured) {
+  constexpr char kOpenerHtml[] = R"(
+    <!doctype html>
+    <a id="blank_link" href="/?from_blank" target="_blank"
+       style="position: fixed; inset: 0; display: block;">open</a>
+  )";
+
+  IsolatedWebAppUrlInfo url_info =
+      IsolatedWebAppBuilder(
+          ManifestBuilder().SetLaunchHandlerClientMode(
+              ManifestLaunchHandler_ClientMode::kFocusExisting))
+          .AddHtml("/", kIwaHtmlContent)
+          .AddJs("script.js", kIwaJsContent)
+          .AddHtml("/opener.html", kOpenerHtml)
+          .BuildBundle(GetBundleId(),
+                       {web_package::test::GetDefaultEd25519KeyPair()})
+          ->InstallChecked(browser()->GetProfile());
+
+  content::RenderFrameHost* iwa_frame =
+      OpenIsolatedWebApp(profile(), url_info.app_id());
+  content::WebContents* iwa_contents =
+      content::WebContents::FromRenderFrameHost(iwa_frame);
+  ASSERT_TRUE(iwa_contents);
+  WaitForLaunchParams(iwa_contents, /*min_launch_params_to_wait_for=*/1);
+
+  const size_t initial_browser_count =
+      GlobalBrowserCollection::GetInstance()->GetSize();
+
+  ASSERT_EQ(true, content::EvalJs(iwa_contents, R"js(
+    new Promise(resolve => {
+      const iframe = document.createElement('iframe');
+      iframe.id = 'sandbox_iframe';
+      iframe.sandbox = 'allow-popups allow-scripts';
+      iframe.src = '/opener.html';
+      iframe.style =
+          'position: fixed; top: 0; left: 0; width: 200px; height: 200px;';
+      iframe.onload = () => resolve(true);
+      document.body.appendChild(iframe);
+    });
+  )js"));
+
+  content::RenderFrameHost* sandbox_subframe =
+      content::ChildFrameAt(iwa_contents->GetPrimaryMainFrame(), 0);
+  ASSERT_TRUE(sandbox_subframe);
+  content::WaitForHitTestData(sandbox_subframe);
+
+  // Note: Isolated Web Apps send `Cross-Origin-Opener-Policy: same-origin`, and
+  // content blocks a COOP document in a frame with inherited sandbox flags.
+  // Thus the popup below commits an error page.
+
+  // 1. A `kNewPopup` window.open() from the sandboxed iframe stays in its own
+  // contents in an app popup.
+  {
+    ui_test_utils::BrowserCreatedObserver browser_observer;
+    ASSERT_TRUE(content::ExecJs(sandbox_subframe,
+                                "window.open('/?from_popup', '_blank', "
+                                "'popup,width=300,height=300');"));
+    BrowserWindowInterface* popup_browser = browser_observer.Wait();
+    ASSERT_TRUE(popup_browser);
+    EXPECT_EQ(BrowserWindowInterface::TYPE_APP_POPUP, popup_browser->GetType());
+    EXPECT_TRUE(
+        AppBrowserController::IsForWebApp(popup_browser, url_info.app_id()));
+    content::WebContents* popup_contents =
+        popup_browser->tab_strip_model()->GetActiveWebContents();
+    ASSERT_TRUE(popup_contents);
+    EXPECT_NE(popup_contents, iwa_contents);
+    content::WaitForLoadStopWithoutSuccessCheck(popup_contents);
+    EXPECT_EQ(url_info.origin().GetURL().Resolve("/?from_popup"),
+              popup_contents->GetLastCommittedURL());
+    EXPECT_TRUE(popup_contents->GetPrimaryMainFrame()
+                    ->GetLastCommittedOrigin()
+                    .opaque());
+  }
+
+  // 2. A `kNewForegroundTab` target="_blank" click from the sandboxed iframe
+  // is canceled. The manifest asks for focus-existing, but a link from the
+  // same app always uses navigate-new. Without the cancel, a new IWA window
+  // with an error page opens. Wait for the result of navigation capturing.
+  base::HistogramTester histogram_tester;
+  content::SimulateMouseClickOrTapElementWithId(iwa_contents, "sandbox_iframe");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return histogram_tester.GetAllSamples("Webapp.NavigationCapturing.Result")
+               .size() > 0;
+  }));
+  histogram_tester.ExpectUniqueSample(
+      "Webapp.NavigationCapturing.Result",
+      NavigationCapturingInitialResult::kNavigationCanceled, 1);
+  apps::test::FlushLaunchQueuesForAllBrowserTabs();
+
+  // Only the popup from step 1 opened.
+  EXPECT_EQ(initial_browser_count + 1,
+            GlobalBrowserCollection::GetInstance()->GetSize());
+  // The existing window gets no new launch params.
+  EXPECT_THAT(apps::test::GetLaunchParamUrlsInContents(
+                  iwa_contents, "launchParamsTargetUrls"),
+              testing::ElementsAre(url_info.origin().GetURL()));
+}
+
+// Tests that a target="_blank" link from an IWA iframe with the sandbox
+// `allow-same-origin` is canceled too. The new contents have the app origin,
+// but they inherit sandbox flags, so the COOP of the app blocks the load.
+IN_PROC_BROWSER_TEST_F(IsolatedWebAppLinkCapturingDefaultBehaviorBrowserTest,
+                       SandboxedSameOriginLinkInsideIwaIsCanceled) {
+  constexpr char kOpenerHtml[] = R"(
+    <!doctype html>
+    <a id="blank_link" href="/?from_blank" target="_blank"
+       style="position: fixed; inset: 0; display: block;">open</a>
+  )";
+
+  IsolatedWebAppUrlInfo url_info =
+      IsolatedWebAppBuilder(ManifestBuilder().SetLaunchHandlerClientMode(
+                                ManifestLaunchHandler_ClientMode::kNavigateNew))
+          .AddHtml("/", kIwaHtmlContent)
+          .AddJs("script.js", kIwaJsContent)
+          .AddHtml("/opener.html", kOpenerHtml)
+          .BuildBundle(GetBundleId(),
+                       {web_package::test::GetDefaultEd25519KeyPair()})
+          ->InstallChecked(browser()->GetProfile());
+
+  content::RenderFrameHost* iwa_frame =
+      OpenIsolatedWebApp(profile(), url_info.app_id());
+  content::WebContents* iwa_contents =
+      content::WebContents::FromRenderFrameHost(iwa_frame);
+  ASSERT_TRUE(iwa_contents);
+  WaitForLaunchParams(iwa_contents, /*min_launch_params_to_wait_for=*/1);
+
+  ASSERT_EQ(true, content::EvalJs(iwa_contents, R"js(
+    new Promise(resolve => {
+      const iframe = document.createElement('iframe');
+      iframe.id = 'sandbox_iframe';
+      iframe.sandbox = 'allow-popups allow-scripts allow-same-origin';
+      iframe.src = '/opener.html';
+      iframe.style =
+          'position: fixed; top: 0; left: 0; width: 200px; height: 200px;';
+      iframe.onload = () => resolve(true);
+      document.body.appendChild(iframe);
+    });
+  )js"));
+  content::RenderFrameHost* sandbox_subframe =
+      content::ChildFrameAt(iwa_contents->GetPrimaryMainFrame(), 0);
+  ASSERT_TRUE(sandbox_subframe);
+  content::WaitForHitTestData(sandbox_subframe);
+
+  const size_t initial_browser_count =
+      GlobalBrowserCollection::GetInstance()->GetSize();
+  base::HistogramTester histogram_tester;
+  content::SimulateMouseClickOrTapElementWithId(iwa_contents, "sandbox_iframe");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return histogram_tester.GetAllSamples("Webapp.NavigationCapturing.Result")
+               .size() > 0;
+  }));
+  histogram_tester.ExpectUniqueSample(
+      "Webapp.NavigationCapturing.Result",
+      NavigationCapturingInitialResult::kNavigationCanceled, 1);
+  apps::test::FlushLaunchQueuesForAllBrowserTabs();
+
+  EXPECT_EQ(initial_browser_count,
+            GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_THAT(apps::test::GetLaunchParamUrlsInContents(
+                  iwa_contents, "launchParamsTargetUrls"),
+              testing::ElementsAre(url_info.origin().GetURL()));
+}
+
+// Tests that a target="_blank" link from a sandboxed iframe to a scope-extended
+// https URL of an IWA does not launch the IWA. The link opens in a browser tab
+// and keeps the sandbox flags.
+IN_PROC_BROWSER_TEST_F(IsolatedWebAppLinkCapturingDefaultBehaviorBrowserTest,
+                       SandboxedIframeLinkToScopeExtensionIsNotCaptured) {
+  SetFakeOriginAssociationFetcherData(
+      url::Origin::Create(GetCapturableUrlWithQuery()), GetBundleId());
+  InstallIsolatedWebApp(ManifestLaunchHandler_ClientMode::kNavigateNew);
+  ASSERT_THAT(
+      provider().registrar_unsafe().GetValidatedScopeExtensions(app_id()),
+      testing::ElementsAre(ScopeExtensionInfo::CreateForScope(
+          GetCapturableUrl(), /*has_origin_wildcard=*/false)));
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_https_test_server().GetURL("/simple.html")));
+  content::WebContents* host_contents = GetBrowserTab();
+  const GURL destination_url = GetCapturableUrlWithQuery();
+
+  ASSERT_EQ(true, content::EvalJs(host_contents,
+                                  content::JsReplace(R"js(
+    new Promise(resolve => {
+      const iframe = document.createElement('iframe');
+      iframe.id = 'sandbox_iframe';
+      iframe.sandbox = 'allow-popups';
+      iframe.style =
+          'position: fixed; top: 0; left: 0; width: 200px; height: 200px;';
+      iframe.srcdoc = '<a href="' + $1 + '" target="_blank" ' +
+          'style="position: fixed; inset: 0; display: block;">open</a>';
+      iframe.onload = () => resolve(true);
+      document.body.appendChild(iframe);
+    });
+  )js",
+                                                     destination_url.spec())));
+  content::RenderFrameHost* sandbox_subframe =
+      content::ChildFrameAt(host_contents->GetPrimaryMainFrame(), 0);
+  ASSERT_TRUE(sandbox_subframe);
+  content::WaitForHitTestData(sandbox_subframe);
+
+  const size_t initial_browser_count =
+      GlobalBrowserCollection::GetInstance()->GetSize();
+  const int initial_tab_count = browser()->tab_strip_model()->count();
+
+  apps::test::NavigationCommittedForUrlObserver commit_observer(
+      destination_url);
+  content::SimulateMouseClickOrTapElementWithId(host_contents,
+                                                "sandbox_iframe");
+  commit_observer.Wait();
+  provider().command_manager().AwaitAllCommandsCompleteForTesting();
+
+  content::WebContents* new_contents = commit_observer.web_contents();
+  ASSERT_TRUE(new_contents);
+  EXPECT_NE(new_contents, host_contents);
+  EXPECT_EQ(initial_browser_count,
+            GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_EQ(initial_tab_count + 1, browser()->tab_strip_model()->count());
+  EXPECT_NE(TabStripModel::kNoTab,
+            browser()->tab_strip_model()->GetIndexOfWebContents(new_contents));
+  EXPECT_TRUE(
+      new_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin().opaque());
+  EXPECT_TRUE(new_contents->GetPrimaryMainFrame()->IsSandboxed(
+      network::mojom::WebSandboxFlags::kOrigin));
 }
 
 }  // namespace web_app

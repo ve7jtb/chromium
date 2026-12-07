@@ -19,7 +19,9 @@
 #import "components/actor/core/journal_details_builder.h"
 #import "components/actor/core/task_source_info.h"
 #import "components/actor/public/mojom/actor_types.mojom.h"
+#import "components/optimization_guide/core/hints/optimization_guide_decider.h"
 #import "components/optimization_guide/proto/features/actions_data.pb.h"
+#import "components/optimization_guide/proto/hints.pb.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_engine.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_enterprise_policy_checker_ios.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_task.h"
@@ -147,6 +149,11 @@ ActorService::ActorService(ProfileIOS* profile)
   weak_this_ = weak_ptr_factory_.GetWeakPtr();
   can_act_on_web_subscription_ = policy_checker_->AddCanActOnWebChangedCallback(
       base::BindRepeating(&ActorService::OnCanActOnWebChanged, weak_this_));
+  if (optimization_guide::OptimizationGuideDecider* optimization_guide_decider =
+          profile_context_resolver_->GetOptimizationGuideDecider()) {
+    optimization_guide_decider->RegisterOptimizationTypes(
+        {optimization_guide::proto::GLIC_ACTION_PAGE_BLOCK});
+  }
 }
 
 ActorService::~ActorService() {
@@ -259,9 +266,28 @@ void ActorService::InterruptTask(
 }
 
 void ActorService::StopTask(ActorTaskId task_id,
-                            ActorTaskStoppedReason reason) {
+                            ActorTaskStoppedReason reason,
+                            base::OnceClosure callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  EnqueueCommand(&ActorService::DoStopTask, task_id, reason);
+  EnqueueCommand(&ActorService::DoStopTask, task_id, reason,
+                 std::move(callback));
+}
+
+void ActorService::StopTaskControllingWebState(web::WebState* web_state,
+                                               ActorTaskStoppedReason reason) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!web_state) {
+    return;
+  }
+  // A WebState is meant to be controlled by a single task, but this is not
+  // enforced yet: until then, every task controlling it is stopped.
+  // TODO(crbug.com/592706874): Stop at the first task once it is enforced.
+  // The task is only looked up here: `StopTask()` enqueues the command.
+  for (const auto& [task_id, task] : active_tasks_) {
+    if (task->IsControllingWebState(web_state)) {
+      StopTask(task_id, reason);
+    }
+  }
 }
 
 bool ActorService::AddTaskUpdatesObserver(
@@ -538,10 +564,14 @@ void ActorService::DoResumeTask(ActorTaskId task_id) {
 }
 
 void ActorService::DoStopTask(ActorTaskId task_id,
-                              ActorTaskStoppedReason reason) {
+                              ActorTaskStoppedReason reason,
+                              base::OnceClosure callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (ActorTask* task = FindActiveTask(task_id)) {
     task->Stop(reason);
+  }
+  if (callback) {
+    PostReply(std::move(callback));
   }
 }
 

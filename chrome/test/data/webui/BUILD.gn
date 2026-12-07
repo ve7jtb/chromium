@@ -46,7 +46,6 @@ source_set("browser_tests") {
     "//chrome/browser/contextual_tasks:test_support",
     "//chrome/browser/glic/public:features",
     "//chrome/browser/ui:ui_features",
-    "//chrome/browser/ui/tabs/tab_group_home:constants",
     "//chrome/test/base:chrome_test_utils",
     "//chrome/test/base:test_switches",
     "//chrome/test/base:testing_browser_process",
@@ -110,6 +109,7 @@ source_set("browser_tests") {
       "about_sys/about_sys_browsertest.cc",
       "access_code_cast/access_code_cast_browsertest.cc",
       "actor_overlay/actor_overlay_browsertest.cc",
+      "agents_flyout/agents_flyout_browsertest.cc",
       "bookmarks/bookmarks_browsertest.cc",
       "chrome_apis/chrome_histograms_browsertest.cc",
       "chrome_apis/chrome_request_presentation_time_browsertest.cc",
@@ -153,7 +153,6 @@ source_set("browser_tests") {
       "side_panel/read_anything/read_anything_browsertest.cc",
       "side_panel/reading_list/reading_list_browsertest.cc",
       "subresource_filter/subresource_filter_internals_browsertest.cc",
-      "tab_group_home/tab_group_home_browsertest.cc",
       "tab_group_shared/tab_group_shared_browsertest.cc",
       "tab_search/split_view_browsertest.cc",
       "tab_search/tab_search_browsertest.cc",
@@ -203,13 +202,13 @@ source_set("browser_tests") {
       "history/history_ui_browsertest.cc",
     ]
     deps += [
+      ":composebox_test_webui_config",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui/webui/cr_components/searchbox",
       "//chrome/test/base:chrome_test_utils",
       "//chrome/test/base:web_ui_test_support",
       "//components/history/core/test",
       "//components/history_clusters/core",
-      "//services/network/public/mojom:url_loader_base",
       "//ui/webui",
       "//ui/webui:buildflags",
     ]
@@ -249,7 +248,6 @@ source_set("browser_tests") {
 
   if (is_chromeos) {
     deps += [
-      "//ash/webui/common:trusted_types_util",
       "//ash/webui/connectivity_diagnostics",
       "//ash/webui/diagnostics_ui:url_constants",
       "//ash/webui/firmware_update_ui:url_constants",
@@ -328,6 +326,15 @@ source_set("browser_tests") {
       "signin/profile_picker_browsertest.cc",
       "signin/signin_browsertest.cc",
     ]
+    deps += [
+      "//chrome/browser:browser_process",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_test_util",
+      "//chrome/browser/ui/profiles",
+      "//chrome/browser/ui/profiles:test_support",
+      "//chrome/browser/ui/webui/signin:profile",
+      "//ui/views/controls/webview",
+    ]
 
     if (enable_dice_support) {
       sources += [
@@ -382,6 +389,7 @@ source_set("browser_tests") {
       "//build/config/coverage:buildflags",
       "//chrome/app:command_ids",
       "//chrome/browser/commerce",
+      "//chrome/browser/content_settings:content_settings_factory",
       "//chrome/browser/devtools",
       "//chrome/browser/devtools:test_support",
       "//chrome/browser/history",
@@ -404,7 +412,10 @@ source_set("browser_tests") {
       "//components/commerce/core:feature_list",
       "//components/commerce/core:shopping_service_test_support",
       "//components/compose/core/browser:features",
+      "//components/content_settings/core/browser",
+      "//components/content_settings/core/common",
       "//components/data_sharing:test_support",
+      "//components/guest_view/browser",
       "//components/history/core/common",
       "//components/history_clusters/core",
       "//components/history_clusters/history_clusters_internals/webui:constants",
@@ -419,13 +430,20 @@ source_set("browser_tests") {
       "//components/password_manager/content/browser",
       "//components/password_manager/content/common",
       "//components/performance_manager",
+      "//components/policy/core/browser",
+      "//components/policy/core/common",
+      "//components/policy/core/common:common_constants",
+      "//components/policy/core/common:test_support",
       "//components/privacy_sandbox:features",
       "//components/safe_browsing/core/common",
       "//components/search",
       "//components/site_engagement/content",
       "//components/spellcheck/browser",
       "//components/user_education/common",
+      "//extensions/browser",
       "//net:test_support",
+      "//services/network/public/cpp",
+      "//services/network/public/cpp:ip_address_space_overrides_test_utils",
     ]
   }
 
@@ -584,6 +602,7 @@ source_set("interactive_ui_tests") {
 
   if (!is_android) {
     deps += [
+      ":composebox_test_webui_config",
       "//chrome/browser/contextual_tasks:test_support",
       "//chrome/browser/contextual_tasks:ui",
       "//chrome/browser/profiles:profile",
@@ -785,6 +804,7 @@ generate_grd("build_grd") {
       "about_sys:build_grdp",
       "access_code_cast:build_grdp",
       "actor_overlay:build_grdp",
+      "agents_flyout:build_grdp",
       "bookmarks:build_grdp",
       "chrome_apis:build_grdp",
       "content_settings:build_grdp",
@@ -834,7 +854,6 @@ generate_grd("build_grd") {
       "side_panel/read_anything:build_grdp",
       "subresource_filter:build_grdp",
       "support_tool:build_grdp",
-      "tab_group_home:build_grdp",
       "tab_group_shared:build_grdp",
       "tab_search:build_grdp",
       "user_education_internals:build_grdp",
@@ -848,6 +867,7 @@ generate_grd("build_grd") {
       "$target_gen_dir/about_sys/resources.grdp",
       "$target_gen_dir/access_code_cast/resources.grdp",
       "$target_gen_dir/actor_overlay/resources.grdp",
+      "$target_gen_dir/agents_flyout/resources.grdp",
       "$target_gen_dir/chrome_apis/resources.grdp",
 
       "$target_gen_dir/webview/resources.grdp",
@@ -899,7 +919,6 @@ generate_grd("build_grd") {
       "$target_gen_dir/side_panel/resources.grdp",
       "$target_gen_dir/subresource_filter/resources.grdp",
       "$target_gen_dir/support_tool/resources.grdp",
-      "$target_gen_dir/tab_group_home/resources.grdp",
       "$target_gen_dir/tab_group_shared/resources.grdp",
       "$target_gen_dir/tab_search/resources.grdp",
       "$target_gen_dir/user_education_internals/resources.grdp",
@@ -1147,6 +1166,33 @@ generate_grd("build_grd") {
 
   manifest_files =
       filter_include(get_target_outputs(":build_ts"), [ "*_manifest.json" ])
+}
+
+# Used by cr_components_browsertest.cc (including Desktop Android) and
+# cr_components_interactive_uitest.cc (desktop only).
+if (!is_android || is_desktop_android) {
+  source_set("composebox_test_webui_config") {
+    testonly = true
+    sources = [
+      "cr_components/composebox_test_webui_config.cc",
+      "cr_components/composebox_test_webui_config.h",
+    ]
+    deps = [
+      "//base",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/ui/webui/cr_components/searchbox",
+      "//chrome/common",
+      "//chrome/test/base:web_ui_test_support",
+      "//content/public/browser",
+      "//content/public/common",
+      "//content/test:test_support",
+      "//services/network/public/mojom:url_loader_base",
+      "//ui/webui",
+    ]
+    if (is_chromeos) {
+      deps += [ "//ash/webui/common:trusted_types_util" ]
+    }
+  }
 }
 
 if (!is_android) {

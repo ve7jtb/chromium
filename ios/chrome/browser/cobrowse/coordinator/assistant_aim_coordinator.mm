@@ -7,7 +7,6 @@
 #import <memory>
 #import <vector>
 
-#import "base/apple/foundation_util.h"
 #import "base/ios/block_types.h"
 #import "components/contextual_search/contextual_search_session_handle.h"
 #import "components/prefs/pref_service.h"
@@ -45,7 +44,6 @@
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
-#import "ios/chrome/browser/shared/public/commands/open_new_tab_command.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
@@ -181,8 +179,6 @@ class AssistantAIMUIStateProvider
 
   _mediator.delegate = self;
   _mediator.metricsRecorder = _metricsRecorder;
-  _mediator.sceneHandler =
-      HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
   _mediator.consumer = _viewController;
   _viewController.mutator = _mediator;
 
@@ -260,7 +256,11 @@ class AssistantAIMUIStateProvider
     return;
   }
   _isStopping = YES;
-  [_metricsRecorder recordSessionEnded];
+  // TODO(crbug.com/578950210): Consume the dismissal reason from
+  // `CobrowseBrowserAgent`.
+  [_metricsRecorder recordSessionEndedWithDismissalReason:
+                        AssistantAimDismissalReason::kUnknown
+                                                   detent:_currentDetent];
   _metricsRecorder = nil;
 
   [self stopTabSharingConsentAlert];
@@ -376,7 +376,7 @@ class AssistantAIMUIStateProvider
                              curve:(UIViewAnimationCurve)curve {
   // Only expand the assistant sheet if the focused field (main responder) is
   // inside the main view.
-  UIView* responder = base::apple::ObjCCast<UIView>(GetFirstResponder());
+  UIView* responder = GetFirstResponderView();
   if (!responder.window) {
     return;
   }
@@ -654,7 +654,9 @@ class AssistantAIMUIStateProvider
 // Handles the close snackbar dismissing without an Undo action.
 - (void)didConfirmCloseAssistant {
   [_metricsRecorder recordClosedSnackbarResolvedWithUndo:NO];
-  [_metricsRecorder recordSessionEnded];
+  [_metricsRecorder recordSessionEndedWithDismissalReason:
+                        AssistantAimDismissalReason::kCloseButton
+                                                   detent:_currentDetent];
   [self closeAssistant];
 }
 

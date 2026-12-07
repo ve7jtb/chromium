@@ -240,6 +240,11 @@ BASE_DECLARE_FEATURE(kSkipChromeReauthForCredMan);
 BASE_DECLARE_FEATURE(kSkipUndecryptablePasswords);
 
 #if BUILDFLAG(IS_ANDROID)
+// When enabled, the Touch To Fill sheet ignores taps that arrive too soon after
+// it is shown.
+// Kill switch. TODO(crbug.com/589713569): Remove in M163.
+BASE_DECLARE_FEATURE(kTouchToFillPasswordInputProtection);
+
 // When enabled, the Touch To Fill sheet names the site by the frame's origin
 // instead of its URL.
 // Kill switch. TODO(crbug.com/585368181): Remove in M163.
@@ -256,6 +261,13 @@ BASE_DECLARE_FEATURE(kTriggerPasswordResyncWhenUndecryptablePasswordsDetected);
 // construction time.
 // TODO(crbug.com/513276101): Remove flag after rollout completes
 BASE_DECLARE_FEATURE(kUseProcessBoundPasswordString);
+
+// When enabled, CSV password imports are parsed by the memory-safe Rust parser
+// (`//components/password_manager/core/browser/import/rust`) instead of the
+// C++ one. Kill switch.
+// TODO(crbug.com/590020637): Remove the C++ parser and this flag once the Rust
+// parser has launched.
+BASE_DECLARE_FEATURE(kUseRustCsvPasswordParser);
 
 // All features parameters in alphabetical order.
 

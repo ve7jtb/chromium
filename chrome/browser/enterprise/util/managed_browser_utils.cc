@@ -223,6 +223,20 @@ net::NetworkTrafficAnnotationTag GetTrafficAnnotationForPolicy(
         })");
   }
 }
+
+#if BUILDFLAG(IS_ANDROID)
+bool IsAnalysisConnectorEnabled(
+    Profile* profile,
+    enterprise_connectors::AnalysisConnector connector) {
+  CHECK(profile, base::NotFatalUntil::M161);
+
+  auto* service =
+      enterprise_connectors::ConnectorsServiceFactory::GetForBrowserContext(
+          profile);
+  return service &&
+         !service->GetAnalysisServiceProviderNames(connector).empty();
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 }  // namespace
 
 bool IsBrowserManaged(Profile* profile) {
@@ -246,17 +260,14 @@ GURL GetRequestingUrl(const net::HostPortPair host_port_pair) {
   return GURL("https://" + host_port_pair.ToString());
 }
 
-void AutoSelectCertificates(
+SelectCertificatesResult AutoSelectCertificates(
     Profile* profile,
     const GURL& requesting_url,
-    net::ClientCertIdentityList client_certs,
-    net::ClientCertIdentityList* matching_client_certs,
-    net::ClientCertIdentityList* nonmatching_client_certs) {
+    net::ClientCertIdentityList client_certs) {
   const base::ListValue auto_selection_filters =
       GetCertAutoSelectionFilters(profile, requesting_url);
-  certificate_matching::AutoSelectCertificates(
-      auto_selection_filters, std::move(client_certs), matching_client_certs,
-      nonmatching_client_certs);
+  return certificate_matching::AutoSelectCertificates(auto_selection_filters,
+                                                      std::move(client_certs));
 }
 
 bool IsMachinePolicyPref(const std::string& pref_name) {
@@ -294,18 +305,29 @@ bool UserAcceptedAccountManagementAndroid(Profile* profile,
 #endif  // BUILDFLAG(IS_ANDROID)
 
 void SetUserAcceptedAccountManagement(Profile* profile, bool accepted) {
-  // Some tests do not have a profile manager.
-  if (!g_browser_process->profile_manager()) {
+  if (!profile) {
     return;
   }
-  // The updated consent screen also ask the user for consent to share device
+  // The updated consent screen also asks the user for consent to share device
   // signals.
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
-  profile->GetPrefs()->SetBoolean(
-      device_signals::prefs::kDeviceSignalsPermanentConsentReceived, accepted);
+  if (PrefService* prefs = profile->GetPrefs()) {
+    if (accepted) {
+      prefs->SetBoolean(
+          device_signals::prefs::kDeviceSignalsPermanentConsentReceived, true);
+    } else {
+      prefs->ClearPref(
+          device_signals::prefs::kDeviceSignalsPermanentConsentReceived);
+      prefs->ClearPref(device_signals::prefs::kDeviceSignalsConsentReceived);
+    }
+  }
 #endif
   ProfileManager* profile_manager = g_browser_process->profile_manager();
+  // Some tests do not have a profile manager.
+  if (!profile_manager) {
+    return;
+  }
   ProfileAttributesEntry* entry =
       profile_manager->GetProfileAttributesStorage()
           .GetProfileAttributesWithPath(profile->GetPath());
@@ -550,17 +572,15 @@ static bool
 JNI_ManagedBrowserUtils_IsOnFileDownloadedEnterpriseConnectorEnabled(
     JNIEnv* env,
     Profile* profile) {
-  CHECK(profile, base::NotFatalUntil::M161);
+  return IsAnalysisConnectorEnabled(
+      profile, enterprise_connectors::AnalysisConnector::FILE_DOWNLOADED);
+}
 
-  auto* service =
-      enterprise_connectors::ConnectorsServiceFactory::GetForBrowserContext(
-          profile);
-
-  return service &&
-         !service
-              ->GetAnalysisServiceProviderNames(
-                  enterprise_connectors::AnalysisConnector::FILE_DOWNLOADED)
-              .empty();
+static bool JNI_ManagedBrowserUtils_IsOnBulkDataEntryEnterpriseConnectorEnabled(
+    JNIEnv* env,
+    Profile* profile) {
+  return IsAnalysisConnectorEnabled(
+      profile, enterprise_connectors::AnalysisConnector::BULK_DATA_ENTRY);
 }
 
 #endif  // BUILDFLAG(IS_ANDROID)

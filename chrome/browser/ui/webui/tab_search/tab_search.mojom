@@ -262,10 +262,10 @@ interface PageHandler {
   GetIsSplit() => (bool is_split);
 
   // Switch to a specific tab.
-  SwitchToTab(SwitchToTabInfo switch_to_tab_info);
+  SwitchToTab(SwitchToTabInfo switch_to_tab_info) => ();
 
   // Open a recently closed tab or tab group.
-  OpenRecentlyClosedEntry(int32 session_id);
+  OpenRecentlyClosedEntry(int32 session_id) => ();
 
   // Within a split view, replace the current tab with the given tab.
   ReplaceActiveSplitTab(int32 replacement_tab_id);
@@ -273,9 +273,6 @@ interface PageHandler {
   // Save a user's preference for the state of the expandable 'Recently Closed'
   // list section.
   SaveRecentlyClosedExpandedPref(bool expanded);
-
-  // Force trigger the tab group tutorial.
-  StartTabGroupTutorial();
 
   // Notify the backend that the UI is ready to be shown.
   MaybeShowUI();

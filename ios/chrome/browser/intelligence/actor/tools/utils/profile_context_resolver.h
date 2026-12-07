@@ -14,8 +14,13 @@
 
 class BrowserList;
 class FaviconLoader;
+class PrefService;
 class ProfileIOS;
 class UrlLoadingBrowserAgent;
+
+namespace optimization_guide {
+class OptimizationGuideDecider;
+}  // namespace optimization_guide
 
 namespace origin_gating {
 class OriginGatingService;
@@ -59,8 +64,16 @@ class ProfileContextResolver {
   // Returns the OriginGatingService associated with the profile.
   origin_gating::OriginGatingService* GetOriginGatingService() const;
 
+  // Returns the `OptimizationGuideDecider` associated with the profile, or
+  // `nullptr` if unavailable.
+  optimization_guide::OptimizationGuideDecider* GetOptimizationGuideDecider()
+      const;
+
   // Returns the BrowserList associated with the profile.
   BrowserList* GetBrowserList() const;
+
+  // Returns the `PrefService` associated with the profile.
+  PrefService* GetPrefs() const;
 
   // Returns the WebState with the given `web_state_id`, or nullptr if no such
   // tab exists. Incognito tabs are only returned if `include_incognito` is

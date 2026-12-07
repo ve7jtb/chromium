@@ -620,8 +620,7 @@ public class WebViewResizingHelperUnitTest {
     @Test
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testUpdatePlaceholderHeight_ClampsNegativeAndAppliesInsetsBeforeHeight() {
         CoBrowseComponentProvider provider = mock(CoBrowseComponentProvider.class);
@@ -1270,8 +1269,7 @@ public class WebViewResizingHelperUnitTest {
     @Test
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testSetThinWebView_UpdatesSafeAreaInsetsWhenEdgeToEdgeEnabled() {
         when(mMockDisplayAndroid.getDipScale()).thenReturn(2.0f);
@@ -1289,8 +1287,7 @@ public class WebViewResizingHelperUnitTest {
     @Test
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testSetThinWebView_UpdatesBottomSafeAreaInsetAndObservesChanges() {
         when(mMockDisplayAndroid.getDipScale()).thenReturn(2.0f);
@@ -1390,7 +1387,7 @@ public class WebViewResizingHelperUnitTest {
     }
 
     @Test
-    @EnableFeatures({ChromeFeatureList.TAB_BOTTOM_SHEET, ChromeFeatureList.GLIC_NO_WEBVIEW})
+    @EnableFeatures(ChromeFeatureList.TAB_BOTTOM_SHEET)
     @DisableFeatures(ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE)
     public void testSetThinWebView_DoesNotUpdateSafeAreaInsetsWhenEdgeToEdgeDisabled() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
@@ -1404,21 +1401,6 @@ public class WebViewResizingHelperUnitTest {
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
-    })
-    @DisableFeatures(ChromeFeatureList.GLIC_NO_WEBVIEW)
-    public void testSetThinWebView_DoesNotUpdateSafeAreaInsetsWhenGlicNoWebviewDisabled() {
-        mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
-
-        verify(mMockWebContents, never()).setDisplayCutoutSafeArea(any());
-        verify(mMockInsetObserver, never()).addObserver(any());
-        verify(mMockBottomSheetController, never()).addObserver(any());
-    }
-
-    @Test
-    @EnableFeatures({
-        ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
     })
     public void testSetThinWebView_SidePanel_DoesNotUpdateSafeAreaInsets() {
         clearInvocations(mMockInsetObserver, mMockBottomSheetController);
@@ -1442,8 +1424,7 @@ public class WebViewResizingHelperUnitTest {
     @Test
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testPlaceholderCoordinator_UpdatesBottomInset() {
         ResizingPlaceholderCoordinator coordinator = mock(ResizingPlaceholderCoordinator.class);
@@ -1511,8 +1492,7 @@ public class WebViewResizingHelperUnitTest {
     @Test
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testBottomSheetObserver_SheetContentOrMarginChanged_UpdatesBounds() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
@@ -1686,6 +1666,8 @@ public class WebViewResizingHelperUnitTest {
      * @return A focusable view outside the side panel.
      */
     private View createSidePanelHelperWithKeyboard(int webContentsHeightPx) {
+        // The ThinWebView view is sized to the decor view, and zero-sized views cannot take focus.
+        mMockDecorView.layout(0, 0, 300, 1000);
         mHelper =
                 new WebViewResizingHelper(
                         mContainerView,
@@ -1730,8 +1712,7 @@ public class WebViewResizingHelperUnitTest {
     @SuppressWarnings("unchecked")
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testSetBottomSafeAreaInsetObserver_NotifiedOnSet() {
         when(mMockBottomSheetController.getEdgeToEdgeBottomInset()).thenReturn(48);
@@ -1745,8 +1726,7 @@ public class WebViewResizingHelperUnitTest {
     @SuppressWarnings("unchecked")
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testSetBottomSafeAreaInsetObserver_NotifiedOnInsetChange() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
@@ -1793,8 +1773,7 @@ public class WebViewResizingHelperUnitTest {
     @SuppressWarnings("unchecked")
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testSetBottomSafeAreaInsetObserver_NullStopsCalls() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
@@ -1824,8 +1803,7 @@ public class WebViewResizingHelperUnitTest {
     @SuppressWarnings("unchecked")
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testSetBottomSafeAreaInsetObserver_DestroyClearsObserver() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
@@ -1853,8 +1831,7 @@ public class WebViewResizingHelperUnitTest {
     @SuppressWarnings("unchecked")
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testSetBottomSafeAreaInsetObserver_DoesNotCallSetDisplayCutoutSafeArea() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
@@ -1872,8 +1849,7 @@ public class WebViewResizingHelperUnitTest {
     @SuppressWarnings("unchecked")
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void
             testSetBottomSafeAreaInsetObserver_AfterDestroy_SettingNullDoesNotQueryBottomInset() {
@@ -1888,8 +1864,7 @@ public class WebViewResizingHelperUnitTest {
     @SuppressWarnings("unchecked")
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testSetBottomSafeAreaInsetObserver_SidePanel_NeverCalled() {
         when(mMockBottomSheetController.getEdgeToEdgeBottomInset()).thenReturn(48);
@@ -1922,8 +1897,7 @@ public class WebViewResizingHelperUnitTest {
     @Test
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testUpdateBounds_WithHeightAndSafeAreaOverrides() {
         ResizingPlaceholderCoordinator coordinator = mock(ResizingPlaceholderCoordinator.class);
@@ -2138,7 +2112,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_KeyboardOpens_ResizesWebContentsInOneStep_EdgeToEdge() {
@@ -2169,7 +2142,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_KeyboardCloses_ExpandsToUnshrunkBoundsInOneStep() {
@@ -2262,7 +2234,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_SmallScreen_PromotesToFullHeight() {
@@ -2285,7 +2256,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_ContentOptions_CoversBottomControlsAndMaxResizeRatio() {
@@ -2308,7 +2278,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_PendingLayout_DefersUpdateBounds() {
@@ -2343,7 +2312,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_PendingAncestorLayout_DefersUpdateBounds() {
@@ -2491,8 +2459,7 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testImeAnimation_ColdStartWithImeOpen_ExpandsOnDismiss() {
         WindowInsetsAnimationListener listener =
@@ -2592,7 +2559,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_KeyboardCloses_FromHalfState_RestoresHalfHeight() {
@@ -2658,7 +2624,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_MidSessionHeightChangeAndCompactIme() {
@@ -2731,7 +2696,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_ResetAndDestroy_CleansUpState() {
@@ -2804,7 +2768,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_CloseWithStaleInsets_RestoresPostCloseHeightAndSafeArea() {
@@ -2974,7 +2937,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testIntermediateCallbacks_DoNotTriggerUpdateBoundsWhenLayoutPending() {
@@ -3058,7 +3020,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testImeAnimation_BottomControlsHideOnOpen_ResizesToUnshrunkHeightInOneStep() {
@@ -3091,7 +3052,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testDeferredOnEnd_PreservesUnshrunkEdgeToEdgeBottomSafeArea() {
@@ -3247,7 +3207,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testOnKeyboardInsetChanged_DuringDeferredImeClose_UpdatesPendingSafeInset() {
@@ -3323,7 +3282,6 @@ public class WebViewResizingHelperUnitTest {
         ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET,
         ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW,
         ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
     })
     public void testPlaceholderCoordinator_UpdatesBottomInset_SmoothResize() {
@@ -3382,8 +3340,7 @@ public class WebViewResizingHelperUnitTest {
     @Test
     @EnableFeatures({
         ChromeFeatureList.TAB_BOTTOM_SHEET,
-        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE,
-        ChromeFeatureList.GLIC_NO_WEBVIEW
+        ChromeFeatureList.TAB_BOTTOM_SHEET_EDGE_TO_EDGE
     })
     public void testReset_ClearsWebContents_DoesNotResizeDetachedWebContents() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);

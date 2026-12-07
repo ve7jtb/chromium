@@ -5,6 +5,8 @@
 #include "chrome/browser/metrics/critical_user_journeys/critical_user_journey_service.h"
 
 #include <memory>
+#include <optional>
+#include <string>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -13,21 +15,17 @@
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/metrics/critical_user_journeys/critical_user_journey.h"
 #include "chrome/browser/metrics/critical_user_journeys/critical_user_journey_registry.h"
-#include "chrome/browser/metrics/critical_user_journeys/critical_user_journey_service_factory.h"
 #include "chrome/browser/metrics/critical_user_journeys/critical_user_journey_session.h"
 #include "chrome/browser/metrics/critical_user_journeys/features.h"
-#include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/hats/hats_service_factory.h"
 #include "chrome/browser/ui/hats/mock_hats_service.h"
-#include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/webui/settings/settings_element_ids.h"
 #include "chrome/test/base/testing_profile.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/interaction/element_test_util.h"
-#include "ui/base/interaction/element_tracker.h"
+#include "ui/base/interaction/interaction_sequence.h"
 
 namespace metrics {
 
@@ -316,272 +314,6 @@ TEST_F(CriticalUserJourneyServiceTest,
       CriticalUserJourneySession::JourneyResult::kCompleted, 1);
   histograms.ExpectBucketCount("CriticalUserJourney.TestJourney.StepReached", 2,
                                1);
-}
-
-// Tests the production journeys registered by `CriticalUserJourneyRegistry`.
-// Unlike `CriticalUserJourneyServiceTest`, this fixture does not install
-// `TestCriticalUserJourneyService`, so production journeys are only driven
-// through the `CriticalUserJourneyService` that `TestingProfile` creates via
-// `CriticalUserJourneyServiceFactory`.
-class CriticalUserJourneyProductionJourneysTest : public testing::Test {
- public:
-  CriticalUserJourneyProductionJourneysTest() {
-    feature_list_.InitAndEnableFeature(kCriticalUserJourneyService);
-  }
-  ~CriticalUserJourneyProductionJourneysTest() override = default;
-
-  void SetUp() override {
-    testing::Test::SetUp();
-    HatsServiceFactory::GetInstance()->SetTestingFactory(
-        &profile_, base::BindRepeating(&BuildMockHatsService));
-  }
-
- protected:
-  base::test::ScopedFeatureList feature_list_;
-  content::BrowserTaskEnvironment task_environment_;
-  TestingProfile profile_;
-};
-
-TEST_F(CriticalUserJourneyProductionJourneysTest,
-       SettingsGlowupJourneysHaveDistinctNamesAndOneBasedSteps) {
-  CriticalUserJourneyRegistry registry;
-  registry.AddJourneys();
-
-  std::vector<std::string> settings_journey_names;
-  for (const auto& journey : registry.journeys()) {
-    const std::string name(journey->name());
-    if (name.starts_with("Settings")) {
-      settings_journey_names.push_back(name);
-      ASSERT_FALSE(journey->steps().empty());
-      int expected_metric_id = 1;
-      for (const auto& step : journey->steps()) {
-        if (step->type == ui::InteractionSequence::StepType::kSubsequence) {
-          EXPECT_FALSE(step->branches.empty());
-          for (const auto& branch : step->branches) {
-            ASSERT_FALSE(branch->steps().empty());
-            for (const auto& branch_step : branch->steps()) {
-              EXPECT_EQ(branch_step->type,
-                        ui::InteractionSequence::StepType::kCustomEvent);
-              EXPECT_EQ(branch_step->metric_id, expected_metric_id++)
-                  << "Journey " << name
-                  << " branch step must have sequential 1-based metric_id";
-            }
-          }
-        } else {
-          EXPECT_EQ(step->type,
-                    ui::InteractionSequence::StepType::kCustomEvent);
-          EXPECT_EQ(step->metric_id, expected_metric_id++)
-              << "Journey " << name
-              << " step must have sequential 1-based metric_id";
-        }
-      }
-    }
-  }
-
-  EXPECT_THAT(settings_journey_names,
-              testing::UnorderedElementsAre("SettingsNavIAJourney",
-                                            "SettingsSuperchargedSearchJourney",
-                                            "SettingsSearchEngineJourney",
-                                            "SettingsSitesDashboardJourney",
-                                            "SettingsClearBrowsingDataJourney",
-                                            "SettingsAppearanceThemesJourney"));
-}
-
-TEST_F(CriticalUserJourneyProductionJourneysTest,
-       SettingsSearchEngineJourneyCompletesOnEitherBranch) {
-  // `TestingProfile` already creates and initializes a
-  // `CriticalUserJourneyService` via `CriticalUserJourneyServiceFactory`.
-  ASSERT_TRUE(CriticalUserJourneyServiceFactory::GetForProfile(&profile_));
-
-  base::HistogramTester histograms;
-  ui::test::TestElement test_element(kBrowserViewElementId, kTestContext);
-  test_element.Show();
-
-  // Branch 1: Navigate to search engine settings, then change default engine.
-  ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-      &test_element, settings::kSearchEngineNavClickedEventId);
-  base::RunLoop().RunUntilIdle();
-  ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-      &test_element, settings::kDefaultSearchEngineChangedEventId);
-  base::RunLoop().RunUntilIdle();
-
-  // Branch 2: Navigate to search engine settings, then toggle search shortcuts.
-  ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-      &test_element, settings::kSearchEngineNavClickedEventId);
-  base::RunLoop().RunUntilIdle();
-  ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-      &test_element, settings::kSearchShortcutsToggledEventId);
-  base::RunLoop().RunUntilIdle();
-
-  histograms.ExpectUniqueSample(
-      "CriticalUserJourney.SettingsSearchEngineJourney.Result",
-      CriticalUserJourneySession::JourneyResult::kCompleted, 2);
-  histograms.ExpectBucketCount(
-      "CriticalUserJourney.SettingsSearchEngineJourney.StepReached", 1, 2);
-  histograms.ExpectBucketCount(
-      "CriticalUserJourney.SettingsSearchEngineJourney.StepReached", 2, 1);
-  histograms.ExpectBucketCount(
-      "CriticalUserJourney.SettingsSearchEngineJourney.StepReached", 3, 1);
-}
-
-TEST_F(CriticalUserJourneyProductionJourneysTest,
-       SplitViewJourneyOutcomesAndHatsEntryPoints) {
-  ASSERT_TRUE(CriticalUserJourneyServiceFactory::GetForProfile(&profile_));
-  auto* mock_hats = static_cast<MockHatsService*>(
-      HatsServiceFactory::GetForProfile(&profile_, true));
-
-  std::vector<SurveyStringData> captured_psds;
-  base::OnceClosure on_survey_launched;
-  EXPECT_CALL(*mock_hats, LaunchSurvey(kHatsSurveyTriggerSplitViewJourney,
-                                       testing::_, testing::_, testing::_,
-                                       testing::_, testing::_, testing::_))
-      .Times(3)
-      .WillRepeatedly([&](const std::string&, base::OnceClosure success_cb,
-                          base::OnceClosure, const SurveyBitsData&,
-                          const SurveyStringData& psd,
-                          const std::optional<std::string>&,
-                          const HatsService::SurveyOptions&) {
-        captured_psds.push_back(psd);
-        std::move(success_cb).Run();
-        if (on_survey_launched) {
-          std::move(on_survey_launched).Run();
-        }
-        return HatsService::LaunchError::kNone;
-      });
-
-  base::HistogramTester histograms;
-  ui::test::TestElement browser_view_1(kBrowserViewElementId, kTestContext);
-  browser_view_1.Show();
-  ui::test::TestElement browser_view_2(
-      kBrowserViewElementId,
-      ui::ElementContext::CreateFakeContextForTesting(2));
-  browser_view_2.Show();
-
-  auto run_journey =
-      [&](ui::TrackedElement* start_el, ui::CustomElementEventType start_event,
-          ui::TrackedElement* end_el, ui::CustomElementEventType end_event) {
-        base::RunLoop run_loop;
-        on_survey_launched = run_loop.QuitClosure();
-        ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-            start_el, start_event);
-        ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-            end_el, end_event);
-        run_loop.Run();
-      };
-
-  // Tab Context Menu -> cross-window sustained comparison (`kCompleted`).
-  run_journey(&browser_view_1, kSplitViewEnteredViaTabContextMenuCustomEventId,
-              &browser_view_2, kSplitViewSustainedComparisonCustomEventId);
-
-  // Toolbar -> unpopulated NTP exit (`kAbandoned`).
-  run_journey(&browser_view_1, kSplitViewEnteredViaToolbarCustomEventId,
-              &browser_view_1, kSplitViewExitedOnNtpCustomEventId);
-
-  // Drag Link -> quick reversal before 15s (`kAbandoned`).
-  run_journey(&browser_view_1, kSplitViewEnteredViaDragLinkCustomEventId,
-              &browser_view_1, kSplitViewExitedEarlyCustomEventId);
-
-  ASSERT_EQ(captured_psds.size(), 3u);
-  EXPECT_EQ(captured_psds[0][kCujEntryStepKey], "tab context menu");
-  EXPECT_EQ(captured_psds[0][kCujJourneyOutcomeKey],
-            kCujJourneyOutcomeCompleted);
-  EXPECT_EQ(captured_psds[1][kCujEntryStepKey], "toolbar button");
-  EXPECT_EQ(captured_psds[1][kCujJourneyOutcomeKey],
-            kCujJourneyOutcomeAbandoned);
-  EXPECT_EQ(captured_psds[2][kCujEntryStepKey], "drag link");
-  EXPECT_EQ(captured_psds[2][kCujJourneyOutcomeKey],
-            kCujJourneyOutcomeAbandoned);
-
-  histograms.ExpectBucketCount(
-      "CriticalUserJourney.SplitViewJourney.Result",
-      CriticalUserJourneySession::JourneyResult::kCompleted, 1);
-  histograms.ExpectBucketCount(
-      "CriticalUserJourney.SplitViewJourney.Result",
-      CriticalUserJourneySession::JourneyResult::kAbandoned, 2);
-  histograms.ExpectTotalCount(
-      "CriticalUserJourney.SplitViewJourney.OverallDuration", 1);
-}
-
-class CriticalUserJourneyChroMenuSearchTest : public testing::Test {
- public:
-  CriticalUserJourneyChroMenuSearchTest() {
-    feature_list_.InitWithFeatures(
-        {kCriticalUserJourneyService, kChroMenuSearchJourney,
-         features::kAppMenuGlowUp, features::kChroMenuSearch},
-        {});
-  }
-
-  void SetUp() override {
-    testing::Test::SetUp();
-    profile_ = std::make_unique<TestingProfile>();
-  }
-
- protected:
-  base::test::ScopedFeatureList feature_list_;
-  content::BrowserTaskEnvironment task_environment_;
-  std::unique_ptr<TestingProfile> profile_;
-};
-
-TEST_F(CriticalUserJourneyChroMenuSearchTest, Completes) {
-  ASSERT_TRUE(CriticalUserJourneyServiceFactory::GetForProfile(profile_.get()));
-
-  base::HistogramTester histograms;
-  ui::test::TestElement search_field(kAppMenuSearchFieldElementId,
-                                     kTestContext);
-  search_field.Show();
-  base::RunLoop().RunUntilIdle();
-
-  ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-      &search_field, kAppMenuSearchQueryEnteredEventId);
-  base::RunLoop().RunUntilIdle();
-
-  ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-      &search_field, kAppMenuSearchResultClickedEventId);
-  base::RunLoop().RunUntilIdle();
-
-  histograms.ExpectUniqueSample(
-      "CriticalUserJourney.ChroMenuSearchJourney.Result",
-      CriticalUserJourneySession::JourneyResult::kCompleted, 1);
-  histograms.ExpectBucketCount(
-      "CriticalUserJourney.ChroMenuSearchJourney.StepReached",
-      static_cast<int>(ChroMenuSearchJourneySteps::kAppMenuOpened), 1);
-  histograms.ExpectBucketCount(
-      "CriticalUserJourney.ChroMenuSearchJourney.StepReached",
-      static_cast<int>(ChroMenuSearchJourneySteps::kSearchQueryEntered), 1);
-  histograms.ExpectBucketCount(
-      "CriticalUserJourney.ChroMenuSearchJourney.StepReached",
-      static_cast<int>(ChroMenuSearchJourneySteps::kSearchResultClicked), 1);
-  histograms.ExpectTotalCount(
-      "CriticalUserJourney.ChroMenuSearchJourney.Step1ToStep2Duration", 1);
-  histograms.ExpectTotalCount(
-      "CriticalUserJourney.ChroMenuSearchJourney.Step2ToStep3Duration", 1);
-  histograms.ExpectTotalCount(
-      "CriticalUserJourney.ChroMenuSearchJourney.OverallDuration", 1);
-}
-
-TEST_F(CriticalUserJourneyChroMenuSearchTest, AbortsOnDismiss) {
-  ASSERT_TRUE(CriticalUserJourneyServiceFactory::GetForProfile(profile_.get()));
-
-  base::HistogramTester histograms;
-  ui::test::TestElement search_field(kAppMenuSearchFieldElementId,
-                                     kTestContext);
-  search_field.Show();
-  base::RunLoop().RunUntilIdle();
-
-  search_field.Hide();
-  base::RunLoop().RunUntilIdle();
-
-  histograms.ExpectUniqueSample(
-      "CriticalUserJourney.ChroMenuSearchJourney.Result",
-      CriticalUserJourneySession::JourneyResult::kAborted, 1);
-  histograms.ExpectUniqueSample(
-      "CriticalUserJourney.ChroMenuSearchJourney.StepReached",
-      static_cast<int>(ChroMenuSearchJourneySteps::kAppMenuOpened), 1);
-  histograms.ExpectUniqueSample(
-      "CriticalUserJourney.ChroMenuSearchJourney.StepAborted",
-      static_cast<int>(ChroMenuSearchJourneySteps::kAppMenuOpened), 1);
-  histograms.ExpectTotalCount(
-      "CriticalUserJourney.ChroMenuSearchJourney.OverallDuration", 0);
 }
 
 }  // namespace metrics

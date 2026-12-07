@@ -6,14 +6,12 @@
 #define EXTENSIONS_BROWSER_EXTENSION_UTIL_H_
 
 #include <string>
-#include <vector>
 
-#include "content/public/browser/render_process_host.h"
 #include "content/public/common/child_process_id.h"
-#include "extensions/buildflags/buildflags.h"
 #include "extensions/common/extension_id.h"
 #include "extensions/common/manifest.h"
-#include "url/gurl.h"
+
+class GURL;
 
 namespace base {
 class FilePath;
@@ -25,11 +23,12 @@ class ImageSkia;
 
 namespace content {
 class BrowserContext;
+class RenderFrameHost;
+class RenderProcessHost;
 class ServiceWorkerContext;
 class SiteInstance;
 class StoragePartition;
 class StoragePartitionConfig;
-class RenderFrameHost;
 class WebContents;
 }  // namespace content
 
@@ -50,6 +49,10 @@ namespace util {
 // Returns true if the extension can be enabled in incognito mode.
 bool CanBeIncognitoEnabled(const Extension* extension);
 
+// Returns true if `extension` is unconditionally enabled in incognito mode (and
+// Enterprise Isolated Mode), regardless of user preferences or policy.
+bool IsAlwaysIncognitoEnabled(const Extension* extension);
+
 // Returns true if `extension_id` can run in an incognito window (or Enterprise
 // Isolated Mode window when it replaces Incognito).
 bool IsIncognitoEnabled(const ExtensionId& extension_id,
@@ -66,6 +69,10 @@ bool IsIncognitoEnabledForSync(const ExtensionId& extension_id,
 // Returns true if `extension` must remain enabled in Enterprise Isolated Mode.
 bool MustRemainIsolatedModeEnabled(const Extension* extension,
                                    content::BrowserContext* context);
+
+// Returns true if `extension` must remain disabled in Enterprise Isolated Mode.
+bool MustRemainIsolatedModeDisabled(const Extension* extension,
+                                    content::BrowserContext* context);
 
 // Returns the stored Enterprise Isolated Mode enabled preference for
 // `extension_id`, or the default enabled state if the preference is unset.

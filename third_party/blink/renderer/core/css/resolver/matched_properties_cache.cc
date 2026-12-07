@@ -103,14 +103,14 @@ MatchedPropertiesCache::Key::Key(const MatchResult& result,
 MatchedPropertiesCache::Key::Key(const MatchResult& result, unsigned hash)
     : result_(result), hash_(hash) {}
 
-const CachedMatchedProperties::Entry* MatchedPropertiesCache::Find(
+MatchedPropertiesCache::FindResult MatchedPropertiesCache::Find(
     const Key& key,
     StyleAdjuster::ElementTypeForCache element_type,
     PseudoId style_type,
     const StyleResolverState& style_resolver_state) {
   Cache::iterator it = cache_.find(key.hash_);
   if (it == cache_.end()) {
-    return nullptr;
+    return {};
   }
   CachedMatchedProperties* cache_item = it->value.Get();
   if (!cache_item->CorrespondsTo(key.result_.GetMatchedProperties())) {
@@ -122,7 +122,7 @@ const CachedMatchedProperties::Entry* MatchedPropertiesCache::Find(
       cache_entries_ -= it->value->entries.size();
     }
     cache_.erase(it);
-    return nullptr;
+    return {};
   }
 
   // Scanning backwards to find the most recent entries first
@@ -228,6 +228,16 @@ const CachedMatchedProperties::Entry* MatchedPropertiesCache::Find(
       // UserModify() is the initial value.
       continue;
     }
+    if (entry.HasRunStyleAdjuster() &&
+        entry.computed_style->UserModify() !=
+            ComputedStyleInitialValues::InitialUserModify() &&
+        style_resolver_state.GetElement().IsInUserAgentShadowRoot()) {
+      // Elements in a user-agent shadow root force UserModify() to kReadOnly
+      // outside a text control's inner editor in StyleAdjuster. Do not reuse a
+      // style-adjusted cache entry with non-initial UserModify() for a UA
+      // shadow element.
+      continue;
+    }
     if (entry.parent_computed_style->IsEnsuredInDisplayNone() &&
         !style_resolver_state.ParentStyle()->IsEnsuredInDisplayNone()) {
       // If we cached a ComputedStyle in a display:none subtree, we would not
@@ -251,9 +261,9 @@ const CachedMatchedProperties::Entry* MatchedPropertiesCache::Find(
     // live forever in the cache.
     cache_item->RefreshKey(key.result_.GetMatchedProperties());
 
-    return &entry;
+    return {entry.computed_style, entry.HasRunStyleAdjuster()};
   }
-  return nullptr;
+  return {};
 }
 
 bool CachedMatchedProperties::CorrespondsTo(
@@ -414,15 +424,22 @@ bool MatchedPropertiesCache::IsCacheable(const StyleResolverState& state) {
     return false;
   }
 
-  // Do not cache computed styles for shadow root children which have a
-  // different UserModify value than its shadow host.
+  // Do not cache computed styles for shadow root children or slotted elements
+  // which have a different UserModify value than their flat-tree parent.
   //
   // UserModify is modified to not inherit from the shadow host for shadow root
-  // children. That means that if we get a MatchedPropertiesCache match for a
-  // style stored for a shadow root child against a non shadow root child, we
-  // would end up with an incorrect match.
-  if (IsAtShadowBoundary(&state.GetElement()) &&
+  // children, and is inherited from the shadow host (rather than the <slot>
+  // flat-tree parent) for slotted elements. That means that if we get a
+  // MatchedPropertiesCache match for a style stored for such an element
+  // against another element, we would end up with an incorrect match.
+  if ((IsAtShadowBoundary(&state.GetElement()) ||
+       (!state.GetElement().IsPseudoElement() &&
+        state.GetElement().AssignedSlot())) &&
       state.StyleBuilder().UserModify() != parent_style.UserModify()) {
+    return false;
+  }
+
+  if (state.HadUAShadowUserModifyClamped()) {
     return false;
   }
 

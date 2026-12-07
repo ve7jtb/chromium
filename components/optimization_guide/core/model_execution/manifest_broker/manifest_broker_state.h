@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 
+#include "base/functional/callback_forward.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/timer/elapsed_timer.h"
@@ -95,8 +96,16 @@ class ManifestBrokerState final : public OnDeviceCapability,
   }
 
  private:
+  // Promotes initialization priority for disk checks, performance class, and
+  // manifest loading.
+  void PromoteInitialization();
   // Ensure any delayed initialization tasks are complete, then call `callback`.
   void EnsureInitialization(BrokerInit::TaskCallback callback);
+  // Escalates initialization on behalf of an active consumer.
+  void EnsureConsumerInitialization(BrokerInit::TaskCallback callback);
+  // Refreshes stale disk-space status and runs `callback` once updated (or
+  // immediately if `asset_manager_` is not yet created or status is fresh).
+  void EnsureDiskSpaceEvaluated(base::OnceClosure callback);
   // Called by ManifestMonitor whenever the Manifest is updated.
   void OnManifestUpdated();
   // Called whenever a ManifestSolutionFactory finishes loading its initial

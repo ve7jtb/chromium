@@ -13,6 +13,7 @@
 #include "components/viz/common/quads/offset_tag.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/android/resources/resource_manager.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/browser/bookmarks/android/jni_headers/BookmarkBarSceneLayer_jni.h"
@@ -39,10 +40,7 @@ BookmarkBarSceneLayer::BookmarkBarSceneLayer(JNIEnv* env,
 
 BookmarkBarSceneLayer::~BookmarkBarSceneLayer() = default;
 
-void BookmarkBarSceneLayer::SetContentTree(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& jcontent_tree) {
-  SceneLayer* content_tree = FromJavaObject(env, jcontent_tree);
+void BookmarkBarSceneLayer::SetContentTree(SceneLayer* content_tree) {
   if (!content_tree || !content_tree->layer()) {
     return;
   }
@@ -104,8 +102,7 @@ void BookmarkBarSceneLayer::SetContentTree(
 //
 // For any questions reach out to Bookmark Bar OWNERS.
 void BookmarkBarSceneLayer::UpdateBookmarkBarLayer(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& jresource_manager,
+    ui::ResourceManager* resource_manager,
     int32_t view_resource_id,
     int32_t scene_layer_background_color,
     int32_t scene_layer_offset_height,
@@ -115,9 +112,7 @@ void BookmarkBarSceneLayer::UpdateBookmarkBarLayer(
     int32_t snapshot_offset_height,
     int32_t hairline_height,
     int32_t hairline_background_color,
-    const base::android::JavaRef<jobject>& joffset_tag) {
-  ui::ResourceManager* resource_manager =
-      ui::ResourceManagerImpl::FromJavaObject(jresource_manager);
+    const viz::OffsetTag& offset_tag) {
   if (!resource_manager) {
     return;
   }
@@ -127,8 +122,6 @@ void BookmarkBarSceneLayer::UpdateBookmarkBarLayer(
   if (!resource) {
     return;
   }
-
-  viz::OffsetTag offset_tag = cc::android::FromJavaOffsetTag(env, joffset_tag);
 
   // An update to the bookmark bar could come from changing the window size,
   // editing the bookmarks, changing theme, or scrolling. We update all this
@@ -152,11 +145,11 @@ void BookmarkBarSceneLayer::UpdateBookmarkBarLayer(
   container_->SetOffsetTag(offset_tag);
 }
 
-void BookmarkBarSceneLayer::ShowBookmarkBar(JNIEnv* env) {
+void BookmarkBarSceneLayer::ShowBookmarkBar() {
   layer()->SetIsDrawable(true);
 }
 
-void BookmarkBarSceneLayer::HideBookmarkBar(JNIEnv* env) {
+void BookmarkBarSceneLayer::HideBookmarkBar() {
   layer()->SetIsDrawable(false);
 }
 

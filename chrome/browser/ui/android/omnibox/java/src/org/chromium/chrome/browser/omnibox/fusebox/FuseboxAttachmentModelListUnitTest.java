@@ -41,9 +41,9 @@ import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.utilities.TabLoadingService;
 import org.chromium.components.contextual_search.ContextUploadErrorType;
 import org.chromium.components.contextual_search.ContextUploadStatus;
+import org.chromium.components.metrics.OmniboxEventProtosIntDef.PageClassification;
 import org.chromium.content_public.browser.RenderWidgetHostView;
 import org.chromium.content_public.browser.WebContents;
-import org.chromium.ui.modelutil.ListObservable.ListObserver;
 
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -60,18 +60,24 @@ public class FuseboxAttachmentModelListUnitTest {
     @Mock private WebContents mWebContents;
     @Mock private RenderWidgetHostView mRenderWidgetHostView;
     @Mock private TabLoadingService mTabLoadingService;
-    @Mock private ListObserver<Void> mListObserver;
 
     private FuseboxAttachmentModelList mFuseboxAttachmentModelList;
 
     private FuseboxAttachment createTestAttachment(String title) {
         return FuseboxAttachment.forFile(
-                /* thumbnail= */ null,
                 title + ".txt",
                 "mime/" + title,
                 title.getBytes(),
                 SystemClock.elapsedRealtime(),
                 FuseboxAttachmentButtonType.FILES);
+    }
+
+    private FuseboxAttachment addTestAttachment() {
+        when(mComposeboxQueryControllerBridge.addFile(anyString(), anyString(), any()))
+                .thenReturn("test-token");
+        FuseboxAttachment attachment = createTestAttachment("test");
+        mFuseboxAttachmentModelList.add(attachment);
+        return attachment;
     }
 
     @Before
@@ -478,6 +484,38 @@ public class FuseboxAttachmentModelListUnitTest {
 
         assertEquals(0, mFuseboxAttachmentModelList.indexOf(preTokenizedAttachment));
         assertEquals(-1, mFuseboxAttachmentModelList.indexOf(uploadedAttachment));
+    }
+
+    @Test
+    public void testUploadOutcome_recordsSurfaceSlicedHistograms() {
+        mFuseboxAttachmentModelList.setPageClassificationSupplier(
+                () -> PageClassification.ANDROID_SHORTCUTS_WIDGET);
+        when(mComposeboxQueryControllerBridge.addFile(anyString(), anyString(), any()))
+                .thenReturn("ok-token", "fail-token");
+        mFuseboxAttachmentModelList.add(createTestAttachment("ok"));
+        mFuseboxAttachmentModelList.add(createTestAttachment("fail"));
+
+        var watcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(
+                                FuseboxMetrics.ATTACHMENT_UPLOAD_SUCCEEDED_HISTOGRAM
+                                        + ".ShortcutsWidget",
+                                FuseboxAttachmentButtonType.FILES)
+                        .expectIntRecord(
+                                FuseboxMetrics.ATTACHMENT_UPLOAD_FAILED_HISTOGRAM
+                                        + ".ShortcutsWidget",
+                                FuseboxAttachmentButtonType.FILES)
+                        .build();
+
+        mFuseboxAttachmentModelList.onContextUploadStatusChanged(
+                "ok-token",
+                ContextUploadStatus.UPLOAD_SUCCESSFUL,
+                ContextUploadErrorType.UNKNOWN);
+        mFuseboxAttachmentModelList.onContextUploadStatusChanged(
+                "fail-token",
+                ContextUploadStatus.UPLOAD_FAILED,
+                ContextUploadErrorType.UNKNOWN);
+        watcher.assertExpected();
     }
 
     @Test
@@ -973,12 +1011,12 @@ public class FuseboxAttachmentModelListUnitTest {
     @Test
     public void testOnContextUploadStatusChanged_retryStarted_rebindsAttachment() {
         var attachment = addActiveTabUploadedFromCache();
-        mFuseboxAttachmentModelList.addObserver(mListObserver);
+        assertTrue(attachment.model.get(FuseboxAttachmentProperties.IS_UPLOAD_COMPLETE));
 
         expireUpload("token-cache");
 
         assertFalse(attachment.isUploadComplete());
-        verify(mListObserver).onItemRangeChanged(any(), eq(0), eq(1), eq(null));
+        assertFalse(attachment.model.get(FuseboxAttachmentProperties.IS_UPLOAD_COMPLETE));
     }
 
     @Test
@@ -1089,5 +1127,37 @@ public class FuseboxAttachmentModelListUnitTest {
         verify(mComposeboxQueryControllerBridge, never()).notifySessionAbandoned();
         verify(mListener, never()).onAttachmentListChanged();
         verify(mListener, never()).onAttachmentUploadStatusChanged();
+    }
+
+    @Test
+    public void testOnRemoveCallback_RecordsChipRemovedByUser() {
+        // User taps remove on a user-added attachment chip.
+        FuseboxAttachment attachment = addTestAttachment();
+
+        var watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        FuseboxMetrics.CHIP_REMOVED_BY_USER_HISTOGRAM,
+                        FuseboxMetrics.MobileFuseboxChipType.ATTACHMENT);
+
+        attachment.model.get(FuseboxAttachmentProperties.ON_REMOVE).run();
+        attachment.model.get(FuseboxAttachmentProperties.ON_REMOVE).run();
+
+        watcher.assertExpected();
+    }
+
+    @Test
+    public void testProgrammaticClear_DoesNotRecordChipRemovedByUser() {
+        // Attachments are cleared programmatically (e.g. session end or leaving AI Mode) rather
+        // than removed by the user tapping the chip.
+        addTestAttachment();
+
+        var watcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords(FuseboxMetrics.CHIP_REMOVED_BY_USER_HISTOGRAM)
+                        .build();
+
+        mFuseboxAttachmentModelList.clear();
+
+        watcher.assertExpected();
     }
 }

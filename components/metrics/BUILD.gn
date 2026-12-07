@@ -4,6 +4,7 @@
 
 import("//build/config/cronet/config.gni")
 import("//build/config/features.gni")
+import("//build/rust/crubit/assert_no_deps_on_rust_api_from_cpp.gni")
 import("//testing/test.gni")
 import("//tools/grit/grit_rule.gni")
 
@@ -33,6 +34,9 @@ source_set("library_support") {
     "//base",
     "//third_party/metrics_proto",
   ]
+
+  # See //build/rust/crubit/assert_no_deps_on_rust_api_from_cpp.gni.
+  assert_no_deps = assert_no_deps_on_rust_api_from_cpp
 }
 
 if (!is_cronet_build && is_android) {
@@ -157,7 +161,6 @@ if (!is_cronet_build || is_ios) {
       "cloned_install_detector.cc",
       "cpu_metrics_provider.cc",
       "daily_event.cc",
-      "data_use_tracker.cc",
       "date_changed_helper.cc",
       "delegating_provider.cc",
       "drive_metrics_provider.cc",
@@ -220,7 +223,6 @@ if (!is_cronet_build || is_ios) {
       "cloned_install_detector.h",
       "cpu_metrics_provider.h",
       "daily_event.h",
-      "data_use_tracker.h",
       "date_changed_helper.h",
       "delegating_provider.h",
       "drive_metrics_provider.h",
@@ -594,7 +596,6 @@ if (!is_cronet_build) {
       "cloned_install_detector_unittest.cc",
       "component_metrics_provider_unittest.cc",
       "daily_event_unittest.cc",
-      "data_use_tracker_unittest.cc",
       "date_changed_helper_unittest.cc",
       "drive_metrics_provider_unittest.cc",
       "early_metrics_guard_unittest.cc",
@@ -605,6 +606,7 @@ if (!is_cronet_build) {
       "field_trials_provider_unittest.cc",
       "file_metrics_provider_unittest.cc",
       "histogram_encoder_unittest.cc",
+      "install_date_provider_unittest.cc",
       "library_support/histogram_manager_unittest.cc",
       "log_decoder_unittest.cc",
       "metrics_data_validation_unittest.cc",
@@ -618,6 +620,7 @@ if (!is_cronet_build) {
       "metrics_state_manager_unittest.cc",
       "net/net_metrics_log_uploader_unittest.cc",
       "net/network_metrics_provider_unittest.cc",
+      "persistent_histograms_unittest.cc",
       "persistent_synthetic_trial_observer_unittest.cc",
       "persistent_system_profile_unittest.cc",
       "profile_metrics_service_unittest.cc",

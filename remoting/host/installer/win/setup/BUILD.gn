@@ -97,12 +97,16 @@ source_set("setup_lib") {
   sources = [
     "config_dir_entry_security.cc",
     "config_dir_entry_security.h",
+    "config_dir_security.cc",
+    "config_dir_security.h",
     "file_util.cc",
     "file_util.h",
     "file_work_items.cc",
     "file_work_items.h",
     "installer_constants.cc",
     "installer_constants.h",
+    "legacy_msi_util.cc",
+    "legacy_msi_util.h",
     "registry_util.cc",
     "registry_util.h",
     "registry_work_items.cc",
@@ -134,6 +138,8 @@ source_set("setup_lib") {
     "//remoting/host/win:remoting_lib_idl",
     "//remoting/host/win:security_descriptor",
   ]
+
+  libs = [ "msi.lib" ]
 }
 
 executable("remoting_setup") {
@@ -158,9 +164,11 @@ source_set("unit_tests") {
 
   sources = [
     "config_dir_entry_security_unittest.cc",
+    "config_dir_security_unittest.cc",
     "file_util_unittest.cc",
     "file_work_items_unittest.cc",
     "installer_constants_unittest.cc",
+    "legacy_msi_util_unittest.cc",
     "registry_util_unittest.cc",
     "registry_work_items_unittest.cc",
     "secure_delete_unittest.cc",

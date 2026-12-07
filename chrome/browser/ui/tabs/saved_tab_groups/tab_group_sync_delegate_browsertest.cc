@@ -9,6 +9,7 @@
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/uuid.h"
@@ -20,6 +21,7 @@
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/tabs/saved_tab_groups/most_recent_shared_tab_update_store.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_web_contents_listener.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_action_context_desktop.h"
@@ -27,6 +29,8 @@
 #include "chrome/browser/ui/tabs/tab_group_deletion_dialog_controller.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/bookmarks/saved_tab_groups/saved_tab_group_bar.h"
 #include "chrome/common/channel_info.h"
@@ -179,6 +183,34 @@ class TabGroupSyncDelegateBrowserTest : public InProcessBrowserTest,
 
     service_ = service.get();
     return std::move(service);
+  }
+
+  LocalTabGroupID CreateSinglePendingNtpGroupAtIndex1() {
+    chrome::AddTabAt(browser(), GURL("about:blank"), 1, false);
+    CHECK_EQ(browser()->tab_strip_model()->count(), 2);
+    CHECK(content::WaitForLoadStop(
+        browser()->tab_strip_model()->GetWebContentsAt(1)));
+
+    LocalTabGroupID group_id = browser()->tab_strip_model()->AddToNewGroup({1});
+    WaitUntilCallbackReceived();
+
+    const SavedTabGroup* saved_group = model_->Get(group_id);
+    CHECK(saved_group);
+    CHECK_EQ(1u, saved_group->saved_tabs().size());
+    const base::Uuid group_guid = saved_group->saved_guid();
+    const base::Uuid tab_guid = saved_group->saved_tabs()[0].saved_tab_guid();
+
+    model_->RemoveTabFromGroupFromSync(group_guid, tab_guid);
+    CHECK(base::test::RunUntil([&]() {
+      const SavedTabGroup* group = model_->Get(group_guid);
+      return group && group->saved_tabs().size() == 1u &&
+             group->saved_tabs()[0].is_pending_ntp() &&
+             group->saved_tabs()[0].local_tab_id().has_value();
+    }));
+    CHECK(content::WaitForLoadStop(
+        browser()->tab_strip_model()->GetWebContentsAt(1)));
+    CHECK(model_->Get(group_guid)->saved_tabs()[0].is_pending_ntp());
+    return group_id;
   }
 
   base::CallbackListSubscription subscription_;
@@ -662,17 +694,25 @@ IN_PROC_BROWSER_TEST_F(TabGroupSyncDelegateBrowserTest,
   EXPECT_EQ(saved_group->saved_tabs()[0].local_tab_id().value(), first_tab_id);
   EXPECT_EQ(saved_group->saved_tabs()[1].local_tab_id().value(), second_tab_id);
 
+  MostRecentSharedTabUpdateStore* shared_tab_update_store =
+      MostRecentSharedTabUpdateStore::From(browser());
+  ASSERT_TRUE(shared_tab_update_store);
+
   // Move the first tab to the right of the second tab.
   browser()->tab_strip_model()->MoveWebContentsAt(0, 1, true, group_id);
 
   EXPECT_EQ(saved_group->saved_tabs()[0].local_tab_id().value(), second_tab_id);
   EXPECT_EQ(saved_group->saved_tabs()[1].local_tab_id().value(), first_tab_id);
+  EXPECT_EQ(shared_tab_update_store->GetLastUpdatedTab(),
+            std::make_pair(group_id, std::optional<LocalTabID>(first_tab_id)));
 
   chrome::AddTabAt(browser(), GURL("https://google.com"), 2, false);
   browser()->tab_strip_model()->MoveGroupTo(group_id, 1);
 
   EXPECT_EQ(saved_group->saved_tabs()[0].local_tab_id().value(), second_tab_id);
   EXPECT_EQ(saved_group->saved_tabs()[1].local_tab_id().value(), first_tab_id);
+  EXPECT_EQ(shared_tab_update_store->GetLastUpdatedTab(),
+            std::make_pair(group_id, std::optional<LocalTabID>(first_tab_id)));
 }
 
 IN_PROC_BROWSER_TEST_F(TabGroupSyncDelegateBrowserTest, ReorderDiscardedTab) {
@@ -1147,6 +1187,32 @@ IN_PROC_BROWSER_TEST_F(TabGroupSyncDelegateBrowserTest,
       local_id_2));
 }
 
+IN_PROC_BROWSER_TEST_F(TabGroupSyncDelegateBrowserTest,
+                       MoveGroupWithPendingNtpInTabStrip) {
+  const LocalTabGroupID group_id = CreateSinglePendingNtpGroupAtIndex1();
+
+  browser()->tab_strip_model()->MoveGroupTo(group_id, 0);
+  EXPECT_EQ(group_id, browser()->tab_strip_model()->GetTabGroupForTab(0));
+
+  const SavedTabGroup* saved_group = model_->Get(group_id);
+  ASSERT_TRUE(saved_group);
+  ASSERT_EQ(1u, saved_group->saved_tabs().size());
+  EXPECT_TRUE(saved_group->saved_tabs()[0].is_pending_ntp());
+}
+
+IN_PROC_BROWSER_TEST_F(TabGroupSyncDelegateBrowserTest,
+                       MovePendingNtpTabInTabStrip) {
+  const LocalTabGroupID group_id = CreateSinglePendingNtpGroupAtIndex1();
+
+  browser()->tab_strip_model()->MoveWebContentsAt(1, 0, false);
+  EXPECT_EQ(group_id, browser()->tab_strip_model()->GetTabGroupForTab(0));
+
+  const SavedTabGroup* saved_group = model_->Get(group_id);
+  ASSERT_TRUE(saved_group);
+  ASSERT_EQ(1u, saved_group->saved_tabs().size());
+  EXPECT_TRUE(saved_group->saved_tabs()[0].is_pending_ntp());
+}
+
 class TabGroupSyncDelegateBrowserTestWithFocusing
     : public TabGroupSyncDelegateBrowserTest {
  public:
@@ -1184,6 +1250,76 @@ IN_PROC_BROWSER_TEST_F(TabGroupSyncDelegateBrowserTestWithFocusing,
   EXPECT_EQ(1, browser()->tab_strip_model()->count());
   EXPECT_EQ(std::nullopt, browser()->tab_strip_model()->GetTabGroupForTab(0));
   EXPECT_EQ(std::nullopt, browser()->tab_strip_model()->GetFocusedGroup());
+}
+
+IN_PROC_BROWSER_TEST_F(TabGroupSyncDelegateBrowserTestWithFocusing,
+                       OpenClosedSavedGroupExitsFocusAndShowsToast) {
+  TabStripModel* const tab_strip_model = browser()->tab_strip_model();
+  const LocalTabGroupID focused_local_id = tab_strip_model->AddToNewGroup({0});
+  WaitUntilCallbackReceived();
+
+  // Add a closed saved group (no local group id).
+  SavedTabGroup closed_group(u"Closed Group", TabGroupColorId::kBlue, {},
+                             std::nullopt);
+  closed_group.AddTabLocally(SavedTabGroupTab(GURL("about:blank"), u"Tab",
+                                              closed_group.saved_guid(),
+                                              /*position=*/0));
+  const base::Uuid closed_group_guid = closed_group.saved_guid();
+  service_->AddGroup(std::move(closed_group));
+
+  tab_strip_model->EnterFocusMode(focused_local_id);
+  ASSERT_EQ(focused_local_id, tab_strip_model->GetFocusedGroup());
+
+  base::HistogramTester histogram_tester;
+  std::optional<LocalTabGroupID> opened_group_id = service_->OpenTabGroup(
+      closed_group_guid, std::make_unique<TabGroupActionContextDesktop>(
+                             browser(), OpeningSource::kOpenedFromRevisitUi));
+
+  EXPECT_TRUE(opened_group_id.has_value());
+  EXPECT_EQ(std::nullopt, tab_strip_model->GetFocusedGroup());
+  histogram_tester.ExpectUniqueSample(
+      "TabGroups.Focus.ExitReason",
+      TabGroupFocusExitReason::kTabOutsideGroupActivated, 1);
+
+  ToastController* const toast_controller = ToastController::From(browser());
+  ASSERT_NE(nullptr, toast_controller);
+  EXPECT_EQ(ToastId::kTabGroupFocusExited,
+            toast_controller->GetCurrentToastId());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    TabGroupSyncDelegateBrowserTestWithFocusing,
+    FocusClosedSavedGroupWhileAnotherGroupFocusedDoesNotShowToast) {
+  TabStripModel* const tab_strip_model = browser()->tab_strip_model();
+  const LocalTabGroupID focused_local_id = tab_strip_model->AddToNewGroup({0});
+  WaitUntilCallbackReceived();
+
+  SavedTabGroup closed_group(u"Closed Group", TabGroupColorId::kBlue, {},
+                             std::nullopt);
+  closed_group.AddTabLocally(SavedTabGroupTab(GURL("about:blank"), u"Tab",
+                                              closed_group.saved_guid(),
+                                              /*position=*/0));
+  const base::Uuid closed_group_guid = closed_group.saved_guid();
+  service_->AddGroup(std::move(closed_group));
+
+  tab_strip_model->EnterFocusMode(focused_local_id);
+  ASSERT_EQ(focused_local_id, tab_strip_model->GetFocusedGroup());
+
+  base::HistogramTester histogram_tester;
+  std::optional<LocalTabGroupID> opened_group_id = service_->OpenTabGroup(
+      closed_group_guid, std::make_unique<TabGroupActionContextDesktop>(
+                             browser(), OpeningSource::kOpenedFromRevisitUi,
+                             /*focus_on_open=*/true));
+  ASSERT_TRUE(opened_group_id.has_value());
+  tab_strip_model->EnterFocusMode(*opened_group_id);
+
+  EXPECT_EQ(*opened_group_id, tab_strip_model->GetFocusedGroup());
+  histogram_tester.ExpectUniqueSample(
+      "TabGroups.Focus.ExitReason", TabGroupFocusExitReason::kGroupCreated, 1);
+
+  ToastController* const toast_controller = ToastController::From(browser());
+  ASSERT_NE(nullptr, toast_controller);
+  EXPECT_EQ(std::nullopt, toast_controller->GetCurrentToastId());
 }
 
 }  // namespace

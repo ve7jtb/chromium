@@ -11,6 +11,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_glic_actor_task_icon_interface.h"
+#include "components/browser_apis/ui_controllers/toolbar/icon_handle.h"
 #include "ui/views/bubble/bubble_anchor.h"
 
 class WebUIToolbarControlDelegate;
@@ -59,6 +60,7 @@ class WebUIGlicActorTaskIconControl final
   void SetIsShowingNudge(bool is_showing) override;
   bool GetIsShowingNudge() const override;
   void SetPressedState(bool is_pressed) override;
+  bool CanShowActivityListBubble() const override;
   // Waits for the actor task icon's TrackedElement when the bubble is
   // requested in the same step that shows the icon, before the WebUI has
   // reported the element's bounds.
@@ -76,6 +78,7 @@ class WebUIGlicActorTaskIconControl final
   bool can_show_ = true;
   bool is_showing_nudge_ = false;
   bool is_pressed_ = false;
+  toolbar_ui_api::IconHandle icon_handle_;
   std::u16string nudge_label_;
   base::OnceCallback<void(views::BubbleAnchor)> pending_bubble_anchor_callback_;
   base::CallbackListSubscription anchor_element_shown_subscription_;

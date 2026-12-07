@@ -13,12 +13,15 @@
 // LINT.IfChange(LazyLoadedModules)
 import './action_chips/action_chips.js';
 import './doodle_share_dialog.js';
+import './focus_mode_toggle/focus_mode_toggle.js';
 import './iframe.js';
 import './lens_upload_dialog.js';
 import './modules/module_descriptors.js';
 import './modules/modules.js';
+import './modules/widget_platform/onboarding_banner.js';
 import './ntp_composebox.js';
 import './ntp_promo/individual_promos.js';
+import './preset_chip/preset_chip.js';
 import './voice_search_overlay.js';
 import '/shared/customize_buttons/customize_buttons.js';
 import 'chrome://resources/cr_components/composebox/composebox_voice_search.js';
@@ -49,7 +52,12 @@ export {CrToastElement} from 'chrome://resources/cr_elements/cr_toast/cr_toast.j
 export type {ActionChipClickDetail} from './action_chips/action_chips.js';
 export {ActionChipsElement, resetRequestTimingRecordedForTesting} from './action_chips/action_chips.js';
 export {DoodleShareDialogElement} from './doodle_share_dialog.js';
+export {FocusModeToggleElement} from './focus_mode_toggle/focus_mode_toggle.js';
 export {IframeElement} from './iframe.js';
+export type {PageRemote as LaunchpadPageRemote} from './launchpad.mojom-webui.js';
+export {browserProxyFactory as launchpadProxyFactory, MAX_URLS_TO_OPEN_IN_TAB_GROUP, PageHandlerRemote as LaunchpadPageHandlerRemote} from './launchpad.mojom-webui.js';
+export type {LaunchpadAction, LaunchpadTask, SourceReference as LaunchpadSourceReference, TasksGenerationMetadata as LaunchpadTasksGenerationMetadata} from './launchpad_types.mojom-webui.js';
+export {TaskStatus as LaunchpadTaskStatus} from './launchpad_types.mojom-webui.js';
 export {LensErrorType, LensFormElement, LensSubmitType} from './lens_form.js';
 export {LensUploadDialogAction, LensUploadDialogElement, LensUploadDialogError} from './lens_upload_dialog.js';
 export {microsoftAuthModuleDescriptor, MicrosoftAuthModuleElement} from './modules/authentication/microsoft_auth_module.js';
@@ -70,6 +78,8 @@ export {FileAction, FileSuggestionElement} from './modules/file_suggestion/file_
 export {microsoftFilesModuleDescriptor, MicrosoftFilesModuleElement} from './modules/file_suggestion/microsoft_files_module.js';
 export {MicrosoftFilesProxyImpl} from './modules/file_suggestion/microsoft_files_proxy.js';
 export {InfoDialogElement} from './modules/info_dialog.js';
+export {LaunchpadTaskItemElement} from './modules/launchpad/launchpad_task_item.js';
+export {LaunchpadTaskListElement} from './modules/launchpad/launchpad_task_list.js';
 export {launchpadDescriptor, LaunchpadWidgetElement} from './modules/launchpad/launchpad_widget.js';
 export {ParentTrustedDocumentProxy} from './modules/microsoft_auth_frame_connector.js';
 export {ModuleDescriptor} from './modules/module_descriptor.js';
@@ -85,7 +95,16 @@ export {MostRelevantTabResumptionProxyImpl} from './modules/most_relevant_tab_re
 export {IconContainerElement} from './modules/tab_groups/icon_container.js';
 export {COLOR_NEW_TAB_PAGE_MODULE_TAB_GROUPS_DOT_PREFIX, COLOR_NEW_TAB_PAGE_MODULE_TAB_GROUPS_PREFIX, colorIdToString, tabGroupsDescriptor, TabGroupsModuleElement} from './modules/tab_groups/module.js';
 export {TabGroupsProxyImpl} from './modules/tab_groups/tab_groups_proxy.js';
+export type {OnboardingPreset, OnboardingPresetClickDetail} from './modules/widget_platform/onboarding_banner.js';
+export {OnboardingBannerElement} from './modules/widget_platform/onboarding_banner.js';
+export {findBestOrder, isSameOrder, placeGridItems, reconcileOrder, simulateSlotDistance, WidgetDragController} from './modules/widget_platform/widget_drag_controller.js';
+export type {DragPhase, DragState, GridPlacement, WidgetDragHost} from './modules/widget_platform/widget_drag_controller.js';
+export {GRID_GAP_WIDTH, GRID_NARROW_COLUMN_WIDTH, GRID_ROW_HEIGHT, WidgetPlatformElement} from './modules/widget_platform/widget_platform.js';
+export type {WidgetOrderChangedEvent} from './modules/widget_platform/widget_platform.js';
+export {calculateSnappedSpan} from './modules/widget_resize_controller.js';
 export {NtpComposeboxElement} from './ntp_composebox.js';
 export {IndividualPromosElement} from './ntp_promo/individual_promos.js';
+export type {PresetItem} from './preset_chip/preset_chip.js';
+export {PresetChipElement} from './preset_chip/preset_chip.js';
 export {ActionChipsRetrievalState} from './utils.js';
 export {VoiceSearchOverlayElement} from './voice_search_overlay.js';

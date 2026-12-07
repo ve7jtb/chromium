@@ -26,22 +26,6 @@
 // Closes the current group.
 - (void)closeGroup;
 
-// Ungroups the current group.
-// If `confirmation` is true, shows a confirmation dialog.
-- (void)unGroupWithConfirmation:(BOOL)confirmation;
-
-// Deletes the current group.
-// If `confirmation` is true, shows a confirmation dialog.
-- (void)deleteGroupWithConfirmation:(BOOL)confirmation;
-
-// Deletes the current shared group.
-// If `confirmation` is true, shows a confirmation dialog.
-- (void)deleteSharedGroupWithConfirmation:(BOOL)confirmation;
-
-// Leaves the current shared group.
-// If `confirmation` is true, shows a confirmation dialog.
-- (void)leaveSharedGroupWithConfirmation:(BOOL)confirmation;
-
 @end
 
 #endif  // IOS_CHROME_BROWSER_TOOLBAR_TAB_GROUP_UI_TAB_GROUP_INDICATOR_MUTATOR_H_

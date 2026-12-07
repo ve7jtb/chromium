@@ -129,6 +129,12 @@ class StateProvider {
       SkColor /*icon_color*/,
       const ui::ColorProvider& color_provider) const;
 
+  // Returns the placeholder avatar icon rasterized with
+  // `kColorToolbarButtonIconHovered` (preserving any linear gradient ring) for
+  // forced-colors hover/pressed/highlighted states.
+  ui::ImageModel GetForcedColorsHoveredPlaceholderIcon(
+      int icon_size,
+      const ui::ColorProvider& color_provider) const;
 
   // Returns the tooltip text of the avatar button.
   virtual std::u16string GetAvatarTooltipText() const;
@@ -273,6 +279,9 @@ class AvatarToolbarButtonStateManager
 
   // Returns whether the explicit state is set.
   bool HasExplicitButtonState() const;
+
+  // Returns whether a promo state (`ButtonState::kPromo`) is currently active.
+  bool HasActivePromo() const;
 
   // Returns the layout insets for the button based on the active state.
   gfx::Insets GetLayoutInsets(int total_size,

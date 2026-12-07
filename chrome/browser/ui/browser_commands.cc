@@ -284,7 +284,6 @@
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
-#include "chrome/browser/ui/toasts/toast_features.h"
 #include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_close_button_controller.h"
 #endif
 
@@ -790,9 +789,11 @@ void ReloadInternal(BrowserWindowInterface* browser,
     // a defensive copy into a more stable form before we begin. We take
     // WebContents* so we can follow the tabs as they shift within the same
     // tabstrip (e.g. if `disposition` is NEW_BACKGROUND_TAB).
-    for (tabs::TabInterface* t :
+    for (tabs::TabHandle handle :
          tab_strip_model->selection_model().selected_tabs()) {
-      tabs_to_reload.push_back(t);
+      if (tabs::TabInterface* t = handle.Get()) {
+        tabs_to_reload.push_back(t);
+      }
     }
   } else {
     CHECK(active_tab);
@@ -1324,6 +1325,7 @@ base::WeakPtr<content::NavigationHandle> OpenCurrentURL(
   params.url_typed_with_http_scheme =
       location_bar->navigation_params().url_typed_with_http_scheme;
   params.extra_headers = location_bar->navigation_params().extra_headers;
+  params.remove_extra_headers_on_cross_origin_redirect = true;
   auto result = Navigate(&params);
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -1557,8 +1559,9 @@ void CloseTab(BrowserWindowInterface* browser) {
   const auto& selected_tabs =
       browser->GetTabStripModel()->selection_model().selected_tabs();
   bool all_selected_tabs_pinned = !selected_tabs.empty();
-  for (const tabs::TabInterface* tab : selected_tabs) {
-    if (!tab->IsPinned()) {
+  for (tabs::TabHandle handle : selected_tabs) {
+    const tabs::TabInterface* tab = handle.Get();
+    if (!tab || !tab->IsPinned()) {
       all_selected_tabs_pinned = false;
       break;
     }
@@ -2242,19 +2245,17 @@ void MoveTabsToReadLater(BrowserWindowInterface* browser,
   }
 
 #if !BUILDFLAG(IS_ANDROID)
-  if (toast_features::IsEnabled(toast_features::kReadingListToast)) {
-    // Don't show the reading list toast if the side panel is visible.
-    if (SidePanelUI::From(browser)->IsSidePanelEntryShowing(
-            SidePanelEntryKey(SidePanelEntryId::kReadingList))) {
-      return;
-    }
+  // Don't show the reading list toast if the side panel is visible.
+  if (SidePanelUI::From(browser)->IsSidePanelEntryShowing(
+          SidePanelEntryKey(SidePanelEntryId::kReadingList))) {
+    return;
+  }
 
-    ToastController* const toast_controller = ToastController::From(browser);
-    if (toast_controller) {
-      ToastParams params = ToastParams(ToastId::kAddedToReadingList);
-      params.body_string_cardinality_param = added_to_read_later;
-      toast_controller->MaybeShowToast(std::move(params));
-    }
+  ToastController* const toast_controller = ToastController::From(browser);
+  if (toast_controller) {
+    ToastParams params = ToastParams(ToastId::kAddedToReadingList);
+    params.body_string_cardinality_param = added_to_read_later;
+    toast_controller->MaybeShowToast(std::move(params));
   }
 #endif
 }
@@ -3031,13 +3032,11 @@ void CopyURL(BrowserWindowInterface* browser,
       browser_elements->NotifyEvent(kBrowserViewElementId, kUrlCopiedEventId);
     }
   }
-  if (toast_features::IsEnabled(toast_features::kLinkCopiedToast)) {
-    ToastController* const toast_controller = ToastController::From(browser);
-    if (toast_controller) {
-      ToastParams params(ToastId::kLinkCopied);
-      params.body_string_cardinality_param = 1;
-      toast_controller->MaybeShowToast(std::move(params));
-    }
+  ToastController* const toast_controller = ToastController::From(browser);
+  if (toast_controller) {
+    ToastParams params(ToastId::kLinkCopied);
+    params.body_string_cardinality_param = 1;
+    toast_controller->MaybeShowToast(std::move(params));
   }
 #endif
 }

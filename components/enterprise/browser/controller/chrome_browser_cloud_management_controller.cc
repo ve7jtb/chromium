@@ -6,6 +6,7 @@
 
 #include <utility>
 
+#include "base/check_is_test.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -472,6 +473,15 @@ ChromeBrowserCloudManagementController::GetCertificateProvisioningService() {
   return certificate_provisioning_service_.get();
 }
 
+void ChromeBrowserCloudManagementController::
+    SetCertificateProvisioningServiceForTesting(
+        std::unique_ptr<client_certificates::CertificateProvisioningService>
+            certificate_provisioning_service) {
+  CHECK_IS_TEST();
+  certificate_provisioning_service_ =
+      std::move(certificate_provisioning_service);
+}
+
 void ChromeBrowserCloudManagementController::SetGaiaURLLoaderFactory(
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory) {
   delegate_->SetGaiaURLLoaderFactory(url_loader_factory);
@@ -605,13 +615,9 @@ void ChromeBrowserCloudManagementController::InitializeReporting() {
     }
   }
 
-  if (base::FeatureList::IsEnabled(
-          enterprise_reporting::kBrowserLaunchMetadataReporting)) {
-    browser_launch_controller_ =
-        delegate_->CreateBrowserLaunchEventController();
-    if (browser_launch_controller_) {
-      browser_launch_controller_->CollectAndUpload();
-    }
+  browser_launch_controller_ = delegate_->CreateBrowserLaunchEventController();
+  if (browser_launch_controller_) {
+    browser_launch_controller_->CollectAndUpload();
   }
 
   NotifyCloudReportingLaunched();

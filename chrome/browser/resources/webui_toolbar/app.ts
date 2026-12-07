@@ -205,12 +205,6 @@ export class ToolbarAppElement extends AppElementBase {
       !this.initialState_.getBoolean(
           ToolbarStateKey.INITIAL_WEBUI_SURFACE_SYNC_ENABLED) ||
       this.initialState_.hasKey(ToolbarStateKey.IS_NAVIGATION_LOADING);
-  private omniboxResizingPrioritizationEnabled_: boolean =
-      loadTimeData.getBoolean('omniboxResizingPrioritizationEnabled');
-  private toolbarAppMenuLabelResizingEnabled_: boolean =
-      loadTimeData.getBoolean('toolbarAppMenuLabelResizingEnabled');
-  private toolbarGlicButtonResizingEnabled_: boolean =
-      loadTimeData.getBoolean('toolbarGlicButtonResizingEnabled');
   protected readonly webUIToolbarFullyEnabled_: boolean =
       loadTimeData.getBoolean('webUIToolbarFullyEnabled');
   protected accessor toolbarState_: ToolbarState = {
@@ -275,6 +269,7 @@ export class ToolbarAppElement extends AppElementBase {
     avatarControlState: {
       state: AvatarToolbarButtonState.kNormal,
       icon: {handleId: 0n},
+      hoveredIcon: {handleId: 0n},
       text: '',
       tooltip: '',
       accessibilityName: '',
@@ -300,12 +295,14 @@ export class ToolbarAppElement extends AppElementBase {
       useCustomThemeFallback: false,
       nudgeLabel: null,
       isSplit: false,
+      isCollapsed: false,
     },
     glicActorTaskIconState: {
       shouldShow: false,
       nudgeLabel: null,
       tooltip: '',
       isPressed: false,
+      icon: {handleId: 0n},
     },
     layoutConstantsVersion: this.initialState_.getInteger(
         ToolbarStateKey.LAYOUT_CONSTANTS_VERSION),
@@ -845,8 +842,18 @@ export class ToolbarAppElement extends AppElementBase {
     // Build the array of targets.
     const focusableElements = this.getDeepFocusableElements(this.shadowRoot);
 
-    const currentIndex = focusableElements.indexOf(active);
-    assert(currentIndex !== -1);
+    let currentIndex = focusableElements.indexOf(active);
+    if (currentIndex === -1) {
+      // We ended up inside an element that's not normally focusable, likely
+      // due to elements being currently incorrectly mouse-focusable.
+      // Make arrows do something useful (which probably means focusing
+      // something in the location bar in practice, as it's the only thing
+      // that would be navigable when it's not the entire toolbar that is).
+      if (focusableElements.length === 0) {
+        return;
+      }
+      currentIndex = 0;
+    }
     let nextIndex: number = 0;
 
     const shouldAdvance =
@@ -1079,22 +1086,17 @@ export class ToolbarAppElement extends AppElementBase {
         this.shadowRoot.querySelector<LocationBarElement>('#location-bar')!;
 
     const buttons = [
-      (this.toolbarAppMenuLabelResizingEnabled_ &&
-       this.toolbarState_.appMenuControlState.labelText) ?
+      this.toolbarState_.appMenuControlState.labelText ?
           this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
               '#app-menu') :
           null,
       this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>('#avatar'),
       this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
           '#split-tabs'),
-      this.toolbarGlicButtonResizingEnabled_ ?
-          this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
-              '#glic-button') :
-          null,
-      this.toolbarGlicButtonResizingEnabled_ ?
-          this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
-              '#glic-actor-task-icon') :
-          null,
+      this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
+          '#glic-button'),
+      this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
+          '#glic-actor-task-icon'),
       this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>('#forward'),
       this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>('#home'),
       this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
@@ -1109,10 +1111,8 @@ export class ToolbarAppElement extends AppElementBase {
           '#extensions'),
     ];
 
-    return (this.omniboxResizingPrioritizationEnabled_ ?
-                [locationBar, ...buttons, ...groupedControls] :
-                [...buttons, locationBar, ...groupedControls])
-        .filter((el): el is ResponsiveControl&HTMLElement => el !== null);
+    return [locationBar, ...buttons, ...groupedControls].filter(
+        (el): el is ResponsiveControl&HTMLElement => el !== null);
   }
 
   /**
@@ -1138,6 +1138,21 @@ export class ToolbarAppElement extends AppElementBase {
         .find(
             ({selector}) => this.shadowRoot.querySelector(selector) === element)
         ?.id;
+  }
+
+  /**
+   * Returns element identifiers of overflowed controls that should be tracked
+   * on the overflow button while they are hidden due to overflow.
+   */
+  private getOverflowedElementIds_(responsiveControls: ResponsiveControl[]):
+      string[] {
+    const elementIds: string[] = [];
+    for (const control of responsiveControls) {
+      if (control.getOverflowedElementIds) {
+        elementIds.push(...control.getOverflowedElementIds());
+      }
+    }
+    return elementIds;
   }
 
   /**
@@ -1205,6 +1220,13 @@ export class ToolbarAppElement extends AppElementBase {
       this.runLayoutPass(
           responsiveControls, locationBar, /*failOnOverflow=*/ false);
     }
+    // Passing `[]` when the overflow button is hidden is solely an
+    // optimization: no controls overflowed, so `getOverflowedElementIds_()`
+    // would return `[]` anyway.
+    overflowButton.setOverflowedElementIds(
+        overflowButton.hasAttribute('hidden') ?
+            [] :
+            this.getOverflowedElementIds_(responsiveControls));
   }
 
   private onDragOver_(e: DragEvent) {

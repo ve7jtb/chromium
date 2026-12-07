@@ -397,6 +397,7 @@ source_set("browser") {
 
   public_deps = [
     "//base",
+    "//base/i18n:language_tag",
     "//components/memory_pressure",
     "//components/vrp_flags:buildflags",
     "//content/browser/devtools:protocol_sources",
@@ -2082,6 +2083,7 @@ source_set("browser") {
     "service_worker/service_worker_registration_status.h",
     "service_worker/service_worker_registry.cc",
     "service_worker/service_worker_registry.h",
+    "service_worker/service_worker_request_id.h",
     "service_worker/service_worker_script_cache_map.cc",
     "service_worker/service_worker_script_cache_map.h",
     "service_worker/service_worker_script_loader_factory.cc",
@@ -2797,6 +2799,7 @@ source_set("browser") {
       "//services/webnn/public/cpp",
       "//ui/accelerated_widget_mac",
       "//ui/events:dom_keyboard_layout",
+      "//ui/gfx:native_ui_types",
     ]
     frameworks += [
       "AppKit.framework",
@@ -2865,6 +2868,7 @@ source_set("browser") {
       "//build:ios_buildflags",
       "//components/strings",
       "//ui/accelerated_widget_mac",
+      "//ui/gfx:native_ui_types",
     ]
   } else {
     # Not Mac.
@@ -2969,6 +2973,7 @@ source_set("browser") {
       deps += [
         "//sandbox/mac:seatbelt",
         "//sandbox/mac:seatbelt_extension",
+        "//ui/gfx:native_ui_types",
       ]
       frameworks += [
         "CoreMedia.framework",

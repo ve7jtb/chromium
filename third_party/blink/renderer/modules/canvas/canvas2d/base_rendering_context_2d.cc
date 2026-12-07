@@ -8,7 +8,6 @@
 
 #include <cinttypes>
 #include <cmath>
-#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -459,7 +458,6 @@ void BaseRenderingContext2D::CreateSharedImagePool(
   // If the context is lost we don't want to re-create it here, the resulting
   // SharedImage pool would be invalid anyway.
   if (!context_provider_wrapper ||
-      !context_provider_wrapper->ContextProvider().RasterInterface() ||
       context_provider_wrapper->ContextProvider().IsContextLost()) {
     return;
   }
@@ -1490,9 +1488,9 @@ ImageData* BaseRenderingContext2D::createImageData(
   ImageData::ValidateAndCreateParams params;
   params.context_2d_error_mode = true;
   params.default_color_space = GetDefaultImageDataColorSpace();
-  return ImageData::ValidateAndCreate(std::abs(sw), std::abs(sh), std::nullopt,
-                                      /*settings=*/nullptr, params,
-                                      exception_state);
+  return ImageData::ValidateAndCreate(
+      base::SafeUnsignedAbs(sw), base::SafeUnsignedAbs(sh), std::nullopt,
+      /*settings=*/nullptr, params, exception_state);
 }
 
 ImageData* BaseRenderingContext2D::createImageData(
@@ -1503,9 +1501,9 @@ ImageData* BaseRenderingContext2D::createImageData(
   ImageData::ValidateAndCreateParams params;
   params.context_2d_error_mode = true;
   params.default_color_space = GetDefaultImageDataColorSpace();
-  return ImageData::ValidateAndCreate(std::abs(sw), std::abs(sh), std::nullopt,
-                                      image_data_settings, params,
-                                      exception_state);
+  return ImageData::ValidateAndCreate(
+      base::SafeUnsignedAbs(sw), base::SafeUnsignedAbs(sh), std::nullopt,
+      image_data_settings, params, exception_state);
 }
 
 ImageData* BaseRenderingContext2D::getImageData(

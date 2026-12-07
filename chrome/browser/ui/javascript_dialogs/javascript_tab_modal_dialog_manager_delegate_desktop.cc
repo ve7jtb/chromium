@@ -17,7 +17,6 @@
 #include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "components/javascript_dialogs/tab_modal_dialog_view.h"
 #include "components/navigation_metrics/navigation_metrics.h"
-#include "components/safe_browsing/buildflags.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
@@ -26,38 +25,17 @@
 #include "services/metrics/public/cpp/ukm_recorder.h"
 #include "ui/gfx/text_elider.h"
 
-#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
-#include "chrome/browser/safe_browsing/interstitials/user_interaction_observer.h"
-#endif
-
 JavaScriptTabModalDialogManagerDelegateDesktop::
     JavaScriptTabModalDialogManagerDelegateDesktop(
         content::WebContents* web_contents)
     : web_contents_(web_contents) {}
 
 JavaScriptTabModalDialogManagerDelegateDesktop::
-    ~JavaScriptTabModalDialogManagerDelegateDesktop() {
-  // TODO(crbug.com/590606248): CHECK-exclusion: Convert to a CHECK once we are
-  // confident it won't be triggered.
-  DCHECK(!tab_strip_model_being_observed_);
-}
+    ~JavaScriptTabModalDialogManagerDelegateDesktop() = default;
 
 void JavaScriptTabModalDialogManagerDelegateDesktop::WillRunDialog() {
   browser_collection_observer_.Observe(ProfileBrowserCollection::GetForProfile(
       Profile::FromBrowserContext(web_contents_->GetBrowserContext())));
-
-#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
-  // SafeBrowsing Delayed Warnings experiment can delay some SafeBrowsing
-  // warnings until user interaction. If the current page has a delayed warning,
-  // it'll have a user interaction observer attached. Show the warning
-  // immediately in that case.
-  safe_browsing::SafeBrowsingUserInteractionObserver* observer =
-      safe_browsing::SafeBrowsingUserInteractionObserver::FromWebContents(
-          web_contents_);
-  if (observer) {
-    observer->OnJavaScriptDialog();
-  }
-#endif
 }
 
 void JavaScriptTabModalDialogManagerDelegateDesktop::DidCloseDialog() {
@@ -66,21 +44,28 @@ void JavaScriptTabModalDialogManagerDelegateDesktop::DidCloseDialog() {
 
 void JavaScriptTabModalDialogManagerDelegateDesktop::SetTabNeedsAttention(
     bool attention) {
-  tabs::TabInterface* tab =
+  tabs::TabInterface* const tab =
       tabs::TabInterface::MaybeGetFromContents(web_contents_);
   if (!tab) {
     // WebContents may be detached during tab close. See crbug.com/40727952.
-    return;
-  }
-  BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
-  if (!browser) {
-    // It's possible that the WebContents is no longer in the tab strip. If so,
-    // just give up. https://crbug.com/40550429
+    tab_will_discard_contents_subscription_ = {};
+    tab_will_detach_subscription_ = {};
     return;
   }
 
-  TabStripModel* tab_strip_model = browser->GetTabStripModel();
-  SetTabNeedsAttentionImpl(attention, tab_strip_model, tab);
+  TabUIHelper::From(tab)->SetNeedsAttention(attention);
+  if (attention) {
+    tab_will_discard_contents_subscription_ = tab->RegisterWillDiscardContents(
+        base::BindRepeating(&JavaScriptTabModalDialogManagerDelegateDesktop::
+                                WillDiscardContents,
+                            base::Unretained(this)));
+    tab_will_detach_subscription_ = tab->RegisterWillDetach(base::BindRepeating(
+        &JavaScriptTabModalDialogManagerDelegateDesktop::WillDetach,
+        base::Unretained(this)));
+  } else {
+    tab_will_discard_contents_subscription_ = {};
+    tab_will_detach_subscription_ = {};
+  }
 }
 
 bool JavaScriptTabModalDialogManagerDelegateDesktop::IsWebContentsForemost() {
@@ -134,59 +119,21 @@ void JavaScriptTabModalDialogManagerDelegateDesktop::OnBrowserDeactivated(
       ->BrowserActiveStateChanged();
 }
 
-void JavaScriptTabModalDialogManagerDelegateDesktop::OnTabStripModelChanged(
-    TabStripModel* tab_strip_model,
-    const TabStripModelChange& change,
-    const TabStripSelectionChange& selection) {
-  if (change.type() == TabStripModelChange::kReplaced) {
-    auto* replace = change.GetReplace();
-    if (replace->old_contents == web_contents_) {
-      // At this point, this WebContents is no longer in the tabstrip. The usual
-      // teardown will not be able to turn off the attention indicator, so that
-      // must be done here.
-      SetTabNeedsAttentionImpl(
-          false, tab_strip_model,
-          tabs::TabInterface::GetFromContents(replace->new_contents));
-
-      javascript_dialogs::TabModalDialogManager::FromWebContents(web_contents_)
-          ->CloseDialogWithReason(javascript_dialogs::TabModalDialogManager::
-                                      DismissalCause::kTabSwitchedOut);
-    }
-  } else if (change.type() == TabStripModelChange::kRemoved) {
-    for (const auto& contents : change.GetRemove()->contents) {
-      if (contents.contents == web_contents_) {
-        // We don't call TabStripModel::SetTabNeedsAttention because it causes
-        // re-entrancy into TabStripModel and correctness of the |index|
-        // parameter is dependent on observer ordering. This is okay in the
-        // short term because the tab in question is being removed.
-        // TODO(erikchen): Clean up TabStripModel observer API so that this
-        // doesn't require re-entrancy and/or works correctly
-        // https://crbug.com/40575977.
-        CHECK(tab_strip_model_being_observed_, base::NotFatalUntil::M162);
-        tab_strip_model_being_observed_->RemoveObserver(this);
-        tab_strip_model_being_observed_ = nullptr;
-        javascript_dialogs::TabModalDialogManager::FromWebContents(
-            web_contents_)
-            ->CloseDialogWithReason(javascript_dialogs::TabModalDialogManager::
-                                        DismissalCause::kTabHelperDestroyed);
-        break;
-      }
-    }
-  }
+void JavaScriptTabModalDialogManagerDelegateDesktop::WillDiscardContents(
+    tabs::TabInterface* tab,
+    content::WebContents* old_contents,
+    content::WebContents* new_contents) {
+  SetTabNeedsAttention(false);
+  javascript_dialogs::TabModalDialogManager::FromWebContents(web_contents_)
+      ->CloseDialogWithReason(javascript_dialogs::TabModalDialogManager::
+                                  DismissalCause::kTabSwitchedOut);
 }
 
-void JavaScriptTabModalDialogManagerDelegateDesktop::SetTabNeedsAttentionImpl(
-    bool attention,
-    TabStripModel* tab_strip_model,
-    tabs::TabInterface* tab) {
-  TabUIHelper::From(tab)->SetNeedsAttention(attention);
-  if (attention) {
-    tab_strip_model->AddObserver(this);
-    tab_strip_model_being_observed_ = tab_strip_model;
-  } else {
-    CHECK_EQ(tab_strip_model_being_observed_, tab_strip_model,
-             base::NotFatalUntil::M162);
-    tab_strip_model_being_observed_->RemoveObserver(this);
-    tab_strip_model_being_observed_ = nullptr;
-  }
+void JavaScriptTabModalDialogManagerDelegateDesktop::WillDetach(
+    tabs::TabInterface* tab,
+    tabs::TabInterface::DetachReason reason) {
+  SetTabNeedsAttention(false);
+  javascript_dialogs::TabModalDialogManager::FromWebContents(web_contents_)
+      ->CloseDialogWithReason(javascript_dialogs::TabModalDialogManager::
+                                  DismissalCause::kTabHelperDestroyed);
 }

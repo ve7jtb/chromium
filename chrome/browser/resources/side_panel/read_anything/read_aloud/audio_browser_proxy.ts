@@ -5,6 +5,7 @@
 import type {ChromeEvent} from '/tools/typescript/definitions/chrome_event.js';
 
 import {EventForwarder} from '../content/read_anything_types.js';
+import type {HighlightGranularity} from '../read_anything_webui_enums.mojom-webui.js';
 
 // Browser proxy for C++ ReadAnythingAppController (chrome.readingMode) state,
 // preferences, and actions related to audio and speech synthesis (such as
@@ -30,12 +31,7 @@ export interface AudioBrowserProxy {
   // Outgoing calls (TypeScript -> C++):
 
   getSpeechRate(): number;
-  getHighlightGranularity(): number;
-  getAutoHighlighting(): number;
-  getWordHighlighting(): number;
-  getPhraseHighlighting(): number;
-  getSentenceHighlighting(): number;
-  getNoHighlighting(): number;
+  getHighlightGranularity(): HighlightGranularity;
   isPhraseHighlightingEnabled(): boolean;
   requestPhraseBoundaries(requestId: number, sentences: string[]): void;
   getDisplayNameForLocale(locale: string, displayLocale: string): string;
@@ -45,7 +41,7 @@ export interface AudioBrowserProxy {
   getLanguagesEnabledInPref(): string[];
   isHighlightOn(): boolean;
   onSpeechRateChange(rate: number): void;
-  onHighlightGranularityChanged(granularity: number): void;
+  onHighlightGranularityChanged(granularity: HighlightGranularity): void;
   onVoiceChange(voice: string, lang: string): void;
   onLanguagePrefChange(lang: string, enabled: boolean): void;
   sendGetVoicePackInfoRequest(lang: string): void;
@@ -118,28 +114,8 @@ export class AudioBrowserProxyImpl implements AudioBrowserProxy {
     return chrome.readingMode.speechRate;
   }
 
-  getHighlightGranularity(): number {
+  getHighlightGranularity(): HighlightGranularity {
     return chrome.readingMode.highlightGranularity;
-  }
-
-  getAutoHighlighting(): number {
-    return chrome.readingMode.autoHighlighting;
-  }
-
-  getWordHighlighting(): number {
-    return chrome.readingMode.wordHighlighting;
-  }
-
-  getPhraseHighlighting(): number {
-    return chrome.readingMode.phraseHighlighting;
-  }
-
-  getSentenceHighlighting(): number {
-    return chrome.readingMode.sentenceHighlighting;
-  }
-
-  getNoHighlighting(): number {
-    return chrome.readingMode.noHighlighting;
   }
 
   isPhraseHighlightingEnabled(): boolean {
@@ -178,7 +154,7 @@ export class AudioBrowserProxyImpl implements AudioBrowserProxy {
     chrome.readingMode.onSpeechRateChange(rate);
   }
 
-  onHighlightGranularityChanged(granularity: number): void {
+  onHighlightGranularityChanged(granularity: HighlightGranularity): void {
     chrome.readingMode.onHighlightGranularityChanged(granularity);
   }
 
@@ -216,8 +192,10 @@ export class AudioBrowserProxyImpl implements AudioBrowserProxy {
   }
 
   sendAiPlaybackFeedback(
-      isPositive: boolean, reasons: string[], otherText: string): void {
-    chrome.readingMode.sendAiPlaybackFeedback?.(isPositive, reasons, otherText);
+      isPositive: boolean, reasons: string[], _otherText: string): void {
+    // TODO(crbug.com/519192248): Wire free-text comments to the renderer
+    // bridge.
+    chrome.readingMode.sendAiPlaybackFeedback(isPositive, reasons);
   }
 
   onSpeechEngineFirstStall(): void {

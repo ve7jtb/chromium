@@ -36,6 +36,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/feature_list.h"
 #include "base/memory/ptr_util.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "net/http/http_response_headers.h"
@@ -90,6 +91,8 @@
 namespace blink {
 
 namespace {
+
+BASE_FEATURE(kStrictFreezeSharedWorker, base::FEATURE_ENABLED_BY_DEFAULT);
 
 String GetPermissionsPolicyHeader(
     const WorkerMainScriptLoadParameters& worker_main_script_load_params) {
@@ -156,7 +159,6 @@ void WebSharedWorkerImpl::ReportException(const WebString& error_message,
                                           const WebString& source_url,
                                           int line_number,
                                           int column_number,
-                                          int exception_id,
                                           bool is_eval_error) {
   DCHECK(IsMainThread());
   auto details = mojom::blink::SharedWorkerExceptionDetails::New();
@@ -506,7 +508,12 @@ void WebSharedWorkerImpl::Freeze() {
   if (asked_to_terminate_ || !worker_thread_) {
     return;
   }
-  worker_thread_->Freeze(true /* is_in_back_forward_cache */);
+  // SharedWorkerGlobalScope does not implement back/forward cache eviction or
+  // buffer-limit accounting, so freeze using strict loader deferral rather than
+  // kBufferIncoming.
+  const bool is_in_back_forward_cache =
+      !base::FeatureList::IsEnabled(kStrictFreezeSharedWorker);
+  worker_thread_->Freeze(is_in_back_forward_cache);
 }
 
 void WebSharedWorkerImpl::Resume() {

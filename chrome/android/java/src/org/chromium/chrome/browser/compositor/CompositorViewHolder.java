@@ -204,6 +204,10 @@ public class CompositorViewHolder extends FrameLayout
     private @Nullable Runnable mPostHideKeyboardTask;
 
     private TabModelSelector mTabModelSelector;
+
+    // Shows the current tab of mTabModelSelector each time it changes, until shutDown().
+    private final Callback<@Nullable Tab> mOnCurrentTabChanged = (tab) -> onContentChanged();
+
     private @Nullable TabModelSelectorTabModelObserver mTabModelSelectorTabModelObserver;
     private @Nullable BrowserControlsManager mBrowserControlsManager;
     @VisibleForTesting @Nullable View mAccessibilityView;
@@ -220,23 +224,16 @@ public class CompositorViewHolder extends FrameLayout
     private boolean mShowingFullscreen;
     private @Nullable Runnable mSystemUiFullscreenResizeRunnable;
 
-    /** The currently visible Tab. */
-    @VisibleForTesting @Nullable Tab mTabVisible;
-
-    /** The currently attached View. */
-    private @Nullable View mView;
+    /**
+     * Holder of the states of the visible tab in this view. Its tab is null while no tab is shown.
+     */
+    @VisibleForTesting final ForegroundTabHolder mForegroundTabHolder;
 
     /** The index of the {@link VirtualView} that has keyboard focus. */
     private int mKeyboardFocusIndex;
 
     /** Which {@link SceneOverlay} currently holds the keyboard focus, or null. */
     private @Nullable SceneOverlay mSceneOverlay;
-
-    /**
-     * Current ContentView. Updates when active tab is switched or WebContents is swapped in the
-     * current Tab.
-     */
-    private @Nullable ContentView mContentView;
 
     /**
      * The ContentView that the current drag started from. Used to send it ACTION_DRAG_ENDED if it
@@ -389,8 +386,9 @@ public class CompositorViewHolder extends FrameLayout
                         }
 
                         private @Nullable EventForwarder getEventForwarder() {
-                            if (mTabVisible == null) return null;
-                            WebContents webContents = mTabVisible.getWebContents();
+                            Tab foregroundTab = getForegroundTab();
+                            if (foregroundTab == null) return null;
+                            WebContents webContents = foregroundTab.getWebContents();
                             if (webContents == null) return null;
                             return webContents.getEventForwarder();
                         }
@@ -425,9 +423,9 @@ public class CompositorViewHolder extends FrameLayout
                 public void onDidFinishNavigationInPrimaryMainFrame(
                         Tab tab, NavigationHandle navigation) {
                     if (!navigation.isSameDocument() && navigation.hasCommitted()) {
-                        assert getWebContents() == tab.getWebContents();
-                        assert getWebContents() != null;
-                        updateVirtualKeyboardMode(getWebContents().getVirtualKeyboardMode());
+                        WebContents webContents = tab.getWebContents();
+                        assert webContents != null;
+                        updateVirtualKeyboardMode(webContents.getVirtualKeyboardMode());
                     }
                 }
 
@@ -465,7 +463,8 @@ public class CompositorViewHolder extends FrameLayout
     @Override
     public @Nullable PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
 
-        if (mView != null && mView.getVisibility() == View.VISIBLE) {
+        View trackedTabView = getTrackedTabView();
+        if (trackedTabView != null && trackedTabView.getVisibility() == View.VISIBLE) {
 
             // Delegate to standard Android behavior (View Group). This internally loops through the
             // children of the CompositorViewHolder and calculates the correct offsets.
@@ -487,6 +486,8 @@ public class CompositorViewHolder extends FrameLayout
      */
     public CompositorViewHolder(Context c, AttributeSet attrs) {
         super(c, attrs);
+        mForegroundTabHolder =
+                new ForegroundTabHolder(/* hierarchyChangeListener= */ this, mEventOffsetHandler);
         internalInit();
     }
 
@@ -494,7 +495,7 @@ public class CompositorViewHolder extends FrameLayout
     private void internalInit() {
         addOnLayoutChangeListener(
                 (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-                    Tab tab = getCurrentTab();
+                    Tab tab = getForegroundTab();
                     if (tab != null) {
                         // Set the size of NTP if we're in the attached state as it may have not
                         // been sized properly when initializing tab. See the comment in
@@ -874,7 +875,7 @@ public class CompositorViewHolder extends FrameLayout
         if (getViewportSize().y != mViewportHeightAtKeyboardAnimationStart) {
             commitDeferredWebContentsHeightInsetAfterLayout();
         }
-        updateWebContentsSize(getCurrentTab());
+        updateWebContentsSize();
     }
 
     // This method is called when any viewport insets change but is needed to watch for keyboard
@@ -888,10 +889,10 @@ public class CompositorViewHolder extends FrameLayout
                 tryUpdateControlsAndWebContentsSizing();
             } else if (BaseFeatureList.sVirtualKeyboardGeometryAndInsetFixes.isEnabled()
                     && mVirtualKeyboardMode == VirtualKeyboardMode.OVERLAYS_CONTENT) {
-                Tab tab = getCurrentTab();
-                if (tab != null && tab.getWebContents() != null) {
+                WebContents webContents = getWebContents();
+                if (webContents != null) {
                     notifyVirtualKeyboardOverlayGeometryChangeEvent(
-                            getWidth(), getHeight(), tab.getWebContents());
+                            getWidth(), getHeight(), webContents);
                 }
             }
         }
@@ -916,6 +917,10 @@ public class CompositorViewHolder extends FrameLayout
         if (mBrowserControlsManager != null) {
             mBrowserControlsManager.removeObserver(this);
         }
+        // The selector is null if native initialization did not finish.
+        if (mTabModelSelector != null) {
+            mTabModelSelector.getCurrentTabSupplier().removeObserver(mOnCurrentTabChanged);
+        }
 
         setTab(null);
         releaseDragAndDropPermissions();
@@ -927,9 +932,6 @@ public class CompositorViewHolder extends FrameLayout
         mCompositorView.shutDown();
         if (mLayoutManager != null) mLayoutManager.destroy();
         if (mOnscreenContentProvider != null) mOnscreenContentProvider.destroy();
-        if (mContentView != null) {
-            mContentView.removeOnHierarchyChangeListener(this);
-        }
         if (mSideUiStateProvider != null) {
             mSideUiStateProvider.removeObserver(this);
         }
@@ -1066,9 +1068,7 @@ public class CompositorViewHolder extends FrameLayout
         // TODO(crbug.com/40244051): Track fling as well.
         boolean inMotion = mContentViewScrolling || mInTouch;
         mInMotionSupplier.set(inMotion);
-        if (mContentView != null) {
-            mContentView.setDeferKeepScreenOnChanges(inMotion);
-        }
+        mForegroundTabHolder.setDeferKeepScreenOnChanges(inMotion);
     }
 
     /**
@@ -1212,19 +1212,34 @@ public class CompositorViewHolder extends FrameLayout
         Tab currentTab = mTabModelSelector.getCurrentTab();
 
         // If the tab model selector doesn't know of a current tab, use the last visible one.
-        if (currentTab == null) currentTab = mTabVisible;
+        if (currentTab == null) currentTab = getForegroundTab();
 
         return currentTab;
     }
 
+    /** Returns the tab that this view shows, or null while no tab is shown. */
+    private @Nullable Tab getForegroundTab() {
+        return mForegroundTabHolder.getTab();
+    }
+
+    /**
+     * Returns the view that {@link #mForegroundTabHolder} tracks for the tab that this view shows,
+     * or null if there is none.
+     */
+    private @Nullable View getTrackedTabView() {
+        return mForegroundTabHolder.getTrackedTabView();
+    }
+
+    /** Returns the ContentView of the tab that this view shows, or null while no tab is shown. */
     @VisibleForTesting
     @Nullable ContentView getContentView() {
-        Tab tab = getCurrentTab();
+        Tab tab = getForegroundTab();
         return tab != null ? tab.getContentView() : null;
     }
 
+    /** Returns the WebContents of the tab that this view shows, or null while no tab is shown. */
     protected @Nullable WebContents getWebContents() {
-        Tab tab = getCurrentTab();
+        Tab tab = getForegroundTab();
         return tab != null ? tab.getWebContents() : null;
     }
 
@@ -1266,7 +1281,7 @@ public class CompositorViewHolder extends FrameLayout
                 WebContents webContents = tab.getWebContents();
                 boolean shouldUpdateSize =
                         tab == currentTab
-                                || tab == mTabVisible
+                                || tab == getForegroundTab()
                                 || isAttachedToWindow(tab.getView())
                                 || isAttachedToWindow(tab.getContentView())
                                 || (webContents != null && webContents.isBeingCaptured());
@@ -1286,10 +1301,10 @@ public class CompositorViewHolder extends FrameLayout
     }
 
     /**
-     * @see #updateWebContentsSize(Tab, Integer)
+     * @see #updateWebContentsSize(Tab)
      */
     void updateWebContentsSize() {
-        updateWebContentsSize(getCurrentTab());
+        updateWebContentsSize(getForegroundTab());
     }
 
     /**
@@ -1544,18 +1559,20 @@ public class CompositorViewHolder extends FrameLayout
     public void onSurfaceResized(int width, int height) {
         View view = getContentView();
         WebContents activeWebContents = getWebContents();
-        if (view == null || activeWebContents == null) return;
-        onPhysicalBackingSizeChanged(activeWebContents, width, height);
+        if (view != null && activeWebContents != null) {
+            onPhysicalBackingSizeChanged(activeWebContents, width, height);
+        }
 
         // Background tabs skip physical surface updates to save resources.
         // However, if a tab is being captured (e.g., screen sharing), it actively
         // draws frames. We must sync its physical size here to prevent the video
         // capture stream from freezing due to a frame containment failure.
+        // Captured tabs are synced whether or not this view shows a tab.
         syncBackgroundCapturedTabsPhysicalSize(activeWebContents, width, height);
     }
 
     private void syncBackgroundCapturedTabsPhysicalSize(
-            WebContents activeWebContents, int width, int height) {
+            @Nullable WebContents activeWebContents, int width, int height) {
         if (mTabModelSelector == null) return;
 
         for (TabModel tabModel : mTabModelSelector.getModels()) {
@@ -1648,17 +1665,19 @@ public class CompositorViewHolder extends FrameLayout
     @Override
     public void onBottomControlsHeightChanged(
             int bottomControlsHeight, int bottomControlsMinHeight) {
-        if (mTabVisible == null) return;
+        Tab foregroundTab = getForegroundTab();
+        if (foregroundTab == null) return;
         onBrowserControlsHeightChanged();
-        updateWebContentsSize(getCurrentTab());
+        updateWebContentsSize(foregroundTab);
         onViewportChanged();
     }
 
     @Override
     public void onTopControlsHeightChanged(int topControlsHeight, int topControlsMinHeight) {
-        if (mTabVisible == null) return;
+        Tab foregroundTab = getForegroundTab();
+        if (foregroundTab == null) return;
         onBrowserControlsHeightChanged();
-        updateWebContentsSize(getCurrentTab());
+        updateWebContentsSize(foregroundTab);
         onViewportChanged();
     }
 
@@ -1694,7 +1713,7 @@ public class CompositorViewHolder extends FrameLayout
             }
         }
         // Reflect the changes that may have happened in in view/control size.
-        updateWebContentsSize(getCurrentTab());
+        updateWebContentsSize();
         if (controlsResizeViewChanged) {
             // Send this after updateWebContentsSize, so that RenderWidgetHost doesn't
             // SynchronizeVisualProperties in a partly-updated state.
@@ -1709,15 +1728,14 @@ public class CompositorViewHolder extends FrameLayout
     @Override
     public @Nullable Transition onPreSideUiSpecsChange(
             SideUiSpecs sideUiSpecs, UiUpdateRequest request) {
-        if (mSideUiStateProvider == null) return null;
+        View trackedTabView = getTrackedTabView();
+        Tab foregroundTab = getForegroundTab();
+        if (mSideUiStateProvider == null || foregroundTab == null || trackedTabView == null) {
+            return null;
+        }
 
-        Tab currentTab = getCurrentTab();
-        if (currentTab == null) return null;
-
-        WebContents webContents = currentTab.getWebContents();
+        WebContents webContents = foregroundTab.getWebContents();
         if (webContents == null) return null;
-
-        if (mView == null) return null;
 
         // TODO(crbug.com/515834044): Investigate adding a Transition to instead resize WebContents
         //  in the middle of the Transition to make the transition a bit smoother.
@@ -1728,8 +1746,8 @@ public class CompositorViewHolder extends FrameLayout
         // not be triggered at all.
         ChangeBounds changeBounds = new ChangeBounds();
         Collection<View> descendants = new ArrayList<>();
-        changeBounds.addTarget(mView);
-        ViewUtils.getAllDescendants(mView, descendants, emptySet());
+        changeBounds.addTarget(trackedTabView);
+        ViewUtils.getAllDescendants(trackedTabView, descendants, emptySet());
         for (View view : descendants) {
             changeBounds.addTarget(view);
         }
@@ -1748,7 +1766,7 @@ public class CompositorViewHolder extends FrameLayout
         // be reset on Transition end.
         // TODO(crbug.com/521963994): Investigate alternatives, as this would still cause jank if a
         //  native page relies on padding clipping.
-        disableClipToPaddingForCurrentTab();
+        disableClipToPaddingForVisibleTab();
     }
 
     @Override
@@ -1796,11 +1814,11 @@ public class CompositorViewHolder extends FrameLayout
     }
 
     private void repositionTabViewForSideUi() {
-        Tab currentTab = getCurrentTab();
-        if (mSideUiStateProvider == null || currentTab == null) return;
+        Tab foregroundTab = getForegroundTab();
+        if (mSideUiStateProvider == null || foregroundTab == null) return;
 
         repositionTabViewForSideUi(
-                mSideUiStateProvider.getExpectedSideUiSpecsForTab(currentTab),
+                mSideUiStateProvider.getExpectedSideUiSpecsForTab(foregroundTab),
                 /* isLiveResize= */ false);
     }
 
@@ -1809,7 +1827,7 @@ public class CompositorViewHolder extends FrameLayout
     }
 
     /**
-     * Repositions the current tab's custom view or native page to account for the given {@link
+     * Repositions the visible tab's custom view or native page to account for the given {@link
      * SideUiSpecs}.
      *
      * @param sideUiSpecs The {@link SideUiSpecs} to apply.
@@ -1819,13 +1837,18 @@ public class CompositorViewHolder extends FrameLayout
      *     The margins are applied once the resize is committed.
      */
     private void repositionTabViewForSideUi(SideUiSpecs sideUiSpecs, boolean isLiveResize) {
-        Tab currentTab = getCurrentTab();
-        if (mSideUiStateProvider == null || mView == null || currentTab == null) return;
+        View trackedTabView = getTrackedTabView();
+        Tab foregroundTab = getForegroundTab();
+        if (mSideUiStateProvider == null || trackedTabView == null || foregroundTab == null) {
+            return;
+        }
 
         // Only reposition custom views and native pages. Do not reposition ContentView.
-        if (!currentTab.isShowingCustomView() && !currentTab.isNativePage()) return;
+        if (!foregroundTab.isShowingCustomView() && !foregroundTab.isNativePage()) {
+            return;
+        }
 
-        MarginLayoutParams layoutParams = (MarginLayoutParams) mView.getLayoutParams();
+        MarginLayoutParams layoutParams = (MarginLayoutParams) trackedTabView.getLayoutParams();
         // Layout parameters can be null if the view is not yet attached to the view hierarchy
         // or fully initialized (e.g. during tab reparenting).
         // TODO(b/496307238): verify if need to explicitly trigger repositionTabViewForSideUi again
@@ -1833,29 +1856,32 @@ public class CompositorViewHolder extends FrameLayout
         if (layoutParams == null) return;
         @Px int leftReservedWidth = sideUiSpecs.getReservedWidth(AnchorSide.LEFT);
         if (isLiveResize) {
-            mView.setTranslationX(leftReservedWidth - layoutParams.leftMargin);
+            trackedTabView.setTranslationX(leftReservedWidth - layoutParams.leftMargin);
             return;
         }
         // Drop any translation left over from a live resize drag.
-        mView.setTranslationX(0);
+        trackedTabView.setTranslationX(0);
         layoutParams.leftMargin = leftReservedWidth;
         layoutParams.rightMargin = sideUiSpecs.getReservedWidth(AnchorSide.RIGHT);
-        mView.setLayoutParams(layoutParams);
+        trackedTabView.setLayoutParams(layoutParams);
     }
 
-    /** Calls {@code #setClipToPadding(false)} for the current tab's View subtree. */
-    private void disableClipToPaddingForCurrentTab() {
-        if (mView == null) return;
+    /** Calls {@code #setClipToPadding(false)} for the visible tab's View subtree. */
+    private void disableClipToPaddingForVisibleTab() {
+        View trackedTabView = getTrackedTabView();
+        if (trackedTabView == null) return;
         if (mResetClipToPaddingRunnable != null) resetClipToPadding();
 
         // Skip for NTP as the scrollable MV tiles depend on padding clipping.
-        Tab tab = getCurrentTab();
-        if (tab != null && UrlUtilities.isNtpUrl(tab.getUrl())) return;
+        Tab foregroundTab = getForegroundTab();
+        if (foregroundTab != null && UrlUtilities.isNtpUrl(foregroundTab.getUrl())) {
+            return;
+        }
 
         Map<ViewGroup, Boolean> initialClipToPadding = new ArrayMap<>();
         Collection<View> descendants = new ArrayList<>();
 
-        ViewUtils.getAllDescendants(mView, descendants, emptySet());
+        ViewUtils.getAllDescendants(trackedTabView, descendants, emptySet());
         for (View view : descendants) {
             if (view instanceof ViewGroup viewGroup) {
                 initialClipToPadding.put(viewGroup, viewGroup.getClipToPadding());
@@ -1871,7 +1897,7 @@ public class CompositorViewHolder extends FrameLayout
                 };
     }
 
-    /** Runs then nulls the reset runnable from {@link #disableClipToPaddingForCurrentTab()}. */
+    /** Runs then nulls the reset runnable from {@link #disableClipToPaddingForVisibleTab()}. */
     private void resetClipToPadding() {
         if (mResetClipToPaddingRunnable == null) return;
 
@@ -2224,7 +2250,7 @@ public class CompositorViewHolder extends FrameLayout
                 bottomControlsOffsetSupplier);
 
         mTabModelSelector = tabModelSelector;
-        mTabModelSelector.getCurrentTabSupplier().addSyncObserver((tab) -> onContentChanged());
+        mTabModelSelector.getCurrentTabSupplier().addSyncObserver(mOnCurrentTabChanged);
         mTabModelSelectorTabModelObserver =
                 new TabModelSelectorTabModelObserver(tabModelSelector) {
                     @Override
@@ -2242,16 +2268,21 @@ public class CompositorViewHolder extends FrameLayout
     }
 
     private void updateContentOverlayVisibility(boolean show) {
-        if (mView == null) return;
+        View trackedTabView = getTrackedTabView();
+        if (trackedTabView == null) return;
         WebContents webContents = getWebContents();
         if (show) {
-            if (mView != assumeNonNull(getCurrentTab()).getView() || mView.getParent() == this) {
+            // TODO(crbug.com/590252660): This only attaches the current tab's view. To attach a
+            // second Split View tab, check that the view belongs to one of the foreground tabs
+            // instead. Keep rejecting the view of a tab that is no longer in the foreground.
+            if (trackedTabView != assumeNonNull(getCurrentTab()).getView()
+                    || trackedTabView.getParent() == this) {
                 return;
             }
             // During tab creation, we temporarily add the new tab's view to a FrameLayout to
             // measure and lay it out. This way we could show the animation in the stack view.
             // Therefore we should remove the view from that temporary FrameLayout here.
-            UiUtils.removeViewFromParent(mView);
+            UiUtils.removeViewFromParent(trackedTabView);
 
             if (webContents != null) {
                 assert !webContents.isDestroyed();
@@ -2261,23 +2292,23 @@ public class CompositorViewHolder extends FrameLayout
 
             // CompositorView always has index of 0.
             // TODO(crbug.com/40770763): Look into enforcing the z-order of the views.
-            addView(mView, 1);
+            addView(trackedTabView, 1);
             repositionTabViewForSideUi();
             // Claim focus for the new view unless the user is currently using the URL bar.
-            if (mUrlBar == null || !mUrlBar.hasFocus()) mView.requestFocus();
+            if (mUrlBar == null || !mUrlBar.hasFocus()) trackedTabView.requestFocus();
             updateFocusability(/* focusable= */ false, /* blockDescendants= */ false);
         } else {
-            if (mView.getParent() == this) {
+            if (trackedTabView.getParent() == this) {
                 updateFocusability(mCanBeFocusable, /* blockDescendants= */ false);
                 // Reclaim focus from the outgoing overlay view before removing it from the
                 // hierarchy. Otherwise, detaching a focused child view triggers ViewRootImpl
                 // to search from the root DecorView and focus the UrlBar (see clearChildFocus).
-                if (mView.hasFocus()) requestFocus();
+                if (trackedTabView.hasFocus()) requestFocus();
 
                 if (webContents != null && !webContents.isDestroyed()) {
                     assumeNonNull(getContentView()).setVisibility(View.INVISIBLE);
                 }
-                removeView(mView);
+                removeView(trackedTabView);
             }
         }
     }
@@ -2307,7 +2338,7 @@ public class CompositorViewHolder extends FrameLayout
         // snapshots of outgoing content for a view transition.
         if (mControlsResizeView) return;
         mControlsResizeView = true;
-        updateWebContentsSize(getCurrentTab());
+        updateWebContentsSize();
         onControlsResizeViewChanged(getWebContents(), mControlsResizeView);
     }
 
@@ -2315,7 +2346,9 @@ public class CompositorViewHolder extends FrameLayout
      * Override the content view for the current tab and makes sure the WebContents is sized
      * correctly. Used only for offscreen rendering mode.
      *
-     * @param tab The tab to set as the current tab.
+     * @param tab The tab to set as the current tab. If null, this view shows no tab and skips
+     *     foreground-tab updates until a tab is set again ({@link #onSizeChanged} and captured-tab
+     *     surface sync still apply).
      */
     public void overrideTab(@Nullable Tab tab) {
         assert tab == null || !tab.getIsOffscreenRenderingSupplier().get();
@@ -2328,54 +2361,46 @@ public class CompositorViewHolder extends FrameLayout
         }
 
         View newView = tab != null ? tab.getView() : null;
-        if (mView == newView && mTabVisible == tab) return;
+        if (getTrackedTabView() == newView && getForegroundTab() == tab) return;
 
         // TODO(dtrainor): Look into changing this only if the views differ, but still parse the
         // WebContents list even if they're the same.
         updateContentOverlayVisibility(false);
 
-        if (mTabVisible != tab) {
+        if (getForegroundTab() != tab) {
             // Reset the geometrychange event flag so it can fire on the current active tab.
             mHasKeyboardGeometryChangeFired = false;
             mContentViewScrolling = false;
             mInTouch = false;
             mInGesture = false;
             updateInMotion();
-            if (mTabVisible != null) mTabVisible.removeObserver(mTabObserver);
+            Tab oldTab = getForegroundTab();
+            if (oldTab != null) {
+                oldTab.removeObserver(mTabObserver);
+            }
             if (tab != null) {
                 tab.addObserver(mTabObserver);
                 mCompositorView.onTabChanged();
             }
-            updateViewStateListener(tab != null ? tab.getContentView() : null);
+            mForegroundTabHolder.setTab(tab);
+        } else if (tab != null) {
+            // The tab is the same, so only its view changed.
+            mForegroundTabHolder.updateTrackedTabView();
         }
-
-        mTabVisible = tab;
-        mView = newView;
 
         updateContentOverlayVisibility(mContentOverlayVisiblity);
 
-        if (mTabVisible != null) initializeTab(mTabVisible);
+        Tab foregroundTab = getForegroundTab();
+        if (foregroundTab != null) initializeTab(foregroundTab);
 
+        // The WebContents is null if there is no tab, or if the tab has none. Content capture then
+        // captures nothing.
         if (mOnscreenContentProvider == null) {
             mOnscreenContentProvider =
-                    new OnscreenContentProvider(
-                            getContext(), this, assumeNonNull(getWebContents()));
+                    new OnscreenContentProvider(getContext(), this, getWebContents());
         } else {
-            mOnscreenContentProvider.onWebContentsChanged(assumeNonNull(getWebContents()));
+            mOnscreenContentProvider.onWebContentsChanged(getWebContents());
         }
-    }
-
-    private void updateViewStateListener(@Nullable ContentView newContentView) {
-        if (mContentView != null) {
-            mContentView.removeOnHierarchyChangeListener(this);
-            mContentView.setDeferKeepScreenOnChanges(false);
-            mContentView.setEventOffsetHandlerForDragDrop(null);
-        }
-        if (newContentView != null) {
-            newContentView.addOnHierarchyChangeListener(this);
-            newContentView.setEventOffsetHandlerForDragDrop(mEventOffsetHandler);
-        }
-        mContentView = newContentView;
     }
 
     @VisibleForTesting

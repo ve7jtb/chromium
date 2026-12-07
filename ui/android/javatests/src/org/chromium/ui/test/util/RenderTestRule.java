@@ -28,6 +28,11 @@ import org.junit.runner.Description;
 
 import org.chromium.base.CommandLine;
 import org.chromium.base.ThreadUtils;
+import org.chromium.base.test.transit.MoreViewMatchers;
+import org.chromium.base.test.transit.RootSpec;
+import org.chromium.base.test.transit.ViewElement;
+import org.chromium.base.test.transit.ViewFinder;
+import org.chromium.base.test.transit.ViewPresence;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.TestThreadUtils;
 import org.chromium.ui.UiUtils;
@@ -292,15 +297,28 @@ public class RenderTestRule extends TestWatcher {
      * Python test runner code at
      * //build/android/pylib/local/device/local_device_instrumentation_test_run.py).
      *
-     * @throws IOException if the rendered image cannot be saved to the device.
+     * <p>Must be called off the UI thread.
      */
-    public void render(final View view, String id) throws IOException {
+    public void render(final View view, String id) {
         Assert.assertNotNull(view);
+        Assert.assertFalse(
+                "RenderTestRule.render() must be called off the UI thread.",
+                ThreadUtils.runningOnUiThread());
         Assert.assertTrue("Render Tests must have the RenderTest feature.", mHasRenderTestFeature);
-
-        // De-flake by flushing the tasks that are already queued on the Looper's Handler.
-        // TODO(crbug.com/40260566): Remove this and properly fix flaky tests.
+        // De-flake by flushing the tasks that are already queued on the Looper's Handler and
+        // waiting for the View to be attached and have no pending layout or draw passes.
+        // TODO(crbug.com/40260566): Remove flushNonDelayedLooperTasks and properly fix flaky tests.
         TestThreadUtils.flushNonDelayedLooperTasks();
+        ViewFinder.waitForView(
+                MoreViewMatchers.sameViewInstance(view),
+                ViewElement.newOptions()
+                        .unscoped()
+                        .allowDisabled()
+                        .displayingAtLeast(0)
+                        .rootSpec(RootSpec.anyRoot())
+                        .expectNotDirty()
+                        .build());
+
         Bitmap testBitmap =
                 ThreadUtils.runOnUiThreadBlocking(
                         new Callable<>() {
@@ -322,17 +340,29 @@ public class RenderTestRule extends TestWatcher {
     }
 
     /**
+     * Renders the {@link View} of {@code viewPresence} and compares it to the golden view with the
+     * {@code id}.
+     *
+     * <p>Must be called off the UI thread.
+     *
+     * @see #render(View, String)
+     */
+    public void render(ViewPresence<?> viewPresence, String id) {
+        Assert.assertNotNull(viewPresence);
+        render(viewPresence.getView(), id);
+    }
+
+    /**
      * Compares the given |testBitmap| to the images in Gold for |id|. Image comparison is performed
-     * on the host after the test has finished running. Comparison will fail if the given image
-     * does not exactly match one of the images in Gold and the image came from a device that should
-     * have baselines maintained (see the RENDER_TEST_MODEL_SDK_CONFIGS constant in the Python test
+     * on the host after the test has finished running. Comparison will fail if the given image does
+     * not exactly match one of the images in Gold and the image came from a device that should have
+     * baselines maintained (see the RENDER_TEST_MODEL_SDK_CONFIGS constant in the Python test
      * runner code at //build/android/pylib/local/device/local_device_instrumentation_test_run.py).
      *
-     * Tests should prefer {@link RenderTestRule#render(View, String) render} to this if possible.
-     *
-     * @throws IOException if the rendered image cannot be saved to the device.
+     * <p>Tests should prefer {@link RenderTestRule#render(View, String) render} to this if
+     * possible.
      */
-    public void compareForResult(Bitmap testBitmap, String id) throws IOException {
+    public void compareForResult(Bitmap testBitmap, String id) {
         Assert.assertTrue("Render Tests must have the RenderTest feature.", mHasRenderTestFeature);
 
         // Save the image and its metadata to a location where it can be pulled by the test runner
@@ -447,19 +477,20 @@ public class RenderTestRule extends TestWatcher {
     }
 
     /** Saves a the given |bitmap| to the |file|. */
-    private static void saveBitmap(Bitmap bitmap, File file) throws IOException {
-        FileOutputStream out = new FileOutputStream(file);
-        try {
+    private static void saveBitmap(Bitmap bitmap, File file) {
+        try (FileOutputStream out = new FileOutputStream(file)) {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-        } finally {
-            out.close();
+        } catch (IOException e) {
+            throw new RuntimeException(e);
         }
     }
 
     /** Saves the given |string| to the |file|. */
-    private static void saveString(String string, File file) throws IOException {
+    private static void saveString(String string, File file) {
         try (PrintWriter out = new PrintWriter(file)) {
             out.println(string);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
         }
     }
 
@@ -467,15 +498,15 @@ public class RenderTestRule extends TestWatcher {
      * Convenience method to create a File pointing to |filename| in the |subfolder| in
      * |mOutputFolder|.
      */
-    private File createOutputPath(String subfolder, String filename) throws IOException {
+    private File createOutputPath(String subfolder, String filename) {
         return createPath(mOutputFolder + subfolder, filename);
     }
 
-    private static File createPath(String folder, String filename) throws IOException {
+    private static File createPath(String folder, String filename) {
         File path = new File(folder);
         if (!path.exists()) {
             if (!path.mkdirs()) {
-                throw new IOException("Could not create " + path.getAbsolutePath());
+                throw new RuntimeException("Could not create " + path.getAbsolutePath());
             }
         }
         return new File(path + "/" + filename);

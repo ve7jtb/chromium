@@ -31,6 +31,7 @@ import org.chromium.base.IntentUtils;
 import org.chromium.base.Log;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.ThreadUtils;
+import org.chromium.base.lifetime.Destroyable;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
@@ -45,6 +46,8 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.DeferredStartupHandler;
 import org.chromium.chrome.browser.IntentHandler;
+import org.chromium.chrome.browser.app.tabmodel.ArchivedTabModelOrchestrator;
+import org.chromium.chrome.browser.app.tabmodel.ArchivedTabModelOrchestrator.LeaseReason;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.back_press.BackPressManager;
 import org.chromium.chrome.browser.browserservices.intents.WebappConstants;
@@ -67,6 +70,7 @@ import org.chromium.chrome.browser.password_manager.ManagePasswordsReferrer;
 import org.chromium.chrome.browser.password_manager.PasswordManagerLauncher;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
+import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabwindow.TabWindowInfo;
@@ -211,12 +215,14 @@ public class SearchActivity extends AsyncInitializationActivity
          * Called to launch the search engine dialog if it's needed.
          *
          * @param activity Activity that is launching the dialog.
+         * @param profile The {@link Profile} to use for querying search engines.
          * @param onSearchEngineFinalized Called when the dialog has been dismissed.
          */
         void showSearchEngineDialogIfNeeded(
-                Activity activity, Callback<Boolean> onSearchEngineFinalized) {
+                Activity activity, Profile profile, Callback<Boolean> onSearchEngineFinalized) {
             LocaleManager.getInstance()
-                    .showSearchEnginePromoIfNeeded(activity, onSearchEngineFinalized);
+                    .showSearchEnginePromoIfNeeded(
+                            activity, profile.getOriginalProfile(), onSearchEngineFinalized);
         }
 
         /** Called when {@link SearchActivity#finishDeferredInitialization} is done. */
@@ -242,6 +248,7 @@ public class SearchActivity extends AsyncInitializationActivity
     private final SettableMonotonicObservableSupplier<TabModelSelector> mTabModelSelectorSupplier =
             ObservableSuppliers.createMonotonic();
     private UmaActivityObserver mUmaActivityObserver;
+    private @Nullable Destroyable mArchivedTabsLease;
 
     public SearchActivity() {
         mStartupMetricsTracker =
@@ -318,7 +325,12 @@ public class SearchActivity extends AsyncInitializationActivity
         setContentView(contentView);
         mStartupMetricsTracker.registerSearchActivityViewObserver(contentView);
         mSnackbarManager =
-                new SnackbarManager(this, contentView, null, null, getModalDialogManager());
+                new SnackbarManager(
+                        this,
+                        assertNonNull(contentView.findViewById(R.id.bottom_container)),
+                        null,
+                        null,
+                        getModalDialogManager());
 
         // Creates {@link LocationBarCoordinator}, {@link SearchBoxDataProvider}, and {@link
         // LocationBarEmbedderUiOverrides} in addition to handling other UI specific logic.
@@ -414,6 +426,7 @@ public class SearchActivity extends AsyncInitializationActivity
                 break;
         }
 
+        maybeAcquireArchivedTabsLease();
         beginQuery();
     }
 
@@ -435,6 +448,7 @@ public class SearchActivity extends AsyncInitializationActivity
      * session's request type.
      */
     private void endSession() {
+        releaseArchivedTabsLease();
         if (mCurrentSession == null) return;
         // With the feature off, focus is still cleared on top-resumed loss, so there is no draft
         // to discard here; keep legacy behavior unchanged.
@@ -448,7 +462,8 @@ public class SearchActivity extends AsyncInitializationActivity
     protected OneshotSupplier<ProfileProvider> createProfileProvider() {
         boolean isIncognito = SearchActivityUtils.getIntentIncognitoStatus(getIntent());
         ActivityProfileProvider profileProvider =
-                new ActivityProfileProvider(getLifecycleDispatcher());
+                new ActivityProfileProvider(
+                        getLifecycleDispatcher(), ProfileTokenUtils.getProfileToken(getIntent()));
         profileProvider.runSyncOrOnAvailable(
                 (provider) -> {
                     mProfileSupplier.set(ProfileProvider.getOrCreateProfile(provider, isIncognito));
@@ -462,20 +477,21 @@ public class SearchActivity extends AsyncInitializationActivity
 
         Profile profile = mProfileSupplier.get();
         if (profile != null) {
-            finishNativeInitializationWithProfile();
+            finishNativeInitializationWithProfile(profile);
         } else {
             new OneShotCallback<>(
                     mProfileSupplier,
                     newProfile -> {
                         if (isDestroyed()) return;
-                        finishNativeInitializationWithProfile();
+                        finishNativeInitializationWithProfile(newProfile);
                     });
         }
     }
 
-    private void finishNativeInitializationWithProfile() {
+    private void finishNativeInitializationWithProfile(Profile profile) {
         if (mCurrentSession.intentOrigin == IntentOrigin.HUB) {
             setHubSearchBoxUrlBarElements();
+            maybeAcquireArchivedTabsLease();
         }
 
         // Force the user to choose a search engine if they have to.
@@ -493,7 +509,7 @@ public class SearchActivity extends AsyncInitializationActivity
                 };
         getActivityDelegate()
                 .showSearchEngineDialogIfNeeded(
-                        SearchActivity.this, onSearchEngineFinalizedCallback);
+                        SearchActivity.this, profile, onSearchEngineFinalizedCallback);
     }
 
     // OverrideBackKeyBehaviorDelegate implementation.
@@ -626,7 +642,48 @@ public class SearchActivity extends AsyncInitializationActivity
             mSnackbarManager.destroy();
             mSnackbarManager = null;
         }
+        releaseArchivedTabsLease();
         super.onDestroy();
+    }
+
+    private void maybeAcquireArchivedTabsLease() {
+        if (isActivityFinishingOrDestroyed() || mCurrentSession.intentOrigin != IntentOrigin.HUB) {
+            return;
+        }
+        Profile profile = mProfileSupplier.get();
+        if (profile == null || profile.isOffTheRecord() || mArchivedTabsLease != null) {
+            return;
+        }
+        Destroyable lease =
+                ArchivedTabModelOrchestrator.acquireLease(profile, LeaseReason.SEARCH_OVERLAY);
+        if (lease == null) {
+            return;
+        }
+        ArchivedTabModelOrchestrator orchestrator =
+                ArchivedTabModelOrchestrator.getIfInstantiatedForProfile(profile);
+        if (orchestrator != null && !orchestrator.isTabStateInitialized()) {
+            Destroyable initObserver =
+                    orchestrator.runOnTabStateInitialized(this::refreshAutocompleteForArchivedTabs);
+            mArchivedTabsLease =
+                    () -> {
+                        initObserver.destroy();
+                        lease.destroy();
+                    };
+        } else {
+            mArchivedTabsLease = lease;
+        }
+    }
+
+    private void releaseArchivedTabsLease() {
+        if (mArchivedTabsLease != null) {
+            mArchivedTabsLease.destroy();
+            mArchivedTabsLease = null;
+        }
+    }
+
+    private void refreshAutocompleteForArchivedTabs() {
+        if (isActivityFinishingOrDestroyed()) return;
+        mSearchUiCoordinator.getLocationBarCoordinator().refreshAutocomplete();
     }
 
     @Override
@@ -698,11 +755,7 @@ public class SearchActivity extends AsyncInitializationActivity
 
     @VisibleForTesting
     /* package */ ViewGroup createContentView() {
-        var contentView =
-                (ViewGroup) getLayoutInflater().inflate(R.layout.search_activity, null, false);
-        contentView.setOnClickListener(
-                v -> finish(TerminationReason.TAP_OUTSIDE, /* loadUrlParams= */ null));
-        return contentView;
+        return (ViewGroup) getLayoutInflater().inflate(R.layout.search_activity, null, false);
     }
 
     /**
@@ -750,6 +803,7 @@ public class SearchActivity extends AsyncInitializationActivity
 
         super.finish();
         overridePendingTransition(0, exitAnimationRes);
+        releaseArchivedTabsLease();
     }
 
     @Override

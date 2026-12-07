@@ -14,6 +14,7 @@
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/ui/views/app_menu/app_menu_search_item.h"
+#include "ui/base/class_property.h"
 #include "ui/base/models/image_model.h"
 #include "ui/gfx/range/range.h"
 
@@ -26,6 +27,50 @@ class ActionItem;
 class BaseAction;
 }  // namespace actions
 
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(WrenchMenuSearchResultCategory)
+enum class WrenchMenuSearchResultCategory {
+  kAction = 0,
+  kBookmark = 1,
+  kTabGroup = 2,
+  kRecentTab = 3,
+  kSettingsFallback = 4,
+  kMaxValue = kSettingsFallback,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/ui/enums.xml)
+
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(WrenchMenuSearchSessionOutcome)
+enum class WrenchMenuSearchSessionOutcome {
+  kClickedAction = 0,
+  kClickedBookmark = 1,
+  kClickedTabGroup = 2,
+  kClickedRecentTab = 3,
+  kClickedSettingsFallback = 4,
+  kClearedAndSelectedMenuItem = 5,
+  kDismissedWithResults = 6,
+  kDismissedWithNoResults = 7,
+  kFocusedNoQuery = 8,
+  kQueryBelowMinLength = 9,
+  kMaxValue = kQueryBelowMinLength,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/ui/enums.xml)
+
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(WrenchMenuSearchResultMatchSource)
+enum class WrenchMenuSearchResultMatchSource {
+  kExactTitle = 0,
+  kFuzzyTitle = 1,
+  kSecondaryText = 2,
+  kSynonym = 3,
+  kMultiToken = 4,
+  kMaxValue = kMultiToken,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/ui/enums.xml)
+
 // Controller class responsible for managing the search lifecycle in the
 // ChroMenu. Handles extracting searchable items from the app menu hierarchy,
 // querying FuzzyFinder, and constructing an ephemeral ActionItem results tree
@@ -34,6 +79,19 @@ class BaseAction;
 // query is cleared, it shows the main menu again.
 class AppMenuSearchController {
  public:
+  // Attached to clickable search result rows so ActionAppMenu can record the
+  // selected result's category, 0-based display position across sections, and
+  // match source.
+  struct SearchResultMetadata {
+    WrenchMenuSearchResultCategory category;
+    int position = 0;
+    WrenchMenuSearchResultMatchSource match_source =
+        WrenchMenuSearchResultMatchSource::kExactTitle;
+  };
+
+  static const ui::ClassProperty<SearchResultMetadata*>* const
+      kSearchResultMetadataKey;
+
   // Implemented by the app menu that shows the search results.
   class Delegate {
    public:
@@ -68,6 +126,19 @@ class AppMenuSearchController {
   // InitializeSearchIndex() must be called before calling this.
   std::unique_ptr<actions::ActionItem> Search(std::u16string_view query);
 
+  // Records settled query metrics and session outcome when the user activates a
+  // search result.
+  void OnSearchResultSelected(WrenchMenuSearchResultCategory category);
+
+  // Records or suppresses session outcome metrics when a non-search menu item
+  // is activated.
+  void OnNormalMenuItemSelected();
+
+  // Records the dismiss session outcome when the menu closes without a prior
+  // selection. `search_focused_on_close` is true when the search field still
+  // held focus as the menu began closing.
+  void OnMenuClosed(bool search_focused_on_close);
+
   // Accessors for testing.
   bool is_search_index_initialized_for_testing() const {
     return fuzzy_finder_ != nullptr;
@@ -78,6 +149,36 @@ class AppMenuSearchController {
   }
 
  private:
+  enum class QuerySettlement {
+    kResultSelected,
+    kNotSelected,
+  };
+
+  enum class SessionState {
+    kNoTextInput,
+    kQueryBelowMinLength,
+    kSearchedNoResults,
+    kSearchedWithResults,
+    kFinalized,
+  };
+
+  // Snapshot of the active query's lengths and capped per-section counts,
+  // emitted once when the query settles (selection, clear, or menu close) so
+  // intermediate typing prefixes do not bias metrics. Stores counts only, never
+  // query text.
+  struct ActiveQueryMetrics {
+    size_t query_char_count = 0;
+    size_t query_word_count = 0;
+    size_t action_count = 0;
+    size_t bookmark_count = 0;
+    size_t tab_group_count = 0;
+    size_t recent_tab_count = 0;
+
+    size_t total_results() const {
+      return action_count + bookmark_count + tab_group_count + recent_tab_count;
+    }
+  };
+
   // Intermediate data structure holding categorized and capped search results
   // before they are transformed into an ephemeral ActionItem tree.
   // Each vector corresponds to a distinct section in the search results UI
@@ -105,6 +206,10 @@ class AppMenuSearchController {
 
       // Sorted, non-overlapping character spans in `title` to render in bold.
       std::vector<gfx::Range> highlight_ranges;
+
+      // Strategy that matched this item, logged if the user selects it.
+      WrenchMenuSearchResultMatchSource match_source =
+          WrenchMenuSearchResultMatchSource::kExactTitle;
     };
 
     SearchResults();
@@ -133,6 +238,12 @@ class AppMenuSearchController {
 
   // Show the main menu instead of the search results.
   void RestoreMenu();
+
+  // Emits settled metrics for `active_query_metrics_` if present and clears it.
+  void RecordSettledQueryMetrics(QuerySettlement settlement);
+
+  // Records `outcome` once per menu session and finalizes `session_state_`.
+  void RecordSessionOutcome(WrenchMenuSearchSessionOutcome outcome);
 
   // Recursively traverses action and its children to extract searchable leaf
   // items into search_items_, tracking contextual text and category types.
@@ -183,7 +294,14 @@ class AppMenuSearchController {
   // Ensures the query-entered CUJ event is emitted at most once per menu open.
   bool has_emitted_query_entered_event_ = false;
 
+  // Unsettled metrics for the currently displayed query, if any.
+  std::optional<ActiveQueryMetrics> active_query_metrics_;
+
+  SessionState session_state_ = SessionState::kNoTextInput;
+
   base::CallbackListSubscription query_changed_subscription_;
 };
+
+DECLARE_UI_CLASS_PROPERTY_TYPE(AppMenuSearchController::SearchResultMetadata*)
 
 #endif  // CHROME_BROWSER_UI_VIEWS_APP_MENU_APP_MENU_SEARCH_CONTROLLER_H_

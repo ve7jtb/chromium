@@ -57,13 +57,11 @@
 namespace glic {
 namespace {
 
-class GlicWebDragAndDropBrowserTest : public GlicDragAndDropTestBase,
-                                      public testing::WithParamInterface<bool> {
+class GlicWebDragAndDropBrowserTest : public GlicDragAndDropTestBase {
  public:
   GlicWebDragAndDropBrowserTest()
       : GlicDragAndDropTestBase(
-            GlicTestJsPath("./glic_web_drag_and_drop_browsertest.js"),
-            GetParam()) {}
+            GlicTestJsPath("./glic_web_drag_and_drop_browsertest.js")) {}
 
   // Drags a real image out of the active tab and drops it on Glic.
   // The drag payload is captured from Blink's production drag path via
@@ -73,7 +71,7 @@ class GlicWebDragAndDropBrowserTest : public GlicDragAndDropTestBase,
     ASSERT_TRUE(source_wc);
 
     drag_and_drop_test_utils::DragAndDropSimulator simulator(
-        glic_host.webui_contents());
+        glic_host.active_web_contents());
 
     bool dropped = false;
     drag_and_drop_test_utils::DragStartWaiter waiter(
@@ -110,7 +108,7 @@ class GlicWebDragAndDropBrowserTest : public GlicDragAndDropTestBase,
 #else
 #define MAYBE_testWebToGlicDragMaterialization testWebToGlicDragMaterialization
 #endif
-IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicWebDragAndDropBrowserTest,
                        MAYBE_testWebToGlicDragMaterialization) {
   base::HistogramTester histogram_tester;
 
@@ -147,7 +145,7 @@ IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
 #define MAYBE_testWebToGlicDragMaterializationFromDetached \
   testWebToGlicDragMaterializationFromDetached
 #endif
-IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicWebDragAndDropBrowserTest,
                        MAYBE_testWebToGlicDragMaterializationFromDetached) {
   base::HistogramTester histogram_tester;
 
@@ -174,7 +172,7 @@ IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
                                       1);
 }
 
-IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicWebDragAndDropBrowserTest,
                        testWebToGlicDragStripsDomDropPayload) {
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * glic_instance,
                        OpenGlicForActiveTab());
@@ -194,7 +192,7 @@ IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
   data->SetChromeDragId(base::UnguessableToken::Create());
 
   drag_and_drop_test_utils::DragAndDropSimulator simulator(
-      glic_host->webui_contents());
+      glic_host->active_web_contents());
   ASSERT_TRUE(
       simulator.SimulateDragEnter(host_relative_point, std::move(data)));
 
@@ -214,7 +212,7 @@ IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
   ContinueJsTest();
 }
 
-IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicWebDragAndDropBrowserTest,
                        testWebToGlicHyperlinkDragRejected) {
   base::HistogramTester histogram_tester;
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * glic_instance,
@@ -232,7 +230,7 @@ IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
   data->SetChromeDragId(drag_id);
 
   drag_and_drop_test_utils::DragAndDropSimulator simulator(
-      glic_host->webui_contents());
+      glic_host->active_web_contents());
   ASSERT_TRUE(
       simulator.SimulateDragEnter(host_relative_point, std::move(data)));
   ASSERT_TRUE(simulator.SimulateDrop(host_relative_point));
@@ -250,7 +248,7 @@ IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
   hyperlink_drop_data.url_infos.emplace_back(
       GURL("https://en.wikipedia.org/wiki/Main_Page"), u"Wikipedia hyperlink");
   hyperlink_drop_data.drag_id = drag_id;
-  StartDragAndDropInvoke(glic_host->webui_contents(), hyperlink_drop_data);
+  StartDragAndDropInvoke(glic_host->active_web_contents(), hyperlink_drop_data);
 
   ContinueJsTest();
 
@@ -262,13 +260,6 @@ IN_PROC_BROWSER_TEST_P(GlicWebDragAndDropBrowserTest,
       GlicDragAndDropValidationResult::kUnsupportedContentType, 1);
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
-
-INSTANTIATE_TEST_SUITE_P(All,
-                         GlicWebDragAndDropBrowserTest,
-                         testing::Bool(),
-                         [](const testing::TestParamInfo<bool>& info) {
-                           return info.param ? "NoWebview" : "Webview";
-                         });
 
 class GlicDragEligibilityBrowserTest : public GlicBrowserTest {
  public:
@@ -352,7 +343,8 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest,
   content::WebContents* glic_guest =
       InstallBlockedNoticesRecorder(glic_instance);
   ASSERT_TRUE(glic_guest);
-  content::WebContents* glic_webui = glic_instance->host().webui_contents();
+  content::WebContents* glic_webui =
+      glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
 
   content::DropData drop_data;
@@ -378,9 +370,9 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest,
 
   // `GlicDragEligibilityMonitor::TakeDragSourceInfo` consumes the entry on the
   // first lookup, so replaying the same `drag_id` must fail closed. Re-query
-  // `webui_contents()` in case `GlicNoWebviewContentsManager` swapped out the
-  // loading overlay during `RunUntil`.
-  glic_webui = glic_instance->host().webui_contents();
+  // `active_web_contents()` in case `GlicNoWebviewContentsManager` swapped out
+  // the loading overlay during `RunUntil`.
+  glic_webui = glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
   glic::StartDragAndDropInvoke(glic_webui, drop_data);
   histogram_tester.ExpectBucketCount(
@@ -403,7 +395,11 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest,
 
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * glic_instance,
                        OpenGlicForActiveTab());
-  content::WebContents* glic_webui = glic_instance->host().webui_contents();
+  // With kGlicNativeLoadingPlaceholder, `active_web_contents()` is null while
+  // the native placeholder covers the panel, so wait for the client first.
+  ASSERT_OK(WaitForGlicClient());
+  content::WebContents* glic_webui =
+      glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
 
   // Reset the FRE after the panel is open, as a pre-consent (e.g. action-first
@@ -452,7 +448,8 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest,
 
   content::SimulateDragStartForTesting(
       active_tab->GetContents()->GetPrimaryMainFrame(), &drop_data);
-  content::WebContents* glic_webui = glic_instance->host().webui_contents();
+  content::WebContents* glic_webui =
+      glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
   glic::StartDragAndDropInvoke(glic_webui, drop_data);
 
@@ -494,7 +491,8 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest,
   // finishes, the drag-start eligibility decision must be preserved.
   ASSERT_TRUE(content::NavigateToURL(active_tab->GetContents(), eligible_url));
 
-  content::WebContents* glic_webui = glic_instance->host().webui_contents();
+  content::WebContents* glic_webui =
+      glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
   glic::StartDragAndDropInvoke(glic_webui, drop_data);
 
@@ -516,7 +514,8 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest,
   content::WebContents* glic_guest =
       InstallBlockedNoticesRecorder(glic_instance);
   ASSERT_TRUE(glic_guest);
-  content::WebContents* glic_webui = glic_instance->host().webui_contents();
+  content::WebContents* glic_webui =
+      glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
 
   content::DropData drop_data;
@@ -572,7 +571,8 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest, AllowDragFromIncognito) {
   // an eligible Incognito page is accepted by the regular profile's Glic panel.
   content::SimulateDragStartForTesting(
       incognito_contents->GetPrimaryMainFrame(), &drop_data);
-  content::WebContents* glic_webui = glic_instance->host().webui_contents();
+  content::WebContents* glic_webui =
+      glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
   glic::StartDragAndDropInvoke(glic_webui, drop_data);
 
@@ -630,7 +630,8 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest, AllowDragCrossProfile) {
   // panel.
   content::SimulateDragStartForTesting(other_contents->GetPrimaryMainFrame(),
                                        &drop_data);
-  content::WebContents* glic_webui = glic_instance->host().webui_contents();
+  content::WebContents* glic_webui =
+      glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
   glic::StartDragAndDropInvoke(glic_webui, drop_data);
 
@@ -660,7 +661,8 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityDisabledBrowserTest,
   content::WebContents* glic_guest =
       InstallBlockedNoticesRecorder(glic_instance);
   ASSERT_TRUE(glic_guest);
-  content::WebContents* glic_webui = glic_instance->host().webui_contents();
+  content::WebContents* glic_webui =
+      glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
 
   content::DropData drop_data;
@@ -706,7 +708,8 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest,
       content::ExecJs(main_frame, "document.getElementById('test').remove();"));
   source_frame_deleted.WaitUntilDeleted();
 
-  content::WebContents* glic_webui = glic_instance->host().webui_contents();
+  content::WebContents* glic_webui =
+      glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);
   glic::StartDragAndDropInvoke(glic_webui, drop_data);
 

@@ -529,7 +529,7 @@ chromium-metrics-reviews@google.com.
 <enum name="AndroidPdfHyperlinkClickResult">
   <int value="0" label="Success: Load initiated"/>
   <int value="1" label="Blocked: Invalid scheme"/>
-  <int value="2" label="Ignored: V2 disabled"/>
+  <int value="2" label="(Obsolete) Ignored: V2 disabled"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/ui/android/pdf/java/src/org/chromium/chrome/browser/pdf/PdfUtils.java:PdfHyperlinkClickResult) -->
@@ -1231,6 +1231,7 @@ chromium-metrics-reviews@google.com.
   <int value="257" label="WebDownload.isExplicitDownload"/>
   <int value="258" label="WebDownload.isForMainFrame"/>
   <int value="259" label="WebDownload.hasGesture"/>
+  <int value="260" label="Page.getCanonicalUrl"/>
 <!-- LINT.ThenChange(/android_webview/support_library/java/src/org/chromium/support_lib_glue/SupportLibWebViewChromiumFactory.java:ApiCall) -->
 
 </enum>
@@ -1795,6 +1796,17 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/GroupWindowState.java:GroupWindowState) -->
 
+<!-- LINT.IfChange(HandoffFormExtractionOutcome) -->
+
+<enum name="HandoffFormExtractionOutcome">
+  <int value="0" label="Populatable"/>
+  <int value="1" label="Empty form data"/>
+  <int value="2" label="URL mismatch"/>
+  <int value="3" label="Exceeds max payload size"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/android/handoff/handoff_bridge.h:HandoffFormExtractionOutcome) -->
+
 <!-- LINT.IfChange(HandoffScrollAttachmentStatus) -->
 
 <enum name="HandoffScrollAttachmentStatus">
@@ -1853,6 +1865,9 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Incognito loupe"/>
   <int value="4" label="Tab groups searchbox"/>
   <int value="5" label="Tab groups loupe"/>
+  <int value="6" label="Regular keyboard shortcut"/>
+  <int value="7" label="Incognito keyboard shortcut"/>
+  <int value="8" label="Tab groups keyboard shortcut"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarMediator.java:HubSearchEntrypoint) -->
@@ -1919,6 +1934,25 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/omaha/android/java/src/org/chromium/chrome/browser/omaha/inline/InAppUpdateBackgroundRestartEvent.java:InAppUpdateBackgroundRestartEvent) -->
+
+<!-- LINT.IfChange(InAppUpdateDiscoveryEvent) -->
+
+<enum name="InAppUpdateDiscoveryEvent">
+  <int value="0" label="Prompted"/>
+  <int value="1" label="Skipped: Staleness unknown"/>
+  <int value="2" label="Skipped: Below staleness threshold"/>
+  <int value="3" label="Skipped: Backoff active"/>
+  <int value="4" label="Skipped: Startup promo shown"/>
+  <int value="5" label="Skipped: External intent launch"/>
+  <int value="6" label="Skipped: Activity not in foreground"/>
+  <int value="7" label="Skipped: Incognito tab selected"/>
+  <int value="8" label="Skipped: Omnibox focused"/>
+  <int value="9" label="Skipped: Non-browsing layout"/>
+  <int value="10" label="Skipped: Competing Chrome UI visible"/>
+  <int value="11" label="Start flow failed"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/omaha/android/java/src/org/chromium/chrome/browser/omaha/inline/InAppUpdateDiscoveryEvent.java:InAppUpdateDiscoveryEvent) -->
 
 <!-- LINT.IfChange(InAppUpdateDownloadResult) -->
 
@@ -2134,6 +2168,7 @@ chromium-metrics-reviews@google.com.
   <int value="81" label="ResurrectChurnedUsers"/>
   <int value="82" label="EmailVerificationError"/>
   <int value="83" label="EmailVerificationLoading"/>
+  <int value="84" label="InAppUpdate"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/messages/android/message_enums.h:MessageIdentifier) -->
@@ -2273,6 +2308,35 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//components/omnibox/browser/android/java/src/org/chromium/components/omnibox/OmniboxFocusReason.java:OmniboxFocusReason) -->
+
+<!-- LINT.IfChange(OmniboxImeActionKeyDownResult) -->
+
+<enum name="OmniboxImeActionKeyDownResult">
+  <int value="0" label="Prefetch started"/>
+  <int value="1"
+      label="Prefetch not started (e.g. not a search, prefetch not allowed,
+             or already prefetched)"/>
+  <int value="2" label="Dropped: UrlBar not selected"/>
+  <int value="3" label="Dropped: no omnibox input session"/>
+  <int value="4" label="Dropped: zero-prefix input"/>
+  <int value="5" label="Dropped: suggestions not for the current text"/>
+  <int value="6" label="Dropped: per-session prefetch limit reached"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/OmniboxMetrics.java:ImeActionKeyDownResult) -->
+
+<!-- LINT.IfChange(OmniboxImeActionKeyDownTimestampStatus) -->
+
+<enum name="OmniboxImeActionKeyDownTimestampStatus">
+  <int value="0" label="Valid timestamp sent as long via valid Bundle"/>
+  <int value="1" label="Missing or malformed Bundle"/>
+  <int value="2" label="Missing timestamp key"/>
+  <int value="3" label="Timestamp is not a long"/>
+  <int value="4" label="Non-positive timestamp (zero or negative)"/>
+  <int value="5" label="Timestamp in the future"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/OmniboxMetrics.java:ImeActionKeyDownTimestampStatus) -->
 
 <!-- LINT.IfChange(OmniboxSuggestionUiType) -->
 

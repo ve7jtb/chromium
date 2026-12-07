@@ -57,8 +57,6 @@ void PrepareGlicGuestWebContents(content::WebContents& guest_contents,
                                  GlicWebContentsManager& contents_manager);
 
 void SetHostForGuest(content::WebContents& guest_contents, Host* host);
-void SetContentsManagerForWebContents(content::WebContents* web_contents,
-                                      GlicWebContentsManager* contents_manager);
 GlicWebContentsManager* GetContentsManagerForWebContents(
     content::WebContents* web_contents);
 GlicWebClientManager* GetWebClientManagerForWebContents(
@@ -116,9 +114,6 @@ GURL MaybeApplyPresetGuestUrl(GURL guest_url);
 // when non-empty, or Chrome's application locale.
 GURL GetLocalizedGuestURL(const GURL& guest_url);
 
-// Returns true if `web_contents` contains the Glic WebUI application.
-bool IsGlicWebUI(const content::WebContents* web_contents);
-
 // Returns true if `web_contents` is the Glic guest WebContents.
 bool IsGlicGuest(const content::WebContents* web_contents);
 
@@ -134,8 +129,7 @@ bool MaybeHandleGlicWindowCreation(
 // Returns true if `web_contents` contains the Glic overlay WebUI.
 bool IsGlicOverlay(const content::WebContents* web_contents);
 
-// Returns true if `web_contents` is any Glic WebContents (guest, WebUI, or
-// overlay).
+// Returns true if `web_contents` is any Glic WebContents (guest or overlay).
 bool IsAnyGlicWebContents(const content::WebContents* web_contents);
 
 // Binds WebClientHandler for guest frame.
@@ -146,14 +140,9 @@ void BindGlicWebClientHandler(
 // main WebUI.
 bool IsProcessHostForGlic(content::RenderProcessHost* process_host);
 
-// Returns the guest web contents if `web_contents` is the glic host or already
-// the glic guest.
+// Returns the guest web contents if `web_contents` is the glic guest.
 content::WebContents* GetGlicGuestWebContents(
     content::WebContents* web_contents);
-
-// If `guest_contents` is the glic guest, do glic-specific setup and return
-// true, otherwise return false.
-bool OnGuestAdded(content::WebContents* guest_contents);
 
 // Returns true if the media request ID belongs to any Glic instance.
 bool IsMediaRequestFromGlic(content::BrowserContext* browser_context,
@@ -161,9 +150,6 @@ bool IsMediaRequestFromGlic(content::BrowserContext* browser_context,
 
 // Identifies Glic processes.
 void MarkProcessAsGlic(content::RenderProcessHost* rph);
-
-// Instantiates Glic WebUI metadata on a WebContents.
-void CreateGlicWebUiData(content::WebContents* webui_contents);
 
 // Instantiates Glic overlay metadata on a WebContents.
 void CreateGlicOverlayData(content::WebContents* overlay_contents);

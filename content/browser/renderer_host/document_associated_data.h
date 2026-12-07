@@ -75,6 +75,14 @@ class CONTENT_EXPORT DocumentAssociatedData : public base::SupportsUserData {
   bool dom_content_loaded() const { return dom_content_loaded_; }
   void MarkDomContentLoaded() { dom_content_loaded_ = true; }
 
+  // Temporary activation history for the SameDocIRP/SameDocINS crash keys.
+  // TODO(crbug.com/40580002): Remove with the DumpWithoutCrashing diagnostics.
+  bool was_bfcache_restored() const { return was_bfcache_restored_; }
+  void set_was_restored_from_bfcache() { was_bfcache_restored_ = true; }
+
+  bool was_prerender_activated() const { return was_prerender_activated_; }
+  void set_was_prerender_activated() { was_prerender_activated_ = true; }
+
   // Indicates whether a discard request has been dispatched for the current
   // document. Note that marking a document as discarded must not clear
   // DocumentUserData or PageUserData, as the RenderFrameHostImpl and PageImpl
@@ -261,10 +269,20 @@ class CONTENT_EXPORT DocumentAssociatedData : public base::SupportsUserData {
     service_worker_client_ = std::move(service_worker_client);
   }
 
+  bool is_ad_excluded_from_origin_keyed_process() const {
+    return is_ad_excluded_from_origin_keyed_process_;
+  }
+  void set_is_ad_excluded_from_origin_keyed_process(bool excluded) {
+    is_ad_excluded_from_origin_keyed_process_ = excluded;
+  }
+
  private:
   const blink::DocumentToken token_;
   std::unique_ptr<PageImpl> owned_page_;
   bool dom_content_loaded_ = false;
+  // Activation history survives same-document navigations and page activations.
+  bool was_bfcache_restored_ = false;
+  bool was_prerender_activated_ = false;
   bool is_discarded_ = false;
   std::optional<GURL> pending_did_finish_load_url_for_prerendering_;
   bool pending_did_stop_loading_for_prerendering_ = false;
@@ -307,6 +325,11 @@ class CONTENT_EXPORT DocumentAssociatedData : public base::SupportsUserData {
   // The ServiceWorkerClient associated with this committed document. Set upon
   // navigation commit in TakeNewDocumentPropertiesFromNavigation().
   base::WeakPtr<ServiceWorkerClient> service_worker_client_;
+
+  // True when this document bypassed origin-keyed process isolation while
+  // SiteIsolationPolicy::AreAdsExcludedFromOriginKeyedProcesses() was true,
+  // because of an ad host filter match or a same-site ad ancestor.
+  bool is_ad_excluded_from_origin_keyed_process_ = false;
 
   base::WeakPtrFactory<RenderFrameHostImpl> weak_factory_;
 };

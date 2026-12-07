@@ -95,6 +95,15 @@ public class OmniboxFeatures {
                     OmniboxFeatureList.OMNIBOX_SEARCH_PREFETCH_ON_ENTER_KEY_DOWN,
                     FeatureState.ENABLED_IN_TEST);
 
+    /**
+     * Starts a search prefetch when the soft keyboard signals a touch-down on its Search/Go action
+     * key, ahead of the key release that triggers {@link #sOmniboxSearchPrefetchOnEnterKeyDown}.
+     */
+    public static final CachedFlag sOmniboxSearchPrefetchOnImeActionKeyDown =
+            newFlag(
+                    OmniboxFeatureList.OMNIBOX_SEARCH_PREFETCH_ON_IME_ACTION_KEY_DOWN,
+                    FeatureState.DISABLED_IN_PROD);
+
     public static final CachedFlag sZeroSuggestPrefetchOnPageLoadAndTabSwitch =
             newFlag(
                     OmniboxFeatureList.ZERO_SUGGEST_PREFETCH_ON_PAGE_LOAD_AND_TAB_SWITCH,
@@ -177,21 +186,6 @@ public class OmniboxFeatures {
                     OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_MODEL_SUBTITLES,
                     FeatureState.DISABLED_IN_PROD);
 
-    public static final CachedFlag sFuseboxUserEdPlusButtonIph =
-            newFlag(
-                    OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_PLUS_BUTTON_IPH,
-                    FeatureState.DISABLED_IN_PROD);
-
-    public static final CachedFlag sFuseboxUserEdTabPickerIph =
-            newFlag(
-                    OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_TAB_PICKER_IPH,
-                    FeatureState.DISABLED_IN_PROD);
-
-    public static final CachedFlag sFuseboxUserEdFakeboxAnimation =
-            newFlag(
-                    OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_FAKEBOX_ANIMATION,
-                    FeatureState.DISABLED_IN_PROD);
-
     public static final CachedFlag sFuseboxUserEdGuidedTour =
             newFlag(
                     OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_GUIDED_TOUR,
@@ -272,11 +266,6 @@ public class OmniboxFeatures {
      */
     public static final CachedFlag sAim3pEntrypoint =
             newFlag(OmniboxFeatureList.AIM3P_ENTRYPOINT, FeatureState.ENABLED_IN_PROD);
-
-    // Shows the preview match's favicon in the status view. Originally and incorrectly called exact
-    // match. The feature string remains exact, but java code should be updated to the right name.
-    public static final CachedFlag sPreviewMatchFavicons =
-            newFlag(OmniboxFeatureList.EXACT_MATCH_FAVICONS, FeatureState.ENABLED_IN_PROD);
 
     public static final CachedFlag sResetSuggestionsScroll =
             newFlag(OmniboxFeatureList.RESET_SUGGESTIONS_SCROLL, FeatureState.DISABLED_IN_PROD);

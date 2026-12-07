@@ -36,6 +36,7 @@
 #include "base/debug/dump_without_crashing.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
+#include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
@@ -43,6 +44,7 @@
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-blink.h"
 #include "third_party/blink/public/platform/task_type.h"
 #include "third_party/blink/renderer/core/clipboard/data_transfer.h"
+#include "third_party/blink/renderer/core/clipboard/data_transfer_access_policy.h"
 #include "third_party/blink/renderer/core/css/style_engine.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/flat_tree_traversal.h"
@@ -909,8 +911,9 @@ WebInputEventResult EventHandler::HandleMousePressEvent(
     return result;
   }
 
-  if (discarded_events_.mouse_down_target != kInvalidDOMNodeId &&
-      discarded_events_.mouse_down_target == mev.InnerNode()->GetDomNodeId() &&
+  if (discarded_events_.mouse_down_target &&
+      discarded_events_.mouse_down_target ==
+          mev.InnerNode()->GetTypedDomNodeId() &&
       mouse_event.TimeStamp() - discarded_events_.mouse_down_time <
           event_handling_util::kDiscardedEventMistakeInterval) {
     mev.InnerNode()->GetDocument().CountUse(
@@ -918,11 +921,11 @@ WebInputEventResult EventHandler::HandleMousePressEvent(
   }
   if (event_handling_util::ShouldDiscardEventTargetingFrame(mev.Event(),
                                                             *frame_)) {
-    discarded_events_.mouse_down_target = mev.InnerNode()->GetDomNodeId();
+    discarded_events_.mouse_down_target = mev.InnerNode()->GetTypedDomNodeId();
     discarded_events_.mouse_down_time = mouse_event.TimeStamp();
     return WebInputEventResult::kHandledSuppressed;
   } else {
-    discarded_events_.mouse_down_target = kInvalidDOMNodeId;
+    discarded_events_.mouse_down_target = DOMNodeIdType();
     discarded_events_.mouse_down_time = base::TimeTicks();
   }
 
@@ -1372,13 +1375,14 @@ LocalFrame* EventHandler::LocalFrameFromTargetNodeForTesting(Node* target) {
   return LocalFrameFromTargetNode(target);
 }
 
-WebInputEventResult EventHandler::UpdateDragAndDrop(
+DragTargetResponse EventHandler::UpdateDragAndDrop(
     const WebMouseEvent& event,
-    DataTransfer* data_transfer) {
-  WebInputEventResult event_result = WebInputEventResult::kNotHandled;
+    const DragData& drag_data,
+    DataTransfer* legacy_data_transfer) {
+  DragTargetResponse response;
 
   if (!frame_->View())
-    return event_result;
+    return response;
 
   HitTestRequest request(HitTestRequest::kReadOnly);
   MouseEventWithHitTestResults mev =
@@ -1420,8 +1424,8 @@ WebInputEventResult EventHandler::UpdateDragAndDrop(
     // Moreover, this ordering conforms to section 7.9.4 of the HTML 5 spec.
     // <http://dev.w3.org/html5/spec/Overview.html#drag-and-drop-processing-model>.
     if (auto* target_frame = LocalFrameFromTargetNode(new_target)) {
-      event_result = target_frame->GetEventHandler().UpdateDragAndDrop(
-          event, data_transfer);
+      response = target_frame->GetEventHandler().UpdateDragAndDrop(
+          event, drag_data, legacy_data_transfer);
     } else if (new_target) {
       // As per section 7.9.4 of the HTML 5 spec., we must always fire a drag
       // event before firing a dragenter, dragleave, or dragover event.
@@ -1431,18 +1435,24 @@ WebInputEventResult EventHandler::UpdateDragAndDrop(
         mouse_event_manager_->DispatchDragSrcEvent(event_type_names::kDrag,
                                                    event);
       }
-      event_result = mouse_event_manager_->DispatchDragEvent(
+      response = mouse_event_manager_->DispatchDragEvent(
           event_type_names::kDragenter, new_target, drag_target_, event,
-          data_transfer);
+          drag_data, DataTransferAccessPolicy::kTypesReadable, std::nullopt,
+          legacy_data_transfer);
     }
 
     if (auto* target_frame = LocalFrameFromTargetNode(drag_target_.Get())) {
-      event_result = target_frame->GetEventHandler().UpdateDragAndDrop(
-          event, data_transfer);
+      const DragTargetResponse leave_response =
+          target_frame->GetEventHandler().UpdateDragAndDrop(
+              event, drag_data, legacy_data_transfer);
+      if (!new_target || legacy_data_transfer) {
+        response = leave_response;
+      }
     } else if (drag_target_) {
-      mouse_event_manager_->DispatchDragEvent(event_type_names::kDragleave,
-                                              drag_target_.Get(), new_target,
-                                              event, data_transfer);
+      mouse_event_manager_->DispatchDragEvent(
+          event_type_names::kDragleave, drag_target_.Get(), new_target, event,
+          drag_data, DataTransferAccessPolicy::kTypesReadable, std::nullopt,
+          legacy_data_transfer);
     }
 
     if (new_target) {
@@ -1454,8 +1464,8 @@ WebInputEventResult EventHandler::UpdateDragAndDrop(
     }
   } else {
     if (auto* target_frame = LocalFrameFromTargetNode(new_target)) {
-      event_result = target_frame->GetEventHandler().UpdateDragAndDrop(
-          event, data_transfer);
+      response = target_frame->GetEventHandler().UpdateDragAndDrop(
+          event, drag_data, legacy_data_transfer);
     } else if (new_target) {
       // Note, when dealing with sub-frames, we may need to fire only a dragover
       // event as a drag event may have been fired earlier.
@@ -1466,44 +1476,53 @@ WebInputEventResult EventHandler::UpdateDragAndDrop(
         mouse_event_manager_->DispatchDragSrcEvent(event_type_names::kDrag,
                                                    event);
       }
-      event_result = mouse_event_manager_->DispatchDragEvent(
-          event_type_names::kDragover, new_target, nullptr, event,
-          data_transfer);
+      response = mouse_event_manager_->DispatchDragEvent(
+          event_type_names::kDragover, new_target, nullptr, event, drag_data,
+          DataTransferAccessPolicy::kTypesReadable, std::nullopt,
+          legacy_data_transfer);
       should_only_fire_drag_over_event_ = false;
     }
   }
   drag_target_ = new_target;
 
-  return event_result;
+  return response;
 }
 
 void EventHandler::CancelDragAndDrop(const WebMouseEvent& event,
-                                     DataTransfer* data_transfer) {
+                                     const DragData& drag_data,
+                                     DataTransfer* legacy_data_transfer) {
   if (auto* target_frame = LocalFrameFromTargetNode(drag_target_.Get())) {
-    target_frame->GetEventHandler().CancelDragAndDrop(event, data_transfer);
+    target_frame->GetEventHandler().CancelDragAndDrop(event, drag_data,
+                                                      legacy_data_transfer);
   } else if (drag_target_.Get()) {
     if (mouse_event_manager_->GetDragState().drag_src_) {
       mouse_event_manager_->DispatchDragSrcEvent(event_type_names::kDrag,
                                                  event);
     }
-    mouse_event_manager_->DispatchDragEvent(event_type_names::kDragleave,
-                                            drag_target_.Get(), nullptr, event,
-                                            data_transfer);
+    mouse_event_manager_->DispatchDragEvent(
+        event_type_names::kDragleave, drag_target_.Get(), nullptr, event,
+        drag_data, DataTransferAccessPolicy::kTypesReadable, std::nullopt,
+        legacy_data_transfer);
   }
   ClearDragState();
 }
 
 WebInputEventResult EventHandler::PerformDragAndDrop(
     const WebMouseEvent& event,
-    DataTransfer* data_transfer) {
+    const DragData& drag_data,
+    ui::mojom::blink::DragOperation browser_drag_operation,
+    DataTransfer* legacy_data_transfer) {
   WebInputEventResult result = WebInputEventResult::kNotHandled;
   if (auto* target_frame = LocalFrameFromTargetNode(drag_target_.Get())) {
-    result = target_frame->GetEventHandler().PerformDragAndDrop(event,
-                                                                data_transfer);
+    result = target_frame->GetEventHandler().PerformDragAndDrop(
+        event, drag_data, browser_drag_operation, legacy_data_transfer);
   } else if (drag_target_.Get()) {
-    result = mouse_event_manager_->DispatchDragEvent(
-        event_type_names::kDrop, drag_target_.Get(), nullptr, event,
-        data_transfer);
+    result = mouse_event_manager_
+                 ->DispatchDragEvent(
+                     event_type_names::kDrop, drag_target_.Get(), nullptr,
+                     event, drag_data, DataTransferAccessPolicy::kReadable,
+                     browser_drag_operation, legacy_data_transfer)
+                 .result;
   }
   ClearDragState();
   return result;
@@ -1751,9 +1770,9 @@ WebInputEventResult EventHandler::HandleGestureEventInFrame(
     const GestureEventWithHitTestResults& targeted_event) {
   bool is_tap =
       targeted_event.Event().GetType() == WebInputEvent::Type::kGestureTap;
-  if (is_tap && discarded_events_.tap_target != kInvalidDOMNodeId &&
+  if (is_tap && discarded_events_.tap_target &&
       discarded_events_.tap_target ==
-          targeted_event.InnerNode()->GetDomNodeId() &&
+          targeted_event.InnerNode()->GetTypedDomNodeId() &&
       targeted_event.Event().TimeStamp() - discarded_events_.tap_time <
           event_handling_util::kDiscardedEventMistakeInterval) {
     targeted_event.InnerNode()->GetDocument().CountUse(
@@ -1762,13 +1781,14 @@ WebInputEventResult EventHandler::HandleGestureEventInFrame(
   if (event_handling_util::ShouldDiscardEventTargetingFrame(
           targeted_event.Event(), *frame_)) {
     if (is_tap) {
-      discarded_events_.tap_target = targeted_event.InnerNode()->GetDomNodeId();
+      discarded_events_.tap_target =
+          targeted_event.InnerNode()->GetTypedDomNodeId();
       discarded_events_.tap_time = targeted_event.Event().TimeStamp();
     }
     return WebInputEventResult::kHandledSuppressed;
   }
   if (is_tap) {
-    discarded_events_.tap_target = kInvalidDOMNodeId;
+    discarded_events_.tap_target = DOMNodeIdType();
     discarded_events_.tap_time = base::TimeTicks();
   }
   return gesture_manager_->HandleGestureEventInFrame(targeted_event);

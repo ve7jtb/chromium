@@ -75,6 +75,7 @@
 #include "chrome/browser/enterprise/connectors/test/fake_content_analysis_delegate.h"
 #include "components/enterprise/connectors/core/cloud_content_scanning/clipboard_request_handler.h"
 #include "components/enterprise/connectors/core/features.h"
+#include "ui/base/clipboard/clipboard_format_type.h"
 #endif
 
 namespace glic {
@@ -154,25 +155,26 @@ class ControllableClipboardAnalysisDelegate
   }
 
   void FakeUploadClipboardDataForDeepScanning(
-      enterprise_connectors::ClipboardRequestHandler::Type type,
+      ui::ClipboardFormatType format_type,
       std::unique_ptr<enterprise_connectors::BinaryUploadRequest> request)
       override {
     if (!controller_) {
       FakeContentAnalysisDelegate::FakeUploadClipboardDataForDeepScanning(
-          type, std::move(request));
+          std::move(format_type), std::move(request));
       return;
     }
     controller_->HoldScan(
         base::BindOnce(&ControllableClipboardAnalysisDelegate::ResumeUpload,
-                       weak_factory_.GetWeakPtr(), type, std::move(request)));
+                       weak_factory_.GetWeakPtr(), std::move(format_type),
+                       std::move(request)));
   }
 
  private:
   void ResumeUpload(
-      enterprise_connectors::ClipboardRequestHandler::Type type,
+      ui::ClipboardFormatType format_type,
       std::unique_ptr<enterprise_connectors::BinaryUploadRequest> request) {
     FakeContentAnalysisDelegate::FakeUploadClipboardDataForDeepScanning(
-        type, std::move(request));
+        std::move(format_type), std::move(request));
   }
 
   raw_ptr<PendingClipboardScanController> controller_;
@@ -944,9 +946,9 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_NE(block_dialog.dialog_delegate(), nullptr);
   views::Widget* dialog_widget = block_dialog.dialog_delegate()->GetWidget();
   ASSERT_NE(dialog_widget, nullptr);
-  ASSERT_NE(instance->host().webui_contents(), nullptr);
+  ASSERT_NE(instance->host().active_web_contents(), nullptr);
   views::Widget* floaty_widget = views::Widget::GetTopLevelWidgetForNativeView(
-      instance->host().webui_contents()->GetNativeView());
+      instance->host().active_web_contents()->GetNativeView());
   views::Widget* browser_widget = views::Widget::GetWidgetForNativeWindow(
       GetBrowser()->GetWindow()->GetNativeWindow());
   ASSERT_NE(floaty_widget, nullptr);

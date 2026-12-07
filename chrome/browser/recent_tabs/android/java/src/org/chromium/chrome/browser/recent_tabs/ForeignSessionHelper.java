@@ -15,11 +15,14 @@ import org.jni_zero.NativeMethods;
 
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.build.annotations.NullMarked;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabId;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
+import org.chromium.chrome.browser.tabmodel.TabModel;
+import org.chromium.chrome.browser.tabmodel.TabModelType;
 import org.chromium.components.sync_device_info.FormFactor;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.common.ContentUrlConstants;
@@ -115,10 +118,24 @@ public class ForeignSessionHelper {
         public final int id;
         public final boolean pinned;
 
+        /**
+         * Lowercase UUID matching {@code SavedTabGroupTab.syncId}, or null if no valid saved tab
+         * GUID was synced for this tab (for example, it is ungrouped or came from an older client).
+         * May be stale if the tab or group was deleted or ungrouped since the session was synced.
+         */
+        public final @Nullable String savedTabGuid;
+
         @VisibleForTesting
         public ForeignSessionTab(
                 GURL url, String title, long timestamp, long lastActiveTime, int id) {
-            this(url, title, timestamp, lastActiveTime, id, /* pinned= */ false);
+            this(
+                    url,
+                    title,
+                    timestamp,
+                    lastActiveTime,
+                    id,
+                    /* pinned= */ false,
+                    /* savedTabGuid= */ null);
         }
 
         @VisibleForTesting
@@ -128,13 +145,15 @@ public class ForeignSessionHelper {
                 long timestamp,
                 long lastActiveTime,
                 int id,
-                boolean pinned) {
+                boolean pinned,
+                @Nullable String savedTabGuid) {
             this.url = url;
             this.title = title;
             this.timestamp = timestamp;
             this.lastActiveTime = lastActiveTime;
             this.id = id;
             this.pinned = pinned;
+            this.savedTabGuid = savedTabGuid;
         }
     }
 
@@ -166,9 +185,11 @@ public class ForeignSessionHelper {
             long timestamp,
             long lastActiveTime,
             int sessionId,
-            boolean pinned) {
+            boolean pinned,
+            @JniType("std::optional<std::string>") @Nullable String savedTabGuid) {
         ForeignSessionTab tab =
-                new ForeignSessionTab(url, title, timestamp, lastActiveTime, sessionId, pinned);
+                new ForeignSessionTab(
+                        url, title, timestamp, lastActiveTime, sessionId, pinned, savedTabGuid);
         window.tabs.add(tab);
     }
 
@@ -319,50 +340,67 @@ public class ForeignSessionHelper {
                                 /* parent= */ null);
         if (newForegroundTab == null) return restoredTabIds;
 
-        return restoreTabs(sessionTabs, session, newForegroundTab, /* allInBackground= */ false);
+        @TabId
+        int[] ids =
+                ForeignSessionHelperJni.get()
+                        .openForeignSessionTabsAsBackgroundTabs(
+                                mNativeForeignSessionHelper,
+                                newForegroundTab,
+                                toSessionTabIds(sessionTabs),
+                                session.tag);
+        recordRestoredUserActions(ids);
+        return ids;
     }
 
     /**
-     * Restores a list of tabs as background tabs without a renderer and without changing the
-     * selected tab.
+     * Restores a list of tabs as background tabs without a renderer into an active regular tab
+     * model without changing the selected tab.
      *
      * @param sessionTabs List of target tabs to open.
      * @param session Foreign session that holds the list of target tabs to open.
-     * @param anchorTab Existing tab whose tab model receives the restored tabs. The restored tabs
-     *     use it as their parent. It stays open; the caller owns it.
+     * @param tabModel Active regular standard tab model that receives the restored tabs.
      * @return One entry per tab in {@code sessionTabs}, in the same order: the ID of the restored
      *     local tab, or {@link Tab#INVALID_TAB_ID} if that tab was not restored.
      */
     public @TabId int[] openForeignSessionTabsInBackground(
-            List<ForeignSessionTab> sessionTabs, ForeignSession session, Tab anchorTab) {
-        return restoreTabs(sessionTabs, session, anchorTab, /* allInBackground= */ true);
+            List<ForeignSessionTab> sessionTabs, ForeignSession session, TabModel tabModel) {
+        if (sessionTabs.isEmpty()) {
+            return new int[0];
+        }
+        // Reject non-standard or OTR models (such as EmptyTabModel, IncognitoTabModelImpl, or
+        // dormant models) before crossing @JniType("TabModel*"), which requires a
+        // TabModelJniBridge.
+        if (tabModel.getTabModelType() != TabModelType.STANDARD || tabModel.isOffTheRecord()) {
+            @TabId int[] restoredTabIds = new int[sessionTabs.size()];
+            Arrays.fill(restoredTabIds, Tab.INVALID_TAB_ID);
+            return restoredTabIds;
+        }
+        @TabId
+        int[] ids =
+                ForeignSessionHelperJni.get()
+                        .openForeignSessionTabsInBackground(
+                                mNativeForeignSessionHelper,
+                                tabModel,
+                                toSessionTabIds(sessionTabs),
+                                session.tag);
+        recordRestoredUserActions(ids);
+        return ids;
     }
 
-    private @TabId int[] restoreTabs(
-            List<ForeignSessionTab> sessionTabs,
-            ForeignSession session,
-            Tab anchorTab,
-            boolean allInBackground) {
+    private static int[] toSessionTabIds(List<ForeignSessionTab> sessionTabs) {
         int[] sessionTabIds = new int[sessionTabs.size()];
         for (int i = 0; i < sessionTabs.size(); i++) {
             sessionTabIds[i] = sessionTabs.get(i).id;
         }
+        return sessionTabIds;
+    }
 
-        @TabId
-        int[] restoredTabIds =
-                ForeignSessionHelperJni.get()
-                        .openForeignSessionTabsAsBackgroundTabs(
-                                mNativeForeignSessionHelper,
-                                anchorTab,
-                                sessionTabIds,
-                                session.tag,
-                                allInBackground);
+    private static void recordRestoredUserActions(@TabId int[] restoredTabIds) {
         for (@TabId int tabId : restoredTabIds) {
             if (tabId != Tab.INVALID_TAB_ID) {
                 RecordUserAction.record("MobileCrossDeviceTabJourney");
             }
         }
-        return restoredTabIds;
     }
 
     @NativeMethods
@@ -400,7 +438,13 @@ public class ForeignSessionHelper {
                 JniPtr<NativeForeignSessionHelper> self,
                 @JniType("TabAndroid*") Tab tab,
                 @JniType("std::vector<int32_t>") int[] tabIds,
-                @JniType("std::string") String sessionTag,
-                boolean allInBackground);
+                @JniType("std::string") String sessionTag);
+
+        @JniType("std::vector<int32_t>")
+        int[] openForeignSessionTabsInBackground(
+                JniPtr<NativeForeignSessionHelper> self,
+                @JniType("TabModel*") TabModel tabModel,
+                @JniType("std::vector<int32_t>") int[] tabIds,
+                @JniType("std::string") String sessionTag);
     }
 }

@@ -17,7 +17,7 @@ include_rules = [
   "+chrome/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerOpenerImpl.java",
   "+chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorViewHolder.java",
   "+chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorViewHolderSupplier.java",
-  "+chrome/android/java/src/org/chromium/chrome/browser/reader_mode/ReaderModeManager.java",
+  "+chrome/browser/reader_mode/android/java/src/org/chromium/chrome/browser/reader_mode/ReaderModeManager.java",
   "+chrome/android/java/src/org/chromium/chrome/browser/download/DownloadUtils.java",
   "+chrome/android/java/src/org/chromium/chrome/browser/dragdrop/ChromeDragAndDropBrowserDelegate.java",
   "+chrome/android/java/src/org/chromium/chrome/browser/feedback/HelpAndFeedbackLauncherImpl.java",
@@ -89,6 +89,8 @@ specific_include_rules = {
     "+chrome/browser/tabmodel/android/java/src/org/chromium/chrome/browser/tabmodel/TabModel.java",
     "+chrome/browser/tabmodel/android/java/src/org/chromium/chrome/browser/tabmodel/TabModelObserver.java",
     "+chrome/browser/tabmodel/android/java/src/org/chromium/chrome/browser/tabmodel/TabModelSelector.java",
+    "+chrome/browser/tabmodel/android/java/src/org/chromium/chrome/browser/tabmodel/undo/UndoBarCallbackHost.java",
+    "+chrome/browser/tabmodel/android/java/src/org/chromium/chrome/browser/tabmodel/undo/UndoClosureCallback.java",
     "+chrome/browser/tabmodel/android/java/src/org/chromium/chrome/browser/tabmodel/undo/UndoClosureSnapshot.java",
     "+chrome/browser/tabmodel/android/java/src/org/chromium/chrome/browser/tabmodel/undo/UndoClosureSnapshotFactory.java",
     "+chrome/browser/tab_group/java/src/org/chromium/chrome/browser/tasks/tab_groups/TabGroupColorUtils.java",
@@ -118,7 +120,7 @@ specific_include_rules = {
     "+chrome/browser/contextual_tasks/android/java/src/org/chromium/chrome/browser/contextual_tasks/ContextualTasksUtils.java",
   ],
   'TabImpl\\.java': [
-    "+chrome/android/java/src/org/chromium/chrome/browser/history/HistoryManagerUtils.java",
+    "+chrome/browser/history/java",
     "+chrome/android/features/vr/java/src/org/chromium/chrome/browser/vr/VrModuleProvider.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/app/tabwindow/TabWindowManagerSingleton.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java",
@@ -153,6 +155,7 @@ specific_include_rules = {
     "+components/security_state/content/android/java/src/org/chromium/components/security_state/SecurityStateModel.java",
     "+components/sensitive_content/android/java/src/org/chromium/components/sensitive_content/SensitiveContentClient.java",
     "+components/split_tabs/android/java/src/org/chromium/components/split_tabs/SplitTabId.java",
+    "+components/tab_groups/android/java/src/org/chromium/components/tab_groups/TabGroupId.java",
     "+components/user_prefs/android/java/src/org/chromium/components/user_prefs/UserPrefs.java",
     "+components/version_info/android",
     "+components/web_distiller/core/android/java/src/org/chromium/components/web_distiller/core/WebDistillerUrlUtils.java",
@@ -198,7 +201,7 @@ specific_include_rules = {
     "+chrome/android/java/src/org/chromium/chrome/browser/display_cutout/DisplayCutoutTabHelper.java",
     "+chrome/browser/ui/android/edge_to_edge/java/src/org/chromium/chrome/browser/ui/edge_to_edge/EdgeToEdgeUtils.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/TabStateStore.java",
-    "+chrome/android/java/src/org/chromium/chrome/browser/reader_mode/TabDistillabilityProvider.java",
+    "+chrome/browser/reader_mode/android/java/src/org/chromium/chrome/browser/reader_mode/TabDistillabilityProvider.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabPersistentStoreImpl.java"
   ]
 }

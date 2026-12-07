@@ -177,10 +177,6 @@ class GWSPageLoadMetricsObserver
   void DidActivatePrerenderedPage(
       content::NavigationHandle* navigation_handle) override;
 
-  ObservePolicy OnFencedFramesStart(
-      content::NavigationHandle* navigation_handle,
-      const GURL& currently_committed_url) override;
-
   ObservePolicy FlushMetricsOnAppEnterBackground(
       const page_load_metrics::mojom::PageLoadTiming& timing) override;
 
@@ -245,8 +241,10 @@ class GWSPageLoadMetricsObserver
 
   void RecordAIOHistograms();
 
-  std::optional<PerformanceMarkTimingHistogramInfo> GetMarkNameToTimingInfo(
-      std::string_view mark_name) const;
+  // Returns the PerformanceMarkTimingHistogramInfo for the given mark name, or
+  // a nullptr if the mark name is not found.
+  static const PerformanceMarkTimingHistogramInfo* GetMarkNameToTimingInfo(
+      std::string_view mark_name);
   base::TimeDelta AdjustPerformanceMarkTiming(
       const page_load_metrics::mojom::CustomUserTimingMarkPtr& mark);
 

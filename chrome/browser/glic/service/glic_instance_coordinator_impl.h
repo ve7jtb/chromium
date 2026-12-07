@@ -36,7 +36,6 @@
 #include "chrome/browser/glic/service/glic_instance_impl.h"
 #include "chrome/browser/glic/service/glic_instance_limit_calculator.h"
 #include "chrome/browser/glic/service/glic_invoke_handler.h"
-#include "chrome/browser/glic/service/glic_onboarding_tracker.h"
 #include "chrome/browser/glic/service/glic_wayfinding_controller.h"
 #include "chrome/browser/glic/service/metrics/glic_instance_coordinator_metrics.h"
 #include "chrome/browser/glic/service/metrics/glic_invoke_metrics.h"
@@ -111,22 +110,30 @@ class GlicInstanceCoordinatorImpl
   void ContextAccessIndicatorChanged(GlicInstanceImpl& instance,
                                      bool enabled) override;
   bool IsInvoking(const GlicInstanceImpl* instance) const override;
-  void CancelInvoke(GlicInstanceImpl* instance) override;
+  void CancelInvoke(GlicInstanceImpl* instance, GlicInvokeError error) override;
   void CancelInvokesOnPanelClose(GlicInstanceImpl* instance,
                                  GlicInvokeError error) override;
-  // TODO(crbug.com/545714879): Remove OnInvoked, OnUserInputSubmitted, and
-  // OnFreOptInShown delegate overrides when GlicOnboardingTracker is refactored
-  // to free-standing profile helper functions.
-  void OnInvoked(mojom::InvocationSource source,
-                 ukm::SourceId source_id) override;
-  void OnUserInputSubmitted(ukm::SourceId source_id) override;
-  void OnFreOptInShown(ukm::SourceId source_id) override;
+  void OnInvoked(mojom::InvocationSource source) override;
   void OnUserLeftPanel(BrowserWindowInterface& window) override;
   std::unique_ptr<GlicWebContentsManager> CreateWebContentsManager() override;
+  bool SwitchWebTabConversation(GlicInstanceImpl& source_instance,
+                                GlicWebHost& web_host,
+                                std::optional<std::string> conversation_id,
+                                std::optional<std::string> title,
+                                std::optional<std::string> turn_id) override;
+  bool RegisterWebTabConversation(GlicInstanceImpl& source_instance,
+                                  GlicWebHost& web_host,
+                                  std::string conversation_id,
+                                  std::optional<std::string> title,
+                                  std::optional<std::string> turn_id) override;
+  bool IsActiveSidePanelShowingForTab(
+      const tabs::TabInterface& tab) const override;
 
   // signin::IdentityManager::Observer implementation
   void OnPrimaryAccountChanged(
       const signin::PrimaryAccountChangeEvent& event_details) override;
+  void OnIdentityManagerShutdown(
+      signin::IdentityManager* identity_manager) override;
 
   // GlicInstanceCoordinatorMetrics::DataProvider implementation
   int GetVisibleInstanceCount() const override;
@@ -234,12 +241,19 @@ class GlicInstanceCoordinatorImpl
   GlicInstanceImpl* GetInstanceImplForTabGroup(
       tab_groups::TabGroupId group_id) const;
 
+  void RegisterWebHost(
+      GlicWebHost& web_host,
+      const std::optional<std::string>& conversation_id,
+      const std::optional<InstanceId>& preferred_instance_id) override;
+  void ReleaseCachedBlankWebInstance(const InstanceId& instance_id) override;
+
   void RemoveInstance(InstanceId id, InstanceRemovalReason reason) override;
 
  private:
   // Tells the Wayfinding controller the user left Glic, unless Glic is showing
   // on `window`'s active tab or the window has closed.
   void MaybeReportUserLeftPanel(base::WeakPtr<BrowserWindowInterface> window);
+  void OnProfileReadyStateChanged();
   void RemoveAllInstances(InstanceRemovalReason reason);
   void TransferTabGroupBinding(GlicInstanceImpl& source_instance,
                                GlicInstanceImpl& target_instance);
@@ -396,6 +410,9 @@ class GlicInstanceCoordinatorImpl
 
   raw_ptr<GlicInstanceImpl> active_instance_ = nullptr;
   raw_ptr<GlicInstanceImpl> last_active_instance_ = nullptr;
+  // Most recently active instance that had a Floaty (detached) embedder, used
+  // for Floaty recency reuse in `GetOrCreateInstanceImplForFloaty()`.
+  raw_ptr<GlicInstanceImpl> last_active_floaty_instance_ = nullptr;
   base::RepeatingCallbackList<void(GlicInstance*)>
       active_instance_changed_callback_list_;
   base::RepeatingClosureList global_show_hide_callback_list_;
@@ -411,7 +428,6 @@ class GlicInstanceCoordinatorImpl
 
   bool warming_enabled_ = true;
 
-  std::unique_ptr<GlicOnboardingTracker> onboarding_tracker_;
   std::unique_ptr<GlicWayfindingController> wayfinding_controller_;
 
   GlicInstanceCoordinatorMetrics metrics_;
@@ -419,6 +435,12 @@ class GlicInstanceCoordinatorImpl
   std::unique_ptr<GlicTabObserver> tab_observer_;
   std::unique_ptr<GlicWebContentsWarmingPool> web_contents_warming_pool_;
 
+  // Tracks whether the profile had a signed-in primary account so
+  // `OnProfileReadyStateChanged()` only removes instances on a signed-in ->
+  // signed-out transition (preserving sign-in panels for profiles that start
+  // signed out, e.g. under `kGlicShowForSignedOut`).
+  bool had_primary_account_ = false;
+  base::CallbackListSubscription profile_ready_state_subscription_;
   base::ScopedObservation<signin::IdentityManager,
                           signin::IdentityManager::Observer>
       identity_manager_observation_{this};

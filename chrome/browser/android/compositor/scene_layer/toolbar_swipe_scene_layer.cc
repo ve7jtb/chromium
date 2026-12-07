@@ -6,6 +6,7 @@
 
 #include "chrome/browser/android/compositor/layer/content_layer.h"
 #include "chrome/browser/android/compositor/tab_content_manager.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/size.h"
 
@@ -25,8 +26,7 @@ ToolbarSwipeSceneLayer::ToolbarSwipeSceneLayer(JNIEnv* env,
 
 ToolbarSwipeSceneLayer::~ToolbarSwipeSceneLayer() = default;
 
-void ToolbarSwipeSceneLayer::UpdateLayer(JNIEnv* env,
-                                         int32_t id,
+void ToolbarSwipeSceneLayer::UpdateLayer(int32_t id,
                                          bool left_tab,
                                          bool can_use_live_layer,
                                          int32_t default_background_color,
@@ -51,10 +51,8 @@ void ToolbarSwipeSceneLayer::UpdateLayer(JNIEnv* env,
 }
 
 void ToolbarSwipeSceneLayer::SetTabContentManager(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& jtab_content_manager) {
-  tab_content_manager_ =
-      TabContentManager::FromJavaObject(jtab_content_manager);
+    TabContentManager* tab_content_manager) {
+  tab_content_manager_ = tab_content_manager;
 
   left_content_layer_ = ContentLayer::Create(tab_content_manager_);
   layer()->AddChild(left_content_layer_->layer());
@@ -71,11 +69,10 @@ SkColor ToolbarSwipeSceneLayer::GetBackgroundColor() {
   return background_color_;
 }
 
-static int64_t JNI_ToolbarSwipeSceneLayer_Init(JNIEnv* env,
-                                               const JavaRef<jobject>& jobj) {
+static jni_zero::JniRawPtr<ToolbarSwipeSceneLayer>
+JNI_ToolbarSwipeSceneLayer_Init(JNIEnv* env, const JavaRef<jobject>& jobj) {
   // This will automatically bind to the Java object and pass ownership there.
-  ToolbarSwipeSceneLayer* scene_layer = new ToolbarSwipeSceneLayer(env, jobj);
-  return reinterpret_cast<intptr_t>(scene_layer);
+  return jni_zero::MakeRaw(new ToolbarSwipeSceneLayer(env, jobj));
 }
 
 }  // namespace android

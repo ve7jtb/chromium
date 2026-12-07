@@ -240,7 +240,8 @@ export class UserEducationInternalsElement extends
     this.userEducation_ = userEducationProxyFactory.getInstance().handler;
   }
 
-  override firstUpdated() {
+  override firstUpdated(changedProperties: PropertyValues<this>) {
+    super.firstUpdated(changedProperties);
     ColorChangeUpdater.forDocument().start();
 
     this.checkInitializedAndReadAllData_();
@@ -603,20 +604,6 @@ export class UserEducationInternalsElement extends
       } else {
         this.handler_.getWhatsNewEditions().then(({whatsNewEditions}) => {
           this.whatsNewEditions_ = whatsNewEditions;
-        });
-      }
-    });
-  }
-
-  protected onClearNtpPromoPreferencesClick_() {
-    this.handler_.clearNtpPromoPreferences().then(({errorMessage}) => {
-      this.featurePromoErrorMessage_ = errorMessage;
-      if (errorMessage !== '') {
-        this.$.errorMessageToast.show();
-      } else {
-        this.handler_.getNtpPromoPreferences().then(({ntpPromoPreferences}) => {
-          this.ntpPromoPreferences_ = ntpPromoPreferences;
-          this.requestUpdate();
         });
       }
     });

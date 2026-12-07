@@ -4,6 +4,7 @@
 
 #include "chrome/browser/password_manager/chrome_password_manager_client.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -165,7 +166,6 @@
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 #include "chrome/browser/safe_browsing/advanced_protection/advanced_protection_status_manager.h"
 #include "chrome/browser/safe_browsing/advanced_protection/advanced_protection_status_manager_factory.h"
-#include "chrome/browser/safe_browsing/interstitials/user_interaction_observer.h"
 #include "chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.h"
 #endif
 
@@ -205,6 +205,14 @@
 #include "components/policy/core/common/features.h"
 #include "components/trusted_vault/trusted_vault_client.h"
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/ui/autofill/autofill_suggestion_controller_utils.h"
+#include "components/autofill/core/browser/suggestions/suggestion.h"
+#include "components/autofill/core/browser/suggestions/suggestion_type.h"
+#include "components/password_manager/core/browser/password_suggestion_generator.h"
+#endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 #include "extensions/common/constants.h"
@@ -2060,6 +2068,7 @@ void ChromePasswordManagerClient::WebContentsDestroyed() {
 
 #if BUILDFLAG(IS_ANDROID)
   save_update_password_message_delegate_.DismissAllActiveUI();
+  generated_password_saved_message_delegate_.DismissPrompt();
   if (password_manager_error_message_delegate_) {
     password_manager_error_message_delegate_
         ->DismissPasswordManagerErrorMessage(
@@ -2182,6 +2191,33 @@ void ChromePasswordManagerClient::OnFieldTypesDetermined(
   PropagatePredictionsToPasswordManager(manager, form_id, source);
 }
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
+void ChromePasswordManagerClient::OnSuggestionsShown(
+    autofill::AutofillManager& manager,
+    base::span<const autofill::Suggestion> suggestions) {
+  if (!std::ranges::contains(
+          suggestions, autofill::SuggestionType::kPendingStateTrustedVaultError,
+          &autofill::Suggestion::type)) {
+    return;
+  }
+  // Autofill-owned popups can merge the Trusted Vault unlock item on username
+  // fields; PWM-owned popups record directly in
+  // `PasswordSuggestionGenerator::GetSuggestionsForDomain()`.
+  const bool shown_alone = std::ranges::none_of(
+      suggestions, [](const autofill::Suggestion& suggestion) {
+        return autofill::GetSuggestionSection(suggestion.type) ==
+               autofill::SuggestionSection::kBody;
+      });
+  base::UmaHistogramEnumeration(
+      password_manager::kTrustedVaultPromoHistogramName,
+      shown_alone ? password_manager::FillingReauthPromoShown::kShownAlone
+                  : password_manager::FillingReauthPromoShown::
+                        kShownWithOtherSuggestions);
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+        // BUILDFLAG(IS_CHROMEOS)
+
 void ChromePasswordManagerClient::PropagatePredictionsToPasswordManager(
     autofill::AutofillManager& manager,
     autofill::FormGlobalId form_id,
@@ -2294,18 +2330,6 @@ bool ChromePasswordManagerClient::IsPasswordManagementEnabledForCurrentPage(
       GURL(password_manager::kPasswordManagerAccountDashboardURL)) {
     is_enabled = false;
   }
-#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
-  // SafeBrowsing Delayed Warnings experiment can delay some SafeBrowsing
-  // warnings until user interaction. If the current page has a delayed warning,
-  // it'll have a user interaction observer attached. Disable password
-  // management in that case.
-  if (auto* observer =
-          safe_browsing::SafeBrowsingUserInteractionObserver::FromWebContents(
-              web_contents())) {
-    observer->OnPasswordSaveOrAutofillDenied();
-    is_enabled = false;
-  }
-#endif
 
   autofill::LogManager* log_manager = GetOrCreateLogManager();
   if (log_manager && log_manager->IsLoggingActive()) {

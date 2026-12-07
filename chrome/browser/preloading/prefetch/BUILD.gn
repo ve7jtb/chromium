@@ -41,6 +41,8 @@ source_set("test_support") {
   ]
 
   deps = [
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
     "//components/omnibox/browser",
     "//content/public/browser",
   ]
@@ -68,6 +70,7 @@ source_set("platform_browser_tests") {
     ":test_support",
     "//chrome/browser:browser_features",
     "//chrome/browser/autocomplete",
+    "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/page_load_metrics",
     "//chrome/browser/preloading",
     "//chrome/browser/preloading:test_support",
@@ -149,16 +152,15 @@ if (!is_android) {
     sources = [ "zero_suggest_prefetch/zero_suggest_prefetch_tab_helper.cc" ]
 
     public_deps = [
-      "//chrome/browser/ui/tabs:tab_strip_model_observer",
+      "//base",
+      "//components/tabs:public",
       "//content/public/browser",
     ]
 
     deps = [
-      "//base",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/omnibox",
       "//chrome/browser/ui/search",
-      "//chrome/browser/ui/tabs:tab_strip",
       "//components/omnibox/browser",
       "//components/omnibox/common",
     ]

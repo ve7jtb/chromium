@@ -75,7 +75,6 @@
 #include "content/common/content_constants_internal.h"
 #include "content/common/content_switches_internal.h"
 #include "content/common/features.h"
-#include "content/common/main_frame_counter.h"
 #include "content/common/process_priority_tracker.h"
 #include "content/common/pseudonymization_salt.h"
 #include "content/public/common/buildflags.h"
@@ -1298,18 +1297,18 @@ void RenderThreadImpl::SetProcessState(
     }
   }
   if (base::FeatureList::IsEnabled(
-          features::kIsolatesPriorityUseProcessPriority)) {
-    if (visible_state == mojom::RenderProcessVisibleState::kHidden &&
+          features::kIsolatesPriorityUseProcessPriority) &&
+      (!process_priority_.has_value() ||
+       *process_priority_ != process_priority)) {
+    base::Process::Priority isolate_priority = process_priority;
+    // v8's user-visible and best-effort isolate priorities only differ in
+    // memory-saving GC behaviour (memory-optimized GC and memory reducer).
+    if (process_priority == base::Process::Priority::kUserVisible &&
         base::FeatureList::IsEnabled(
-            features::kIsolatesPriorityBestEffortWhenHidden)) {
-      blink::WebV8Features::SetIsolatePriority(
-          base::Process::Priority::kBestEffort);
-    } else if (!process_priority_.has_value() ||
-               *process_priority_ != process_priority ||
-               base::FeatureList::IsEnabled(
-                   features::kIsolatesPriorityBestEffortWhenHidden)) {
-      blink::WebV8Features::SetIsolatePriority(process_priority);
+            features::kIsolatesPriorityUserVisibleAsBestEffort)) {
+      isolate_priority = base::Process::Priority::kBestEffort;
     }
+    blink::WebV8Features::SetIsolatePriority(isolate_priority);
   }
 
   if (!process_priority_.has_value() || is_backgrounded != was_backgrounded) {
@@ -1758,8 +1757,7 @@ void RenderThreadImpl::OnRendererBackgrounded() {
 void RenderThreadImpl::OnRendererForegrounded() {
   UpdateForegroundCrashKey(/*foreground=*/true);
   main_thread_scheduler_->SetRendererBackgrounded(false);
-  base::allocator::PartitionAllocSupport::Get()->OnForegrounded(
-      MainFrameCounter::has_main_frame());
+  base::allocator::PartitionAllocSupport::Get()->OnForegrounded();
   blink::OnProcessForegrounded();
   process_foregrounded_count_++;
 }

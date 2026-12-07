@@ -1208,7 +1208,7 @@ TEST_F(SavedTabGroupSyncBridgeTest, UpdateGroupLocally) {
   tab_groups::TabGroupVisualData visual_data(
       u"New Title", tab_groups::TabGroupColorId::kYellow);
   saved_tab_group_model_.UpdateVisualDataLocally(group.local_group_id().value(),
-                                                 &visual_data);
+                                                 visual_data);
 }
 
 // Verify duplicate tab added from sync is merged with the correct tab and not
@@ -1433,6 +1433,36 @@ TEST_F(SavedTabGroupSyncBridgeTest, Group) {
 
   std::optional<std::string> maybe_cache_guid = bridge_->GetLocalCacheGuid();
   EXPECT_EQ(maybe_cache_guid, expected_guid);
+}
+
+TEST_F(SavedTabGroupSyncBridgeTest,
+       MovePendingNtpToSameIndexDoesNotCrashOrSendToSync) {
+  SavedTabGroup group(u"Test Title", tab_groups::TabGroupColorId::kBlue, {},
+                      /*position=*/0);
+  SavedTabGroupTab tab_1(GURL("https://website.com"), u"Website Title",
+                         group.saved_guid(), /*position=*/0);
+  group.AddTabLocally(tab_1);
+
+  const base::Uuid group_guid = group.saved_guid();
+  const base::Uuid tab_1_guid = tab_1.saved_tab_guid();
+  saved_tab_group_model_.AddedLocally(std::move(group));
+
+  saved_tab_group_model_.RemoveTabFromGroupFromSync(group_guid, tab_1_guid);
+  const SavedTabGroup* const group_from_model =
+      saved_tab_group_model_.Get(group_guid);
+  ASSERT_NE(group_from_model, nullptr);
+  ASSERT_EQ(group_from_model->saved_tabs().size(), 1u);
+  const SavedTabGroupTab& pending_ntp = group_from_model->saved_tabs()[0];
+  const base::Uuid pending_ntp_guid = pending_ntp.saved_tab_guid();
+  ASSERT_TRUE(pending_ntp.is_pending_ntp());
+
+  EXPECT_CALL(processor_, Put(pending_ntp_guid.AsLowercaseString(), _, _))
+      .Times(0);
+  saved_tab_group_model_.MoveTabInGroupTo(group_guid, pending_ntp_guid, 0);
+
+  std::optional<proto::SavedTabGroupData> stored_data =
+      ReadSavedTabGroupDataFromStore(pending_ntp_guid);
+  ASSERT_TRUE(stored_data.has_value());
 }
 
 class SavedTabGroupSyncBridgeMigrationTest
@@ -1987,7 +2017,7 @@ TEST_F(SavedTabGroupSyncBridgeTest, ShouldPopulateUnknownFieldsOnLocalChanges) {
       Put(_, Pointee(EntityDataHasGroupUnsupportedFields("extra_field")), _));
   tab_groups::TabGroupVisualData visual_data(
       u"new title", tab_groups::TabGroupColorId::kYellow);
-  model()->UpdateVisualDataLocally(local_tab_group_id, &visual_data);
+  model()->UpdateVisualDataLocally(local_tab_group_id, visual_data);
 }
 
 }  // namespace tab_groups

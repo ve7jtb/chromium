@@ -547,26 +547,23 @@ void TranslateManager::DoTranslatePage(std::string_view translate_script,
     return;
   }
 
+  const LanguageTag parsed_source =
+      base::i18n::GetLanguageTagFromString(source_lang)
+          .value_or(base::i18n::GetKnownLanguageTag("und"));
+  const LanguageTag parsed_target =
+      base::i18n::GetLanguageTagFromString(target_lang)
+          .value_or(base::i18n::GetKnownLanguageTag("und"));
+  TranslateBrowserMetrics::ReportPdfSourceLanguage(parsed_source.tag_string());
+  TranslateBrowserMetrics::ReportPdfTargetLanguage(parsed_target.tag_string());
+
   if (translate_client_->IsReadingModeOpen()) {
     // Reading Mode already shows the PDF's content, so translate it directly.
     translate_driver_->TranslatePage(page_seq_no_, translate_script,
                                      source_lang, target_lang);
   } else {
     // The PDF is translated once Reading Mode is open and shows its content.
-    std::optional<LanguageTag> parsed_source =
-        base::i18n::GetLanguageTagFromString(source_lang)
-            .value_or(base::i18n::GetKnownLanguageTag("und"));
-    std::optional<LanguageTag> parsed_target =
-        base::i18n::GetLanguageTagFromString(target_lang)
-            .value_or(base::i18n::GetKnownLanguageTag("und"));
-
-    TranslateBrowserMetrics::ReportPdfSourceLanguage(
-        parsed_source->tag_string());
-    TranslateBrowserMetrics::ReportPdfTargetLanguage(
-        parsed_target->tag_string());
-
-    language_state_.SetPendingTranslationLanguages(*parsed_source,
-                                                   *parsed_target);
+    language_state_.SetPendingTranslationLanguages(parsed_source,
+                                                   parsed_target);
   }
   // Notify the client in both cases. See
   // TranslateClient::OnPdfTranslationRequested().
@@ -962,7 +959,10 @@ const TranslateTriggerDecision TranslateManager::ComputePossibleOutcomes(
                                   translate_prefs);
   FilterAutoTranslate(&decision, translate_prefs, page_language_code);
   FilterForHrefTranslate(&decision, translate_prefs, page_language_code);
-  FilterForPredefinedTarget(&decision, translate_prefs, page_language_code);
+  FilterForPredefinedTarget(
+      &decision, translate_prefs,
+      base::i18n::GetLanguageTagFromString(page_language_code)
+          .value_or(base::i18n::GetKnownLanguageTag("und")));
 
   return decision;
 }
@@ -1203,8 +1203,8 @@ void TranslateManager::FilterForHrefTranslate(
 void TranslateManager::FilterForPredefinedTarget(
     TranslateTriggerDecision* decision,
     TranslatePrefs* translate_prefs,
-    std::string_view page_language_code) {
-  decision->predefined_translate_source = page_language_code;
+    const base::i18n::LanguageTag& page_language) {
+  decision->predefined_translate_source = page_language;
   decision->predefined_translate_target =
       language_state_.GetPredefinedTargetLanguage();
 
@@ -1214,17 +1214,17 @@ void TranslateManager::FilterForPredefinedTarget(
     decision->PreventPredefinedLanguageAutoTranslate();
   }
 
-  if (decision->predefined_translate_target.empty() ||
+  if (!decision->predefined_translate_target.has_value() ||
       !TranslateDownloadManager::IsSupportedLanguage(
-          decision->predefined_translate_target)) {
+          decision->predefined_translate_target->tag_string())) {
     decision->PreventShowingPredefinedLanguageTranslateUI();
     decision->PreventPredefinedLanguageAutoTranslate();
     return;
   }
 
   if (!TranslateDownloadManager::IsSupportedLanguage(
-          decision->predefined_translate_source) ||
-      decision->predefined_translate_source ==
+          decision->predefined_translate_source.tag_string()) ||
+      decision->predefined_translate_source.tag_string() ==
           decision->href_translate_target) {
     // If a predefined auto-translate target language is present but the page
     // language is unsupported, unknown, or seems to match this target language,
@@ -1232,7 +1232,7 @@ void TranslateManager::FilterForPredefinedTarget(
     // and send "und" as the source language to make the translate service
     // attempt to detect the language as it processes the page content.
     decision->predefined_translate_source =
-        language_detection::kUnknownLanguageCode;
+        base::i18n::GetKnownLanguageTag("und");
   }
 }
 
@@ -1270,9 +1270,10 @@ bool TranslateManager::MaterializeDecision(
   }
 
   if (decision.can_auto_translate_for_predefined_language()) {
-    TranslatePage(decision.predefined_translate_source,
-                  decision.predefined_translate_target, false,
-                  TranslationType::kAutomaticTranslationToPredefinedTarget);
+    TranslatePage(
+        std::string(decision.predefined_translate_source.tag_string()),
+        std::string(decision.predefined_translate_target->tag_string()), false,
+        TranslationType::kAutomaticTranslationToPredefinedTarget);
     GetActiveTranslateMetricsLogger()->LogTriggerDecision(
         TriggerDecision::kAutomaticTranslationToPredefinedTarget);
     return true;
@@ -1290,7 +1291,8 @@ bool TranslateManager::MaterializeDecision(
   if (decision.can_show_predefined_language_translate_ui()) {
     did_show_ui = translate_client_->ShowTranslateUI(
         translate::TRANSLATE_STEP_BEFORE_TRANSLATE,
-        std::string(page_language_code), decision.predefined_translate_target,
+        std::string(page_language_code),
+        std::string(decision.predefined_translate_target->tag_string()),
         TranslateErrors::NONE, false);
   }
 

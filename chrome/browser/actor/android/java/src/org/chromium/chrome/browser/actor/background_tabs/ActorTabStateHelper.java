@@ -7,7 +7,6 @@ package org.chromium.chrome.browser.actor.background_tabs;
 import org.chromium.base.Callback;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.TimeUtils;
-import org.chromium.base.Token;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
 import org.chromium.build.annotations.NullMarked;
@@ -26,6 +25,7 @@ import org.chromium.chrome.browser.tab.TabDelegateFactory;
 import org.chromium.chrome.browser.tab.TabId;
 import org.chromium.chrome.browser.tab.TabIdManager;
 import org.chromium.chrome.browser.tab.TabLaunchType;
+import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tab.TabState;
 import org.chromium.chrome.browser.tab.TabStateAttributes;
 import org.chromium.chrome.browser.tab.TabStateExtractor;
@@ -114,6 +114,8 @@ public class ActorTabStateHelper {
             if (taskId == null) continue;
 
             int originalIndex = model.indexOf(originalTab);
+            boolean wasActive =
+                    model.isActiveModel() && TabModelUtils.getCurrentTab(model) == originalTab;
 
             setTabGroupSyncPaused(syncService, /* isPaused= */ true);
             Tab placeholderTab;
@@ -122,6 +124,12 @@ public class ActorTabStateHelper {
                 if (placeholderTab != null) {
                     updateTabGroupSyncMapping(
                             syncService, model, originalTab, placeholderTab.getId());
+                    if (wasActive) {
+                        int placeholderIndex = model.indexOf(placeholderTab);
+                        if (placeholderIndex != TabModel.INVALID_TAB_INDEX) {
+                            model.setIndex(placeholderIndex, TabSelectionType.FROM_EXIT);
+                        }
+                    }
                 }
             } finally {
                 setTabGroupSyncPaused(syncService, /* isPaused= */ false);
@@ -231,12 +239,12 @@ public class ActorTabStateHelper {
             model.moveTab(destinationTab.getId(), sourceIndex + 1);
         }
 
-        Token tabGroupId = sourceTab.getTabGroupId();
+        TabGroupId tabGroupId = sourceTab.getTabGroupId();
         if (tabGroupId != null) {
             int indexInGroup = model.getIndexOfTabInGroup(sourceTab);
             model.mergeListOfTabsToExistingGroup(
                     Collections.singletonList(destinationTab),
-                    TabGroupId.fromRawToken(tabGroupId),
+                    tabGroupId,
                     indexInGroup + 1,
                     TabGroupMergeNotificationType.DONT_NOTIFY);
         }

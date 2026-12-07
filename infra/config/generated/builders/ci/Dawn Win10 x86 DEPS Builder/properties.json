@@ -145,6 +145,10 @@
       ],
       "mirroring_builder_group_and_names": [
         {
+          "builder": "dawn-win-x86-intel-deps-rel",
+          "group": "tryserver.chromium.dawn"
+        },
+        {
           "builder": "dawn-win10-x86-deps-rel",
           "group": "tryserver.chromium.dawn"
         }
@@ -158,7 +162,9 @@
     ],
     "enable_cloud_monitoring": true,
     "enable_cloud_trace": true,
-    "experiments": [],
+    "experiments": [
+      "auto-restat-content"
+    ],
     "profile_mode": "cloud",
     "project": "rbe-chromium-trusted",
     "remote_jobs": 80
