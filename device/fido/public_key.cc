@@ -223,12 +223,13 @@ std::unique_ptr<PublicKey> PublicKey::FromSpkiDer(
   if (algorithm == -51 && key && !key->IsEcP384()) {
     return nullptr;
   }
-  if (key && key->IsEcP384()) {
+  if (key && key->IsEcP384() && (algorithm == -35 || algorithm == -51)) {
     return FromRawP384UncompressedPoint(algorithm,
                                         key->ToUncompressedX962Point());
   }
-  if (!key || (!key->IsEcP256() && !key->IsRsa() && !key->IsEd25519() &&
-               !key->IsMldsa44() && !key->IsMldsa65() && !key->IsMldsa87())) {
+  if (!key || (!key->IsEcP256() && !key->IsEcP384() && !key->IsRsa() &&
+               !key->IsEd25519() && !key->IsMldsa44() && !key->IsMldsa65() &&
+               !key->IsMldsa87())) {
     return nullptr;
   }
   return std::make_unique<PublicKey>(

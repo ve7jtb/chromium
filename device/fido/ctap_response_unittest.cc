@@ -68,6 +68,16 @@ TEST(P384PublicKeyTest, BothAlgorithmsRoundTripAndRejectInvalidCurves) {
   }
 }
 
+TEST(P384PublicKeyTest, PreservesExistingP384SpkiConversion) {
+  const auto spki =
+      crypto::test::FixedEcP384PublicKeyForTesting().ToSubjectPublicKeyInfo();
+  auto key = PublicKey::FromSpkiDer(-7, spki);
+  ASSERT_TRUE(key);
+  EXPECT_EQ(key->algorithm, -7);
+  ASSERT_TRUE(key->der_bytes);
+  EXPECT_EQ(*key->der_bytes, spki);
+}
+
 TEST(P384PublicKeyTest, LegacyEs384RemainsPolymorphicButEsp384RequiresP384) {
   auto p256 = crypto::keypair::PrivateKey::GenerateEcP256();
   auto key = PublicKey::FromRawP256UncompressedPoint(
