@@ -341,6 +341,9 @@ device::FidoTransportProtocolSet GetWebAuthnTransports(
   if (!is_immediate_mediation) {
     transports.Put(device::FidoTransportProtocol::kUsbHumanInterfaceDevice);
     transports.Put(device::FidoTransportProtocol::kHybrid);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    transports.Put(device::FidoTransportProtocol::kNearFieldCommunication);
+#endif
   }
 
   // Only instantiate platform discovery if the embedder hasn't chosen to
@@ -352,8 +355,7 @@ device::FidoTransportProtocolSet GetWebAuthnTransports(
 
   if (discovery_factory->IsTestOverride()) {
     if (!is_immediate_mediation) {
-      // The desktop implementation does not support BLE or NFC, but we emulate
-      // them if the testing API is enabled.
+      // Also support emulated transports when the testing API is enabled.
       transports.Put(device::FidoTransportProtocol::kBluetoothLowEnergy);
       transports.Put(device::FidoTransportProtocol::kNearFieldCommunication);
       transports.Put(device::FidoTransportProtocol::kSmartCard);
@@ -815,7 +817,7 @@ void MaybeRecordBrowserAssistedLogin(CredentialRequestResult request_result) {
     case CredentialRequestResult::kICloudKeychainError:
     case CredentialRequestResult::kEnclaveError:
     case CredentialRequestResult::kOtherError:
-          // Ignore error cases.
+      // Ignore error cases.
       break;
     case CredentialRequestResult::kAndroidFido2HybridSuccess:
     case CredentialRequestResult::kAndroidFido2Success:

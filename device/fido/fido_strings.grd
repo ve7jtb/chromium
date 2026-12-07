@@ -201,6 +201,9 @@ This file contains the strings for //device/fido.
          verify your identity on <ph name="APP_NAME">$1<ex>google.com</ex></ph>
       </message>
     </if>
+      <message name="IDS_WEBAUTHN_INSERT_OR_TAP_SECURITY_KEY" desc="Instructions for a user authenticating with an external USB security key or a contactless security key and card reader.">
+        Insert your security key and touch it, or tap it on your card reader
+      </message>
     </messages>
   </release>
 </grit>

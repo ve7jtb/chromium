@@ -36,6 +36,7 @@
 #include "device/fido/public/features.h"
 #include "device/fido/public/fido_constants.h"
 #include "device/fido/public/fido_types.h"
+#include "device/fido/strings/grit/fido_strings.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/views/layout/layout_provider.h"
@@ -279,7 +280,11 @@ std::u16string AuthenticatorInsertAndActivateUsbSheetModel::GetStepTitle()
 
 std::u16string AuthenticatorInsertAndActivateUsbSheetModel::GetStepDescription()
     const {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return l10n_util::GetStringUTF16(IDS_WEBAUTHN_INSERT_OR_TAP_SECURITY_KEY);
+#else
   return l10n_util::GetStringUTF16(IDS_WEBAUTHN_USB_ACTIVATE_DESCRIPTION);
+#endif
 }
 
 std::vector<std::u16string>

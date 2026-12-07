@@ -227,6 +227,16 @@ component("fido") {
       ]
     }
 
+    if (is_mac || is_linux) {
+      sources += [
+        "nfc/nfc_apdu.cc",
+        "nfc/nfc_apdu.h",
+        "nfc/nfc_discovery.cc",
+        "nfc/nfc_discovery.h",
+      ]
+      deps += [ "//device/pcsc" ]
+    }
+
     if (is_mac) {
       sources += [
         "mac/authenticator.h",

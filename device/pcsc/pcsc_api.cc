@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "chrome/browser/smart_card/pcsc/pcsc_api.h"
+#include "device/pcsc/pcsc_api.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -13,13 +13,13 @@
 #include "base/containers/span.h"
 #include "base/no_destructor.h"
 #include "build/build_config.h"
-#include "chrome/browser/smart_card/pcsc/pcsc_constants.h"
-#include "chrome/browser/smart_card/pcsc/pcsc_smart_card_util.h"
+#include "device/pcsc/pcsc_constants.h"
 
 #if BUILDFLAG(IS_MAC)
 #include <PCSC/winscard.h>
 #elif BUILDFLAG(IS_WIN)
 #include <windows.h>
+
 #include <winscard.h>
 
 #include "base/strings/utf_string_conversions.h"
@@ -33,7 +33,8 @@ namespace smart_card::pcsc {
 
 namespace {
 
-// Extended-length ISO 7816-4 APDU response: up to 65536 data bytes + 2 SW bytes.
+// Extended-length ISO 7816-4 APDU response: up to 65536 data bytes + 2 SW
+// bytes.
 constexpr uint32_t kMaxApduResponseSize = 65538;
 
 #if BUILDFLAG(IS_WIN)
@@ -104,8 +105,8 @@ std::vector<std::string> ParsePcscMultiStringW(base::span<const wchar_t> buf) {
 
 #if BUILDFLAG(IS_LINUX)
 // Linux pcsc-lite ABI types (from <PCSC/pcsclite.h> and <PCSC/wintypes.h>).
-// On 64-bit Linux, pcsc-lite defines LONG as `long` and DWORD as `unsigned long`
-// (both 64-bit), and SCARDCONTEXT/SCARDHANDLE as `long`.
+// On 64-bit Linux, pcsc-lite defines LONG as `long` and DWORD as `unsigned
+// long` (both 64-bit), and SCARDCONTEXT/SCARDHANDLE as `long`.
 using PcscLiteLong = long;
 using PcscLiteDword = unsigned long;
 using PcscLiteContext = long;
@@ -256,12 +257,12 @@ PcscApi::PcscApi() : state_(std::make_unique<PlatformState>()) {
   state_->end_transaction =
       reinterpret_cast<FnEndTransaction>(load("SCardEndTransaction"));
 
-  state_->loaded =
-      state_->establish_context && state_->release_context &&
-      state_->list_readers && state_->get_status_change && state_->cancel &&
-      state_->connect && state_->disconnect && state_->transmit &&
-      state_->control && state_->get_attrib && state_->set_attrib &&
-      state_->status && state_->begin_transaction && state_->end_transaction;
+  state_->loaded = state_->establish_context && state_->release_context &&
+                   state_->list_readers && state_->get_status_change &&
+                   state_->cancel && state_->connect && state_->disconnect &&
+                   state_->transmit && state_->control && state_->get_attrib &&
+                   state_->set_attrib && state_->status &&
+                   state_->begin_transaction && state_->end_transaction;
 #endif
 }
 
@@ -431,8 +432,7 @@ uint32_t PcscApi::GetStatusChange(PcscContext context,
   for (size_t i = 0; i < pcsc_states.size(); ++i) {
     const auto& st = pcsc_states[i];
     (*states)[i].event_state = static_cast<uint32_t>(st.dwEventState);
-    const size_t atr_len =
-        std::min<size_t>(st.cbAtr, std::size(st.rgbAtr));
+    const size_t atr_len = std::min<size_t>(st.cbAtr, std::size(st.rgbAtr));
     auto atr_span = base::span(st.rgbAtr).first(atr_len);
     (*states)[i].atr.assign(atr_span.begin(), atr_span.end());
   }
@@ -489,9 +489,9 @@ uint32_t PcscApi::Connect(PcscContext context,
 #if BUILDFLAG(IS_MAC)
   SCARDHANDLE handle = 0;
   uint32_t active_proto = SCARD_PROTOCOL_UNDEFINED;
-  int32_t rv = SCardConnect(static_cast<SCARDCONTEXT>(context), reader.c_str(),
-                            share_mode, preferred_protocols, &handle,
-                            &active_proto);
+  int32_t rv =
+      SCardConnect(static_cast<SCARDCONTEXT>(context), reader.c_str(),
+                   share_mode, preferred_protocols, &handle, &active_proto);
   if (rv == SCARD_S_SUCCESS) {
     *out_card = static_cast<PcscCard>(static_cast<uint32_t>(handle));
     *out_active_protocol = active_proto;
@@ -515,10 +515,9 @@ uint32_t PcscApi::Connect(PcscContext context,
   }
   PcscLiteHandle handle = 0;
   PcscLiteDword active_proto = kSCardProtocolUndefined;
-  PcscLiteLong rv = state_->connect(static_cast<PcscLiteContext>(context),
-                                    reader.c_str(), share_mode,
-                                    preferred_protocols, &handle,
-                                    &active_proto);
+  PcscLiteLong rv =
+      state_->connect(static_cast<PcscLiteContext>(context), reader.c_str(),
+                      share_mode, preferred_protocols, &handle, &active_proto);
   if (rv == static_cast<PcscLiteLong>(kSCardSSuccess)) {
     *out_card = static_cast<PcscCard>(handle);
     *out_active_protocol = static_cast<uint32_t>(active_proto);
@@ -562,10 +561,10 @@ uint32_t PcscApi::Transmit(PcscCard card,
       break;
   }
   uint32_t recv_len = static_cast<uint32_t>(out_recv_buf->size());
-  int32_t rv = SCardTransmit(
-      static_cast<SCARDHANDLE>(card), send_pci, send_buf.data(),
-      static_cast<uint32_t>(send_buf.size()), nullptr, out_recv_buf->data(),
-      &recv_len);
+  int32_t rv =
+      SCardTransmit(static_cast<SCARDHANDLE>(card), send_pci, send_buf.data(),
+                    static_cast<uint32_t>(send_buf.size()), nullptr,
+                    out_recv_buf->data(), &recv_len);
   if (rv != SCARD_S_SUCCESS) {
     out_recv_buf->clear();
     return static_cast<uint32_t>(rv);
@@ -586,10 +585,9 @@ uint32_t PcscApi::Transmit(PcscCard card,
       break;
   }
   DWORD recv_len = static_cast<DWORD>(out_recv_buf->size());
-  LONG rv = SCardTransmit(
-      static_cast<SCARDHANDLE>(card), send_pci, send_buf.data(),
-      static_cast<DWORD>(send_buf.size()), nullptr, out_recv_buf->data(),
-      &recv_len);
+  LONG rv = SCardTransmit(static_cast<SCARDHANDLE>(card), send_pci,
+                          send_buf.data(), static_cast<DWORD>(send_buf.size()),
+                          nullptr, out_recv_buf->data(), &recv_len);
   if (rv != SCARD_S_SUCCESS) {
     out_recv_buf->clear();
     return static_cast<uint32_t>(rv);
@@ -745,9 +743,9 @@ uint32_t PcscApi::SetAttrib(PcscCard card,
       SCardSetAttrib(static_cast<SCARDHANDLE>(card), attr_id, attr.data(),
                      static_cast<uint32_t>(attr.size())));
 #elif BUILDFLAG(IS_WIN)
-  return static_cast<uint32_t>(
-      SCardSetAttrib(static_cast<SCARDHANDLE>(card), attr_id, attr.data(),
-                     static_cast<DWORD>(attr.size())));
+  return static_cast<uint32_t>(SCardSetAttrib(static_cast<SCARDHANDLE>(card),
+                                              attr_id, attr.data(),
+                                              static_cast<DWORD>(attr.size())));
 #elif BUILDFLAG(IS_LINUX)
   if (!state_->loaded) {
     return kSCardENoService;
@@ -836,9 +834,9 @@ uint32_t PcscApi::Status(PcscCard card,
   }
   std::vector<char> reader_buf(reader_len);
   atr_len = static_cast<PcscLiteDword>(out_atr->size());
-  rv = state_->status(handle, reader_buf.empty() ? nullptr : reader_buf.data(),
-                      &reader_len, &state, &protocol, out_atr->data(),
-                      &atr_len);
+  rv =
+      state_->status(handle, reader_buf.empty() ? nullptr : reader_buf.data(),
+                     &reader_len, &state, &protocol, out_atr->data(), &atr_len);
   if (rv != static_cast<PcscLiteLong>(kSCardSSuccess)) {
     return static_cast<uint32_t>(rv);
   }
@@ -884,6 +882,23 @@ uint32_t PcscApi::EndTransaction(PcscCard card, uint32_t disposition) const {
   return static_cast<uint32_t>(
       state_->end_transaction(static_cast<PcscLiteHandle>(card), disposition));
 #endif
+}
+
+std::vector<std::string> ParsePcscMultiString(base::span<const char> buffer) {
+  std::vector<std::string> result;
+  size_t pos = 0;
+  while (pos < buffer.size()) {
+    if (buffer[pos] == '\0') {
+      break;
+    }
+    size_t end = pos;
+    while (end < buffer.size() && buffer[end] != '\0') {
+      ++end;
+    }
+    result.emplace_back(buffer.subspan(pos, end - pos).data(), end - pos);
+    pos = end + 1;
+  }
+  return result;
 }
 
 }  // namespace smart_card::pcsc

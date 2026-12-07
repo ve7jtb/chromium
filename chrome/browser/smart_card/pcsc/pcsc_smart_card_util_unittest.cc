@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "chrome/browser/smart_card/pcsc/pcsc_constants.h"
+#include "device/pcsc/pcsc_constants.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 

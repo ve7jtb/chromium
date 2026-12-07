@@ -6,7 +6,7 @@
 
 #include <string_view>
 
-#include "chrome/browser/smart_card/pcsc/pcsc_constants.h"
+#include "device/pcsc/pcsc_constants.h"
 
 namespace smart_card::pcsc {
 
@@ -213,23 +213,6 @@ SmartCardReaderStateFlagsPtr MojoReaderStateFlagsFromPcsc(uint32_t pcsc_state) {
 
 uint16_t MojoEventCountFromPcsc(uint32_t pcsc_state) {
   return static_cast<uint16_t>((pcsc_state >> 16) & 0xFFFF);
-}
-
-std::vector<std::string> ParsePcscMultiString(base::span<const char> buffer) {
-  std::vector<std::string> result;
-  size_t pos = 0;
-  while (pos < buffer.size()) {
-    if (buffer[pos] == '\0') {
-      break;
-    }
-    size_t end = pos;
-    while (end < buffer.size() && buffer[end] != '\0') {
-      ++end;
-    }
-    result.emplace_back(buffer.subspan(pos, end - pos).data(), end - pos);
-    pos = end + 1;
-  }
-  return result;
 }
 
 }  // namespace smart_card::pcsc
