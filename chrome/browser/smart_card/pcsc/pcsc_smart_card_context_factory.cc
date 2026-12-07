@@ -10,10 +10,13 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
@@ -42,6 +45,11 @@ class ContextHandle : public base::RefCountedThreadSafe<ContextHandle> {
 
   PcscContext handle() const { return handle_; }
 
+  void NotifyOnRelease(base::OnceCallback<void(uint32_t)> callback) {
+    CHECK(!release_callback_);
+    release_callback_ = base::BindPostTaskToCurrentDefault(std::move(callback));
+  }
+
  private:
   friend class base::RefCountedThreadSafe<ContextHandle>;
 
@@ -49,11 +57,17 @@ class ContextHandle : public base::RefCountedThreadSafe<ContextHandle> {
     base::ThreadPool::PostTask(
         FROM_HERE, kPcscTaskTraits,
         base::BindOnce(
-            [](PcscContext ctx) { PcscApi::Get().ReleaseContext(ctx); },
-            handle_));
+            [](PcscContext ctx, base::OnceCallback<void(uint32_t)> callback) {
+              const uint32_t result = PcscApi::Get().ReleaseContext(ctx);
+              if (callback) {
+                std::move(callback).Run(result);
+              }
+            },
+            handle_, std::move(release_callback_)));
   }
 
   const PcscContext handle_;
+  base::OnceCallback<void(uint32_t)> release_callback_;
 };
 
 // Ref-counted owner of a PC/SC SCARDHANDLE. All mutations of |disconnected_|
@@ -95,15 +109,15 @@ class PcscSmartCardTransaction : public device::mojom::SmartCardTransaction {
 
   ~PcscSmartCardTransaction() override {
     if (!ended_) {
-      card_task_runner_->PostTask(
-          FROM_HERE, base::BindOnce(
-                         [](scoped_refptr<CardHandle> card) {
-                           if (!card->is_disconnected()) {
-                             PcscApi::Get().EndTransaction(card->handle(),
-                                                           kSCardLeaveCard);
-                           }
-                         },
-                         std::move(card_)));
+      card_task_runner_->PostTask(FROM_HERE,
+                                  base::BindOnce(
+                                      [](scoped_refptr<CardHandle> card) {
+                                        if (!card->is_disconnected()) {
+                                          PcscApi::Get().EndTransaction(
+                                              card->handle(), kSCardLeaveCard);
+                                        }
+                                      },
+                                      std::move(card_)));
     }
   }
 
@@ -147,33 +161,18 @@ class PcscSmartCardTransaction : public device::mojom::SmartCardTransaction {
 
 class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
  public:
-  PcscSmartCardConnection(
-      scoped_refptr<ContextHandle> context,
-      PcscCard handle,
-      mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher> watcher)
+  PcscSmartCardConnection(scoped_refptr<ContextHandle> context, PcscCard handle)
       : card_(base::MakeRefCounted<CardHandle>(std::move(context), handle)),
         card_task_runner_(
-            base::ThreadPool::CreateSequencedTaskRunner(kPcscTaskTraits)) {
-    if (watcher.is_valid()) {
-      watcher_.Bind(std::move(watcher));
-      watcher_.set_disconnect_handler(
-          base::BindOnce(&PcscSmartCardConnection::OnWatcherDisconnected,
-                         base::Unretained(this)));
-    }
-  }
+            base::ThreadPool::CreateSequencedTaskRunner(kPcscTaskTraits)) {}
 
   ~PcscSmartCardConnection() override {
-    card_task_runner_->PostTask(
-        FROM_HERE, base::BindOnce(
-                       [](scoped_refptr<CardHandle> card) {
-                         card->Disconnect(kSCardLeaveCard);
-                       },
-                       card_));
-  }
-
-  void SetReceiver(
-      mojo::SelfOwnedReceiverRef<device::mojom::SmartCardConnection> receiver) {
-    receiver_ = std::move(receiver);
+    card_task_runner_->PostTask(FROM_HERE,
+                                base::BindOnce(
+                                    [](scoped_refptr<CardHandle> card) {
+                                      card->Disconnect(kSCardLeaveCard);
+                                    },
+                                    card_));
   }
 
   void Disconnect(device::mojom::SmartCardDisposition disposition,
@@ -181,11 +180,9 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
     const uint32_t pcsc_disposition = PcscDispositionFromMojo(disposition);
     card_task_runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
-        base::BindOnce(
-            [](scoped_refptr<CardHandle> card, uint32_t disp) -> uint32_t {
-              return card->Disconnect(disp);
-            },
-            card_, pcsc_disposition),
+        base::BindOnce([](scoped_refptr<CardHandle> card, uint32_t disp)
+                           -> uint32_t { return card->Disconnect(disp); },
+                       card_, pcsc_disposition),
         base::BindOnce(
             [](DisconnectCallback cb, uint32_t rv) {
               if (rv == kSCardSSuccess) {
@@ -202,8 +199,6 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
   void Transmit(device::mojom::SmartCardProtocol protocol,
                 const std::vector<uint8_t>& data,
                 TransmitCallback callback) override {
-    NotifyConnectionUsed();
-
     PcscProtocolPci pci;
     switch (protocol) {
       case device::mojom::SmartCardProtocol::kT0:
@@ -248,8 +243,6 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
   void Control(uint32_t control_code,
                const std::vector<uint8_t>& data,
                ControlCallback callback) override {
-    NotifyConnectionUsed();
-
     card_task_runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
         base::BindOnce(
@@ -275,13 +268,11 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
   }
 
   void GetAttrib(uint32_t id, GetAttribCallback callback) override {
-    NotifyConnectionUsed();
-
     card_task_runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
         base::BindOnce(
-            [](scoped_refptr<CardHandle> card, uint32_t attr_id)
-                -> device::mojom::SmartCardDataResultPtr {
+            [](scoped_refptr<CardHandle> card,
+               uint32_t attr_id) -> device::mojom::SmartCardDataResultPtr {
               if (card->is_disconnected()) {
                 return device::mojom::SmartCardDataResult::NewError(
                     device::mojom::SmartCardError::kInvalidHandle);
@@ -303,8 +294,6 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
   void SetAttrib(uint32_t id,
                  const std::vector<uint8_t>& data,
                  SetAttribCallback callback) override {
-    NotifyConnectionUsed();
-
     card_task_runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
         base::BindOnce(
@@ -328,8 +317,6 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
   }
 
   void Status(StatusCallback callback) override {
-    NotifyConnectionUsed();
-
     card_task_runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
         base::BindOnce(
@@ -343,8 +330,8 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
               uint32_t state = 0;
               uint32_t protocol = 0;
               std::vector<uint8_t> atr;
-              uint32_t rv = PcscApi::Get().Status(
-                  card->handle(), &reader_name, &state, &protocol, &atr);
+              uint32_t rv = PcscApi::Get().Status(card->handle(), &reader_name,
+                                                  &state, &protocol, &atr);
               if (rv != kSCardSSuccess) {
                 return device::mojom::SmartCardStatusResult::NewError(
                     SmartCardErrorFromPcscResult(rv));
@@ -360,8 +347,6 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
   }
 
   void BeginTransaction(BeginTransactionCallback callback) override {
-    NotifyConnectionUsed();
-
     card_task_runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
         base::BindOnce(
@@ -377,24 +362,6 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
   }
 
  private:
-  void NotifyConnectionUsed() {
-    if (watcher_.is_bound()) {
-      watcher_->NotifyConnectionUsed();
-    }
-  }
-
-  void OnWatcherDisconnected() {
-    card_task_runner_->PostTask(
-        FROM_HERE, base::BindOnce(
-                       [](scoped_refptr<CardHandle> card) {
-                         card->Disconnect(kSCardLeaveCard);
-                       },
-                       card_));
-    if (receiver_) {
-      receiver_->Close();
-    }
-  }
-
   void OnBeginTransactionDone(BeginTransactionCallback callback, uint32_t rv) {
     if (rv != kSCardSSuccess) {
       std::move(callback).Run(
@@ -414,8 +381,6 @@ class PcscSmartCardConnection : public device::mojom::SmartCardConnection {
 
   scoped_refptr<CardHandle> card_;
   scoped_refptr<base::SequencedTaskRunner> card_task_runner_;
-  mojo::Remote<device::mojom::SmartCardConnectionWatcher> watcher_;
-  mojo::SelfOwnedReceiverRef<device::mojom::SmartCardConnection> receiver_;
   base::WeakPtrFactory<PcscSmartCardConnection> weak_factory_{this};
 };
 
@@ -424,16 +389,43 @@ class PcscSmartCardContext : public device::mojom::SmartCardContext {
   explicit PcscSmartCardContext(PcscContext context)
       : context_(base::MakeRefCounted<ContextHandle>(context)) {}
 
+  void SetReceiver(
+      mojo::SelfOwnedReceiverRef<device::mojom::SmartCardContext> receiver) {
+    receiver_ = std::move(receiver);
+  }
+
+  void Release(
+      mojo::PendingRemote<device::mojom::SmartCardContextReleaseObserver>
+          observer) override {
+    context_->NotifyOnRelease(base::BindOnce(
+        [](mojo::PendingRemote<device::mojom::SmartCardContextReleaseObserver>
+               pending_observer,
+           uint32_t result) {
+          mojo::Remote<device::mojom::SmartCardContextReleaseObserver> observer(
+              std::move(pending_observer));
+          if (result == kSCardSSuccess) {
+            observer->DidRelease(device::mojom::SmartCardResult::NewSuccess(
+                device::mojom::SmartCardSuccess::kOk));
+          } else {
+            observer->DidRelease(device::mojom::SmartCardResult::NewError(
+                SmartCardErrorFromPcscResult(result)));
+          }
+        },
+        std::move(observer)));
+    // Destruction cancels a pending status wait. The ref-counted owner reports
+    // release only after outstanding operations and child connections finish.
+    receiver_->Close();
+  }
+
   ~PcscSmartCardContext() override {
     // Unblock any in-flight SCardGetStatusChange() so it releases its ref to
     // |context_| promptly.
-    base::ThreadPool::PostTask(
-        FROM_HERE, kPcscTaskTraits,
-        base::BindOnce(
-            [](scoped_refptr<ContextHandle> ctx) {
-              PcscApi::Get().Cancel(ctx->handle());
-            },
-            context_));
+    base::ThreadPool::PostTask(FROM_HERE, kPcscTaskTraits,
+                               base::BindOnce(
+                                   [](scoped_refptr<ContextHandle> ctx) {
+                                     PcscApi::Get().Cancel(ctx->handle());
+                                   },
+                                   context_));
   }
 
   void ListReaders(ListReadersCallback callback) override {
@@ -443,8 +435,7 @@ class PcscSmartCardContext : public device::mojom::SmartCardContext {
             [](scoped_refptr<ContextHandle> ctx)
                 -> device::mojom::SmartCardListReadersResultPtr {
               std::vector<std::string> readers;
-              uint32_t rv =
-                  PcscApi::Get().ListReaders(ctx->handle(), &readers);
+              uint32_t rv = PcscApi::Get().ListReaders(ctx->handle(), &readers);
               if (rv != kSCardSSuccess) {
                 return device::mojom::SmartCardListReadersResult::NewError(
                     SmartCardErrorFromPcscResult(rv));
@@ -504,10 +495,12 @@ class PcscSmartCardContext : public device::mojom::SmartCardContext {
               std::vector<device::mojom::SmartCardReaderStateOutPtr> states_out;
               states_out.reserve(pcsc_states.size());
               for (auto& st : pcsc_states) {
-                states_out.push_back(device::mojom::SmartCardReaderStateOut::New(
-                    std::move(st.reader),
-                    MojoReaderStateFlagsFromPcsc(st.event_state),
-                    MojoEventCountFromPcsc(st.event_state), std::move(st.atr)));
+                states_out.push_back(
+                    device::mojom::SmartCardReaderStateOut::New(
+                        std::move(st.reader),
+                        MojoReaderStateFlagsFromPcsc(st.event_state),
+                        MojoEventCountFromPcsc(st.event_state),
+                        std::move(st.atr)));
               }
               return device::mojom::SmartCardStatusChangeResult::
                   NewReaderStates(std::move(states_out));
@@ -537,13 +530,10 @@ class PcscSmartCardContext : public device::mojom::SmartCardContext {
             std::move(callback)));
   }
 
-  void Connect(
-      const std::string& reader,
-      device::mojom::SmartCardShareMode share_mode,
-      device::mojom::SmartCardProtocolsPtr preferred_protocols,
-      mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher>
-          connection_watcher,
-      ConnectCallback callback) override {
+  void Connect(const std::string& reader,
+               device::mojom::SmartCardShareMode share_mode,
+               device::mojom::SmartCardProtocolsPtr preferred_protocols,
+               ConnectCallback callback) override {
     const uint32_t pcsc_share_mode = PcscShareModeFromMojo(share_mode);
     const uint32_t pcsc_protocols =
         preferred_protocols ? PcscProtocolsFromMojo(*preferred_protocols)
@@ -568,10 +558,8 @@ class PcscSmartCardContext : public device::mojom::SmartCardContext {
             },
             context_, reader, pcsc_share_mode, pcsc_protocols),
         base::BindOnce(
-            [](scoped_refptr<ContextHandle> ctx,
-               mojo::PendingRemote<device::mojom::SmartCardConnectionWatcher>
-                   watcher,
-               ConnectCallback cb, ConnectOutcome out) {
+            [](scoped_refptr<ContextHandle> ctx, ConnectCallback cb,
+               ConnectOutcome out) {
               if (out.rv != kSCardSSuccess) {
                 std::move(cb).Run(
                     device::mojom::SmartCardConnectResult::NewError(
@@ -581,22 +569,22 @@ class PcscSmartCardContext : public device::mojom::SmartCardContext {
               mojo::PendingRemote<device::mojom::SmartCardConnection>
                   conn_remote;
               auto conn = std::make_unique<PcscSmartCardConnection>(
-                  std::move(ctx), out.handle, std::move(watcher));
-              auto* conn_ptr = conn.get();
-              auto receiver = mojo::MakeSelfOwnedReceiver(
-                  std::move(conn), conn_remote.InitWithNewPipeAndPassReceiver());
-              conn_ptr->SetReceiver(std::move(receiver));
+                  std::move(ctx), out.handle);
+              mojo::MakeSelfOwnedReceiver(
+                  std::move(conn),
+                  conn_remote.InitWithNewPipeAndPassReceiver());
               std::move(cb).Run(
                   device::mojom::SmartCardConnectResult::NewSuccess(
                       device::mojom::SmartCardConnectSuccess::New(
                           std::move(conn_remote),
                           MojoProtocolFromPcsc(out.active_protocol))));
             },
-            context_, std::move(connection_watcher), std::move(callback)));
+            context_, std::move(callback)));
   }
 
  private:
   scoped_refptr<ContextHandle> context_;
+  mojo::SelfOwnedReceiverRef<device::mojom::SmartCardContext> receiver_;
 };
 
 class PcscSmartCardContextFactory
@@ -612,8 +600,7 @@ class PcscSmartCardContextFactory
     };
 
     base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, kPcscTaskTraits,
-        base::BindOnce([]() -> EstablishOutcome {
+        FROM_HERE, kPcscTaskTraits, base::BindOnce([]() -> EstablishOutcome {
           EstablishOutcome out;
           out.rv =
               PcscApi::Get().EstablishContext(kSCardScopeSystem, &out.handle);
@@ -629,9 +616,12 @@ class PcscSmartCardContextFactory
               }
               mojo::PendingRemote<device::mojom::SmartCardContext>
                   context_remote;
-              mojo::MakeSelfOwnedReceiver(
-                  std::make_unique<PcscSmartCardContext>(out.handle),
+              auto context = std::make_unique<PcscSmartCardContext>(out.handle);
+              auto* context_ptr = context.get();
+              auto receiver = mojo::MakeSelfOwnedReceiver(
+                  std::move(context),
                   context_remote.InitWithNewPipeAndPassReceiver());
+              context_ptr->SetReceiver(std::move(receiver));
               std::move(cb).Run(
                   device::mojom::SmartCardCreateContextResult::NewContext(
                       std::move(context_remote)));

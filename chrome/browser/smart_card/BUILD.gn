@@ -90,14 +90,20 @@ if (enable_smart_card) {
       "smart_card_reader_tracker_impl_unittest.cc",
     ]
     if (is_mac || is_linux || is_win) {
-      sources += [ "pcsc/pcsc_smart_card_util_unittest.cc" ]
+      sources += [
+        "pcsc/pcsc_smart_card_context_factory_unittest.cc",
+        "pcsc/pcsc_smart_card_util_unittest.cc",
+      ]
     }
     deps = [
       ":smart_card",
+      "//base/test:test_support",
       "//chrome/browser/content_settings:content_settings_factory",
       "//chrome/browser/permissions",
       "//chrome/test:test_support",
       "//content/test:test_support",
+      "//mojo/public/cpp/bindings",
+      "//services/device/public/mojom",
       "//testing/gmock",
       "//testing/gtest",
     ]
