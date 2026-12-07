@@ -63,7 +63,10 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
     // UV-protected Keychain secret. Metadata stores algorithm/public key only,
     // plus the ML-KEM envelope when PRF is enabled.
     kV6 = 6,
-    MAX_VERSION = kV6,
+    // Software P-384 key wrapped by a UV-protected Secure Enclave ML-KEM
+    // key. Metadata contains the public point and encrypted key only.
+    kV7 = 7,
+    MAX_VERSION = kV7,
   };
 
   // Whether the signature counter for the credential is a timestamp or fixed at
@@ -123,11 +126,14 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
   SignCounter sign_counter_type = SignCounter::kZero;
 
   // Encrypted seed only: ECIES for V5 ES256 credentials, an ML-KEM-1024 /
-  // HKDF / AES-GCM envelope for V6 ML-DSA credentials. Empty if PRF is
-  // disabled. The profile metadata secret alone cannot recover the PRF seed.
+  // HKDF / AES-GCM envelope for V6 ML-DSA and V7 P-384 credentials. Empty if
+  // PRF is disabled. The profile metadata secret alone cannot recover the PRF
+  // seed.
   std::vector<uint8_t> wrapped_prf_seed;
   int32_t algorithm = static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256);
   std::vector<uint8_t> mldsa_public_key;
+  std::vector<uint8_t> p384_public_key;
+  std::vector<uint8_t> wrapped_p384_key;
 };
 
 // Generates a random secret for encrypting and authenticating credential

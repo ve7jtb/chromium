@@ -309,6 +309,7 @@ enum class CoseCurves : int {
 
 enum class CoseAlgorithmIdentifier : int {
   kEs256 = -7,
+  kEsp384 = -51,
   kEdDSA = -8,
   kEs384 = -35,
   kMlDsa44 = -48,

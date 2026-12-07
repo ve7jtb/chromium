@@ -85,6 +85,8 @@ constexpr std::array<uint8_t, 17> kDefaultLargeBlobArray = {
 std::optional<crypto::keypair::PrivateKey> GenerateKeyForAlgorithm(
     CoseAlgorithmIdentifier algorithm) {
   switch (algorithm) {
+    case CoseAlgorithmIdentifier::kEsp384:
+      return crypto::keypair::PrivateKey::GenerateEcP384();
     case CoseAlgorithmIdentifier::kEs256:
       return crypto::keypair::PrivateKey::GenerateEcP256();
     case CoseAlgorithmIdentifier::kEs384:
@@ -112,6 +114,7 @@ std::optional<crypto::keypair::PrivateKey> GenerateKeyForAlgorithm(
 // static
 bool VirtualFidoDevice::PrivateKey::IsAlgorithmSupported(int32_t algorithm) {
   switch (static_cast<CoseAlgorithmIdentifier>(algorithm)) {
+    case CoseAlgorithmIdentifier::kEsp384:
     case CoseAlgorithmIdentifier::kEs256:
     case CoseAlgorithmIdentifier::kEs384:
     case CoseAlgorithmIdentifier::kRs256:
@@ -168,6 +171,8 @@ VirtualFidoDevice::PrivateKey::~PrivateKey() = default;
 std::vector<uint8_t> VirtualFidoDevice::PrivateKey::Sign(
     base::span<const uint8_t> message) const {
   switch (algorithm_) {
+    case CoseAlgorithmIdentifier::kEsp384:
+      return crypto::sign::Sign(crypto::sign::ECDSA_SHA384, *key_, message);
     case CoseAlgorithmIdentifier::kEs256:
       return crypto::sign::Sign(crypto::sign::ECDSA_SHA256, *key_, message);
     case CoseAlgorithmIdentifier::kEs384:
@@ -216,6 +221,10 @@ std::unique_ptr<PublicKey> VirtualFidoDevice::PrivateKey::GetPublicKey() const {
   }
 
   auto pub_key = crypto::keypair::PublicKey::FromPrivateKey(*key_);
+  if (pub_key.IsEcP384()) {
+    return PublicKey::FromRawP384UncompressedPoint(
+        static_cast<int32_t>(algorithm_), pub_key.ToUncompressedX962Point());
+  }
   std::vector<uint8_t> cose_key_bytes = crypto::PublicKeyToCoseKey(pub_key);
   std::vector<uint8_t> der_bytes = pub_key.ToSubjectPublicKeyInfo();
   return std::make_unique<PublicKey>(static_cast<int32_t>(algorithm_),
@@ -482,7 +491,8 @@ VirtualFidoDevice::GenerateAttestationCertificate(
     bool include_transports,
     CoseAlgorithmIdentifier algorithm) const {
   auto attestation_private_key =
-      crypto::keypair::PrivateKey::FromPrivateKeyInfo(GetAttestationKey(algorithm));
+      crypto::keypair::PrivateKey::FromPrivateKeyInfo(
+          GetAttestationKey(algorithm));
   constexpr uint32_t kAttestationCertSerialNumber = 1;
 
   // https://fidoalliance.org/specs/fido-u2f-v1.2-ps-20170411/fido-u2f-authenticator-transports-extension-v1.2-ps-20170411.html#fido-u2f-certificate-transports-extension
@@ -543,9 +553,8 @@ VirtualFidoDevice::GenerateAttestationCertificate(
            : state_->attestation_cert_common_name);
   std::string attestation_cert;
   if (algorithm == CoseAlgorithmIdentifier::kEs256) {
-    auto issuer_private_key =
-        crypto::keypair::PrivateKey::FromPrivateKeyInfo(
-            kEs384AttestationIssuerKey);
+    auto issuer_private_key = crypto::keypair::PrivateKey::FromPrivateKeyInfo(
+        kEs384AttestationIssuerKey);
     CHECK(issuer_private_key);
     static constexpr char kEs384IssuerName[] =
         "CN=Fidont Enterprise Root CA ES384, O=John Bradley, "
@@ -596,8 +605,9 @@ VirtualFidoDevice::RegistrationData* VirtualFidoDevice::FindRegistrationData(
     base::span<const uint8_t, kRpIdHashLength> application_parameter) {
   // Check if this is our key_handle and it's for this appId.
   auto it = mutable_state()->registrations.find(key_handle);
-  if (it == mutable_state()->registrations.end())
+  if (it == mutable_state()->registrations.end()) {
     return nullptr;
+  }
 
   if (!std::ranges::equal(application_parameter,
                           it->second.application_parameter)) {
@@ -608,8 +618,9 @@ VirtualFidoDevice::RegistrationData* VirtualFidoDevice::FindRegistrationData(
 }
 
 bool VirtualFidoDevice::SimulatePress() {
-  if (!state_->simulate_press_callback)
+  if (!state_->simulate_press_callback) {
     return true;
+  }
 
   auto weak_this = GetWeakPtr();
   bool result = state_->simulate_press_callback.Run(this);

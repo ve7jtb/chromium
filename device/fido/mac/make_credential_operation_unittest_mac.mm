@@ -39,6 +39,7 @@
 #include "device/fido/mac/get_assertion_operation.h"
 #include "device/fido/mac/make_credential_operation.h"
 #include "device/fido/mac/mldsa.h"
+#include "device/fido/mac/p384.h"
 #include "device/fido/mac/scoped_touch_id_test_environment.h"
 #include "device/fido/mac/util.h"
 #include "device/fido/public/fido_constants.h"
@@ -239,6 +240,246 @@ TEST_F(TouchIdPrfTest, ReplacementGetsNewSecret) {
   EXPECT_EQ(found->size(), 1u);
 }
 
+// Browser/store tests inject this provider. It models opaque enclave key
+// representations and domain-bound ciphertexts; it does not claim to exercise
+// Secure Enclave hardware or its user-presence ACL.
+class FakeP384Provider final : public P384Provider {
+ public:
+  bool supported = true, fail_generation = false, fail_signing = false;
+  bool IsSupported() const override { return supported; }
+  struct Record {
+    crypto::keypair::PrivateKey key;
+    std::vector<uint8_t> binding, envelope, prf_envelope, seed;
+  };
+  std::map<std::vector<uint8_t>, Record> records;
+  std::optional<P384Key> Generate(bool prf,
+                                  base::span<const uint8_t> binding,
+                                  LAContext*) override {
+    if (fail_generation) {
+      return std::nullopt;
+    }
+    auto key = crypto::keypair::PrivateKey::GenerateEcP384();
+    P384Key result;
+    result.wrapping_key.resize(32);
+    crypto::RandBytes(result.wrapping_key);
+    result.public_key = crypto::keypair::PublicKey::FromPrivateKey(key)
+                            .ToUncompressedX962Point();
+    result.wrapped_private_key.resize(1644);
+    crypto::RandBytes(result.wrapped_private_key);
+    std::vector<uint8_t> seed;
+    if (prf) {
+      result.wrapped_prf_seed.resize(1628);
+      crypto::RandBytes(result.wrapped_prf_seed);
+      seed.resize(32);
+      crypto::RandBytes(seed);
+    }
+    records.emplace(result.wrapping_key,
+                    Record{std::move(key), base::ToVector(binding),
+                           result.wrapped_private_key, result.wrapped_prf_seed,
+                           std::move(seed)});
+    return result;
+  }
+  std::optional<std::vector<uint8_t>> Sign(
+      base::span<const uint8_t> representation,
+      base::span<const uint8_t> envelope,
+      base::span<const uint8_t> binding,
+      base::span<const uint8_t> message,
+      LAContext*) override {
+    auto it = records.find(base::ToVector(representation));
+    if (fail_signing || it == records.end() ||
+        !std::ranges::equal(it->second.binding, binding) ||
+        !std::ranges::equal(it->second.envelope, envelope)) {
+      return std::nullopt;
+    }
+    return crypto::sign::Sign(crypto::sign::ECDSA_SHA384, it->second.key,
+                              message);
+  }
+  std::optional<std::vector<uint8_t>> UnwrapPrf(
+      base::span<const uint8_t> representation,
+      base::span<const uint8_t> envelope,
+      base::span<const uint8_t> binding,
+      LAContext*) override {
+    auto it = records.find(base::ToVector(representation));
+    if (it == records.end() || envelope.empty() ||
+        !std::ranges::equal(it->second.binding, binding) ||
+        !std::ranges::equal(it->second.prf_envelope, envelope)) {
+      return std::nullopt;
+    }
+    return it->second.seed;
+  }
+};
+
+class TouchIdP384Test : public TouchIdPrfTest {
+ protected:
+  FakeP384Provider provider_;
+  ScopedP384ProviderForTesting scoped_provider_{&provider_};
+};
+TEST_F(TouchIdP384Test, BothIdsRegisterPersistAndSignWithAndWithoutPrf) {
+  for (int32_t algorithm : {-51, -35}) {
+    for (bool prf : {false, true}) {
+      auto created = Create(prf, true, prf, {algorithm});
+      ASSERT_TRUE(created);
+      EXPECT_TRUE(created->attestation_object.authenticator_data()
+                      .obtained_user_verification());
+      auto found = store_.FindResidentCredentials(kRpId);
+      ASSERT_TRUE(found);
+      ASSERT_EQ(found->size(), 1u);
+      EXPECT_EQ(found->front().metadata.version,
+                CredentialMetadata::Version::kV7);
+      EXPECT_EQ(found->front().metadata.algorithm, algorithm);
+      EXPECT_EQ(found->front().metadata.wrapped_p384_key.size(), 1644u);
+      EXPECT_TRUE(found->front().RequiresUvForSignature());
+      auto public_key = crypto::keypair::PublicKey::FromEcP384Point(
+          found->front().metadata.p384_public_key);
+      ASSERT_TRUE(public_key);
+      const auto* cose = created->attestation_object.authenticator_data()
+                             .attested_data()
+                             ->public_key();
+      EXPECT_EQ(cose->algorithm, algorithm);
+      auto decoded = cbor::Reader::Read(cose->cose_key_bytes);
+      ASSERT_TRUE(decoded);
+      const auto& map = decoded->GetMap();
+      EXPECT_EQ(map.at(cbor::Value(3)).GetInteger(), algorithm);
+      EXPECT_EQ(map.at(cbor::Value(-1)).GetInteger(), 2);
+      auto responses =
+          Assert(prf ? std::vector<PRFInput>{input_} : std::vector<PRFInput>{});
+      ASSERT_EQ(responses.size(), 1u);
+      EXPECT_TRUE(responses[0].authenticator_data.obtained_user_verification());
+      EXPECT_EQ(responses[0].hmac_secret, created->prf_results);
+      auto message = responses[0].authenticator_data.SerializeToByteArray();
+      auto hash = MakeTestRequest().client_data_hash;
+      message.insert(message.end(), hash.begin(), hash.end());
+      EXPECT_TRUE(crypto::sign::Verify(crypto::sign::ECDSA_SHA384, *public_key,
+                                       message, responses[0].signature));
+      EXPECT_FALSE(crypto::sign::Verify(crypto::sign::ECDSA_SHA256, *public_key,
+                                        message, responses[0].signature));
+      auto stmt = created->attestation_object.attestation_statement().AsCBOR();
+      EXPECT_EQ(stmt.GetMap().at(cbor::Value("alg")).GetInteger(), algorithm);
+      message = created->attestation_object.authenticator_data()
+                    .SerializeToByteArray();
+      message.insert(message.end(), hash.begin(), hash.end());
+      EXPECT_TRUE(crypto::sign::Verify(
+          crypto::sign::ECDSA_SHA384, *public_key, message,
+          stmt.GetMap().at(cbor::Value("sig")).GetBytestring()));
+      ASSERT_TRUE(store_.UpdateCredential(found->front().credential_id,
+                                          "P384 renamed"));
+      TouchIdCredentialStore reopened(config_);
+      auto persisted = reopened.FindResidentCredentials(kRpId);
+      ASSERT_TRUE(persisted);
+      ASSERT_EQ(persisted->size(), 1u);
+      EXPECT_EQ(persisted->front().metadata.user_name, "P384 renamed");
+      if (prf) {
+        EXPECT_EQ(reopened.EvaluatePrf(persisted->front(), input_),
+                  created->prf_results);
+      }
+    }
+  }
+}
+TEST_F(TouchIdP384Test, BothIdsAreAdvertisedAndRpOrderIsRespected) {
+  auto authenticator = TouchIdAuthenticator::Create(config_);
+  auto algorithms = authenticator->GetAlgorithms();
+  ASSERT_TRUE(algorithms);
+  EXPECT_TRUE(std::ranges::contains(*algorithms, -35));
+  EXPECT_TRUE(std::ranges::contains(*algorithms, -51));
+  for (auto order :
+       {std::vector<int32_t>{-35, -51, -7}, std::vector<int32_t>{-51, -35, -7},
+        std::vector<int32_t>{-7, -51, -35}}) {
+    auto created = Create(false, true, false, order);
+    ASSERT_TRUE(created);
+    EXPECT_EQ(created->attestation_object.authenticator_data()
+                  .attested_data()
+                  ->public_key()
+                  ->algorithm,
+              order[0]);
+  }
+  provider_.supported = false;
+  algorithms = authenticator->GetAlgorithms();
+  ASSERT_TRUE(algorithms);
+  EXPECT_FALSE(std::ranges::contains(*algorithms, -35));
+  EXPECT_FALSE(std::ranges::contains(*algorithms, -51));
+  EXPECT_FALSE(Create(false, true, false, {-35, -51},
+                      MakeCredentialStatus::kNoCommonAlgorithms));
+  ASSERT_TRUE(Create(false, true, false, {-51, -35, -7}));
+}
+TEST_F(TouchIdP384Test, DeniedUvAndProviderFailuresDoNotLeaveCredentials) {
+  EXPECT_FALSE(Create(true, false, true, {-51}));
+  EXPECT_TRUE(environment_.keychain()->keychain()->items().empty());
+  provider_.fail_generation = true;
+  EXPECT_FALSE(Create(false, true, false, {-35},
+                      MakeCredentialStatus::kAuthenticatorResponseInvalid));
+  EXPECT_TRUE(environment_.keychain()->keychain()->items().empty());
+  provider_.fail_generation = false;
+  provider_.fail_signing = true;
+  EXPECT_FALSE(Create(false, true, false, {-51},
+                      MakeCredentialStatus::kAuthenticatorResponseInvalid));
+  EXPECT_TRUE(environment_.keychain()->keychain()->items().empty());
+  provider_.fail_signing = false;
+  ASSERT_TRUE(Create(false, true, false, {-35}));
+  EXPECT_TRUE(Assert({}, false).empty());
+}
+TEST_F(TouchIdP384Test, EnvelopesAndContextCannotBeSubstituted) {
+  ASSERT_TRUE(Create(true, true, true, {-51}));
+  auto found = store_.FindResidentCredentials(kRpId);
+  ASSERT_TRUE(found);
+  ASSERT_EQ(found->size(), 1u);
+  auto credential = found->front();
+  auto auth = MakeAuthenticatorData(CredentialMetadata::SignCounter::kZero,
+                                    kRpId, std::nullopt, true);
+  auto hash = MakeTestRequest().client_data_hash;
+  auto bad = credential;
+  bad.rp_id = "other.example";
+  EXPECT_FALSE(store_.SignCredential(bad, auth, hash));
+  bad = credential;
+  bad.metadata.algorithm = -35;
+  EXPECT_FALSE(store_.SignCredential(bad, auth, hash));
+  bad = credential;
+  bad.metadata.wrapped_p384_key[0] ^= 1;
+  EXPECT_FALSE(store_.SignCredential(bad, auth, hash));
+  bad = credential;
+  bad.metadata.wrapped_prf_seed = bad.metadata.wrapped_p384_key;
+  EXPECT_FALSE(store_.EvaluatePrf(bad, input_));
+  bad = credential;
+  bad.metadata.wrapped_p384_key = bad.metadata.wrapped_prf_seed;
+  EXPECT_FALSE(store_.SignCredential(bad, auth, hash));
+  bad = credential;
+  bad.metadata.p384_public_key =
+      crypto::keypair::PublicKey::FromPrivateKey(
+          crypto::keypair::PrivateKey::GenerateEcP384())
+          .ToUncompressedX962Point();
+  EXPECT_FALSE(store_.SignCredential(bad, auth, hash));
+  auto other_config = config_;
+  other_config.metadata_secret = "other profile";
+  EXPECT_FALSE(TouchIdCredentialStore(other_config)
+                   .SignCredential(credential, auth, hash));
+  auto sealed = SealCredentialMetadata(config_.metadata_secret, kRpId,
+                                       credential.metadata);
+  auto decoded =
+      UnsealMetadataFromApplicationTag(config_.metadata_secret, kRpId, sealed);
+  ASSERT_TRUE(decoded);
+  EXPECT_EQ(*decoded, credential.metadata);
+  bad = credential;
+  bad.metadata.algorithm = -7;
+  sealed = SealCredentialMetadata(config_.metadata_secret, kRpId, bad.metadata);
+  EXPECT_FALSE(
+      UnsealMetadataFromApplicationTag(config_.metadata_secret, kRpId, sealed));
+}
+TEST_F(TouchIdP384Test,
+       DeletionRemovesWrappingMaterialAndDisablesStaleCredentials) {
+  ASSERT_TRUE(Create(true, true, true, {-35}));
+  auto found = store_.FindResidentCredentials(kRpId);
+  ASSERT_TRUE(found);
+  ASSERT_EQ(found->size(), 1u);
+  EXPECT_EQ(environment_.keychain()->keychain()->items().size(), 2u);
+  auto credential = found->front();
+  ASSERT_TRUE(store_.DeleteCredentialById(credential.credential_id));
+  EXPECT_TRUE(environment_.keychain()->keychain()->items().empty());
+  auto auth = MakeAuthenticatorData(CredentialMetadata::SignCounter::kZero,
+                                    kRpId, std::nullopt, true);
+  EXPECT_FALSE(store_.SignCredential(credential, auth,
+                                     MakeTestRequest().client_data_hash));
+  EXPECT_FALSE(store_.EvaluatePrf(credential, input_));
+}
+
 // Software cryptography is injected only in tests. Production uses CryptoKit
 // Secure Enclave keys; this fake does not claim to test the hardware or its
 // ACL.
@@ -350,6 +591,9 @@ class TouchIdMldsaTest : public TouchIdPrfTest {
 };
 
 TEST_F(TouchIdMldsaTest, AdvertisesOnlySupportedHardwareAlgorithms) {
+  FakeP384Provider p384;
+  p384.supported = false;
+  ScopedP384ProviderForTesting scoped_p384(&p384);
   auto authenticator = TouchIdAuthenticator::Create(config_);
   auto algorithms = authenticator->GetAlgorithms();
   ASSERT_TRUE(algorithms);

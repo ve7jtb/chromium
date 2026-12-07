@@ -12,6 +12,7 @@
 #include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/notreached.h"
+#include "components/cbor/writer.h"
 #include "components/device_event_log/device_event_log.h"
 #include "crypto/cose.h"
 #include "crypto/keypair.h"
@@ -27,6 +28,10 @@ std::unique_ptr<PublicKey> ParseEc2CoseKey(int32_t algorithm,
   const auto crv_it =
       map.find(cbor::Value(static_cast<int64_t>(CoseKeyKey::kEllipticCurve)));
   if (crv_it == map.end() || !crv_it->second.is_integer()) {
+    return nullptr;
+  }
+  if (algorithm == static_cast<int32_t>(CoseAlgorithmIdentifier::kEsp384) &&
+      crv_it->second.GetInteger() != static_cast<int64_t>(CoseCurves::kP384)) {
     return nullptr;
   }
   size_t coordinate_size = 0;
@@ -183,6 +188,10 @@ std::unique_ptr<PublicKey> PublicKey::FromCOSEKey(
   }
 
   const int64_t kty = kty_it->second.GetInteger();
+  if ((algorithm == -35 || algorithm == -51) &&
+      kty != static_cast<int64_t>(CoseKeyTypes::kEC2)) {
+    return nullptr;
+  }
   if (kty == static_cast<int64_t>(CoseKeyTypes::kEC2)) {
     return ParseEc2CoseKey(algorithm, cbor_bytes, map);
   }
@@ -211,9 +220,15 @@ std::unique_ptr<PublicKey> PublicKey::FromSpkiDer(
     int32_t algorithm,
     base::span<const uint8_t> spki_der) {
   auto key = crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(spki_der);
-  if (!key || (!key->IsEcP256() && !key->IsEcP384() && !key->IsRsa() &&
-               !key->IsEd25519() && !key->IsMldsa44() && !key->IsMldsa65() &&
-               !key->IsMldsa87())) {
+  if (algorithm == -51 && key && !key->IsEcP384()) {
+    return nullptr;
+  }
+  if (key && key->IsEcP384()) {
+    return FromRawP384UncompressedPoint(algorithm,
+                                        key->ToUncompressedX962Point());
+  }
+  if (!key || (!key->IsEcP256() && !key->IsRsa() && !key->IsEd25519() &&
+               !key->IsMldsa44() && !key->IsMldsa65() && !key->IsMldsa87())) {
     return nullptr;
   }
   return std::make_unique<PublicKey>(
@@ -245,6 +260,32 @@ std::unique_ptr<PublicKey> PublicKey::FromRawP256UncompressedPoint(
   }
   return std::make_unique<PublicKey>(algorithm,
                                      crypto::PublicKeyToCoseKey(*key),
+                                     key->ToSubjectPublicKeyInfo());
+}
+
+// static
+std::unique_ptr<PublicKey> PublicKey::FromRawP384UncompressedPoint(
+    int32_t algorithm,
+    base::span<const uint8_t> x962) {
+  if ((algorithm != -35 && algorithm != -51) || x962.size() != 97 ||
+      x962[0] != 4) {
+    return nullptr;
+  }
+  auto key = crypto::keypair::PublicKey::FromEcP384Point(x962);
+  if (!key) {
+    return nullptr;
+  }
+  cbor::Value::MapValue map;
+  map.emplace(1, 2);  // EC2
+  map.emplace(3, algorithm);
+  map.emplace(-1, 2);  // P-384
+  map.emplace(-2, base::ToVector(x962.subspan(1u, 48u)));
+  map.emplace(-3, base::ToVector(x962.subspan(49u, 48u)));
+  auto encoded = cbor::Writer::Write(cbor::Value(std::move(map)));
+  if (!encoded) {
+    return nullptr;
+  }
+  return std::make_unique<PublicKey>(algorithm, *encoded,
                                      key->ToSubjectPublicKeyInfo());
 }
 

@@ -102,8 +102,8 @@ class COMPONENT_EXPORT(DEVICE_FIDO) TouchIdCredentialStore
                    Discoverable discoverable,
                    bool enable_prf = false) const;
 
-  // Select only native hardware algorithms. ES256 remains available on older
-  // systems; ML-DSA requires the macOS 26 Secure Enclave APIs.
+  // P-384 uses software signing and a macOS 26 ML-KEM enclave wrapping key;
+  // ES256 and ML-DSA sign inside the enclave. ML-DSA requires macOS 26.
   static bool SupportsAlgorithm(int32_t algorithm);
 
   std::optional<std::pair<Credential, std::unique_ptr<PublicKey>>>
@@ -119,7 +119,7 @@ class COMPONENT_EXPORT(DEVICE_FIDO) TouchIdCredentialStore
       base::span<const uint8_t, kClientDataHashLength> client_data_hash) const;
 
   // Evaluates PRF with the credential's UV-protected Secure Enclave key
-  // (P-256 for ES256 credentials, ML-KEM-1024 for ML-DSA credentials).
+  // (P-256 for ES256 credentials, ML-KEM-1024 for ML-DSA/P-384 credentials).
   // Call only after successful user verification. Legacy credentials have no
   // seed and cannot be upgraded implicitly.
   std::optional<std::vector<uint8_t>> EvaluatePrf(const Credential& credential,
@@ -187,6 +187,16 @@ class COMPONENT_EXPORT(DEVICE_FIDO) TouchIdCredentialStore
   std::optional<std::list<Credential>> FindCredentialsImpl(
       const std::optional<std::string>& rp_id,
       const std::set<std::vector<uint8_t>>& credential_ids) const;
+
+  std::optional<std::pair<Credential, std::unique_ptr<PublicKey>>>
+  CreateP384Credential(const std::string& rp_id,
+                       const PublicKeyCredentialUserEntity& user,
+                       Discoverable discoverable,
+                       int32_t algorithm,
+                       bool enable_prf) const;
+
+  std::optional<std::vector<uint8_t>> ReadP384WrappingKey(
+      const Credential& credential) const;
 
   std::array<uint8_t, 32> MldsaBinding(const Credential& credential) const;
   std::optional<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>>

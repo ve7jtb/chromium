@@ -4225,6 +4225,7 @@ TEST_F(AuthenticatorImplTest, GetPublicKey) {
       {device::CoseAlgorithmIdentifier::kEs256, EVP_PKEY_EC,
        NID_X9_62_prime256v1},
       {device::CoseAlgorithmIdentifier::kEs384, EVP_PKEY_EC, NID_secp384r1},
+      {device::CoseAlgorithmIdentifier::kEsp384, EVP_PKEY_EC, NID_secp384r1},
       {device::CoseAlgorithmIdentifier::kRs256, EVP_PKEY_RSA, std::nullopt},
       {device::CoseAlgorithmIdentifier::kEdDSA, EVP_PKEY_ED25519, std::nullopt},
       {device::CoseAlgorithmIdentifier::kMlDsa44, EVP_PKEY_ML_DSA_44,
@@ -4364,6 +4365,24 @@ TEST_P(AuthenticatorImplFilterAlgorithmsTest, FilterAlgorithms) {
     std::vector<Alg> expected;
   } kTests[] = {
       {
+          .desc = "Both P384 IDs survive advertised algorithm filtering",
+          .advertised = {Alg::kEs256, Alg::kEsp384, Alg::kEs384},
+          .requested = {Alg::kEs384, Alg::kEsp384, Alg::kEs256},
+          .expected = {Alg::kEs384, Alg::kEsp384, Alg::kEs256},
+      },
+      {
+          .desc = "An unadvertised alias is not substituted for another",
+          .advertised = {Alg::kEs384},
+          .requested = {Alg::kEsp384, Alg::kEs384, Alg::kEs256},
+          .expected = {Alg::kEs384},
+      },
+      {
+          .desc = "Both P384 IDs survive an omitted algorithms field",
+          .advertised = {},
+          .requested = {Alg::kEsp384, Alg::kEs384},
+          .expected = {Alg::kEsp384, Alg::kEs384},
+      },
+      {
           .desc = "Removes unadvertised algorithms",
           .advertised = {Alg::kEs256},
           .requested = {Alg::kMlDsa65, Alg::kEdDSA, Alg::kEs256},
@@ -4443,6 +4462,7 @@ TEST_F(AuthenticatorImplTest, VirtualAuthenticatorPublicKeyAlgos) {
     const EVP_MD* digest;
   } kTests[] = {
       {device::CoseAlgorithmIdentifier::kEs256, EVP_sha256()},
+      {device::CoseAlgorithmIdentifier::kEsp384, EVP_sha384()},
       {device::CoseAlgorithmIdentifier::kEs384, EVP_sha384()},
       {device::CoseAlgorithmIdentifier::kRs256, EVP_sha256()},
       {device::CoseAlgorithmIdentifier::kEdDSA, nullptr},

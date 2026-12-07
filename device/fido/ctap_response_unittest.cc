@@ -18,6 +18,7 @@
 #include "components/cbor/reader.h"
 #include "components/cbor/values.h"
 #include "components/cbor/writer.h"
+#include "crypto/keypair.h"
 #include "crypto/test_support.h"
 #include "device/fido/attestation_statement_formats.h"
 #include "device/fido/authenticator_get_assertion_response.h"
@@ -33,6 +34,57 @@
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace device {
+
+TEST(P384PublicKeyTest, BothAlgorithmsRoundTripAndRejectInvalidCurves) {
+  auto private_key = crypto::keypair::PrivateKey::GenerateEcP384();
+  auto public_key = crypto::keypair::PublicKey::FromPrivateKey(private_key);
+  for (int32_t algorithm : {-51, -35}) {
+    auto key = PublicKey::FromRawP384UncompressedPoint(
+        algorithm, public_key.ToUncompressedX962Point());
+    ASSERT_TRUE(key);
+    auto decoded = cbor::Reader::Read(key->cose_key_bytes);
+    ASSERT_TRUE(decoded);
+    const auto& map = decoded->GetMap();
+    EXPECT_EQ(map.at(cbor::Value(3)).GetInteger(), algorithm);
+    EXPECT_EQ(map.at(cbor::Value(-1)).GetInteger(), 2);
+    EXPECT_EQ(map.at(cbor::Value(-2)).GetBytestring().size(), 48u);
+    auto parsed = PublicKey::FromCOSEKey(algorithm, key->cose_key_bytes, map);
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed->der_bytes, key->der_bytes);
+    auto from_spki = PublicKey::FromSpkiDer(algorithm, *key->der_bytes);
+    ASSERT_TRUE(from_spki);
+    EXPECT_EQ(from_spki->cose_key_bytes, key->cose_key_bytes);
+    auto wrong_curve = decoded->Clone();
+    wrong_curve.GetMap().at(cbor::Value(-1)) = cbor::Value(1);
+    EXPECT_FALSE(PublicKey::FromCOSEKey(algorithm, key->cose_key_bytes,
+                                        wrong_curve.GetMap()));
+    auto wrong_size = decoded->Clone();
+    wrong_size.GetMap().at(cbor::Value(-2)) =
+        cbor::Value(std::vector<uint8_t>(32));
+    EXPECT_FALSE(PublicKey::FromCOSEKey(algorithm, key->cose_key_bytes,
+                                        wrong_size.GetMap()));
+    EXPECT_FALSE(PublicKey::FromRawP384UncompressedPoint(
+        algorithm, std::vector<uint8_t>(97, 0)));
+  }
+}
+
+TEST(P384PublicKeyTest, LegacyEs384RemainsPolymorphicButEsp384RequiresP384) {
+  auto p256 = crypto::keypair::PrivateKey::GenerateEcP256();
+  auto key = PublicKey::FromRawP256UncompressedPoint(
+      -7, crypto::keypair::PublicKey::FromPrivateKey(p256)
+              .ToUncompressedX962Point());
+  ASSERT_TRUE(key);
+  auto decoded = cbor::Reader::Read(key->cose_key_bytes);
+  ASSERT_TRUE(decoded);
+  decoded->GetMap().at(cbor::Value(3)) = cbor::Value(-35);
+  auto encoded = cbor::Writer::Write(*decoded);
+  ASSERT_TRUE(encoded);
+  EXPECT_TRUE(PublicKey::FromCOSEKey(-35, *encoded, decoded->GetMap()));
+  decoded->GetMap().at(cbor::Value(3)) = cbor::Value(-51);
+  encoded = cbor::Writer::Write(*decoded);
+  EXPECT_FALSE(PublicKey::FromCOSEKey(-51, *encoded, decoded->GetMap()));
+  EXPECT_FALSE(PublicKey::FromSpkiDer(-51, *key->der_bytes));
+}
 
 namespace {
 

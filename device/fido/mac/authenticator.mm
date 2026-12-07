@@ -156,7 +156,7 @@ const AuthenticatorSupportedOptions& TouchIdAuthenticator::Options() const {
 
 std::optional<base::span<const int32_t>> TouchIdAuthenticator::GetAlgorithms() {
   algorithms_.clear();
-  for (int32_t algorithm : {-7, -49, -50}) {
+  for (int32_t algorithm : {-7, -51, -35, -49, -50}) {
     if (TouchIdCredentialStore::SupportsAlgorithm(algorithm)) {
       algorithms_.push_back(algorithm);
     }
