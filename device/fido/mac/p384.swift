@@ -6,28 +6,47 @@ import Foundation
 import LocalAuthentication
 import Security
 
-@objcMembers public final class ChromiumP384Key: NSObject {
+@objcMembers public final class ChromiumP384PrfKey: NSObject {
   public let wrappingKey: Data
-  public let publicKey: Data
-  public let wrappedPrivateKey: Data
   public let wrappedPrfSeed: Data
-  init(wrappingKey: Data, publicKey: Data, wrappedPrivateKey: Data, wrappedPrfSeed: Data) {
+  init(wrappingKey: Data, wrappedPrfSeed: Data) {
     self.wrappingKey = wrappingKey
-    self.publicKey = publicKey
-    self.wrappedPrivateKey = wrappedPrivateKey
     self.wrappedPrfSeed = wrappedPrfSeed
   }
 }
 
 @objc public final class ChromiumWrappedP384: NSObject {
-  // Separate HKDF domains prevent a signing-key envelope being used as a PRF
-  // seed, even though both operations use the credential's ML-KEM key.
+  // Preserve V7 domain separation for legacy signing envelopes. New V8
+  // credentials use ML-KEM only for PRF seeds.
   static let signingDomain = Data("Chromium WebAuthn P384 signing ML-KEM-1024 v1\0".utf8)
   static let prfDomain = Data("Chromium WebAuthn P384 PRF ML-KEM-1024 v1\0".utf8)
-  @objc public static func isSupported() -> Bool {
-    if #available(macOS 26.0, *) { return SecureEnclave.isAvailable }
-    return false
-  }
+  // Probe an ephemeral hardware key once. SecureEnclave.isAvailable alone
+  // does not guarantee this Mac/OS supports native P-384. This key has no user
+  // data or user-presence ACL; every credential gets the production ACL in
+  // the credential store. No key is persisted and no software fallback occurs.
+  static let nativeP384Supported: Bool = {
+    guard #available(macOS 26.0, *), SecureEnclave.isAvailable,
+          let access = SecAccessControlCreateWithFlags(nil,
+            kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage], nil)
+          else { return false }
+    let attributes: [CFString: Any] = [
+      kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+      kSecAttrKeySizeInBits: 384, kSecAttrTokenID: kSecAttrTokenIDSecureEnclave,
+      kSecUseDataProtectionKeychain: true,
+      kSecPrivateKeyAttrs: [kSecAttrIsPermanent: false, kSecAttrAccessControl: access]]
+    guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, nil),
+          let attrs = SecKeyCopyAttributes(key) as? [CFString: Any],
+          let token = attrs[kSecAttrTokenID] as? String,
+          token == kSecAttrTokenIDSecureEnclave as String,
+          let bits = attrs[kSecAttrKeySizeInBits] as? Int, bits == 384,
+          let publicKey = SecKeyCopyPublicKey(key),
+          let point = SecKeyCopyExternalRepresentation(publicKey, nil) as Data?,
+          point.count == 97, point.first == 4,
+          (try? P384.Signing.PublicKey(x963Representation: point)) != nil
+          else { return false }
+    return SecKeyIsAlgorithmSupported(key, .sign, .ecdsaSignatureMessageX962SHA384)
+  }()
+  @objc public static func isSupported() -> Bool { nativeP384Supported }
   static func wrappingKey(_ secret: SymmetricKey, binding: Data, domain: Data) -> SymmetricKey {
     HKDF<SHA384>.deriveKey(inputKeyMaterial: secret, salt: Data(),
                           info: domain + binding, outputByteCount: 32)
@@ -54,37 +73,32 @@ import Security
   }
   enum Failure: Error { case invalidEnvelope }
 
-  @objc(generateWithPrf:binding:authenticationContext:)
-  public static func generate(enablePrf: Bool, binding: Data,
-                              authenticationContext: LAContext?) -> ChromiumP384Key? {
-    guard #available(macOS 26.0, *), isSupported(),
+  // New credentials generate only a PRF seed here. Their signing private key
+  // is a permanent non-exportable SecKey created by the credential store.
+  @objc(generatePrfWithBinding:authenticationContext:)
+  public static func generatePrf(binding: Data,
+                                authenticationContext: LAContext?) -> ChromiumP384PrfKey? {
+    guard #available(macOS 26.0, *), SecureEnclave.isAvailable,
           let access = SecAccessControlCreateWithFlags(nil,
             kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
             [.privateKeyUsage, .userPresence], nil) else { return nil }
     do {
       let kem = try SecureEnclave.MLKEM1024.PrivateKey(
         accessControl: access, authenticationContext: authenticationContext)
-      let signing = P384.Signing.PrivateKey()
-      var raw = signing.rawRepresentation
-      defer { raw.resetBytes(in: 0..<raw.count) }
-      let envelope = try wrap(raw, key: kem.publicKey, binding: binding, domain: signingDomain)
-      var prf = Data()
-      if enablePrf {
-        var seed = Data(count: 32)
-        defer { seed.resetBytes(in: 0..<seed.count) }
-        guard seed.withUnsafeMutableBytes({SecRandomCopyBytes(kSecRandomDefault,32,$0.baseAddress!)})
-            == errSecSuccess else { return nil }
-        prf = try wrap(seed, key: kem.publicKey, binding: binding, domain: prfDomain)
-      }
-      return ChromiumP384Key(wrappingKey: kem.dataRepresentation,
-        publicKey: signing.publicKey.x963Representation,
-        wrappedPrivateKey: envelope, wrappedPrfSeed: prf)
+      var seed = Data(count: 32)
+      defer { seed.resetBytes(in: 0..<seed.count) }
+      guard seed.withUnsafeMutableBytes({SecRandomCopyBytes(kSecRandomDefault,32,$0.baseAddress!)})
+          == errSecSuccess else { return nil }
+      let envelope = try wrap(seed, key: kem.publicKey, binding: binding, domain: prfDomain)
+      return ChromiumP384PrfKey(wrappingKey: kem.dataRepresentation,
+                               wrappedPrfSeed: envelope)
     } catch { return nil }
   }
-  @objc(signRepresentation:envelope:binding:message:authenticationContext:)
-  public static func sign(representation: Data, envelope: Data, binding: Data,
+  // V7 compatibility only. Never used to create new signing keys.
+  @objc(signLegacyRepresentation:envelope:binding:message:authenticationContext:)
+  public static func signLegacy(representation: Data, envelope: Data, binding: Data,
                           message: Data, authenticationContext: LAContext?) -> Data? {
-    guard #available(macOS 26.0, *), isSupported() else { return nil }
+    guard #available(macOS 26.0, *), SecureEnclave.isAvailable else { return nil }
     do {
       var raw = try unwrap(envelope, representation: representation, binding: binding,
                            domain: signingDomain, length: 48, context: authenticationContext)
@@ -98,7 +112,7 @@ import Security
   @objc(unwrapPrfRepresentation:envelope:binding:authenticationContext:)
   public static func unwrapPrf(representation: Data, envelope: Data, binding: Data,
                                authenticationContext: LAContext?) -> Data? {
-    guard #available(macOS 26.0, *), isSupported() else { return nil }
+    guard #available(macOS 26.0, *), SecureEnclave.isAvailable else { return nil }
     return try? unwrap(envelope, representation: representation, binding: binding,
                        domain: prfDomain, length: 32, context: authenticationContext)
   }

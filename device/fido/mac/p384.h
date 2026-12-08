@@ -10,23 +10,21 @@
 #include "base/containers/span.h"
 @class LAContext;
 namespace device::fido::mac {
-struct P384Key {
+struct P384PrfKey {
   std::vector<uint8_t> wrapping_key;
-  std::vector<uint8_t> public_key;
-  std::vector<uint8_t> wrapped_private_key;
   std::vector<uint8_t> wrapped_prf_seed;
 };
-// P-384 signing runs in software. Only the ML-KEM wrapping key is in the
-// enclave. Production never falls back to a software wrapping key.
+// Native P-384 signing is performed by the credential store. This bridge
+// protects PRF seeds with enclave ML-KEM and reads legacy V7 signing envelopes.
 class COMPONENT_EXPORT(DEVICE_FIDO) P384Provider {
  public:
   static P384Provider& Get();
   virtual ~P384Provider() = default;
   virtual bool IsSupported() const = 0;
-  virtual std::optional<P384Key> Generate(bool enable_prf,
-                                          base::span<const uint8_t> binding,
-                                          LAContext* context) = 0;
-  virtual std::optional<std::vector<uint8_t>> Sign(
+  virtual std::optional<P384PrfKey> GeneratePrf(
+      base::span<const uint8_t> binding,
+      LAContext* context) = 0;
+  virtual std::optional<std::vector<uint8_t>> SignLegacy(
       base::span<const uint8_t> representation,
       base::span<const uint8_t> envelope,
       base::span<const uint8_t> binding,

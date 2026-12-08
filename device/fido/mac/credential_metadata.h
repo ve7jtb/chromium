@@ -66,7 +66,9 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
     // Software P-384 key wrapped by a UV-protected Secure Enclave ML-KEM
     // key. Metadata contains the public point and encrypted key only.
     kV7 = 7,
-    MAX_VERSION = kV7,
+    // Native, non-exportable P-384 signing key; optional ML-KEM PRF seed.
+    kV8 = 8,
+    MAX_VERSION = kV8,
   };
 
   // Whether the signature counter for the credential is a timestamp or fixed at
@@ -126,13 +128,14 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) CredentialMetadata {
   SignCounter sign_counter_type = SignCounter::kZero;
 
   // Encrypted seed only: ECIES for V5 ES256 credentials, an ML-KEM-1024 /
-  // HKDF / AES-GCM envelope for V6 ML-DSA and V7 P-384 credentials. Empty if
+  // HKDF / AES-GCM envelope for V6 ML-DSA and V7/V8 P-384 credentials. Empty if
   // PRF is disabled. The profile metadata secret alone cannot recover the PRF
   // seed.
   std::vector<uint8_t> wrapped_prf_seed;
   int32_t algorithm = static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256);
   std::vector<uint8_t> mldsa_public_key;
   std::vector<uint8_t> p384_public_key;
+  // Legacy V7 only. V8 never stores or unwraps a signing private scalar.
   std::vector<uint8_t> wrapped_p384_key;
 };
 

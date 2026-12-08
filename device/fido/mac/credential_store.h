@@ -102,8 +102,8 @@ class COMPONENT_EXPORT(DEVICE_FIDO) TouchIdCredentialStore
                    Discoverable discoverable,
                    bool enable_prf = false) const;
 
-  // P-384 uses software signing and a macOS 26 ML-KEM enclave wrapping key;
-  // ES256 and ML-DSA sign inside the enclave. ML-DSA requires macOS 26.
+  // New P-384 credentials sign inside the enclave. P-384/ML-DSA PRF
+  // protection uses macOS 26 Secure Enclave ML-KEM-1024.
   static bool SupportsAlgorithm(int32_t algorithm);
 
   std::optional<std::pair<Credential, std::unique_ptr<PublicKey>>>
@@ -184,6 +184,13 @@ class COMPONENT_EXPORT(DEVICE_FIDO) TouchIdCredentialStore
       std::string rp_id);
 
  private:
+  std::optional<std::pair<Credential, base::apple::ScopedCFTypeRef<SecKeyRef>>>
+  CreateEcCredential(const std::string& rp_id,
+                     const PublicKeyCredentialUserEntity& user,
+                     Discoverable discoverable,
+                     bool enable_prf,
+                     bool native_p384) const;
+
   std::optional<std::list<Credential>> FindCredentialsImpl(
       const std::optional<std::string>& rp_id,
       const std::set<std::vector<uint8_t>>& credential_ids) const;

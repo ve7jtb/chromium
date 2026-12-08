@@ -25,30 +25,28 @@ class NativeP384Provider final : public P384Provider {
   bool IsSupported() const override {
     return [ChromiumWrappedP384 isSupported];
   }
-  std::optional<P384Key> Generate(bool prf,
-                                  base::span<const uint8_t> binding,
-                                  LAContext* context) override {
-    ChromiumP384Key* key = [ChromiumWrappedP384 generateWithPrf:prf
-                                                        binding:ToData(binding)
-                                          authenticationContext:context];
+  std::optional<P384PrfKey> GeneratePrf(base::span<const uint8_t> binding,
+                                        LAContext* context) override {
+    ChromiumP384PrfKey* key =
+        [ChromiumWrappedP384 generatePrfWithBinding:ToData(binding)
+                              authenticationContext:context];
     if (!key) {
       return std::nullopt;
     }
-    return P384Key{ToBytes(key.wrappingKey), ToBytes(key.publicKey),
-                   ToBytes(key.wrappedPrivateKey), ToBytes(key.wrappedPrfSeed)};
+    return P384PrfKey{ToBytes(key.wrappingKey), ToBytes(key.wrappedPrfSeed)};
   }
-  std::optional<std::vector<uint8_t>> Sign(
+  std::optional<std::vector<uint8_t>> SignLegacy(
       base::span<const uint8_t> representation,
       base::span<const uint8_t> envelope,
       base::span<const uint8_t> binding,
       base::span<const uint8_t> message,
       LAContext* context) override {
     NSData* signature =
-        [ChromiumWrappedP384 signRepresentation:ToData(representation)
-                                       envelope:ToData(envelope)
-                                        binding:ToData(binding)
-                                        message:ToData(message)
-                          authenticationContext:context];
+        [ChromiumWrappedP384 signLegacyRepresentation:ToData(representation)
+                                             envelope:ToData(envelope)
+                                              binding:ToData(binding)
+                                              message:ToData(message)
+                                authenticationContext:context];
     return signature ? std::make_optional(ToBytes(signature)) : std::nullopt;
   }
   std::optional<std::vector<uint8_t>> UnwrapPrf(
